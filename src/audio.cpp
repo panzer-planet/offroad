@@ -21,6 +21,20 @@ namespace
 	std::atomic<float> g_rpm{750.0f}, g_throttle{0.0f}, g_speed{0.0f}, g_scrub{0.0f}, g_gravel{0.0f};
 	std::atomic<bool> g_muted{false};
 
+	// Two-pole resonator: rings at frequency f with bandwidth bw (Hz) when struck.
+	struct Resonator
+	{
+		float y1 = 0.0f, y2 = 0.0f;
+		float run(float x, float f, float bw, float sampleRate)
+		{
+			const float r = std::exp(-kPi * bw / sampleRate);
+			const float y = 2.0f * r * std::cos(2.0f * kPi * f / sampleRate) * y1 - r * r * y2 + x;
+			y2 = y1;
+			y1 = y;
+			return y * (1.0f - r); // roughly level-independent of bandwidth
+		}
+	};
+
 	struct Synth
 	{
 		float sampleRate = 48000.0f;
@@ -28,7 +42,12 @@ namespace
 		float firePhase = 0.0f;   // 0..1 per firing (two per revolution: four cylinders, four-stroke)
 		float halfPhase = 0.0f;   // once per revolution, for the uneven-firing rumble
 		float knock = 0.0f;       // decaying clatter burst after each firing
-		float tone = 0.0f;        // low-passed engine
+		float tone = 0.0f;        // low-passed engine body
+		int cylinder = 0;
+		float fireLength = 1.0f;  // this firing interval, jittered, in phase units
+		Resonator block, exhaust, clackLow, clackHigh;
+		float boost = 0.0f;       // 0..1 turbo spool
+		float turbinePhase = 0.0f, whooshLp = 0.0f;
 		float roar = 0.0f, scrubLp = 0.0f, windLp = 0.0f, windLp2 = 0.0f;
 		uint32_t seed = 0x1234567u;
 
@@ -49,25 +68,53 @@ namespace
 			gravel += (g_gravel.load(std::memory_order_relaxed) - gravel) * ease;
 			volume += ((g_muted.load(std::memory_order_relaxed) ? 0.0f : 1.0f) - volume) * ease;
 
-			// Engine: harmonics of the firing frequency plus a half-order rumble.
-			const float fire = std::max(rpm, 300.0f) / 60.0f * 2.0f;
+			// Engine, built like a diesel sounds: each firing stroke is a hard knock (compression ignition)
+			// that rings the block and exhaust, a little different per cylinder and not quite on time.
+			// A faint harmonic stack underneath keeps the pitch readable.
+			const float fire = std::max(rpm, 300.0f) / 60.0f * 2.0f; // four cylinders, four-stroke: two per rev
+			const float load = 0.3f + 0.7f * throttle;
+			const float rev = std::clamp((rpm - 750.0f) / 3250.0f, 0.0f, 1.0f);
 			firePhase += fire / sampleRate;
 			halfPhase += 0.5f * fire / sampleRate;
-			if (firePhase >= 1.0f) {
-				firePhase -= 1.0f;
-				knock = 1.0f; // each firing stroke: diesel clatter
-			}
 			halfPhase -= std::floor(halfPhase);
-			static constexpr float kHarmonics[] = {1.0f, 0.55f, 0.45f, 0.3f, 0.22f, 0.15f, 0.1f, 0.07f};
-			float engine = 0.45f * std::sin(2.0f * kPi * halfPhase);
-			for (int k = 0; k < 8; ++k)
-				engine += kHarmonics[k] * std::sin(2.0f * kPi * float(k + 1) * firePhase);
-			const float load = 0.25f + 0.75f * throttle;
-			knock *= std::exp(-1.0f / (0.0025f * sampleRate)); // ~2.5 ms clatter
-			engine = 0.12f * engine * load + knock * noise() * (0.08f + 0.25f * load);
-			// Brighter under load and at higher revs.
-			const float cutoff = 400.0f + 2.5f * rpm + 2500.0f * throttle;
-			tone += (engine - tone) * (1.0f - std::exp(-2.0f * kPi * cutoff / sampleRate));
+			float strike = 0.0f;
+			if (firePhase >= fireLength) {
+				firePhase -= fireLength;
+				fireLength = 1.0f + 0.03f * noise();
+				cylinder = (cylinder + 1) % 4;
+				static constexpr float kCylinders[] = {1.0f, 0.86f, 1.1f, 0.93f};
+				strike = kCylinders[cylinder] * (1.0f + 0.12f * noise()) * load;
+				knock = 1.0f;
+			}
+			const float thump = block.run(strike, 65.0f + 0.02f * rpm, 35.0f, sampleRate)
+				+ 0.6f * exhaust.run(strike, 170.0f + 0.05f * rpm, 80.0f, sampleRate);
+			float harmonics = 0.5f * std::sin(2.0f * kPi * halfPhase);
+			for (int k = 1; k <= 4; ++k)
+				harmonics += std::sin(2.0f * kPi * float(k) * firePhase) / float(k);
+			const float body = 3.0f * thump + 0.03f * harmonics * load;
+			const float cutoff = 300.0f + 1.2f * rpm + 1500.0f * throttle;
+			tone += (body - tone) * (1.0f - std::exp(-2.0f * kPi * cutoff / sampleRate));
+
+			// The clatter: a short crack in the 3-5 kHz band, loudest at idle and low revs, kept out
+			// of the low-pass above so it stays crisp.
+			knock *= std::exp(-1.0f / (0.0012f * sampleRate));
+			const float crack = knock * noise();
+			const float clatter = (clackLow.run(crack, 3200.0f, 1500.0f, sampleRate)
+				+ 0.7f * clackHigh.run(crack, 5200.0f, 2200.0f, sampleRate))
+				* 1.6f * (1.0f - 0.45f * rev) * (0.7f + 0.3f * throttle);
+
+			// Turbo: boost builds above ~1300 rpm under throttle, lags on the way up and spools down
+			// slower. A whistle that climbs with turbine speed, and a breathy whoosh.
+			const float boostTarget = std::clamp((rpm - 1300.0f) / 1700.0f, 0.0f, 1.0f) * throttle;
+			const float spool = boostTarget > boost ? 0.7f : 1.8f;
+			boost += (boostTarget - boost) * (1.0f - std::exp(-1.0f / (spool * sampleRate)));
+			turbinePhase += (1500.0f + 5500.0f * boost) / sampleRate;
+			turbinePhase -= std::floor(turbinePhase);
+			const float hiss = noise();
+			whooshLp += (hiss - whooshLp) * (1.0f - std::exp(-2.0f * kPi * 2500.0f / sampleRate));
+			const float turbo = boost * (0.012f * std::sin(2.0f * kPi * turbinePhase) + 0.05f * (hiss - whooshLp) * throttle);
+
+			const float engine = tone + clatter + turbo;
 
 			// Tyres: low road roar with speed, a hiss with scrub, crunch on gravel.
 			const float n = noise();
@@ -82,7 +129,7 @@ namespace
 			windLp2 += (windLp - windLp2) * (1.0f - std::exp(-2.0f * kPi * 250.0f / sampleRate));
 			const float wind = (windLp - windLp2) * std::min(speed * speed / 900.0f, 1.0f) * 0.5f;
 
-			return std::clamp((tone + tyres + wind) * 0.8f * volume, -1.0f, 1.0f);
+			return std::clamp((engine + tyres + wind) * 0.65f * volume, -1.0f, 1.0f); // headroom: full throttle peaks ~0.8
 		}
 	};
 
