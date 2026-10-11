@@ -162,6 +162,9 @@ Plus a sanity rig in-game: record input traces, replay them, diff telemetry afte
   for distant trees) chosen by screen size; instanced drawing for scenery; streaming chunks of
   terrain + scenery in and out; shadow cascades so near shadows stay sharp over a big map.
 - Foliage: wild syringa trees, Karoo boulders (colliders, climbable), grass tufts.
+- **Per-vehicle engine sound** (requested, for future cars): the synth's numbers (cylinders,
+  resonances, pipe length, silencer, clatter, turbo) are hard-coded in `src/audio.cpp`; move them
+  into the vehicle's params JSON (`params/defender.json`) beside the drivetrain.
 
 ## Deliberately deferred
 

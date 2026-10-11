@@ -9,6 +9,7 @@
 #include <miniaudio.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -42,10 +43,15 @@ namespace
 		float firePhase = 0.0f;   // 0..1 per firing (two per revolution: four cylinders, four-stroke)
 		float halfPhase = 0.0f;   // once per revolution, for the uneven-firing rumble
 		float knock = 0.0f;       // decaying clatter burst after each firing
+		float pilot = 0.0f;       // phase at which this firing's pilot injection ticks
+		float blow = 0.0f;        // decaying exhaust blowdown after each firing
+		std::array<float, 2048> pipe{}; // exhaust pipe delay line
+		int pipePos = 0;
+		float pipeLp = 0.0f, mufflerLp = 0.0f, mufflerLp2 = 0.0f, tailDc = 0.0f;
 		float tone = 0.0f;        // low-passed engine body
 		int cylinder = 0;
 		float fireLength = 1.0f;  // this firing interval, jittered, in phase units
-		Resonator block, exhaust, clackLow, clackHigh;
+		Resonator block, chamber, clackLow, clackHigh;
 		float boost = 0.0f;       // 0..1 turbo spool
 		float turbinePhase = 0.0f, whooshLp = 0.0f;
 		float roar = 0.0f, scrubLp = 0.0f, windLp = 0.0f, windLp2 = 0.0f;
@@ -78,6 +84,11 @@ namespace
 			halfPhase += 0.5f * fire / sampleRate;
 			halfPhase -= std::floor(halfPhase);
 			float strike = 0.0f;
+			// Common rail: a small pilot injection ~1 ms ahead of each main one softens the knock into a tick.
+			if (firePhase >= pilot && pilot > 0.0f) {
+				pilot = 0.0f;
+				knock = std::max(knock, 0.35f);
+			}
 			if (firePhase >= fireLength) {
 				firePhase -= fireLength;
 				fireLength = 1.0f + 0.03f * noise();
@@ -85,13 +96,14 @@ namespace
 				static constexpr float kCylinders[] = {1.0f, 0.86f, 1.1f, 0.93f};
 				strike = kCylinders[cylinder] * (1.0f + 0.12f * noise()) * load;
 				knock = 1.0f;
+				pilot = fireLength - 0.001f * fire;
+				blow += strike;
 			}
-			const float thump = block.run(strike, 50.0f + 0.015f * rpm, 30.0f, sampleRate)
-				+ 0.5f * exhaust.run(strike, 120.0f + 0.03f * rpm, 60.0f, sampleRate);
+			const float thump = block.run(strike, 50.0f + 0.015f * rpm, 30.0f, sampleRate);
 			float harmonics = 0.5f * std::sin(2.0f * kPi * halfPhase);
 			for (int k = 1; k <= 4; ++k)
 				harmonics += std::sin(2.0f * kPi * float(k) * firePhase) / float(k);
-			const float body = 3.6f * thump + 0.03f * harmonics * load;
+			const float body = 0.6f * thump + 0.03f * harmonics * load;
 			const float cutoff = 180.0f + 0.35f * rpm + 400.0f * throttle; // a diesel is dark: mostly below ~1.8 kHz
 			tone += (body - tone) * (1.0f - std::exp(-2.0f * kPi * cutoff / sampleRate));
 
@@ -101,7 +113,7 @@ namespace
 			const float crack = knock * noise();
 			const float clatter = (clackLow.run(crack, 1200.0f, 600.0f, sampleRate)
 				+ 0.5f * clackHigh.run(crack, 2400.0f, 1000.0f, sampleRate))
-				* 0.9f * (1.0f - 0.45f * rev) * (0.7f + 0.3f * throttle);
+				* 0.3f * (1.0f - 0.45f * rev) * (0.7f + 0.3f * throttle);
 
 			// Turbo: boost builds above ~1300 rpm under throttle, lags on the way up and spools down
 			// slower. A whistle that climbs with turbine speed, and a breathy whoosh.
@@ -114,7 +126,25 @@ namespace
 			whooshLp += (hiss - whooshLp) * (1.0f - std::exp(-2.0f * kPi * 1200.0f / sampleRate));
 			const float turbo = boost * (0.006f * std::sin(2.0f * kPi * turbinePhase) + 0.03f * whooshLp * throttle);
 
-			const float engine = tone + clatter + turbo;
+			// Exhaust, the main voice: each firing blows a few ms of hot gas into ~3 m of pipe. The pulse
+			// bounces between manifold and open tailpipe (inverting at the open end: a comb ringing at odd
+			// multiples of ~60 Hz), then the silencer swallows the top end and booms in its chamber.
+			blow *= std::exp(-1.0f / (0.0008f * sampleRate));
+			const float gas = blow * (0.7f + 0.6f * noise());
+			const int pipeDelay = std::min(int(sampleRate / 120.0f), int(pipe.size()));
+			pipePos = (pipePos + 1) % pipeDelay;
+			pipeLp += (pipe[pipePos] - pipeLp) * (1.0f - std::exp(-2.0f * kPi * 900.0f / sampleRate)); // wall losses
+			const float inPipe = gas - 0.35f * pipeLp;
+			pipe[pipePos] = inPipe;
+			const float muffle = 1.0f - std::exp(-2.0f * kPi * (300.0f + 0.12f * rpm + 400.0f * throttle) / sampleRate);
+			mufflerLp += (inPipe - mufflerLp) * muffle;
+			mufflerLp2 += (mufflerLp - mufflerLp2) * muffle;
+			// What radiates from the tailpipe is the change in flow, not the mean: block the DC.
+			const float tail = 0.5f * mufflerLp + mufflerLp2 + 0.01f * chamber.run(mufflerLp, 90.0f, 60.0f, sampleRate); // peak gain ~40 down here
+			tailDc += (tail - tailDc) * (1.0f - std::exp(-2.0f * kPi * 30.0f / sampleRate));
+			const float exhaust = 1.6f * (tail - tailDc);
+
+			const float engine = tone + exhaust + clatter + turbo;
 
 			// Tyres: low road roar with speed, a hiss with scrub, crunch on gravel.
 			const float n = noise();
