@@ -91,10 +91,10 @@ namespace
 			}
 			if (firePhase >= fireLength) {
 				firePhase -= fireLength;
-				fireLength = 1.0f + 0.03f * noise();
+				fireLength = 1.0f + 0.008f * noise();
 				cylinder = (cylinder + 1) % 4;
-				static constexpr float kCylinders[] = {1.0f, 0.86f, 1.1f, 0.93f};
-				strike = kCylinders[cylinder] * (1.0f + 0.12f * noise()) * load;
+				static constexpr float kCylinders[] = {1.0f, 0.96f, 1.03f, 0.98f};
+				strike = kCylinders[cylinder] * (1.0f + 0.04f * noise()) * load;
 				knock = 1.0f;
 				pilot = fireLength - 0.001f * fire;
 				blow += strike;
