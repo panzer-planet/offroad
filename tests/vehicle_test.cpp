@@ -134,9 +134,9 @@ int main()
 	}
 	simBodyTransform(m);
 	check(maxTwist > 8.0f, "max axle twist crossing moguls (deg)", maxTwist);
-	// No progress check: the humps lift diagonal wheels (cross-axle), and with open diffs that
-	// leaves no drive at all, as in the real truck. Getting across needs lockers or traction control.
-	check(m[5] > 0.8f, "upright on the moguls (up.y)", m[5]);
+	// The humps lift diagonal wheels (cross-axle). With open diffs alone that leaves no drive at all,
+	// as in the real truck; traction control (on by default) brakes the lifted wheels and gets across.
+	check(m[12] > -70.0f && m[5] > 0.8f, "across the moguls with traction control (x)", m[12]);
 	simToggleLowRange();
 
 	// Idles in gear without creeping: the auto clutch stays out at idle.
@@ -150,7 +150,8 @@ int main()
 
 	// Diff behaviour, on a ~10 degree climb: front left on ice, manual low first, full throttle.
 	// Open diffs give every wheel only the torque the icy one resists with, so it can't climb.
-	// (Manual, because the auto box upshifts on the spinning wheel.)
+	// (Manual, because the auto box upshifts on the spinning wheel. Traction control off: this is
+	// about the diffs; it gets its own test below.)
 	float climbX = 0, climbErr = 90;
 	for (float x = 0.0f; x < 40.0f; x += 0.5f) {
 		const float deg = 57.2958f * std::atan((simTerrainHeight(x + 1.0f, 45.0f) - simTerrainHeight(x - 1.0f, 45.0f)) / 2.0f);
@@ -161,6 +162,7 @@ int main()
 	simToggleLowRange();
 	simSetWheelGrip(0, 0.0f);
 	simToggleManual();
+	simToggleTractionControl();
 	simShift(1);
 	run(1.0f, hold);
 	simBodyTransform(m);
@@ -177,6 +179,18 @@ int main()
 	run(5.0f, floor);
 	check(simStatus().speedKmh > 3.0f, "one wheel on ice, centre locked (km/h)", simStatus().speedKmh);
 	simToggleCentreDiffLock();
+	// Same climb, centre open, traction control on: it brakes the icy wheel, so the open diffs
+	// send torque to the wheels with grip.
+	simToggleTractionControl();
+	simPlace(climbX, 45.0f, 90.0f);
+	simShift(1);
+	run(1.0f, hold);
+	simBodyTransform(m);
+	const float tcStart = m[12];
+	run(5.0f, floor);
+	simBodyTransform(m);
+	check(m[12] - tcStart > 3.0f && simStatus().tcActive, "one wheel on ice, traction control: climb (m)",
+		m[12] - tcStart);
 	simToggleLowRange();
 	simToggleManual();
 	simSetWheelGrip(0, 1.0f);
@@ -264,7 +278,21 @@ int main()
 		tStop += kSimStep;
 	}
 	const float decel = 80.0f / 3.6f / tStop / 9.81f;
-	check(decel > 0.45f && decel < simParams().surfaceMu, "80-0 km/h braking (g)", decel);
+	check(decel > 0.65f && decel < simParams().surfaceMu, "80-0 km/h braking, ABS (g)", decel);
+	// Without ABS the wheels lock and slide, which stops shorter than nothing but longer than ABS.
+	simToggleAbs();
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	while (simStatus().speedKmh < 80.0f)
+		simStep(floor);
+	tStop = 0;
+	while (simStatus().speedKmh > 0.5f && tStop < 20.0f) {
+		simStep(stop);
+		tStop += kSimStep;
+	}
+	check(80.0f / 3.6f / tStop / 9.81f < decel - 0.05f, "80-0 km/h braking, wheels locking (g)",
+		80.0f / 3.6f / tStop / 9.81f);
+	simToggleAbs();
 	// Full lock at walking pace: the body centre's circle follows from 35 degrees inner lock
 	// and the 2.794 m wheelbase (the outer front wheel's circle is the quoted 12.8 m).
 	simPlace(0.0f, 0.0f, 0.0f);

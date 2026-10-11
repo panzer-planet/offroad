@@ -131,7 +131,8 @@ int main()
 
 	DriverInput input;
 	float keySteer = 0.0f;
-	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false;
+	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
+		prevAbs = false, prevTc = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	double simTime = glfwGetTime();
 	double lastFrame = simTime;
@@ -158,9 +159,11 @@ int main()
 		bool manualKey = glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS;
 		bool upKey = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
 		bool downKey = glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS;
+		bool absKey = glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS;
+		bool tcKey = glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS;
 		if (!keys) {
 			throttle = steer = handBrake = 0.0f;
-			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = false;
+			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = false;
 		}
 
 		float padSteer = 0.0f;
@@ -198,6 +201,12 @@ int main()
 			simShift(1);
 		if (downKey && !prevDown)
 			simShift(-1);
+		if (absKey && !prevAbs)
+			simToggleAbs();
+		if (tcKey && !prevTc)
+			simToggleTractionControl();
+		prevAbs = absKey;
+		prevTc = tcKey;
 		prevManual = manualKey;
 		prevUp = upKey;
 		prevDown = downKey;
@@ -272,10 +281,12 @@ int main()
 		if (s.gear > 0)
 			std::snprintf(gear, sizeof(gear), "%d", s.gear);
 		bgfx::dbgTextPrintf(1, 1, 0x0f,
-			"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg",
+			"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
 			s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
-			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1]);
-		bgfx::dbgTextPrintf(1, 2, 0x08, "W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  R recover  F1 panels  F2 save 30 s");
+			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
+			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
+		bgfx::dbgTextPrintf(1, 2, 0x08,
+			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  R recover  F1 panels  F2 save 30 s");
 		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
 		uiFrame(simTime, stats);

@@ -411,6 +411,15 @@ constexpr float kClutchCapacity = 1.4f; // x max engine torque
 constexpr float kShiftTime = 0.25f;     // s with the clutch out for a gear change
 constexpr int kSolverIterations = 30;
 
+// Puma driver aids. ABS keeps braked wheels near peak grip; traction control (Land Rover's ETC)
+// brakes a spinning wheel. Thresholds are guesses at the real system's (verify).
+constexpr float kAbsSlip = 0.1f;      // target slip under ABS
+constexpr float kAbsMinSpeed = 2.0f;  // m/s; below this ABS lets the wheels lock to stop
+constexpr float kTcSlip = 0.15f;      // allowed spin over ground speed
+constexpr float kTcMinSlip = 0.5f;    // m/s of tread speed always allowed, so it can dig in
+
+static bool s_abs = true, s_tractionControl = true;
+static bool s_absActive, s_tcActive;
 static float s_shiftTimer;
 static float s_clutch; // engagement 0..1, for the HUD
 static bool s_manual;
@@ -470,7 +479,8 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	struct Row
 	{
 		float j[5];
-		float limit; // max |impulse|
+		float lo, hi;  // impulse bounds
+		float target;  // velocity the row drives J v towards
 		float lambda;
 	};
 	Row rows[3 + kNumWheels];
@@ -485,23 +495,49 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 			smoothstep(kIdleRpm - 200.0f, kIdleRpm + 50.0f, std::abs(drivelineRpm)));
 	if (s_clutch > 0.0f) {
 		const float q = -0.25f * ratio;
-		rows[count++] = {{1.0f, q, q, q, q}, s_clutch * kClutchCapacity * p.maxTorque * kSimStep, 0.0f};
+		const float cap = s_clutch * kClutchCapacity * p.maxTorque * kSimStep;
+		rows[count++] = {{1.0f, q, q, q, q}, -cap, cap, 0.0f, 0.0f};
 	}
 	if (s_centreDiffLocked) // front axle mean speed = rear axle mean speed
-		rows[count++] = {{0.0f, 0.5f, 0.5f, -0.5f, -0.5f}, FLT_MAX, 0.0f};
-	// Foot brakes hold each wheel still up to their torque.
+		rows[count++] = {{0.0f, 0.5f, 0.5f, -0.5f, -0.5f}, -FLT_MAX, FLT_MAX, 0.0f, 0.0f};
+
+	// Wheel brakes. Plain: hold the wheel still up to the brake's torque. ABS and traction control
+	// work through the same brakes, as on the Puma: they only ever slow a wheel's spin, down to a
+	// target speed set from how fast the ground passes under it, then let go.
+	int aidRow[kNumWheels];
 	for (int i = 0; i < kNumWheels; ++i) {
-		const float torque = brake * (i < 2 ? p.frontBrakeTorque : p.rearBrakeTorque);
-		if (torque > 0.0f) {
-			rows[count] = {{}, torque * kSimStep, 0.0f};
-			rows[count++].j[i + 1] = 1.0f;
+		aidRow[i] = -1;
+		const float maxImpulse = (i < 2 ? p.frontBrakeTorque : p.rearBrakeTorque) * kSimStep;
+		const float omega = v[i + 1];
+		const float rolling = s_wheels[i].hubSpeed / kWheelRadius; // spin with no slip
+		const float spin = omega >= 0.0f ? 1.0f : -1.0f;
+		auto slowTo = [&](float target, float limit) { // one-sided: against the spin, never past target
+			target = spin * std::max(0.0f, spin * target); // brakes stop a wheel, they can't reverse it
+			rows[count] = {{}, spin > 0.0f ? -limit : 0.0f, spin > 0.0f ? 0.0f : limit, target, 0.0f};
+			rows[count].j[i + 1] = 1.0f;
+			aidRow[i] = count++;
+		};
+		if (brake > 0.0f) {
+			if (s_abs && std::abs(s_wheels[i].hubSpeed) > kAbsMinSpeed) {
+				slowTo((1.0f - kAbsSlip) * rolling, brake * maxImpulse); // ABS: never below ~10% slip
+			} else {
+				rows[count] = {{}, -brake * maxImpulse, brake * maxImpulse, 0.0f, 0.0f};
+				rows[count++].j[i + 1] = 1.0f;
+			}
+		} else if (s_tractionControl) {
+			// Traction control: brake a wheel spinning well past the ground, so its open diff sends
+			// the torque to the other side instead. Allows enough slip to dig in when crawling.
+			slowTo(rolling * (1.0f + kTcSlip) + spin * kTcMinSlip / kWheelRadius, maxImpulse);
 		}
 	}
 	// The Defender handbrake is one drum on the transfer box's rear output: it stops the rear prop,
 	// i.e. the rear axle's mean wheel speed, and reaches the front only through the centre diff and
 	// gearbox. A wheel on ice still turns through its open diff.
 	if (handBrake > 0.0f)
-		rows[count++] = {{0.0f, 0.0f, 0.0f, 0.5f, 0.5f}, handBrake * 4.0f * p.handBrakeTorque * kSimStep, 0.0f};
+	{
+		const float cap = handBrake * 4.0f * p.handBrakeTorque * kSimStep;
+		rows[count++] = {{0.0f, 0.0f, 0.0f, 0.5f, 0.5f}, -cap, cap, 0.0f, 0.0f};
+	}
 
 	for (int iter = 0; iter < kSolverIterations; ++iter) {
 		for (int r = 0; r < count; ++r) {
@@ -511,12 +547,25 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 				jv += row.j[d] * v[d];
 				k += row.j[d] * row.j[d] * invInertia[d];
 			}
-			const float lambda = std::clamp(row.lambda - jv / k, -row.limit, row.limit);
+			const float lambda = std::clamp(row.lambda - (jv - row.target) / k, row.lo, row.hi);
 			const float delta = lambda - row.lambda;
 			row.lambda = lambda;
 			for (int d = 0; d < 5; ++d)
 				v[d] += invInertia[d] * row.j[d] * delta;
 		}
+	}
+
+	// An aid is intervening when it holds a wheel at its target: ABS with less than the driver's
+	// brake, traction control with any brake at all.
+	s_absActive = s_tcActive = false;
+	for (int i = 0; i < kNumWheels; ++i) {
+		if (aidRow[i] < 0)
+			continue;
+		const Row& row = rows[aidRow[i]];
+		if (brake > 0.0f)
+			s_absActive |= std::abs(row.lambda) < 0.99f * std::max(-row.lo, row.hi);
+		else
+			s_tcActive |= row.lambda != 0.0f;
 	}
 
 	s_engineOmega = v[0];
@@ -543,6 +592,7 @@ void simInit()
 	// A fresh world: default params and controls, whatever the last run left behind.
 	s_params = {};
 	s_manual = s_lowRange = s_centreDiffLocked = false;
+	s_abs = s_tractionControl = true;
 	std::fill(std::begin(s_grip), std::end(s_grip), 1.0f);
 
 	RegisterDefaultAllocator();
@@ -635,6 +685,16 @@ void simToggleLowRange()
 void simToggleCentreDiffLock()
 {
 	s_centreDiffLocked = !s_centreDiffLocked;
+}
+
+void simToggleAbs()
+{
+	s_abs = !s_abs;
+}
+
+void simToggleTractionControl()
+{
+	s_tractionControl = !s_tractionControl;
 }
 
 void simToggleManual()
@@ -787,7 +847,8 @@ static float articulation(int a)
 SimStatus simStatus()
 {
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
-		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm};
+		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs, s_tractionControl, s_absActive,
+		s_tcActive};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)

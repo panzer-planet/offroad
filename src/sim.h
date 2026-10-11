@@ -21,6 +21,8 @@ struct SimStatus
 	bool manual;
 	float clutch; // engagement 0..1
 	float drivelineRpm; // what the wheels would turn the engine at with the clutch in
+	bool abs, tractionControl;     // enabled
+	bool absActive, tcActive;      // intervening this step
 };
 
 struct Terrain
@@ -125,6 +127,9 @@ constexpr float kSimStep = 1.0f / 1000.0f;
 void simToggleLowRange();
 void simToggleCentreDiffLock();
 // Manual: simShift picks R/N/1-6 and "reverse" on the pedals brakes. Auto: the box shifts itself.
+// ABS and traction control, both on by default like the Puma.
+void simToggleAbs();
+void simToggleTractionControl();
 void simToggleManual();
 void simShift(int direction); // +1 up, -1 down
 // Scales one tyre's grip, e.g. 0 to put a wheel on ice. Stand-in until M5 surface materials.
