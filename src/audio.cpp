@@ -129,20 +129,20 @@ namespace
 			// Exhaust, the main voice: each firing blows a few ms of hot gas into ~3 m of pipe. The pulse
 			// bounces between manifold and open tailpipe (inverting at the open end: a comb ringing at odd
 			// multiples of ~60 Hz), then the silencer swallows the top end and booms in its chamber.
-			blow *= std::exp(-1.0f / (0.0008f * sampleRate));
-			const float gas = blow * (0.7f + 0.6f * noise());
+			blow *= std::exp(-1.0f / (0.0013f * sampleRate));
+			const float gas = blow * (0.9f + 0.2f * noise());
 			const int pipeDelay = std::min(int(sampleRate / 120.0f), int(pipe.size()));
 			pipePos = (pipePos + 1) % pipeDelay;
 			pipeLp += (pipe[pipePos] - pipeLp) * (1.0f - std::exp(-2.0f * kPi * 900.0f / sampleRate)); // wall losses
-			const float inPipe = gas - 0.35f * pipeLp;
+			const float inPipe = gas - 0.25f * pipeLp;
 			pipe[pipePos] = inPipe;
-			const float muffle = 1.0f - std::exp(-2.0f * kPi * (300.0f + 0.12f * rpm + 400.0f * throttle) / sampleRate);
+			const float muffle = 1.0f - std::exp(-2.0f * kPi * (220.0f + 0.08f * rpm + 200.0f * throttle) / sampleRate);
 			mufflerLp += (inPipe - mufflerLp) * muffle;
 			mufflerLp2 += (mufflerLp - mufflerLp2) * muffle;
 			// What radiates from the tailpipe is the change in flow, not the mean: block the DC.
 			const float tail = 0.5f * mufflerLp + mufflerLp2 + 0.01f * chamber.run(mufflerLp, 90.0f, 60.0f, sampleRate); // peak gain ~40 down here
 			tailDc += (tail - tailDc) * (1.0f - std::exp(-2.0f * kPi * 30.0f / sampleRate));
-			const float exhaust = 1.6f * (tail - tailDc);
+			const float exhaust = 1.1f * (tail - tailDc);
 
 			const float engine = tone + exhaust + clatter + turbo;
 
