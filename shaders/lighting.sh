@@ -21,6 +21,44 @@ float sunVisibility(vec3 worldPos, vec3 n)
 	return lit * 0.25;
 }
 
+// Sky colours, also used by the sky dome (fs_sky) so the horizon and the fog match.
+vec3 skyColor(vec3 dir)
+{
+	vec3 horizon = vec3(0.604, 0.722, 0.831);
+	vec3 zenith = vec3(0.30, 0.50, 0.80);
+	vec3 sky = mix(horizon, zenith, pow(clamp(dir.y, 0.0, 1.0), 0.5));
+	float sunGlow = pow(max(dot(dir, u_sun.xyz), 0.0), 64.0);
+	return sky + vec3(1.0, 0.9, 0.7) * sunGlow * 0.35;
+}
+
+// Glossy version for the truck: roughness and metalness from its textures. Blinn-Phong sun
+// highlight plus a blurred sky reflection, both fading with roughness; metals tint their
+// reflections and lose their diffuse.
+vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float metallic)
+{
+	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	vec3 v = normalize(eye - worldPos);
+	if (dot(n, v) < 0.0)
+		n = -n; // two-sided parts: light the side facing the camera
+	float ndotl = max(dot(n, u_sun.xyz), 0.0);
+	float visible = ndotl > 0.0 ? sunVisibility(worldPos, n) : 1.0;
+	vec3 f0 = mix(vec3_splat(0.04), albedo, metallic);
+	float fresnel = pow(1.0 - max(dot(n, v), 0.0), 5.0);
+	vec3 reflectance = f0 + (vec3_splat(1.0) - f0) * fresnel * (1.0 - roughness);
+
+	float r2 = max(roughness * roughness, 0.002);
+	float shininess = clamp(2.0 / (r2 * r2) - 2.0, 1.0, 2048.0);
+	vec3 h = normalize(u_sun.xyz + v);
+	float highlight = pow(max(dot(n, h), 0.0), shininess) * (shininess + 8.0) / 25.0;
+	vec3 sunLight = vec3(1.0, 0.95, 0.85) * ndotl * visible;
+	vec3 specular = reflectance * (highlight * sunLight + skyColor(reflect(-v, n)) * (1.0 - roughness) * 0.6);
+
+	vec3 ambient = mix(vec3(0.22, 0.2, 0.17), vec3(0.42, 0.5, 0.6), 0.5 + 0.5 * n.y);
+	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambient) + specular;
+	float fog = 1.0 - exp(-length(worldPos - eye) * 0.006);
+	return mix(color, vec3(0.604, 0.722, 0.831), fog);
+}
+
 vec3 shade(vec3 albedo, vec3 n, vec3 worldPos)
 {
 	// Warm sun plus sky/ground hemisphere ambient, so faces turned away from the sun still read.

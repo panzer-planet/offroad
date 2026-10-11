@@ -56,7 +56,9 @@ void meshDestroy(const Mesh& mesh);
 Mesh meshCreateTextured(const std::vector<TexturedVertex>& verts, const std::vector<uint32_t>& indices);
 // RGBA8 pixels, top row first; mipmaps are generated.
 bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels);
-// material: rgb tints the texture, a is the alpha cut-off (0 for opaque).
-void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const float model[16]);
+// material: rgb tints the texture, a is the alpha cut-off (0 for opaque). metalRough is the glTF
+// texture (green roughness, blue metalness), scaled by pbr.x (roughness) and pbr.y (metallic).
+void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
+	const float material[4], const float pbr[4], const float model[16]);
 // opacity < 1 blends; draw those last.
 void meshDraw(const Mesh& mesh, const float model[16], float opacity = 1.0f);

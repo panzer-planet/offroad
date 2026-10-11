@@ -11,7 +11,9 @@ struct ModelPart
 {
 	Mesh mesh;
 	bgfx::TextureHandle texture;
+	bgfx::TextureHandle metalRough;
 	float material[4]; // base colour factor rgb, alpha cut-off
+	float pbr[4];      // roughness factor, metallic factor
 };
 
 struct Model

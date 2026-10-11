@@ -15,6 +15,8 @@
 #include <generated/shaders/spirv/fs_shadow.sc.bin.h>
 #include <generated/shaders/spirv/vs_dust.sc.bin.h>
 #include <generated/shaders/spirv/fs_dust.sc.bin.h>
+#include <generated/shaders/spirv/vs_sky.sc.bin.h>
+#include <generated/shaders/spirv/fs_sky.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -23,6 +25,8 @@
 #include <generated/shaders/glsl/fs_shadow.sc.bin.h>
 #include <generated/shaders/glsl/vs_dust.sc.bin.h>
 #include <generated/shaders/glsl/fs_dust.sc.bin.h>
+#include <generated/shaders/glsl/vs_sky.sc.bin.h>
+#include <generated/shaders/glsl/fs_sky.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -31,6 +35,8 @@
 #include <generated/shaders/essl/fs_shadow.sc.bin.h>
 #include <generated/shaders/essl/vs_dust.sc.bin.h>
 #include <generated/shaders/essl/fs_dust.sc.bin.h>
+#include <generated/shaders/essl/vs_sky.sc.bin.h>
+#include <generated/shaders/essl/fs_sky.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -40,6 +46,8 @@
 #	include <generated/shaders/metal/fs_shadow.sc.bin.h>
 #	include <generated/shaders/metal/vs_dust.sc.bin.h>
 #	include <generated/shaders/metal/fs_dust.sc.bin.h>
+#	include <generated/shaders/metal/vs_sky.sc.bin.h>
+#	include <generated/shaders/metal/fs_sky.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -49,6 +57,8 @@
 #	include <generated/shaders/dxbc/fs_shadow.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_dust.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_dust.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_sky.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_sky.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -57,6 +67,8 @@
 #	include <generated/shaders/dxil/fs_shadow.sc.bin.h>
 #	include <generated/shaders/dxil/vs_dust.sc.bin.h>
 #	include <generated/shaders/dxil/fs_dust.sc.bin.h>
+#	include <generated/shaders/dxil/vs_sky.sc.bin.h>
+#	include <generated/shaders/dxil/fs_sky.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -77,6 +89,8 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_shadow),
 	BGFX_EMBEDDED_SHADER(vs_dust),
 	BGFX_EMBEDDED_SHADER(fs_dust),
+	BGFX_EMBEDDED_SHADER(vs_sky),
+	BGFX_EMBEDDED_SHADER(fs_sky),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -102,6 +116,10 @@ static float s_lightMtx[16];
 static bgfx::VertexLayout s_billboardLayout;
 static bgfx::ProgramHandle s_billboardProgram;
 static float s_view[16]; // this frame's camera, for facing billboards at it
+static bgfx::ProgramHandle s_skyProgram;
+static Mesh s_skyDome;
+static bgfx::UniformHandle s_metalRough, s_pbr;
+static void bindLighting();
 static bgfx::VertexLayout s_imguiLayout;
 static bgfx::ProgramHandle s_imguiProgram;
 static bgfx::UniformHandle s_imguiTexture;
@@ -188,6 +206,33 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_dust"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_dust"),
 		true);
+	s_skyProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_sky"),
+		true);
+	{
+		// Lat-long sphere; only positions matter, the shader colours it by direction.
+		constexpr int kRings = 12, kSegments = 24;
+		constexpr float kRadius = 500.0f;
+		std::vector<Vertex> verts;
+		std::vector<uint32_t> indices;
+		for (int r = 0; r <= kRings; ++r) {
+			const float phi = bx::kPi * float(r) / kRings;
+			for (int sgm = 0; sgm <= kSegments; ++sgm) {
+				const float theta = 2.0f * bx::kPi * float(sgm) / kSegments;
+				verts.push_back({kRadius * std::sin(phi) * std::cos(theta), kRadius * std::cos(phi),
+					kRadius * std::sin(phi) * std::sin(theta), 0, 0, 0, 0});
+			}
+		}
+		for (int r = 0; r < kRings; ++r)
+			for (int sgm = 0; sgm < kSegments; ++sgm) {
+				const uint32_t a = uint32_t(r * (kSegments + 1) + sgm), b = a + kSegments + 1;
+				indices.insert(indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+			}
+		s_skyDome = meshCreate(verts, indices);
+	}
+	s_metalRough = bgfx::createUniform("s_metalRough", bgfx::UniformType::Sampler);
+	s_pbr = bgfx::createUniform("u_pbr", bgfx::UniformType::Vec4);
 	const bgfx::ViewId order[] = {kShadowView, 0, kImguiView};
 	bgfx::setViewOrder(0, 3, order);
 	return true;
@@ -197,6 +242,10 @@ void renderShutdown()
 {
 	bgfx::destroy(s_imguiTexture);
 	bgfx::destroy(s_imguiProgram);
+	bgfx::destroy(s_pbr);
+	bgfx::destroy(s_metalRough);
+	meshDestroy(s_skyDome);
+	bgfx::destroy(s_skyProgram);
 	bgfx::destroy(s_billboardProgram);
 	bgfx::destroy(s_lightMtxUniform);
 	bgfx::destroy(s_sunUniform);
@@ -253,6 +302,16 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	bgfx::setViewTransform(0, view, proj);
 	std::copy(std::begin(view), std::end(view), s_view);
 	bgfx::touch(0);
+
+	// Sky first: a dome centred on the eye, behind everything (no depth write).
+	float dome[16];
+	bx::mtxTranslate(dome, eye[0], eye[1], eye[2]);
+	bgfx::setTransform(dome);
+	bgfx::setVertexBuffer(0, s_skyDome.vb);
+	bgfx::setIndexBuffer(s_skyDome.ib);
+	bindLighting();
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_MSAA);
+	bgfx::submit(0, s_skyProgram);
 	bgfx::dbgTextClear();
 }
 
@@ -495,12 +554,15 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 		BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC, mem);
 }
 
-void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const float model[16])
+void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
+	const float material[4], const float pbr[4], const float model[16])
 {
 	castShadow(mesh, model);
 	bindLighting();
 	bgfx::setTexture(0, s_albedo, texture);
+	bgfx::setTexture(1, s_metalRough, metalRough);
 	bgfx::setUniform(s_material, material);
+	bgfx::setUniform(s_pbr, pbr);
 	// No culling: the glTF materials are two-sided.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
 		| BGFX_STATE_MSAA);

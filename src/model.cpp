@@ -35,10 +35,23 @@ bool modelLoad(const char* path, Model& model)
 		return false;
 	}
 
-	// Parts without a texture sample this, so one shader covers everything.
-	const uint32_t white = 0xffffffff;
+	// Parts without textures sample these, so one shader covers everything: plain white albedo,
+	// and fully rough, non-metallic (green 255, blue 0).
+	const uint32_t white = 0xffffffff, rough = 0xff00ff00;
 	model.textures.push_back(textureCreateRgba8(1, 1, &white));
+	model.textures.push_back(textureCreateRgba8(1, 1, &rough));
 	std::unordered_map<const cgltf_image*, bgfx::TextureHandle> textures;
+	auto texture = [&](const cgltf_texture_view& view) {
+		if (!view.texture || !view.texture->image)
+			return bgfx::TextureHandle{bgfx::kInvalidHandle};
+		auto [it, isNew] = textures.try_emplace(view.texture->image, bgfx::TextureHandle{bgfx::kInvalidHandle});
+		if (isNew) {
+			it->second = loadTexture(view.texture->image);
+			if (bgfx::isValid(it->second))
+				model.textures.push_back(it->second);
+		}
+		return it->second;
+	};
 
 	for (size_t n = 0; n < data->nodes_count; ++n) {
 		const cgltf_node& node = data->nodes[n];
@@ -80,7 +93,8 @@ bool modelLoad(const char* path, Model& model)
 			for (size_t i = 0; i < indices.size(); ++i)
 				indices[i] = uint32_t(cgltf_accessor_read_index(prim.indices, i));
 
-			ModelPart part{meshCreateTextured(verts, indices), model.textures[0], {1.0f, 1.0f, 1.0f, 0.0f}};
+			ModelPart part{meshCreateTextured(verts, indices), model.textures[0], model.textures[1],
+				{1.0f, 1.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}};
 			if (mat) {
 				const float* factor = mat->pbr_metallic_roughness.base_color_factor;
 				part.material[0] = factor[0];
@@ -90,16 +104,13 @@ bool modelLoad(const char* path, Model& model)
 				// ponytail: blended materials are drawn as cut-outs at 0.5; this truck has none.
 				if (mat->alpha_mode == cgltf_alpha_mode_blend)
 					part.material[3] = 0.5f;
-				if (base && base->texture && base->texture->image) {
-					auto [it, isNew] = textures.try_emplace(base->texture->image, bgfx::TextureHandle{bgfx::kInvalidHandle});
-					if (isNew) {
-						it->second = loadTexture(base->texture->image);
-						if (bgfx::isValid(it->second))
-							model.textures.push_back(it->second);
-					}
-					if (bgfx::isValid(it->second))
-						part.texture = it->second;
-				}
+				if (const bgfx::TextureHandle albedo = texture(*base); bgfx::isValid(albedo))
+					part.texture = albedo;
+				const cgltf_pbr_metallic_roughness& pbr = mat->pbr_metallic_roughness;
+				part.pbr[0] = pbr.roughness_factor;
+				part.pbr[1] = pbr.metallic_factor;
+				if (const bgfx::TextureHandle mr = texture(pbr.metallic_roughness_texture); bgfx::isValid(mr))
+					part.metalRough = mr;
 			}
 			parts.push_back(part);
 		}
@@ -125,5 +136,5 @@ void modelDraw(const Model& model, const char* node, const float mtx[16])
 	for (size_t i = 0; i < model.names.size(); ++i)
 		if (model.names[i] == node)
 			for (const ModelPart& part : model.nodes[i])
-				meshDrawTextured(part.mesh, part.texture, part.material, mtx);
+				meshDrawTextured(part.mesh, part.texture, part.metalRough, part.material, part.pbr, mtx);
 }
