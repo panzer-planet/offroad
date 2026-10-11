@@ -259,9 +259,13 @@ int main()
 			simToggleLowRange();
 		if (lockKey && !prevLock)
 			simToggleCentreDiffLock();
-		if (recoverKey && !prevRecover)
-			courseRestart(); // ponytail: R restarts the course for now; simRecover() rights it in place
-		if (manualKey && !prevManual)
+		if (recoverKey && !prevRecover) {
+			if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)
+				simRecover(); // right it in place
+			else
+				courseRestart();
+		}
+		if (manualKey && !prevManual && !autopilot) // the autopilot only works the pedals, so it needs the auto box
 			simToggleManual();
 		if (upKey && !prevUp)
 			simShift(1);
@@ -271,8 +275,11 @@ int main()
 			simToggleAbs();
 		if (tcKey && !prevTc)
 			simToggleTractionControl();
-		if (autoKey && !prevAuto)
+		if (autoKey && !prevAuto) {
 			autopilot = !autopilot;
+			if (autopilot && simStatus().manual)
+				simToggleManual();
+		}
 		prevAuto = autoKey;
 		prevAbs = absKey;
 		prevTc = tcKey;
@@ -359,7 +366,7 @@ int main()
 			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
 			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 		bgfx::dbgTextPrintf(1, 2, 0x08,
-			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  R restart  F1 panels  F2 save 30 s");
+			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  R restart  shift-R recover  F1 panels  F2 save 30 s");
 		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
 		uiFrame(simTime, stats, autopilot);

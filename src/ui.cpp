@@ -359,15 +359,17 @@ static void lapTime(char* out, size_t size, float seconds)
 {
 	if (seconds <= 0.0f)
 		std::snprintf(out, size, "--:--.-");
-	else
-		std::snprintf(out, size, "%d:%04.1f", int(seconds) / 60, std::fmod(seconds, 60.0f));
+	else {
+		// Round once, then split, so 59.97 s reads 1:00.0 rather than 0:60.0.
+		const int tenths = int(std::lround(seconds * 10.0f));
+		std::snprintf(out, size, "%d:%02d.%d", tenths / 600, tenths / 10 % 60, tenths % 10);
+	}
 }
 
 // The Puma's instrument cluster, roughly: tacho and speedo with the warning lamps between them.
 static void dashboard(float t, bool autopilot)
 {
 	const SimStatus st = simStatus();
-	const float handBrake = s_sampleCount ? s_samples[(s_sampleHead + kRecordSteps - 1) % kRecordSteps].input.handBrake : 0.0f;
 	const ImVec2 display = ImGui::GetIO().DisplaySize;
 	const ImVec2 size(600.0f, 200.0f);
 	const ImVec2 origin((display.x - size.x) * 0.5f, display.y - size.y - 10.0f);
@@ -416,7 +418,7 @@ static void dashboard(float t, bool autopilot)
 	const float lx = cx - lampSize.x - 4.0f, rx = cx + 4.0f;
 	float y = origin.y + 92.0f;
 	const ImU32 red = IM_COL32(225, 45, 35, 255), amber = IM_COL32(245, 165, 20, 255), green = IM_COL32(60, 200, 80, 255);
-	lamp(dl, ImVec2(lx, y), lampSize, "BRAKE", handBrake > 0.0f, red);
+	lamp(dl, ImVec2(lx, y), lampSize, "BRAKE", st.handBrake > 0.0f, red);
 	lamp(dl, ImVec2(rx, y), lampSize, "DIFF LOCK", st.centreDiffLocked, amber);
 	y += lampSize.y + 6.0f;
 	lamp(dl, ImVec2(lx, y), lampSize, st.tractionControl ? "TC" : "TC OFF",

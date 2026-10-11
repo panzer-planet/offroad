@@ -29,6 +29,7 @@ static double s_lapStart = -1.0;
 static LapInfo s_laps;
 static float s_steer;
 static int s_stuckSteps;
+static int s_searchWait;     // steps until the next whole-course search while off it
 
 void courseInit(const CourseDriving& driving)
 {
@@ -91,12 +92,19 @@ void courseUpdate(double simTime)
 	simBodyTransform(body);
 	const float x = body[12], z = body[14];
 	const int count = int(s_path.size());
-	// Far off the course (or just started): find the nearest point from scratch.
+	// Far off the course (or just started): find the nearest point from scratch, every 0.1 s
+	// rather than every step while free-roaming.
 	if (distanceTo(s_index, x, z) > 20.0f) {
+		if (s_searchWait-- > 0)
+			return;
+		s_searchWait = 100;
 		int best = 0;
-		for (int i = 1; i < count; ++i)
-			if (distanceTo(i, x, z) < distanceTo(best, x, z))
-				best = i;
+		float bestDistance = distanceTo(0, x, z);
+		for (int i = 1; i < count; ++i) {
+			const float d = distanceTo(i, x, z);
+			if (d < bestDistance)
+				best = i, bestDistance = d;
+		}
 		s_index = best;
 		return;
 	}
@@ -142,7 +150,12 @@ DriverInput courseAutopilot()
 	simBodyTransform(body);
 	const float x = body[12], z = body[14];
 	const float fx = body[8], fz = body[10];
-	const float v = std::fabs(simStatus().speedKmh) / 3.6f;
+	const SimStatus status = simStatus();
+	const float v = std::fabs(status.speedKmh) / 3.6f;
+	// It only works the pedals. Left in manual, at least get it out of neutral (simPlace leaves it
+	// there) or it revs in N forever; the driver engages the auto box when switching it on.
+	if (status.manual && status.gear <= 0)
+		simShift(1 - status.gear);
 	const int count = int(s_path.size());
 
 	// Pure pursuit: aim at a point further ahead the faster we go, steer the arc that reaches it.
@@ -152,7 +165,7 @@ DriverInput courseAutopilot()
 	const float flat = std::max(std::hypot(fx, fz), 1e-3f);
 	const float left = (fz * dx - fx * dz) / flat, ahead = (fx * dx + fz * dz) / flat;
 	const float alpha = std::atan2(left, ahead);
-	const float wheelAngle = std::atan(2.0f * 2.794f * std::sin(alpha) / lookahead);
+	const float wheelAngle = std::atan(2.0f * kWheelbase * std::sin(alpha) / lookahead);
 	const float steer = std::clamp(-wheelAngle / (simParams().maxSteer * kPi / 180.0f), -1.0f, 1.0f);
 	s_steer += std::clamp(steer - s_steer, -4.0f * kSimStep, 4.0f * kSimStep); // like a driver's hands
 

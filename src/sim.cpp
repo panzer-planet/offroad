@@ -34,7 +34,6 @@ using namespace JPH;
 // See PLAN.md for sources; "verify" = not yet confirmed from a workshop manual or brochure.
 namespace defender
 {
-	constexpr float kWheelbase = 2.794f;       // m
 	constexpr float kTrack = 1.486f;           // m (verify)
 	constexpr float kFrontAxleZ = 1.52f;       // m from body box centre, ~0.7 m front overhang
 	constexpr float kBodyCentreHeight = 1.25f; // box spans 0.5 m .. 2.0 m above ground at ride height
@@ -432,6 +431,7 @@ static float s_shiftTimer;
 static float s_clutch; // engagement 0..1, for the HUD
 static bool s_manual;
 static float s_drivelineRpm;
+static float s_handBrake; // last applied, for the dashboard lamp
 
 static float forwardSpeed();
 
@@ -535,7 +535,9 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		} else if (s_tractionControl) {
 			// Traction control: brake a wheel spinning well past the ground, so its open diff sends
 			// the torque to the other side instead. Allows enough slip to dig in when crawling.
-			slowTo(rolling * (1.0f + kTcSlip) + spin * kTcMinSlip / kWheelRadius, maxImpulse);
+			// A wheel spinning against the ground's motion (rolling back on a hill start) still gets
+			// its minimum slip, rather than a target of zero that would brake it to a standstill.
+			slowTo(spin * (std::max(0.0f, spin * rolling) * (1.0f + kTcSlip) + kTcMinSlip / kWheelRadius), maxImpulse);
 		}
 	}
 	// The Defender handbrake is one drum on the transfer box's rear output: it stops the rear prop,
@@ -676,11 +678,13 @@ void simStep(const DriverInput& input)
 	float tyreTorque[kNumWheels];
 	for (int i = 0; i < kNumWheels; ++i)
 		tyreTorque[i] = tyreForces(i);
+	s_handBrake = input.handBrake;
 	drivetrain(std::abs(forward), brake, input.handBrake, tyreTorque);
 
-	// Aero drag at the body centre. ponytail: no lift, no crosswind, no pitch moment from it.
+	// Aero drag at the centre of mass, so it adds no pitch moment. ponytail: no lift, no crosswind,
+	// and real drag acts above the CoG and would lift the nose a touch.
 	const Vec3 v = s_chassis->GetLinearVelocity();
-	s_chassis->AddForce(-0.5f * kAirDensity * s_params.dragArea * v.Length() * v, s_chassis->GetWorldTransform().GetTranslation());
+	s_chassis->AddForce(-0.5f * kAirDensity * s_params.dragArea * v.Length() * v, s_chassis->GetCenterOfMassPosition());
 
 	s_physics->Update(kSimStep, 1, s_tempAllocator.get(), s_jobSystem.get());
 }
@@ -821,9 +825,15 @@ bool simSaveParams(const char* path)
 	if (!f)
 		return false;
 	std::fprintf(f, "{\n");
-	for (size_t i = 0; i < std::size(kParams); ++i)
-		std::fprintf(f, "  \"%s\": %.7g%s\n", kParams[i].name, s_params.*kParams[i].field,
-			i + 1 < std::size(kParams) ? "," : "");
+	for (size_t i = 0; i < std::size(kParams); ++i) {
+		// Short for the values people type, but exact for slider values that need all 9 digits.
+		const float value = s_params.*kParams[i].field;
+		char text[32];
+		std::snprintf(text, sizeof(text), "%.7g", value);
+		if (std::strtof(text, nullptr) != value)
+			std::snprintf(text, sizeof(text), "%.9g", value);
+		std::fprintf(f, "  \"%s\": %s%s\n", kParams[i].name, text, i + 1 < std::size(kParams) ? "," : "");
+	}
 	std::fprintf(f, "}\n");
 	return std::fclose(f) == 0;
 }
@@ -856,7 +866,7 @@ SimStatus simStatus()
 {
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs, s_tractionControl, s_absActive,
-		s_tcActive};
+		s_tcActive, s_handBrake};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)

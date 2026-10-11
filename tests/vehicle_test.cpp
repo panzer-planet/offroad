@@ -266,7 +266,7 @@ int main()
 		t100 += kSimStep;
 	}
 	check(std::abs(t100 - 15.8f) < 2.0f, "0-100 km/h (s), Defender 110 2.4: 15.8", t100);
-	// 80-0 km/h with locked wheels on dirt (no ABS yet): somewhere between sliding and peak grip.
+	// 80-0 km/h on dirt with ABS (~0.74 g): close to, but not past, peak grip (mu).
 	simPlace(0.0f, -240.0f, 0.0f);
 	run(1.0f, {});
 	while (simStatus().speedKmh < 80.0f)

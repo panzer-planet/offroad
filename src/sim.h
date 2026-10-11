@@ -23,6 +23,7 @@ struct SimStatus
 	float drivelineRpm; // what the wheels would turn the engine at with the clutch in
 	bool abs, tractionControl;     // enabled
 	bool absActive, tcActive;      // intervening this step
+	float handBrake; // last applied handbrake input, 0..1
 };
 
 struct Terrain
@@ -116,6 +117,7 @@ struct WheelTelemetry
 
 // Body box half extents, for rendering the same box the physics uses.
 constexpr float kBodyHalfExtents[3] = {0.895f, 0.75f, 2.22f};
+constexpr float kWheelbase = 2.794f; // m
 constexpr float kWheelRadius = 0.403f;
 constexpr float kWheelWidth = 0.235f;
 constexpr int kNumWheels = 4;
