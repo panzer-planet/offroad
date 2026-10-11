@@ -335,6 +335,37 @@ int main()
 	const float rollPerG = sumRoll / (sumAy / 9.81f);
 	check(rollPerG > 6.0f && rollPerG < 12.0f, "body roll gradient (deg/g)", rollPerG);
 
+	// Surfaces and tyre pressure (M5 done-when): the same ~15 degree slope, low range, centre locked,
+	// flat out for 12 s. Easy on rock, hopeless in mud, and in sand airing down gets you much further.
+	float surfaceX = 0, surfaceErr = 90;
+	for (float x = 0.0f; x < 40.0f; x += 0.5f) {
+		const float deg = 57.2958f * std::atan((simTerrainHeight(x + 1.0f, 45.0f) - simTerrainHeight(x - 1.0f, 45.0f)) / 2.0f);
+		if (std::abs(deg - 15.0f) < surfaceErr)
+			surfaceErr = std::abs(deg - 15.0f), surfaceX = x;
+	}
+	simToggleLowRange();
+	simToggleCentreDiffLock();
+	auto climb = [&](Surface surface, float bar) {
+		simOverrideSurface(surface);
+		simSetTyrePressure(bar);
+		simPlace(surfaceX, 45.0f, 90.0f);
+		run(1.5f, hold);
+		simBodyTransform(m);
+		const float start = m[12];
+		run(12.0f, floor);
+		simBodyTransform(m);
+		return m[12] - start;
+	};
+	check(climb(kRock, kNominalTyrePressure) > 10.0f, "15 deg rock climb (m)", climb(kRock, kNominalTyrePressure));
+	check(climb(kMud, kNominalTyrePressure) < 1.0f, "15 deg mud climb (m)", climb(kMud, kNominalTyrePressure));
+	const float sandFull = climb(kSand, kNominalTyrePressure), sandAired = climb(kSand, 1.2f);
+	check(sandFull < 4.0f, "15 deg sand climb, 2.4 bar (m)", sandFull);
+	check(sandAired > 2.0f * sandFull, "15 deg sand climb, aired down to 1.2 bar (m)", sandAired);
+	simOverrideSurface(-1);
+	simSetTyrePressure(kNominalTyrePressure);
+	simToggleCentreDiffLock();
+	simToggleLowRange();
+
 	simShutdown();
 
 	// Determinism: same inputs from a fresh world give a bit-identical result.

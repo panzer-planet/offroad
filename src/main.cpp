@@ -53,11 +53,25 @@ static uint32_t lerpColor(uint32_t a, uint32_t b, float t)
 
 static Mesh meshTerrain(const Terrain& t)
 {
-	const uint32_t grass = 0xff467d56, dirt = 0xff4b6e8c, rock = 0xff707678;
+	const uint32_t grass = kSurfaces[kDirt].abgr, dirt = 0xff4b6e8c;
 	const int n = t.samples;
 	auto h = [&](int x, int z) {
 		return t.heights[size_t(std::clamp(z, 0, n - 1)) * n + std::clamp(x, 0, n - 1)];
 	};
+
+	// Colour per sample: the surface's own colour; dirt shades from grass on the flat to bare earth
+	// on slopes. Blurred over 3x3 below so patch edges blend.
+	std::vector<uint32_t> base(size_t(n) * n);
+	for (int z = 0; z < n; ++z) {
+		for (int x = 0; x < n; ++x) {
+			const size_t i = size_t(z) * n + x;
+			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * t.spacing);
+			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * t.spacing);
+			const float ny = 1.0f / std::sqrt(dx * dx + 1.0f + dz * dz);
+			base[i] = t.surfaces[i] != kDirt ? kSurfaces[t.surfaces[i]].abgr
+				: ny > 0.94f ? grass : lerpColor(grass, dirt, std::min((0.94f - ny) / 0.12f, 1.0f));
+		}
+	}
 
 	std::vector<Vertex> verts;
 	verts.reserve(size_t(n) * n);
@@ -67,13 +81,16 @@ static Mesh meshTerrain(const Terrain& t)
 			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * t.spacing);
 			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * t.spacing);
 			const float len = std::sqrt(dx * dx + 1.0f + dz * dz);
-			const float ny = 1.0f / len;
-			// Grass on the flat, dirt from ~20 degrees, rock from ~35.
-			const uint32_t color = ny > 0.94f ? grass
-				: ny > 0.82f ? lerpColor(grass, dirt, (0.94f - ny) / 0.12f)
-				: lerpColor(dirt, rock, std::min((0.82f - ny) / 0.1f, 1.0f));
+			float rgb[3] = {};
+			for (int oz = -1; oz <= 1; ++oz)
+				for (int ox = -1; ox <= 1; ++ox) {
+					const uint32_t c = base[size_t(std::clamp(z + oz, 0, n - 1)) * n + std::clamp(x + ox, 0, n - 1)];
+					for (int k = 0; k < 3; ++k)
+						rgb[k] += float((c >> (8 * k)) & 0xff) / 9.0f;
+				}
+			const uint32_t color = uint32_t(rgb[0]) | uint32_t(rgb[1]) << 8 | uint32_t(rgb[2]) << 16;
 			verts.push_back({t.originX + float(x) * t.spacing, h(x, z), t.originZ + float(z) * t.spacing,
-				-dx / len, ny, -dz / len, color & 0x00ffffff}); // alpha 0 = ground detail in fs_lit
+				-dx / len, 1.0f / len, -dz / len, color}); // alpha 0 = ground detail in fs_lit
 		}
 	}
 
@@ -212,7 +229,8 @@ int main()
 	DriverInput input;
 	float keySteer = 0.0f;
 	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
-		prevAbs = false, prevTc = false, prevAuto = false;
+		prevAbs = false, prevTc = false, prevAuto = false,
+		prevAirDown = false, prevAirUp = false;
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	// Orbit camera, relative to the truck's heading: yaw 0 is straight behind. Defaults are the chase view.
@@ -247,10 +265,12 @@ int main()
 		bool downKey = glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS;
 		bool absKey = glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS;
 		bool tcKey = glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS;
+		bool airDownKey = glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS;
+		bool airUpKey = glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS;
 		bool autoKey = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
 		if (!keys) {
 			throttle = steer = handBrake = 0.0f;
-			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = false;
+			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = false;
 		}
 
 		float padSteer = 0.0f;
@@ -302,6 +322,13 @@ int main()
 				simToggleManual();
 		}
 		prevAuto = autoKey;
+		// ponytail: pressure changes instantly; real airing down takes a gauge and ten minutes.
+		if (airDownKey && !prevAirDown)
+			simSetTyrePressure(simStatus().tyrePressure - 0.2f);
+		if (airUpKey && !prevAirUp)
+			simSetTyrePressure(simStatus().tyrePressure + 0.2f);
+		prevAirDown = airDownKey;
+		prevAirUp = airUpKey;
 		prevAbs = absKey;
 		prevTc = tcKey;
 		prevManual = manualKey;
@@ -438,7 +465,7 @@ int main()
 			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
 			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 		bgfx::dbgTextPrintf(1, 2, 0x08,
-			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view");
+			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view");
 		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
 		uiFrame(simTime, stats, autopilot);

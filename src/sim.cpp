@@ -56,7 +56,6 @@ namespace tyre
 	constexpr float kLowSpeed = 2.0f;     // m/s below which the carcass spring gets damping
 	constexpr float kLowSpeedDamping = 0.5f; // fraction of critical
 	constexpr float kDamping = 1000.0f;   // N s/m, vertical
-	constexpr float kRollingResistance = 0.03f; // x load, AT tyre on dirt; per surface in M5
 }
 
 // Bump stop rubbers and limit straps: rate builds over the first few cm, and they soak up energy
@@ -94,6 +93,8 @@ struct WheelState
 	float travel;
 	bool contact;
 	float fz, kappa, alpha, fx;
+	int surface;
+	float sinkage;
 	float hubSpeed; // m/s along the wheel's heading, contact or not
 };
 
@@ -128,6 +129,28 @@ static float gaussian(float x, float z, float cx, float cz, float height, float 
 	return height * std::exp(-(dx * dx + dz * dz) / (2.0f * sigma * sigma));
 }
 
+// Off-course patches of soft and loose ground, and how far each reaches (wavy edges added below).
+struct Patch
+{
+	float x, z, radius;
+	Surface surface;
+	float depth; // m the ground dips (mud bog) or, if negative, rises into dunes
+};
+static constexpr Patch kPatches[] = {
+	{-60.0f, -60.0f, 20.0f, kMud, 0.8f},
+	{170.0f, 110.0f, 40.0f, kSand, -1.0f},
+	{60.0f, -110.0f, 20.0f, kGravel, 0.0f},
+};
+
+// 0..1: how far inside a patch (x, z) is, with a wobbly edge so they don't look like circles.
+static float patchWeight(const Patch& patch, float x, float z)
+{
+	const float dx = x - patch.x, dz = z - patch.z;
+	const float angle = std::atan2(dz, dx);
+	const float radius = patch.radius * (1.0f + 0.15f * std::sin(3.0f * angle) + 0.08f * std::sin(7.0f * angle + 1.0f));
+	return 1.0f - smoothstep(0.7f * radius, radius, std::sqrt(dx * dx + dz * dz));
+}
+
 // ponytail: procedural test ground; heightmap PNGs when we need real places.
 static float generateHeight(float x, float z)
 {
@@ -142,7 +165,24 @@ static float generateHeight(float x, float z)
 	// Big hill with ~31 degree flanks, and a steep one (~42 degrees) that should beat mu = 0.75.
 	const float hills = gaussian(x, z, 55.0f, 45.0f, 22.0f, 22.0f) + gaussian(x, z, -40.0f, 70.0f, 12.0f, 8.0f);
 
-	return spawnFlat * (rolling + moguls + hills);
+	// A bog sits in a dip; dunes ripple up out of the sand.
+	float patches = 0.0f;
+	for (const Patch& patch : kPatches) {
+		const float weight = patchWeight(patch, x, z);
+		patches += patch.depth > 0.0f ? -patch.depth * weight
+			: -patch.depth * weight * (0.6f + 0.4f * std::sin(x * 0.21f) * std::sin(z * 0.17f + 0.5f));
+	}
+	return spawnFlat * (rolling + moguls + hills + patches);
+}
+
+// Rock where it's too steep to hold soil (outside the mogul field), the patches, dirt elsewhere.
+static Surface generateSurface(float x, float z, float slopeDeg)
+{
+	for (const Patch& patch : kPatches)
+		if (patchWeight(patch, x, z) > 0.5f)
+			return patch.surface;
+	const bool moguls = x > -90.0f && x < -35.0f && z > -25.0f && z < 25.0f;
+	return slopeDeg > 28.0f && !moguls ? kRock : kDirt;
 }
 
 static void createTerrain()
@@ -155,6 +195,19 @@ static void createTerrain()
 		for (int x = 0; x < s_terrain.samples; ++x)
 			s_terrain.heights[size_t(z) * s_terrain.samples + x] = generateHeight(
 				s_terrain.originX + float(x) * s_terrain.spacing, s_terrain.originZ + float(z) * s_terrain.spacing);
+
+	const int n = s_terrain.samples;
+	auto h = [&](int x, int z) { return s_terrain.heights[size_t(std::clamp(z, 0, n - 1)) * n + std::clamp(x, 0, n - 1)]; };
+	s_terrain.surfaces.resize(s_terrain.heights.size());
+	for (int z = 0; z < n; ++z) {
+		for (int x = 0; x < n; ++x) {
+			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * s_terrain.spacing);
+			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * s_terrain.spacing);
+			const float slopeDeg = RadiansToDegrees(std::atan(std::sqrt(dx * dx + dz * dz)));
+			s_terrain.surfaces[size_t(z) * n + x] = generateSurface(s_terrain.originX + float(x) * s_terrain.spacing,
+				s_terrain.originZ + float(z) * s_terrain.spacing, slopeDeg);
+		}
+	}
 
 	HeightFieldShapeSettings settings(s_terrain.heights.data(), Vec3(s_terrain.originX, 0.0f, s_terrain.originZ),
 		Vec3(s_terrain.spacing, 1.0f, s_terrain.spacing), uint32(s_terrain.samples));
@@ -304,6 +357,19 @@ static RMat44 wheelFrame(int i)
 		* Mat44::sRotationY(s_wheels[i].steer);
 }
 
+static int s_surfaceOverride = -1;
+static float s_tyrePressure = kNominalTyrePressure;
+
+Surface simSurfaceAt(float x, float z)
+{
+	if (s_surfaceOverride >= 0)
+		return Surface(s_surfaceOverride);
+	const Terrain& t = s_terrain;
+	const int ix = std::clamp(int(std::lround((x - t.originX) / t.spacing)), 0, t.samples - 1);
+	const int iz = std::clamp(int(std::lround((z - t.originZ) / t.spacing)), 0, t.samples - 1);
+	return Surface(t.surfaces[size_t(iz) * t.samples + ix]);
+}
+
 static float magicFormula(float slip, float b, float c)
 {
 	return std::sin(c * std::atan(b * slip));
@@ -328,14 +394,23 @@ static float tyreForces(int i)
 	w.hubSpeed = vel.Dot(heading);
 	w.contact = hit.HadHit() && hit.mHit.mPenetrationDepth > 0.0f;
 	if (!w.contact) {
-		w.u = w.v = w.fz = w.kappa = w.alpha = w.fx = 0.0f;
+		w.u = w.v = w.fz = w.kappa = w.alpha = w.fx = w.sinkage = 0.0f;
 		return 0.0f;
 	}
 	const Vec3 n = -hit.mHit.mPenetrationAxis.Normalized();
 	const Vec3 lon = (heading - n * heading.Dot(n)).NormalizedOr(heading);
 	const Vec3 lat = n.Cross(lon); // left
 	const float vx = vel.Dot(lon), vy = vel.Dot(lat);
-	const float fz = std::max(0.0f, p.tyreStiffness * hit.mHit.mPenetrationDepth - kDamping * vel.Dot(n));
+	// Tyre pressure: carcass stiffness is part construction, mostly inflation. A softer tyre
+	// squashes further, so its contact patch (the chord at that deflection) gets longer.
+	const float inflation = s_tyrePressure / kNominalTyrePressure;
+	const float stiffness = p.tyreStiffness * (0.3f + 0.7f * inflation);
+	const float depth = hit.mHit.mPenetrationDepth;
+	const float fz = std::max(0.0f, stiffness * depth - kDamping * vel.Dot(n));
+	const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * kWheelRadius * std::min(depth, kWheelRadius)));
+	const RVec3 contact(hit.mHit.mContactPointOn2);
+	w.surface = simSurfaceAt(float(contact.GetX()), float(contact.GetZ()));
+	const SurfaceInfo& ground = kSurfaces[w.surface];
 	const float vsx = w.omega * kWheelRadius - vx;
 
 	// Carcass deflection lags slip by the relaxation length. At speed it settles to the usual
@@ -353,7 +428,10 @@ static float tyreForces(int i)
 	const float kappa = w.u / sigma, tanAlpha = w.v / sigma;
 
 	// Combined slip: one total slip, each direction keeps its own curve shape.
-	const float peak = p.surfaceMu * s_grip[i] * fz;
+	float mu = w.surface == kDirt ? p.surfaceMu : ground.mu;
+	if (w.surface == kRock)
+		mu *= 1.0f + 0.25f * std::max(0.0f, 1.0f - inflation); // aired down, the tread wraps over edges
+	const float peak = mu * s_grip[i] * fz;
 	float fx = 0.0f, fy = 0.0f;
 	if (slip > 1e-6f) {
 		fx = peak * magicFormula(slip, kBx, kCx) * kappa / slip;
@@ -371,14 +449,26 @@ static float tyreForces(int i)
 			fy *= peak / f;
 		}
 	}
-	axle.AddForce(n * fz + lon * fx + lat * fy, RVec3(hit.mHit.mContactPointOn2));
+	// Soft ground, Bekker-style with n = 1: the tyre sinks until soil pressure k z matches the patch
+	// pressure, and compacting that rut costs b k z^2 / 2. A longer patch (aired down) sinks less.
+	// It pushes back on the truck at the patch, so the tyre's grip has to cover it on top of the hill.
+	float compaction = 0.0f;
+	w.sinkage = 0.0f;
+	if (ground.soilStiffness > 0.0f) {
+		w.sinkage = fz / (kWheelWidth * patch * ground.soilStiffness);
+		compaction = 0.5f * kWheelWidth * ground.soilStiffness * w.sinkage * w.sinkage
+			* std::clamp(vx / 0.3f, -1.0f, 1.0f); // faded in so a parked truck isn't pushed
+	}
+	axle.AddForce(n * fz + lon * (fx - compaction) + lat * fy, contact);
 
 	w.fz = fz;
 	w.kappa = kappa;
 	w.alpha = std::atan(tanAlpha);
 	w.fx = fx;
-	// Rolling resistance resists the wheel's spin, faded in over the first 0.1 m/s so it can't chatter.
-	const float rolling = kRollingResistance * fz * kWheelRadius * std::clamp(w.omega * kWheelRadius / 0.1f, -1.0f, 1.0f);
+	// Rolling resistance (tyre hysteresis; more for a soft tyre) resists the wheel's spin, faded in over
+	// the first 0.1 m/s so it can't chatter.
+	const float rolling = ground.rollingResistance / std::sqrt(inflation) * fz * kWheelRadius
+		* std::clamp(w.omega * kWheelRadius / 0.1f, -1.0f, 1.0f);
 	return fx * kWheelRadius + rolling;
 }
 
@@ -603,6 +693,8 @@ void simInit()
 	s_params = {};
 	s_manual = s_lowRange = s_centreDiffLocked = false;
 	s_abs = s_tractionControl = true;
+	s_tyrePressure = kNominalTyrePressure;
+	s_surfaceOverride = -1;
 	std::fill(std::begin(s_grip), std::end(s_grip), 1.0f);
 
 	RegisterDefaultAllocator();
@@ -722,6 +814,16 @@ void simShift(int direction)
 void simSetWheelGrip(int wheel, float scale)
 {
 	s_grip[wheel] = scale;
+}
+
+void simSetTyrePressure(float bar)
+{
+	s_tyrePressure = std::clamp(bar, 0.8f, 3.5f);
+}
+
+void simOverrideSurface(int surface)
+{
+	s_surfaceOverride = surface;
 }
 
 void simPlace(float x, float z, float yawDeg)
@@ -866,14 +968,14 @@ SimStatus simStatus()
 {
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs, s_tractionControl, s_absActive,
-		s_tcActive, s_handBrake};
+		s_tcActive, s_handBrake, s_tyrePressure};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)
 {
 	const WheelState& w = s_wheels[wheel];
 	return {w.contact, w.fz, w.kappa, RadiansToDegrees(w.alpha), w.fx * kWheelRadius, w.travel,
-		w.omega * kWheelRadius, w.hubSpeed};
+		w.omega * kWheelRadius, w.hubSpeed, w.surface, w.sinkage};
 }
 
 void simBodyTransform(float out[16])

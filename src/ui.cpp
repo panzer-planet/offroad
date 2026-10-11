@@ -240,8 +240,8 @@ static void telemetryWindow(float t)
 		ImGui::End();
 		return;
 	}
-	if (ImGui::BeginTable("wheels", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchSame)) {
-		for (const char* h : {"", "load N", "slip", "angle deg", "torque Nm", "travel m"})
+	if (ImGui::BeginTable("wheels", 7, ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchSame)) {
+		for (const char* h : {"", "load N", "slip", "angle deg", "torque Nm", "travel m", "ground"})
 			ImGui::TableSetupColumn(h);
 		ImGui::TableHeadersRow();
 		for (int i = 0; i < kNumWheels; ++i) {
@@ -259,6 +259,11 @@ static void telemetryWindow(float t)
 			ImGui::Text("%+.0f", w.groundTorqueNm);
 			ImGui::TableNextColumn();
 			ImGui::Text("%+.3f", w.travel);
+			ImGui::TableNextColumn();
+			if (w.sinkage > 0.005f)
+				ImGui::Text("%s %.0fcm", kSurfaces[w.surface].name, 100.0f * w.sinkage);
+			else
+				ImGui::Text("%s", kSurfaces[w.surface].name);
 		}
 		ImGui::EndTable();
 	}
@@ -417,6 +422,12 @@ static void dashboard(float t, bool autopilot)
 	const char* mode = st.manual ? "MANUAL" : "AUTO";
 	const ImVec2 modeSize = ImGui::CalcTextSize(mode);
 	dl->AddText(ImVec2(cx - modeSize.x * 0.5f, origin.y + 14.0f + big), IM_COL32(150, 155, 165, 255), mode);
+	// Tyre pressure, amber once aired down.
+	char tyres[24];
+	std::snprintf(tyres, sizeof(tyres), "TYRES %.1f bar", st.tyrePressure);
+	const ImVec2 tyreSize = ImGui::CalcTextSize(tyres);
+	dl->AddText(ImVec2(cx - tyreSize.x * 0.5f, origin.y + 18.0f + big + modeSize.y),
+		st.tyrePressure < kNominalTyrePressure - 0.1f ? IM_COL32(245, 165, 20, 255) : IM_COL32(150, 155, 165, 255), tyres);
 
 	const bool flash = std::fmod(t, 0.5f) < 0.25f; // the real ETC lamp flashes while it works
 	const ImVec2 lampSize(84.0f, 22.0f);

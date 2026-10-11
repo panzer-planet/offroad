@@ -24,6 +24,36 @@ struct SimStatus
 	bool abs, tractionControl;     // enabled
 	bool absActive, tcActive;      // intervening this step
 	float handBrake; // last applied handbrake input, 0..1
+	float tyrePressure; // bar, all four
+};
+
+// Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
+enum Surface : uint8_t
+{
+	kDirt,
+	kRock,
+	kGravel,
+	kMud,
+	kSand,
+	kSurfaceCount
+};
+
+struct SurfaceInfo
+{
+	const char* name;
+	float mu;                // peak grip (dirt: from VehicleParams)
+	float rollingResistance; // x load, at nominal tyre pressure
+	float soilStiffness;     // N/m^3, how hard the tyre has to press to sink in; 0 = doesn't give
+	uint32_t abgr;           // terrain colour
+};
+
+// ponytail: one value per surface, no moisture or layering (verify against terramechanics data).
+inline constexpr SurfaceInfo kSurfaces[kSurfaceCount] = {
+	{"dirt", 0.75f, 0.03f, 0.0f, 0xff467d56},
+	{"rock", 0.9f, 0.015f, 0.0f, 0xff707678},
+	{"gravel", 0.6f, 0.04f, 3.0e6f, 0xff80919a},
+	{"mud", 0.3f, 0.05f, 7.0e5f, 0xff283a4a},
+	{"sand", 0.55f, 0.04f, 6.0e5f, 0xff8cc4d8},
 };
 
 struct Terrain
@@ -32,6 +62,7 @@ struct Terrain
 	float spacing;          // metres between samples
 	float originX, originZ; // world position of sample (0, 0)
 	std::vector<float> heights; // heights[z * samples + x]
+	std::vector<uint8_t> surfaces; // Surface, same layout
 };
 
 // Land Rover Defender 110 Puma, the tunable part. Geometry stays constexpr below and in
@@ -113,6 +144,8 @@ struct WheelTelemetry
 	float travel;          // m from ride height at the wheel end, + = bump
 	float wheelSpeed;      // m/s, tread speed (omega x radius)
 	float groundSpeed;     // m/s, hub speed along the wheel's heading; differs from wheelSpeed = slip
+	int surface;           // Surface under the tyre
+	float sinkage;         // m into soft ground
 };
 
 // Body box half extents, for rendering the same box the physics uses.
@@ -141,6 +174,13 @@ void simToggleManual();
 void simShift(int direction); // +1 up, -1 down
 // Scales one tyre's grip, e.g. 0 to put a wheel on ice. Stand-in until M5 surface materials.
 void simSetWheelGrip(int wheel, float scale);
+// Tyre pressure, all four. Airing down lengthens the contact patch: less sinkage on sand and mud,
+// a little more grip on rock, more rolling resistance on hard ground.
+constexpr float kNominalTyrePressure = 2.4f; // bar (verify against the Puma handbook)
+void simSetTyrePressure(float bar);
+Surface simSurfaceAt(float x, float z);
+// Test hook: pretend the whole map is one surface (-1 back to the map).
+void simOverrideSurface(int surface);
 // Puts the truck back on its wheels where it is.
 void simRecover();
 // Drops the truck on its wheels at (x, z), heading yawDeg from +Z towards +X, settled to the slope.

@@ -76,6 +76,12 @@ the wheel into gaps between rocks). Contact gives point, normal, penetration, su
 **Surfaces.** Per-cell material id in the terrain → μ peak/slide, rolling resistance,
 and a sinkage/drag term for mud and sand (simple Bekker-style resistance, not full
 terramechanics). Deformable ruts: deferred, see bottom.
+*Built as (M5):* dirt, rock, gravel, mud, sand per heightfield sample (`kSurfaces` in sim.h). Rock on
+slopes over 28°, plus a mud bog, sand dunes and a gravel patch off the course. Sinkage z = p / k from
+the patch pressure, compaction b k z² / 2 pushing back on the truck at the patch (so grip has to cover
+it, not just engine torque). Tyre pressure ([ ]) scales carcass stiffness, so airing down lengthens
+the patch: less sinkage, a little more grip on rock, more hysteresis rolling resistance. On a 15°
+slope: rock 13 m, mud 0.1 m, sand 2.8 m at 2.4 bar vs 7.3 m at 1.2 bar.
 
 **Drivetrain** (shaft inertias integrated explicitly at 1 kHz).
 *Built as (M4):* engine and wheel speeds are the only states; clutch, locked centre diff and brakes
@@ -124,7 +130,7 @@ tests/vehicle_test.cpp  # headless, no bgfx
 | M2 ✅ | ImGui telemetry panel, JSON params (slip ratio/angle, wheel load, torque per wheel) | Plots update live; frame hitches don't change physics results. |
 | M3 ✅ | Own tire model (Pacejka + low-speed) and solid axles | Truck holds still on a 30° slope with brakes; articulates over a rock. |
 | M4 ✅ | Full drivetrain: MT82, LT230 with low range + centre diff lock, axle diffs | Lifted wheel spins with centre diff open, truck climbs once locked. |
-| M5 | Surface materials (rock/gravel/mud/sand), tire pressure | Same hill: easy on rock, hard in mud, airing down helps in sand. |
+| M5 ✅ | Surface materials (rock/gravel/mud/sand), tire pressure | Same hill: easy on rock, hard in mud, airing down helps in sand. |
 | M6 | Visuals pass: real truck mesh, shadows, dust particles, sound | Looks like a game, not a debug view. |
 
 ## Validating "accurate"
