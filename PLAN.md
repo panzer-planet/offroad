@@ -138,7 +138,7 @@ Accuracy claims need checks. `tests/vehicle_test.cpp` runs headless (no bgfx) an
   ✅ on a 10° climb: open rolls back 2 m with the icy wheel at the limiter, locked climbs at ~9 km/h.
   (On dead flat it creeps: the icy wheel's rolling resistance is exactly the torque the others get.)
 - **Determinism:** same inputs twice → bit-identical state (needed for replays/regressions).
-- **Against published figures** ✅ (in vehicle_test): 0–100 km/h 15.7 s vs Land Rover's 15.8 s;
+- **Against published figures** ✅ (in vehicle_test): 0–100 km/h 16.0 s vs Land Rover's 15.8 s;
   80–0 braking on dirt 0.74 g with ABS, 0.56 g with it off and the wheels locking; full-lock
   circle matches the 12.8 m turning circle geometry; body bounce 1.26 Hz for 1.3 Hz at 0.35 damping. Top speed
   can't be driven on the map; drag (CdA 1.8) + rolling resistance balance 90 kW at ~140 km/h.
