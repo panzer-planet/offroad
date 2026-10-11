@@ -86,33 +86,33 @@ namespace
 				strike = kCylinders[cylinder] * (1.0f + 0.12f * noise()) * load;
 				knock = 1.0f;
 			}
-			const float thump = block.run(strike, 65.0f + 0.02f * rpm, 35.0f, sampleRate)
-				+ 0.6f * exhaust.run(strike, 170.0f + 0.05f * rpm, 80.0f, sampleRate);
+			const float thump = block.run(strike, 50.0f + 0.015f * rpm, 30.0f, sampleRate)
+				+ 0.5f * exhaust.run(strike, 120.0f + 0.03f * rpm, 60.0f, sampleRate);
 			float harmonics = 0.5f * std::sin(2.0f * kPi * halfPhase);
 			for (int k = 1; k <= 4; ++k)
 				harmonics += std::sin(2.0f * kPi * float(k) * firePhase) / float(k);
-			const float body = 3.0f * thump + 0.03f * harmonics * load;
-			const float cutoff = 300.0f + 1.2f * rpm + 1500.0f * throttle;
+			const float body = 3.6f * thump + 0.03f * harmonics * load;
+			const float cutoff = 180.0f + 0.35f * rpm + 400.0f * throttle; // a diesel is dark: mostly below ~1.8 kHz
 			tone += (body - tone) * (1.0f - std::exp(-2.0f * kPi * cutoff / sampleRate));
 
-			// The clatter: a short crack in the 3-5 kHz band, loudest at idle and low revs, kept out
-			// of the low-pass above so it stays crisp.
-			knock *= std::exp(-1.0f / (0.0012f * sampleRate));
+			// The clatter: a short knock around 1-2.5 kHz, loudest at idle and low revs, kept out of the
+			// low-pass above so it stays distinct.
+			knock *= std::exp(-1.0f / (0.0015f * sampleRate));
 			const float crack = knock * noise();
-			const float clatter = (clackLow.run(crack, 3200.0f, 1500.0f, sampleRate)
-				+ 0.7f * clackHigh.run(crack, 5200.0f, 2200.0f, sampleRate))
-				* 1.6f * (1.0f - 0.45f * rev) * (0.7f + 0.3f * throttle);
+			const float clatter = (clackLow.run(crack, 1200.0f, 600.0f, sampleRate)
+				+ 0.5f * clackHigh.run(crack, 2400.0f, 1000.0f, sampleRate))
+				* 0.9f * (1.0f - 0.45f * rev) * (0.7f + 0.3f * throttle);
 
 			// Turbo: boost builds above ~1300 rpm under throttle, lags on the way up and spools down
 			// slower. A whistle that climbs with turbine speed, and a breathy whoosh.
 			const float boostTarget = std::clamp((rpm - 1300.0f) / 1700.0f, 0.0f, 1.0f) * throttle;
 			const float spool = boostTarget > boost ? 0.7f : 1.8f;
 			boost += (boostTarget - boost) * (1.0f - std::exp(-1.0f / (spool * sampleRate)));
-			turbinePhase += (1500.0f + 5500.0f * boost) / sampleRate;
+			turbinePhase += (800.0f + 2200.0f * boost) / sampleRate;
 			turbinePhase -= std::floor(turbinePhase);
 			const float hiss = noise();
-			whooshLp += (hiss - whooshLp) * (1.0f - std::exp(-2.0f * kPi * 2500.0f / sampleRate));
-			const float turbo = boost * (0.012f * std::sin(2.0f * kPi * turbinePhase) + 0.05f * (hiss - whooshLp) * throttle);
+			whooshLp += (hiss - whooshLp) * (1.0f - std::exp(-2.0f * kPi * 1200.0f / sampleRate));
+			const float turbo = boost * (0.006f * std::sin(2.0f * kPi * turbinePhase) + 0.03f * whooshLp * throttle);
 
 			const float engine = tone + clatter + turbo;
 

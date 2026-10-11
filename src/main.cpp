@@ -237,6 +237,7 @@ int main()
 		prevAirDown = false, prevAirUp = false, prevMute = false;
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
+	float drawnSink = 0.0f; // m the truck is drawn into soft ground
 	// Orbit camera, relative to the truck's heading: yaw 0 is straight behind. Defaults are the chase view.
 	constexpr float kChaseYaw = 0.0f, kChasePitch = 0.29f, kChaseDistance = 9.4f; // ~9 m behind, 3.5 m up
 	float camYaw = kChaseYaw, camPitch = kChasePitch, camDistance = kChaseDistance;
@@ -380,6 +381,19 @@ int main()
 
 		float bodyMtx[16];
 		simBodyTransform(bodyMtx);
+		// The physics keeps the tyres on top of soft ground and models the sinkage as drag; drawn,
+		// the truck settles into mud and sand by the average sinkage, smoothed so it doesn't bob.
+		{
+			float sink = 0.0f;
+			int touching = 0;
+			for (int i = 0; i < kNumWheels; ++i) {
+				const WheelTelemetry w = simWheelTelemetry(i);
+				sink += w.contact ? w.sinkage : 0.0f;
+				touching += w.contact;
+			}
+			drawnSink += ((touching ? sink / float(touching) : 0.0f) - drawnSink) * (1.0f - std::exp(-5.0f * frameDt));
+			bodyMtx[13] -= drawnSink;
+		}
 
 		// Orbit: drag with either mouse button (outside the UI) or the right stick; scroll zooms; V resets.
 		double cursorX, cursorY;
@@ -446,12 +460,14 @@ int main()
 			for (int i = 0; i < 2; ++i) {
 				float axleMtx[16];
 				simAxleTransform(i, axleMtx);
+				axleMtx[13] -= drawnSink;
 				meshDraw(axle, axleMtx);
 			}
 		}
 		for (int i = 0; i < kNumWheels; ++i) {
 			float wheelMtx[16];
 			simWheelTransform(i, wheelMtx);
+			wheelMtx[13] -= drawnSink;
 			if (physicsView)
 				meshDraw(wheel, wheelMtx);
 			else
