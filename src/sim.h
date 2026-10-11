@@ -25,6 +25,7 @@ struct SimStatus
 	bool absActive, tcActive;      // intervening this step
 	float handBrake; // last applied handbrake input, 0..1
 	float tyrePressure; // bar, all four
+	float throttle;     // last applied throttle, 0..1, whoever was driving
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.

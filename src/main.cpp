@@ -1,3 +1,4 @@
+#include "audio.h"
 #include "course.h"
 #include "dust.h"
 #include "model.h"
@@ -167,6 +168,8 @@ int main()
 
 	const Mesh terrain = meshTerrain(simTerrain());
 	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
+	if (!audioInit())
+		std::fprintf(stderr, "no audio device, running silent\n");
 	courseInit();
 	courseRestart(); // on the run-up to the line, facing down the course
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
@@ -231,7 +234,7 @@ int main()
 	float keySteer = 0.0f;
 	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
 		prevAbs = false, prevTc = false, prevAuto = false,
-		prevAirDown = false, prevAirUp = false;
+		prevAirDown = false, prevAirUp = false, prevMute = false;
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	// Orbit camera, relative to the truck's heading: yaw 0 is straight behind. Defaults are the chase view.
@@ -269,9 +272,10 @@ int main()
 		bool airDownKey = glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS;
 		bool airUpKey = glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS;
 		bool autoKey = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
+		bool muteKey = glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS;
 		if (!keys) {
 			throttle = steer = handBrake = 0.0f;
-			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = false;
+			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = muteKey = false;
 		}
 
 		float padSteer = 0.0f;
@@ -328,6 +332,9 @@ int main()
 			simSetTyrePressure(simStatus().tyrePressure - 0.2f);
 		if (airUpKey && !prevAirUp)
 			simSetTyrePressure(simStatus().tyrePressure + 0.2f);
+		if (muteKey && !prevMute)
+			audioToggleMute();
+		prevMute = muteKey;
 		prevAirDown = airDownKey;
 		prevAirUp = airUpKey;
 		prevAbs = absKey;
@@ -455,6 +462,19 @@ int main()
 		else
 			modelDraw(defender, "Body", bodyMtx);
 
+		{
+			// Sound follows the sim: engine rpm and pedal, speed, and how much the tyres are scrubbing.
+			const SimStatus st = simStatus();
+			float scrub = 0.0f, gravel = 0.0f;
+			for (int i = 0; i < kNumWheels; ++i) {
+				const WheelTelemetry w = simWheelTelemetry(i);
+				if (!w.contact)
+					continue;
+				scrub += std::abs(w.wheelSpeed - w.groundSpeed) + 0.2f * std::abs(w.slipAngleDeg) * std::abs(w.groundSpeed) / 57.3f;
+				gravel += w.surface == kGravel ? 0.25f : 0.0f;
+			}
+			audioUpdate(st.rpm, st.throttle, st.speedKmh / 3.6f, scrub, gravel);
+		}
 		dustUpdate(frameDt);
 		dustDraw();
 
@@ -469,13 +489,14 @@ int main()
 			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
 			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 		bgfx::dbgTextPrintf(1, 2, 0x08,
-			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view");
+			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view");
 		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
 		uiFrame(simTime, stats, autopilot);
 		renderEndFrame();
 	}
 
+	audioShutdown();
 	uiShutdown();
 	for (const Mesh* m : {&poleOrange, &poleWhite, &gatePole, &gateBar})
 		meshDestroy(*m);

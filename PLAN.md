@@ -15,6 +15,9 @@ hills — articulation, traction, low-range crawling — rendered with bgfx.
 | Build | CMake ≥ 3.24, C++20 | Already installed. |
 
 Everything else (audio, glTF models, menus, networking) waits until the truck drives right.
+*M6 built:* textured Defender 110 (glTF via cgltf, prepared in Blender by
+tools/prepare_defender_model.py), sun shadow map, glossy metal/roughness materials, sky dome,
+surface-coloured terrain, dust per surface, synthesised engine/tyre/wind sound (miniaudio).
 
 ## Physics model (the part that matters)
 
@@ -131,7 +134,7 @@ tests/vehicle_test.cpp  # headless, no bgfx
 | M3 ✅ | Own tire model (Pacejka + low-speed) and solid axles | Truck holds still on a 30° slope with brakes; articulates over a rock. |
 | M4 ✅ | Full drivetrain: MT82, LT230 with low range + centre diff lock, axle diffs | Lifted wheel spins with centre diff open, truck climbs once locked. |
 | M5 ✅ | Surface materials (rock/gravel/mud/sand), tire pressure | Same hill: easy on rock, hard in mud, airing down helps in sand. |
-| M6 | Visuals pass: real truck mesh, shadows, dust particles, sound | Looks like a game, not a debug view. |
+| M6 ✅ | Visuals pass: real truck mesh, shadows, dust particles, sound | Looks like a game, not a debug view. |
 
 ## Validating "accurate"
 

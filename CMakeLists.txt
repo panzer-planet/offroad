@@ -47,7 +47,14 @@ FetchContent_Declare(implot
   GIT_TAG v1.0
   GIT_SHALLOW TRUE)
 
-FetchContent_MakeAvailable(bgfx glfw jolt imgui implot)
+# Single-header audio; SOURCE_SUBDIR points nowhere so only the sources are fetched, nothing is built.
+FetchContent_Declare(miniaudio
+  GIT_REPOSITORY https://github.com/mackron/miniaudio
+  GIT_TAG 0.11.25
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR none)
+
+FetchContent_MakeAvailable(bgfx glfw jolt imgui implot miniaudio)
 
 add_library(imgui STATIC
   ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
@@ -69,13 +76,13 @@ foreach(SHADER fs_lit fs_tex fs_sky)
   add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/lighting.sh)
 endforeach()
 
-add_executable(offroad src/main.cpp src/course.cpp src/dust.cpp src/model.cpp src/render.cpp src/sim.cpp src/ui.cpp
+add_executable(offroad src/main.cpp src/audio.cpp src/course.cpp src/dust.cpp src/model.cpp src/render.cpp src/sim.cpp src/ui.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/vs_sky.sc shaders/fs_sky.sc
   shaders/lighting.sh)
 # Prebuilt imgui shaders from the bgfx examples, so we don't compile our own.
 target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
-  ${bgfx_SOURCE_DIR}/bgfx/3rdparty)
+  ${bgfx_SOURCE_DIR}/bgfx/3rdparty ${miniaudio_SOURCE_DIR})
 # ponytail: params live in the source tree for hot reload while developing; ship next to the exe later.
 target_compile_definitions(offroad PRIVATE OFFROAD_PARAMS_FILE="${CMAKE_SOURCE_DIR}/params/defender.json"
   OFFROAD_MODEL_FILE="${CMAKE_SOURCE_DIR}/assets/models/defender110.glb")
