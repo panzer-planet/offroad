@@ -35,14 +35,14 @@ Tunables live in `VehicleParams` (`src/sim.h`), overridden by `params/defender.j
 | Item | Value | Status |
 |---|---|---|
 | Engine | Ford Duratorq 2.2 TDCi, 90 kW (122 hp), 360 Nm @ ~2000 rpm | ✔ |
-| Gearbox | Getrag MT82 6-speed: 5.443 / 2.839 / 1.721 / 1.223 / 1.000 / 0.742, R 5.144 | **verify** |
-| Transfer box | LT230, permanent 4WD, lockable centre diff; high 1.211, low 3.32 | high ✔, low **verify** |
+| Gearbox | Getrag MT82 6-speed: 5.443 / 2.839 / 1.721 / 1.223 / 1.000 / 0.742, R 4.935 | ✔ (spec/enthusiast sites, no official doc) |
+| Transfer box | LT230, permanent 4WD, lockable centre diff; high 1.211, low 3.269 | ✔ (as above) |
 | Axles | Solid front & rear, 3.54:1, open diffs | ✔ |
 | Front location | Radius arms + panhard rod, coils | ✔ |
 | Rear location | Trailing links + A-frame, coils | ✔ |
 | Wheelbase / track | 2794 mm / 1486 mm | **verify** track |
 | Tyres | 235/85R16 (~0.80 m dia) | ✔ |
-| Kerb mass | ~2080 kg (Station Wagon) | **verify** |
+| Kerb mass | ~2040 kg (110 2.4) | ✔ (spec databases) |
 | Spring/damper rates, CoG height | unknown → back-solve from ride frequency (~1.2–1.4 Hz) and tilt-test data | **verify** |
 
 No 2H mode: the Defender is full-time 4WD, so the centre diff is part of the model from day one.

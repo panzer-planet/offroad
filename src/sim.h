@@ -37,7 +37,7 @@ struct Terrain
 // sim.cpp because the renderer draws the same boxes. See PLAN.md; "verify" = unconfirmed.
 struct VehicleParams
 {
-	float mass = 2080.0f;           // kg, Station Wagon kerb (verify)
+	float mass = 2040.0f;           // kg, 110 2.4 kerb; spec databases give 2040-2041 (no official source found)
 	float frontWeightShare = 0.53f; // (verify)
 	float cogHeight = 0.72f;        // m above ground: tall body, but chassis, axles and engine sit low;
 	                                // static stability factor ~1.03 (verify, needs tilt-test data)
@@ -59,7 +59,7 @@ struct VehicleParams
 	float shiftUpRpm = 3200.0f, shiftDownRpm = 1400.0f; // auto mode shift points
 	float axleRatio = 3.54f;
 	float transferHigh = 1.211f;
-	float transferLow = 3.32f;      // (verify)
+	float transferLow = 3.269f;     // 2007+ LT230 per enthusiast/spec sources; 3.32 was the older box
 	float surfaceMu = 0.75f;        // dry dirt; surface materials arrive in M5
 	float dragArea = 1.8f;          // m^2, Cd x frontal area: ~0.55 x 3.3 for the Defender's brick (verify)
 };

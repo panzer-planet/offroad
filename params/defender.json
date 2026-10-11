@@ -1,5 +1,5 @@
 {
-  "mass": 2080,
+  "mass": 2040,
   "frontWeightShare": 0.53,
   "cogHeight": 0.72,
   "rideFrequency": 1.3,
@@ -24,7 +24,7 @@
   "shiftDownRpm": 1400,
   "axleRatio": 3.54,
   "transferHigh": 1.211,
-  "transferLow": 3.32,
+  "transferLow": 3.269,
   "surfaceMu": 0.75,
   "dragArea": 1.8
 }

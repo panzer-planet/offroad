@@ -44,7 +44,7 @@ namespace defender
 	constexpr float kMaxRpm = 4000.0f;
 
 	constexpr float kGears[] = {5.443f, 2.839f, 1.721f, 1.223f, 1.000f, 0.742f}; // MT82 (verify)
-	constexpr float kReverse = 5.144f; // (verify)
+	constexpr float kReverse = 4.935f; // Puma 6-speed, per enthusiast/spec sources (no official source found)
 }
 
 // Magic Formula shape for an all-terrain tyre on dirt, no E term (verify against test data).
