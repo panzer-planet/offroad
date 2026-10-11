@@ -64,7 +64,7 @@ bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc
   VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src)
 
-add_executable(offroad src/main.cpp src/render.cpp src/sim.cpp src/ui.cpp shaders/vs_lit.sc shaders/fs_lit.sc)
+add_executable(offroad src/main.cpp src/course.cpp src/render.cpp src/sim.cpp src/ui.cpp shaders/vs_lit.sc shaders/fs_lit.sc)
 # Prebuilt imgui shaders from the bgfx examples, so we don't compile our own.
 target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common)
 # ponytail: params live in the source tree for hot reload while developing; ship next to the exe later.

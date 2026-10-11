@@ -1,3 +1,4 @@
+#include "course.h"
 #include "render.h"
 #include "sim.h"
 #include "ui.h"
@@ -93,6 +94,13 @@ static float axis(GLFWwindow* w, int positiveKey, int negativeKey)
 	return float(glfwGetKey(w, positiveKey) == GLFW_PRESS) - float(glfwGetKey(w, negativeKey) == GLFW_PRESS);
 }
 
+// Column-major model matrix: yaw about +Y so local +X points along (ax, az), then translate.
+static void yawMatrix(float x, float y, float z, float ax, float az, float out[16])
+{
+	const float m[16] = {ax, 0, az, 0, 0, 1, 0, 0, -az, 0, ax, 0, x, y, z, 1};
+	std::copy(std::begin(m), std::end(m), out);
+}
+
 static float approach(float value, float target, float maxDelta)
 {
 	return value + std::clamp(target - value, -maxDelta, maxDelta);
@@ -132,6 +140,55 @@ int main()
 
 	const Mesh terrain = meshTerrain(simTerrain());
 	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
+	courseInit();
+	courseRestart(); // start on the line, facing down the course
+	// Course markers: poles either side of the track every 15 m, alternating orange and white,
+	// and a start/finish gate with a red crossbar.
+	const Mesh poleOrange = meshBox(0.08f, 0.6f, 0.08f, 0xff1a8cff);
+	const Mesh poleWhite = meshBox(0.08f, 0.6f, 0.08f, 0xffe6e6e6);
+	const Mesh gatePole = meshBox(0.15f, 2.7f, 0.15f, 0xffe6e6e6); // tall enough for the chase camera to pass under
+	const Mesh gateBar = meshBox(6.15f, 0.25f, 0.1f, 0xff2a2ad0);
+	struct Marker
+	{
+		const Mesh* mesh;
+		float mtx[16];
+	};
+	std::vector<Marker> markers;
+	{
+		const std::vector<CoursePoint>& path = coursePath();
+		const int count = int(path.size());
+		auto across = [&](int i, float& ax, float& az) { // unit vector to the left of the track at i
+			const CoursePoint& a = path[i];
+			const CoursePoint& b = path[(i + 1) % count];
+			const float len = std::max(std::hypot(b.x - a.x, b.z - a.z), 1e-3f);
+			ax = (b.z - a.z) / len;
+			az = -(b.x - a.x) / len;
+		};
+		for (int i = 15; i < count; i += 15) {
+			float ax, az;
+			across(i, ax, az);
+			for (float side : {4.5f, -4.5f}) {
+				const float x = path[i].x + side * ax, z = path[i].z + side * az;
+				Marker m{(i / 15) % 2 ? &poleOrange : &poleWhite};
+				yawMatrix(x, simTerrainHeight(x, z) + 0.6f, z, 1.0f, 0.0f, m.mtx);
+				markers.push_back(m);
+			}
+		}
+		float ax, az;
+		across(0, ax, az);
+		for (float side : {6.0f, -6.0f}) {
+			const float x = path[0].x + side * ax, z = path[0].z + side * az;
+			Marker m{&gatePole};
+			yawMatrix(x, simTerrainHeight(x, z) + 2.7f, z, 1.0f, 0.0f, m.mtx);
+			markers.push_back(m);
+		}
+		Marker bar{&gateBar};
+		const float barY = std::max(simTerrainHeight(path[0].x + 6.0f * ax, path[0].z + 6.0f * az),
+			simTerrainHeight(path[0].x - 6.0f * ax, path[0].z - 6.0f * az)) + 5.15f;
+		yawMatrix(path[0].x, barY, path[0].z, ax, az, bar.mtx);
+		markers.push_back(bar);
+	}
+
 	const Mesh axle = meshBox(kAxleHalfExtents[0], kAxleHalfExtents[1], kAxleHalfExtents[2], 0xff1e1e1e);
 	const Mesh wheel = meshCylinder(kWheelRadius, 0.5f * kWheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
 	const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -139,7 +196,8 @@ int main()
 	DriverInput input;
 	float keySteer = 0.0f;
 	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
-		prevAbs = false, prevTc = false;
+		prevAbs = false, prevTc = false, prevAuto = false;
+	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	double simTime = glfwGetTime();
 	double lastFrame = simTime;
@@ -168,9 +226,10 @@ int main()
 		bool downKey = glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS;
 		bool absKey = glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS;
 		bool tcKey = glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS;
+		bool autoKey = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
 		if (!keys) {
 			throttle = steer = handBrake = 0.0f;
-			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = false;
+			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = false;
 		}
 
 		float padSteer = 0.0f;
@@ -201,7 +260,7 @@ int main()
 		if (lockKey && !prevLock)
 			simToggleCentreDiffLock();
 		if (recoverKey && !prevRecover)
-			simRecover();
+			courseRestart(); // ponytail: R restarts the course for now; simRecover() rights it in place
 		if (manualKey && !prevManual)
 			simToggleManual();
 		if (upKey && !prevUp)
@@ -212,6 +271,9 @@ int main()
 			simToggleAbs();
 		if (tcKey && !prevTc)
 			simToggleTractionControl();
+		if (autoKey && !prevAuto)
+			autopilot = !autopilot;
+		prevAuto = autoKey;
 		prevAbs = absKey;
 		prevTc = tcKey;
 		prevManual = manualKey;
@@ -229,9 +291,11 @@ int main()
 		simTime = std::max(simTime, now - 0.05);
 		const double physicsStart = glfwGetTime();
 		while (simTime + kSimStep <= now) {
-			simStep(input);
+			const DriverInput stepInput = autopilot ? courseAutopilot() : input;
+			simStep(stepInput);
 			simTime += kSimStep;
-			uiRecordStep(simTime, input);
+			courseUpdate(simTime);
+			uiRecordStep(simTime, stepInput);
 			++stats.steps;
 		}
 		stats.physicsMs = float(1000.0 * (glfwGetTime() - physicsStart));
@@ -269,6 +333,8 @@ int main()
 
 		renderBeginFrame(width, height, eye, at);
 		meshDraw(terrain, identity);
+		for (const Marker& m : markers)
+			meshDraw(*m.mesh, m.mtx);
 		for (int i = 0; i < 2; ++i) {
 			float axleMtx[16];
 			simAxleTransform(i, axleMtx);
@@ -293,14 +359,16 @@ int main()
 			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
 			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 		bgfx::dbgTextPrintf(1, 2, 0x08,
-			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  R recover  F1 panels  F2 save 30 s");
+			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  R restart  F1 panels  F2 save 30 s");
 		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
-		uiFrame(simTime, stats);
+		uiFrame(simTime, stats, autopilot);
 		renderEndFrame();
 	}
 
 	uiShutdown();
+	for (const Mesh* m : {&poleOrange, &poleWhite, &gatePole, &gateBar})
+		meshDestroy(*m);
 	meshDestroy(wheel);
 	meshDestroy(axle);
 	meshDestroy(body);

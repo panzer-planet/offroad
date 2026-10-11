@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "course.h"
 #include "render.h"
 #include "sim.h"
 
@@ -354,8 +355,16 @@ static void lamp(ImDrawList* dl, ImVec2 p, ImVec2 size, const char* text, bool o
 		on ? IM_COL32(15, 15, 15, 255) : IM_COL32(85, 88, 96, 255), text);
 }
 
+static void lapTime(char* out, size_t size, float seconds)
+{
+	if (seconds <= 0.0f)
+		std::snprintf(out, size, "--:--.-");
+	else
+		std::snprintf(out, size, "%d:%04.1f", int(seconds) / 60, std::fmod(seconds, 60.0f));
+}
+
 // The Puma's instrument cluster, roughly: tacho and speedo with the warning lamps between them.
-static void dashboard(float t)
+static void dashboard(float t, bool autopilot)
 {
 	const SimStatus st = simStatus();
 	const float handBrake = s_sampleCount ? s_samples[(s_sampleHead + kRecordSteps - 1) % kRecordSteps].input.handBrake : 0.0f;
@@ -364,6 +373,22 @@ static void dashboard(float t)
 	const ImVec2 origin((display.x - size.x) * 0.5f, display.y - size.y - 10.0f);
 	ImDrawList* dl = ImGui::GetForegroundDrawList();
 	dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(10, 11, 14, 225), 22.0f);
+
+	// Lap strip above the cluster.
+	{
+		const LapInfo laps = courseLaps();
+		char current[16], last[16], best[16], strip[128];
+		lapTime(current, sizeof(current), laps.current);
+		lapTime(last, sizeof(last), laps.last);
+		lapTime(best, sizeof(best), laps.best);
+		std::snprintf(strip, sizeof(strip), "LAP %d   %s     last %s     best %s%s", laps.completed + 1, current, last,
+			best, autopilot ? "     AUTOPILOT" : "");
+		const ImVec2 textSize = ImGui::CalcTextSize(strip);
+		const ImVec2 p0(origin.x + (size.x - textSize.x) * 0.5f - 14.0f, origin.y - textSize.y - 18.0f);
+		dl->AddRectFilled(p0, ImVec2(p0.x + textSize.x + 28.0f, origin.y - 6.0f), IM_COL32(10, 11, 14, 225), 10.0f);
+		dl->AddText(ImVec2(p0.x + 14.0f, p0.y + 6.0f), autopilot ? IM_COL32(120, 200, 255, 255) : IM_COL32(230, 230, 230, 255),
+			strip);
+	}
 
 	const float r = 88.0f;
 	char text[32];
@@ -402,7 +427,7 @@ static void dashboard(float t)
 	lamp(dl, ImVec2(rx, y), lampSize, "ABS ACTIVE", st.absActive, amber);
 }
 
-void uiFrame(double simTime, const FrameStats& stats)
+void uiFrame(double simTime, const FrameStats& stats, bool autopilot)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
 	// ponytail: polls mtime every frame; one stat() is cheap next to 16 ms.
@@ -422,7 +447,7 @@ void uiFrame(double simTime, const FrameStats& stats)
 		telemetryWindow(t);
 		paramsWindow();
 	}
-	dashboard(t);
+	dashboard(t, autopilot);
 	ImGui::Render();
 	renderImgui(ImGui::GetDrawData());
 }

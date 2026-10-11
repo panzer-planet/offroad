@@ -1,6 +1,7 @@
 // Headless physics checks. Plain checks instead of assert(), which Release builds compile out.
 #include "../src/sim.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -121,13 +122,13 @@ int main()
 	check(creep < 0.01f, "creep over 10 s braked on the slope (m)", creep);
 	check(m[5] > 0.8f, "still upright on the slope (up.y)", m[5]);
 
-	// Articulates: crawling onto the moguls twists the axles against each other.
+	// Articulates: crawling onto the moguls at walking pace twists the axles against each other.
 	simPlace(-80.0f, 0.5f, 90.0f);
 	simToggleLowRange();
 	DriverInput crawl;
-	crawl.forward = 0.4f;
 	float maxTwist = 0;
-	for (int i = 0; i < 15000; ++i) {
+	for (int i = 0; i < 20000; ++i) {
+		crawl.forward = simStatus().speedKmh < 5.0f ? 0.5f : 0.0f;
 		simStep(crawl);
 		const SimStatus st = simStatus();
 		maxTwist = std::max(maxTwist, std::abs(st.articulationDeg[0] - st.articulationDeg[1]));
@@ -310,6 +311,29 @@ int main()
 		}
 	}
 	check(std::abs(maxX - minX - 9.8f) < 0.5f, "full-lock circle, body centre (m)", maxX - minX);
+
+	// Body roll: steady circle at ~0.4 g. A soft Defender with anti-roll bars leans ~9 deg/g; with the
+	// old 0.85 m CoG and no bars it was over 20 and sat on its bump stops by 0.5 g.
+	simPlace(0.0f, -150.0f, 0.0f);
+	run(1.0f, {});
+	DriverInput circle;
+	float lastYaw = 0, sumAy = 0, sumRoll = 0;
+	int samples = 0;
+	for (int i = 0; i < 25000; ++i) {
+		circle.forward = std::clamp(0.2f + (30.0f - simStatus().speedKmh) * 0.2f, 0.0f, 1.0f);
+		circle.steer = i > 5000 ? 0.25f : 0.0f;
+		simStep(circle);
+		simBodyTransform(m);
+		const float yaw = std::atan2(m[8], m[10]);
+		if (i > 15000) {
+			sumAy += std::abs(std::remainder(yaw - lastYaw, 6.2831853f) / kSimStep * simStatus().speedKmh / 3.6f);
+			sumRoll += 0.5f * std::abs(simStatus().articulationDeg[0] + simStatus().articulationDeg[1]);
+			++samples;
+		}
+		lastYaw = yaw;
+	}
+	const float rollPerG = sumRoll / (sumAy / 9.81f);
+	check(rollPerG > 6.0f && rollPerG < 12.0f, "body roll gradient (deg/g)", rollPerG);
 
 	simShutdown();
 

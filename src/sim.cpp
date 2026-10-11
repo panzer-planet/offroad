@@ -261,10 +261,18 @@ static RVec3 travel(const Axle& axle, float x, float& d, float& rate)
 	return point;
 }
 
+static float articulation(int a);
+
 static void suspension(int a)
 {
 	Axle& axle = s_axles[a];
 	const Vec3 up = s_chassis->GetWorldTransform().GetAxisY();
+	// Anti-roll bar: a torsion spring between the axle and the body, resisting their relative roll.
+	// It's what stops the body leaning ~20 deg/g on its coils alone, at some cost to articulation.
+	const float antiRoll = a == 0 ? s_params.frontAntiRoll : s_params.rearAntiRoll;
+	const Vec3 rollTorque = s_chassis->GetWorldTransform().GetAxisZ() * (antiRoll * DegreesToRadians(articulation(a)));
+	axle.body->AddTorque(-rollTorque);
+	s_chassis->AddTorque(rollTorque);
 	auto push = [&](RVec3Arg point, float force) {
 		s_chassis->AddForce(up * force, point);
 		axle.body->AddForce(-up * force, point);
@@ -814,7 +822,7 @@ bool simSaveParams(const char* path)
 		return false;
 	std::fprintf(f, "{\n");
 	for (size_t i = 0; i < std::size(kParams); ++i)
-		std::fprintf(f, "  \"%s\": %.9g%s\n", kParams[i].name, s_params.*kParams[i].field,
+		std::fprintf(f, "  \"%s\": %.7g%s\n", kParams[i].name, s_params.*kParams[i].field,
 			i + 1 < std::size(kParams) ? "," : "");
 	std::fprintf(f, "}\n");
 	return std::fclose(f) == 0;

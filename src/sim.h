@@ -39,11 +39,14 @@ struct VehicleParams
 {
 	float mass = 2080.0f;           // kg, Station Wagon kerb (verify)
 	float frontWeightShare = 0.53f; // (verify)
-	float cogHeight = 0.85f;        // m above ground (verify, needs tilt-test data)
+	float cogHeight = 0.72f;        // m above ground: tall body, but chassis, axles and engine sit low;
+	                                // static stability factor ~1.03 (verify, needs tilt-test data)
 	float rideFrequency = 1.3f;     // Hz (verify)
 	float dampingRatio = 0.35f;     // (verify)
 	float frontBump = 0.085f, frontDroop = 0.105f; // m, ~190 mm total (verify)
 	float rearBump = 0.096f, rearDroop = 0.120f;   // m, ~216 mm total (verify)
+	float frontAntiRoll = 10000.0f; // Nm/rad, Station Wagon anti-roll bars; ~9 deg/g of body roll (verify)
+	float rearAntiRoll = 8000.0f;   // Nm/rad (verify)
 	float axleMass = 180.0f;        // kg per axle incl. wheels and tyres (verify)
 	float tyreStiffness = 250000.0f; // N/m vertical, 235/85R16 at road pressure (verify)
 	float relaxationLength = 0.3f;  // m, carcass lag behind slip (verify)
@@ -78,6 +81,8 @@ inline constexpr ParamInfo kParams[] = {
 	{"frontDroop", &VehicleParams::frontDroop, 0.02f, 0.25f},
 	{"rearBump", &VehicleParams::rearBump, 0.02f, 0.2f},
 	{"rearDroop", &VehicleParams::rearDroop, 0.02f, 0.25f},
+	{"frontAntiRoll", &VehicleParams::frontAntiRoll, 0.0f, 80000.0f},
+	{"rearAntiRoll", &VehicleParams::rearAntiRoll, 0.0f, 80000.0f},
 	{"axleMass", &VehicleParams::axleMass, 80.0f, 300.0f},
 	{"tyreStiffness", &VehicleParams::tyreStiffness, 80000.0f, 600000.0f},
 	{"relaxationLength", &VehicleParams::relaxationLength, 0.05f, 1.0f},
