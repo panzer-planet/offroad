@@ -103,7 +103,7 @@ namespace
 			float harmonics = 0.5f * std::sin(2.0f * kPi * halfPhase);
 			for (int k = 1; k <= 4; ++k)
 				harmonics += std::sin(2.0f * kPi * float(k) * firePhase) / float(k);
-			const float body = 0.6f * thump + 0.03f * harmonics * load;
+			const float body = 1.2f * thump + 0.03f * harmonics * load;
 			const float cutoff = 180.0f + 0.35f * rpm + 400.0f * throttle; // a diesel is dark: mostly below ~1.8 kHz
 			tone += (body - tone) * (1.0f - std::exp(-2.0f * kPi * cutoff / sampleRate));
 
@@ -124,7 +124,7 @@ namespace
 			turbinePhase -= std::floor(turbinePhase);
 			const float hiss = noise();
 			whooshLp += (hiss - whooshLp) * (1.0f - std::exp(-2.0f * kPi * 1200.0f / sampleRate));
-			const float turbo = boost * (0.006f * std::sin(2.0f * kPi * turbinePhase) + 0.03f * whooshLp * throttle);
+			const float turbo = boost * (0.009f * std::sin(2.0f * kPi * turbinePhase) + 0.075f * whooshLp * throttle);
 
 			// Exhaust, the main voice: each firing blows a few ms of hot gas into ~3 m of pipe. The pulse
 			// bounces between manifold and open tailpipe (inverting at the open end: a comb ringing at odd
@@ -142,7 +142,7 @@ namespace
 			// What radiates from the tailpipe is the change in flow, not the mean: block the DC.
 			const float tail = 0.5f * mufflerLp + mufflerLp2 + 0.01f * chamber.run(mufflerLp, 90.0f, 60.0f, sampleRate); // peak gain ~40 down here
 			tailDc += (tail - tailDc) * (1.0f - std::exp(-2.0f * kPi * 30.0f / sampleRate));
-			const float exhaust = 0.55f * (tail - tailDc);
+			const float exhaust = 0.3f * (tail - tailDc);
 
 			const float engine = tone + exhaust + clatter + turbo;
 
