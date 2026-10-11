@@ -47,7 +47,7 @@ struct VehicleParams
 	float maxSteer = 35.0f;         // degrees, inner wheel, from 12.8 m turning circle
 	float wheelInertia = 4.0f;      // kg m^2, ~38 kg steel wheel + 235/85R16 (verify)
 	float frontBrakeTorque = 2500.0f, rearBrakeTorque = 1700.0f; // Nm
-	float handBrakeTorque = 700.0f; // Nm per wheel; it's a drum on the transfer box output
+	float handBrakeTorque = 700.0f; // Nm per wheel equivalent, x4 on the transfer box rear output drum
 	float maxTorque = 360.0f;       // Nm @ ~2000 rpm
 	float engineInertia = 0.4f;     // kg m^2
 	float shiftUpRpm = 3200.0f, shiftDownRpm = 1400.0f; // auto mode shift points

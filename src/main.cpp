@@ -130,6 +130,7 @@ int main()
 	const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 	DriverInput input;
+	float keySteer = 0.0f;
 	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	double simTime = glfwGetTime();
@@ -160,6 +161,7 @@ int main()
 			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = false;
 		}
 
+		float padSteer = 0.0f;
 		GLFWgamepadstate pad;
 		if (glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
 			// Triggers rest at -1.
@@ -167,7 +169,7 @@ int main()
 				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
 			const float stick = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
 			if (std::abs(stick) > 0.1f)
-				steer += stick;
+				padSteer = stick;
 			handBrake = std::max(handBrake, float(pad.buttons[GLFW_GAMEPAD_BUTTON_A]));
 			lowKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_Y] != 0;
 			lockKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_X] != 0;
@@ -178,8 +180,9 @@ int main()
 		}
 
 		input.forward = std::clamp(throttle, -1.0f, 1.0f);
-		// Keyboard steering ramps like a real wheel instead of snapping.
-		input.steer = approach(input.steer, std::clamp(steer, -1.0f, 1.0f), 2.5f * frameDt);
+		// Keyboard steering ramps like a real wheel instead of snapping; the stick is already analog.
+		keySteer = approach(keySteer, std::clamp(steer, -1.0f, 1.0f), 2.5f * frameDt);
+		input.steer = std::clamp(keySteer + padSteer, -1.0f, 1.0f);
 		input.handBrake = handBrake;
 		if (lowKey && !prevLow)
 			simToggleLowRange();
@@ -209,6 +212,11 @@ int main()
 
 		int w, h;
 		glfwGetFramebufferSize(window, &w, &h);
+		// Minimised: 0x0 framebuffer, nothing to draw. The sim keeps running so time doesn't jump on restore.
+		if (w == 0 || h == 0) {
+			glfwWaitEventsTimeout(0.01); // no vsync to pace us while hidden, so don't spin a core
+			continue;
+		}
 		if (w != width || h != height) {
 			width = w;
 			height = h;

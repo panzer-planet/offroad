@@ -382,7 +382,8 @@ static float engineTorque(float rpm, float throttle)
 	const float curve = kCurve[k - 1][1] + t * (kCurve[k][1] - kCurve[k - 1][1]);
 	if (rpm >= kMaxRpm)
 		throttle = 0.0f; // fuel cut at the limiter
-	const float drag = 0.1f * s_params.maxTorque * std::clamp((rpm - kIdleRpm) / (kMaxRpm - kIdleRpm), 0.0f, 1.0f);
+	// Motoring friction of the diesel: ~20% of peak torque at the limiter (verify).
+	const float drag = 0.2f * s_params.maxTorque * std::clamp((rpm - kIdleRpm) / (kMaxRpm - kIdleRpm), 0.0f, 1.0f);
 	return throttle * s_params.maxTorque * curve - (1.0f - throttle) * drag;
 }
 
@@ -399,6 +400,8 @@ constexpr int kSolverIterations = 30;
 static float s_shiftTimer;
 static float s_clutch; // engagement 0..1, for the HUD
 static bool s_manual;
+
+static float forwardSpeed();
 
 static void changeGear(int gear)
 {
@@ -421,11 +424,17 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	const float drivelineRpm = meanOmega * ratio * kRpm; // what the engine would turn with the clutch in
 
 	// ponytail: auto box shifts on rpm thresholds with a fixed torque gap; no kickdown or hill logic.
+	// It reads road speed, not wheel speed, so a wheel spinning in the air doesn't upshift it.
+	// A shift only happens if the rpm it lands on doesn't trigger the opposite shift, so any pair of
+	// shift points works without hunting. Upshift a little under the limiter, which holds rpm below it.
 	s_shiftTimer = std::max(0.0f, s_shiftTimer - kSimStep);
-	if (!s_manual && s_shiftTimer == 0.0f) {
-		if (s_gear > 0 && s_gear < 6 && drivelineRpm > p.shiftUpRpm)
+	if (!s_manual && s_shiftTimer == 0.0f && s_gear > 0) {
+		const float roadRpm = forwardSpeed() / kWheelRadius * ratio * kRpm;
+		const float upAt = std::min(p.shiftUpRpm, kMaxRpm - 150.0f);
+		if (s_gear < 6 && roadRpm > upAt && roadRpm * kGears[s_gear] / kGears[s_gear - 1] > p.shiftDownRpm + 100.0f)
 			changeGear(s_gear + 1);
-		else if (s_gear > 1 && drivelineRpm < p.shiftDownRpm)
+		else if (s_gear > 1 && roadRpm < p.shiftDownRpm
+			&& roadRpm * kGears[s_gear - 2] / kGears[s_gear - 1] < upAt - 100.0f)
 			changeGear(s_gear - 1);
 	}
 	const bool shifting = s_shiftTimer > 0.0f;
@@ -448,27 +457,35 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		float limit; // max |impulse|
 		float lambda;
 	};
-	Row rows[2 + kNumWheels];
+	Row rows[3 + kNumWheels];
 	int count = 0;
 
-	// Auto clutch: bites as the engine comes off idle, so it launches without stalling and
-	// doesn't creep at idle. Out while shifting and in neutral.
-	s_clutch = ratio == 0.0f || shifting ? 0.0f : smoothstep(kIdleRpm + 50.0f, kIdleRpm + 600.0f, rpm);
+	// Auto clutch: bites as the engine comes off idle, so it launches without stalling and a
+	// stopped truck doesn't creep. It also stays in while the wheels turn the engine at idle or
+	// faster, for engine braking downhill; like a real manual left in gear, that idles along at
+	// idle speed once rolling. Out while shifting, in neutral, and near a stop.
+	s_clutch = ratio == 0.0f || shifting ? 0.0f
+		: std::max(smoothstep(kIdleRpm + 50.0f, kIdleRpm + 600.0f, rpm),
+			smoothstep(kIdleRpm - 200.0f, kIdleRpm + 50.0f, std::abs(drivelineRpm)));
 	if (s_clutch > 0.0f) {
 		const float q = -0.25f * ratio;
 		rows[count++] = {{1.0f, q, q, q, q}, s_clutch * kClutchCapacity * p.maxTorque * kSimStep, 0.0f};
 	}
 	if (s_centreDiffLocked) // front axle mean speed = rear axle mean speed
 		rows[count++] = {{0.0f, 0.5f, 0.5f, -0.5f, -0.5f}, FLT_MAX, 0.0f};
-	// Brakes hold the wheel still up to their torque. The Defender handbrake is a drum on the
-	// transfer box output, so it reaches all four wheels.
+	// Foot brakes hold each wheel still up to their torque.
 	for (int i = 0; i < kNumWheels; ++i) {
-		const float torque = brake * (i < 2 ? p.frontBrakeTorque : p.rearBrakeTorque) + handBrake * p.handBrakeTorque;
+		const float torque = brake * (i < 2 ? p.frontBrakeTorque : p.rearBrakeTorque);
 		if (torque > 0.0f) {
 			rows[count] = {{}, torque * kSimStep, 0.0f};
 			rows[count++].j[i + 1] = 1.0f;
 		}
 	}
+	// The Defender handbrake is one drum on the transfer box's rear output: it stops the rear prop,
+	// i.e. the rear axle's mean wheel speed, and reaches the front only through the centre diff and
+	// gearbox. A wheel on ice still turns through its open diff.
+	if (handBrake > 0.0f)
+		rows[count++] = {{0.0f, 0.0f, 0.0f, 0.5f, 0.5f}, handBrake * 4.0f * p.handBrakeTorque * kSimStep, 0.0f};
 
 	for (int iter = 0; iter < kSolverIterations; ++iter) {
 		for (int r = 0; r < count; ++r) {
@@ -507,6 +524,11 @@ static void steer(float input)
 
 void simInit()
 {
+	// A fresh world: default params and controls, whatever the last run left behind.
+	s_params = {};
+	s_manual = s_lowRange = s_centreDiffLocked = false;
+	std::fill(std::begin(s_grip), std::end(s_grip), 1.0f);
+
 	RegisterDefaultAllocator();
 	Factory::sInstance = new Factory();
 	RegisterTypes();
@@ -554,23 +576,24 @@ static float forwardSpeed()
 
 void simStep(const DriverInput& input)
 {
-	// Auto box: asking for the opposite direction while still rolling means brake first.
 	float forward = input.forward, brake = input.brake;
-	const float speed = forwardSpeed();
-	if (forward * speed < 0.0f && std::abs(speed) > 0.5f) {
-		brake = std::max(brake, std::abs(forward));
-		forward = 0.0f;
-	}
 	if (s_manual) {
 		// Manual: the stick picks the gear, so "reverse" on the pedals just means brake.
 		if (forward < 0.0f) {
 			brake = std::max(brake, -forward);
 			forward = 0.0f;
 		}
-	} else if (forward > 0.0f && s_gear <= 0) {
-		changeGear(1);
-	} else if (forward < 0.0f && s_gear >= 0) {
-		changeGear(-1);
+	} else {
+		// Auto box: asking for the opposite direction while still rolling means brake first.
+		const float speed = forwardSpeed();
+		if (forward * speed < 0.0f && std::abs(speed) > 0.5f) {
+			brake = std::max(brake, std::abs(forward));
+			forward = 0.0f;
+		} else if (forward > 0.0f && s_gear <= 0) {
+			changeGear(1);
+		} else if (forward < 0.0f && s_gear >= 0) {
+			changeGear(-1);
+		}
 	}
 
 	steer(input.steer);

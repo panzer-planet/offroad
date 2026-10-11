@@ -12,6 +12,8 @@
 static std::string s_paramsPath;
 static std::filesystem::file_time_type s_paramsTime;
 static std::string s_paramsMessage;
+// Sliders edit this; Apply/Save copy it into the live params so the truck never runs half-applied.
+static VehicleParams s_draft;
 static bool s_visible = true;
 
 // Rolling telemetry history, one sample per frame.
@@ -38,6 +40,13 @@ static void loadParams(const char* verb)
 		s_paramsMessage = "can't read " + s_paramsPath;
 	}
 	s_paramsTime = paramsFileTime();
+	s_draft = simParams();
+}
+
+static void applyDraft()
+{
+	simParams() = s_draft;
+	simApplyParams();
 }
 
 void uiInit(GLFWwindow* window, const char* paramsPath)
@@ -143,22 +152,29 @@ static void paramsWindow()
 		ImGui::End();
 		return;
 	}
-	VehicleParams& p = simParams();
 	bool changed = false;
 	for (const ParamInfo& info : kParams)
-		changed |= ImGui::SliderFloat(info.name, &(p.*info.field), info.min, info.max, "%.4g");
+		changed |= ImGui::SliderFloat(info.name, &(s_draft.*info.field), info.min, info.max, "%.4g",
+			ImGuiSliderFlags_AlwaysClamp);
 	static bool live = false;
 	ImGui::Checkbox("apply while dragging", &live);
-	if ((live && changed) || ImGui::Button("Apply"))
-		simApplyParams();
+	if (ImGui::Button("Apply") || (live && changed)) // button first, so it's drawn every frame
+		applyDraft();
 	ImGui::SameLine();
 	if (ImGui::Button("Save")) {
+		applyDraft();
 		s_paramsMessage = (simSaveParams(s_paramsPath.c_str()) ? "saved " : "can't write ") + s_paramsPath;
 		s_paramsTime = paramsFileTime(); // our own write isn't an outside edit
 	}
 	ImGui::SameLine();
 	if (ImGui::Button("Reload"))
 		loadParams("reloaded");
+	for (const ParamInfo& info : kParams) {
+		if (s_draft.*info.field != simParams().*info.field) {
+			ImGui::TextDisabled("unapplied changes");
+			break;
+		}
+	}
 	ImGui::TextWrapped("%s", s_paramsMessage.c_str());
 	ImGui::End();
 }

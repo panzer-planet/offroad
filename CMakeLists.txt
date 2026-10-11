@@ -73,3 +73,7 @@ target_link_libraries(offroad PRIVATE bgfx bx glfw Jolt imgui)
 
 add_executable(vehicle_test tests/vehicle_test.cpp src/sim.cpp)
 target_link_libraries(vehicle_test PRIVATE Jolt)
+
+enable_testing()
+# Writes a scratch params file into its working directory, so keep it in build/.
+add_test(NAME vehicle_test COMMAND vehicle_test WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
