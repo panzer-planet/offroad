@@ -32,6 +32,7 @@ namespace
 		float pos[3], vel[3];
 		float age;
 		int surface;
+		float shade, scale, lifeScale; // per puff, so the cloud looks lumpy rather than printed
 	};
 }
 
@@ -70,6 +71,9 @@ void dustUpdate(float dt)
 				p.vel[k] = heading[k] * throwBack + (random01() - 0.5f) * 1.6f;
 			p.vel[1] = 1.0f + 1.5f * random01();
 			p.surface = w.surface;
+			p.shade = 0.85f + 0.3f * random01();
+			p.scale = 0.7f + 0.6f * random01();
+			p.lifeScale = 0.75f + 0.5f * random01();
 			s_particles.push_back(p);
 		}
 		s_debt[i] = std::min(s_debt[i], 1.0f);
@@ -80,7 +84,7 @@ void dustUpdate(float dt)
 		Particle& p = s_particles[i];
 		const DustLook& look = kLooks[p.surface];
 		p.age += dt;
-		if (p.age >= look.life) {
+		if (p.age >= look.life * p.lifeScale) {
 			p = s_particles.back();
 			s_particles.pop_back();
 			continue;
@@ -100,11 +104,12 @@ void dustDraw()
 	billboards.clear();
 	for (const Particle& p : s_particles) {
 		const DustLook& look = kLooks[p.surface];
-		const float t = p.age / look.life;
+		const float t = p.age / (look.life * p.lifeScale);
 		const float alpha = look.alpha * std::pow(1.0f - t, 1.5f) * std::min(1.0f, p.age * 8.0f); // fade in, then out
 		const uint32_t a = uint32_t(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
-		billboards.push_back({p.pos[0], p.pos[1], p.pos[2], look.size0 + (look.size1 - look.size0) * std::sqrt(t),
-			a << 24 | uint32_t(look.b) << 16 | uint32_t(look.g) << 8 | look.r});
+		auto channel = [&](uint8_t c) { return uint32_t(std::min(255.0f, float(c) * p.shade)); };
+		billboards.push_back({p.pos[0], p.pos[1], p.pos[2], p.scale * (look.size0 + (look.size1 - look.size0) * std::sqrt(t)),
+			a << 24 | channel(look.b) << 16 | channel(look.g) << 8 | channel(look.r)});
 	}
 	renderBillboards(billboards.data(), int(billboards.size()));
 }
