@@ -7,19 +7,21 @@ namespace
 {
 	struct Waypoint
 	{
-		float x, z, kmh;
+		float x, z;
+		bool moguls; // legs starting here cross the mogul field
 	};
 
 	// Keeps ~25 m from the steep knoll at (-40, 70): its 42 degree flanks beat dirt grip.
 	constexpr Waypoint kWaypoints[] = {
-		{0, 0, 40}, {20, -50, 60}, {80, -70, 70}, {125, -30, 60}, {125, 40, 55}, {95, 95, 50},
-		{40, 110, 50}, {-10, 108, 45}, {-45, 108, 40}, {-78, 72, 35}, {-100, 30, 30}, {-100, 0, 15},
-		{-85, 0, 12}, {-60, 0, 12}, {-38, 0, 12}, {-20, 0, 30},
+		{0, 0}, {20, -50}, {80, -70}, {125, -30}, {125, 40}, {95, 95},
+		{40, 110}, {-10, 108}, {-45, 108}, {-78, 72}, {-100, 30}, {-100, 0, true},
+		{-85, 0, true}, {-60, 0, true}, {-38, 0}, {-20, 0},
 	};
-	constexpr float kLateralAccel = 3.0f; // m/s^2 the autopilot allows in corners and when braking
+	constexpr int kRunUp = 32;            // m before the line where a restart puts you: just clear of the moguls
 	constexpr float kPi = 3.14159265f;
 }
 
+static CourseDriving s_driving;
 static std::vector<CoursePoint> s_path;
 static int s_index;          // progress: nearest path point ahead of the truck
 static int s_driven;         // points advanced since the last line crossing
@@ -28,8 +30,9 @@ static LapInfo s_laps;
 static float s_steer;
 static int s_stuckSteps;
 
-void courseInit()
+void courseInit(const CourseDriving& driving)
 {
+	s_driving = driving;
 	s_path.clear();
 	constexpr int n = sizeof(kWaypoints) / sizeof(kWaypoints[0]);
 	for (int i = 0; i < n; ++i) {
@@ -37,7 +40,7 @@ void courseInit()
 		const float len = std::hypot(b.x - a.x, b.z - a.z);
 		for (float d = 0.0f; d < len; d += 1.0f) {
 			const float t = d / len;
-			s_path.push_back({a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, a.kmh + (b.kmh - a.kmh) * t});
+			s_path.push_back({a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, a.moguls ? driving.mogulKmh : 200.0f});
 		}
 	}
 	const int count = int(s_path.size());
@@ -59,12 +62,12 @@ void courseInit()
 		const float turn = std::fabs(std::remainder(
 			std::atan2(c.z - b.z, c.x - b.x) - std::atan2(b.z - a.z, b.x - a.x), 2.0f * kPi));
 		if (turn > 1e-3f)
-			s_path[i].kmh = std::min(s_path[i].kmh, std::sqrt(kLateralAccel * 6.0f / turn) * 3.6f);
+			s_path[i].kmh = std::min(s_path[i].kmh, std::sqrt(driving.cornerAccel * 6.0f / turn) * 3.6f);
 	}
 	for (int rep = 0; rep < 2; ++rep) {
 		for (int i = count - 1; i >= 0; --i) {
 			const float next = s_path[(i + 1) % count].kmh / 3.6f;
-			s_path[i].kmh = std::min(s_path[i].kmh, std::sqrt(next * next + 2.0f * kLateralAccel) * 3.6f);
+			s_path[i].kmh = std::min(s_path[i].kmh, std::sqrt(next * next + 2.0f * driving.brakeAccel) * 3.6f);
 		}
 	}
 	s_index = s_driven = 0;
@@ -100,9 +103,6 @@ void courseUpdate(double simTime)
 	for (int k = 0; k < 40 && distanceTo((s_index + 1) % count, x, z) < distanceTo(s_index, x, z); ++k) {
 		s_index = (s_index + 1) % count;
 		++s_driven;
-		// Starting from the line (the spawn): the clock starts as you pull away.
-		if (s_lapStart < 0.0 && s_index < 10)
-			s_lapStart = simTime;
 		if (s_index != 0)
 			continue;
 		// Crossed the line. A lap only counts if most of the course was driven since the last one.
@@ -119,11 +119,14 @@ void courseUpdate(double simTime)
 
 void courseRestart()
 {
-	const CoursePoint& a = s_path[0];
-	const CoursePoint& b = s_path[1];
+	// Flying laps: start on the run-up, and the clock starts when you cross the line at speed.
+	const int count = int(s_path.size());
+	const CoursePoint& a = s_path[count - kRunUp];
+	const CoursePoint& b = s_path[count - kRunUp + 1];
 	simPlace(a.x, a.z, std::atan2(b.x - a.x, b.z - a.z) * 180.0f / kPi);
-	s_index = s_driven = 0;
-	s_lapStart = -1.0; // starts again as you pull away
+	s_index = count - kRunUp;
+	s_driven = 0;
+	s_lapStart = -1.0;
 	s_laps.current = 0.0f;
 	s_steer = 0.0f;
 }
@@ -155,17 +158,19 @@ DriverInput courseAutopilot()
 
 	DriverInput input;
 	input.steer = s_steer;
-	const float error = s_path[s_index].kmh / 3.6f - v;
+	// Aim for the speed a little ahead, so braking starts on time rather than a beat late.
+	const float error = s_path[(s_index + int(0.3f * v)) % count].kmh / 3.6f - v;
 	input.forward = std::clamp(0.15f + 0.35f * error, 0.0f, 1.0f);
-	if (error < -1.0f) {
+	if (error < -0.5f) {
 		input.forward = 0.0f;
-		input.brake = std::clamp(-0.15f * error, 0.0f, 1.0f);
+		input.brake = std::clamp(-0.4f * error, 0.0f, 1.0f);
 	}
 
 	// Rolled or stuck for 5 s: put it back on its wheels, facing the course.
 	s_stuckSteps = v < 0.3f ? s_stuckSteps + 1 : 0;
 	if (body[5] < 0.3f || s_stuckSteps > 5000) {
 		s_stuckSteps = 0;
+		++s_laps.rescues;
 		s_steer = 0.0f;
 		simPlace(x, z, std::atan2(dx, dz) * 180.0f / kPi);
 		return {};

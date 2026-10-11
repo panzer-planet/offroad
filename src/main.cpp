@@ -141,7 +141,7 @@ int main()
 	const Mesh terrain = meshTerrain(simTerrain());
 	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
 	courseInit();
-	courseRestart(); // start on the line, facing down the course
+	courseRestart(); // on the run-up to the line, facing down the course
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
 	// and a start/finish gate with a red crossbar.
 	const Mesh poleOrange = meshBox(0.08f, 0.6f, 0.08f, 0xff1a8cff);
