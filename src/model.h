@@ -1,0 +1,29 @@
+#pragma once
+
+#include "render.h"
+
+#include <string>
+#include <vector>
+
+// A textured glTF/GLB model, kept as named parts (one per mesh node) so each can be placed on
+// its own: the body on the chassis, each wheel on its hub.
+struct ModelPart
+{
+	Mesh mesh;
+	bgfx::TextureHandle texture;
+	float material[4]; // base colour factor rgb, alpha cut-off
+};
+
+struct Model
+{
+	std::vector<std::string> names;              // node names
+	std::vector<std::vector<ModelPart>> nodes;   // one entry per name, a part per primitive
+	std::vector<bgfx::TextureHandle> textures;
+};
+
+// False if the file is missing or not a glTF it can read; the model is left empty.
+bool modelLoad(const char* path, Model& model);
+void modelDestroy(Model& model);
+// Draws the named node's meshes in the given frame. The node's own placement in the file is
+// ignored: the caller decides where it goes. Unknown names draw nothing.
+void modelDraw(const Model& model, const char* node, const float mtx[16]);

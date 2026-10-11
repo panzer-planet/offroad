@@ -1,5 +1,6 @@
 #include "render.h"
 
+#include <bimg/bimg.h>
 #include <bx/math.h>
 #include <bx/platform.h>
 
@@ -8,18 +9,30 @@
 #include <bgfx/embedded_shader.h>
 #include <generated/shaders/spirv/vs_lit.sc.bin.h>
 #include <generated/shaders/spirv/fs_lit.sc.bin.h>
+#include <generated/shaders/spirv/vs_tex.sc.bin.h>
+#include <generated/shaders/spirv/fs_tex.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
+#include <generated/shaders/glsl/vs_tex.sc.bin.h>
+#include <generated/shaders/glsl/fs_tex.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
+#include <generated/shaders/essl/vs_tex.sc.bin.h>
+#include <generated/shaders/essl/fs_tex.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
+#	include <generated/shaders/metal/vs_tex.sc.bin.h>
+#	include <generated/shaders/metal/fs_tex.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_tex.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_tex.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
+#	include <generated/shaders/dxil/vs_tex.sc.bin.h>
+#	include <generated/shaders/dxil/fs_tex.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -34,6 +47,8 @@
 static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(vs_lit),
 	BGFX_EMBEDDED_SHADER(fs_lit),
+	BGFX_EMBEDDED_SHADER(vs_tex),
+	BGFX_EMBEDDED_SHADER(fs_tex),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -44,6 +59,9 @@ constexpr bgfx::ViewId kImguiView = 1;
 static bgfx::VertexLayout s_layout;
 static bgfx::ProgramHandle s_program;
 static bgfx::UniformHandle s_opacity;
+static bgfx::VertexLayout s_texLayout;
+static bgfx::ProgramHandle s_texProgram;
+static bgfx::UniformHandle s_albedo, s_material;
 static bgfx::VertexLayout s_imguiLayout;
 static bgfx::ProgramHandle s_imguiProgram;
 static bgfx::UniformHandle s_imguiTexture;
@@ -80,6 +98,18 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		true);
 
 	s_opacity = bgfx::createUniform("u_opacity", bgfx::UniformType::Vec4);
+
+	s_texLayout.begin()
+		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+		.end();
+	s_texProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_tex"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_tex"),
+		true);
+	s_albedo = bgfx::createUniform("s_albedo", bgfx::UniformType::Sampler);
+	s_material = bgfx::createUniform("u_material", bgfx::UniformType::Vec4);
 	// Draw in submit order, so translucent meshes drawn last land on top of what's behind them.
 	bgfx::setViewMode(0, bgfx::ViewMode::Sequential);
 
@@ -101,6 +131,9 @@ void renderShutdown()
 {
 	bgfx::destroy(s_imguiTexture);
 	bgfx::destroy(s_imguiProgram);
+	bgfx::destroy(s_material);
+	bgfx::destroy(s_albedo);
+	bgfx::destroy(s_texProgram);
 	bgfx::destroy(s_opacity);
 	bgfx::destroy(s_program);
 	bgfx::shutdown();
@@ -312,4 +345,47 @@ void renderImgui(ImDrawData* data)
 			bgfx::submit(kImguiView, s_imguiProgram);
 		}
 	}
+}
+
+Mesh meshCreateTextured(const std::vector<TexturedVertex>& verts, const std::vector<uint32_t>& indices)
+{
+	return {bgfx::createVertexBuffer(bgfx::copy(verts.data(), uint32_t(verts.size() * sizeof(TexturedVertex))), s_texLayout),
+		bgfx::createIndexBuffer(bgfx::copy(indices.data(), uint32_t(indices.size() * sizeof(uint32_t))), BGFX_BUFFER_INDEX32)};
+}
+
+bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels)
+{
+	// Full mip chain, so detailed textures don't shimmer at a distance. Box filter, sRGB-aware.
+	int levels = 1;
+	size_t bytes = size_t(width) * height * 4;
+	for (int w = width, h = height; w > 1 || h > 1; ++levels) {
+		w = std::max(1, w / 2);
+		h = std::max(1, h / 2);
+		bytes += size_t(w) * h * 4;
+	}
+	const bgfx::Memory* mem = bgfx::alloc(uint32_t(bytes));
+	std::memcpy(mem->data, pixels, size_t(width) * height * 4);
+	uint8_t* src = mem->data;
+	for (int w = width, h = height; w > 1 || h > 1;) {
+		uint8_t* dst = src + size_t(w) * h * 4;
+		bimg::imageRgba8Downsample2x2(dst, uint32_t(w), uint32_t(h), 1, uint32_t(w * 4), uint32_t(std::max(1, w / 2) * 4), src);
+		w = std::max(1, w / 2);
+		h = std::max(1, h / 2);
+		src = dst;
+	}
+	return bgfx::createTexture2D(uint16_t(width), uint16_t(height), true, 1, bgfx::TextureFormat::RGBA8,
+		BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC, mem);
+}
+
+void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const float model[16])
+{
+	bgfx::setTransform(model);
+	bgfx::setVertexBuffer(0, mesh.vb);
+	bgfx::setIndexBuffer(mesh.ib);
+	bgfx::setTexture(0, s_albedo, texture);
+	bgfx::setUniform(s_material, material);
+	// No culling: the glTF materials are two-sided.
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+		| BGFX_STATE_MSAA);
+	bgfx::submit(0, s_texProgram);
 }

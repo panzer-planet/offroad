@@ -1,0 +1,129 @@
+#include "model.h"
+
+#define CGLTF_IMPLEMENTATION
+#include <cgltf/cgltf.h>
+
+#include <bimg/decode.h>
+#include <bx/allocator.h>
+
+#include <cstdio>
+#include <unordered_map>
+
+static bgfx::TextureHandle loadTexture(const cgltf_image* image)
+{
+	static bx::DefaultAllocator allocator;
+	if (!image->buffer_view)
+		return BGFX_INVALID_HANDLE; // ponytail: only images embedded in a GLB, not external files
+	const void* bytes = cgltf_buffer_view_data(image->buffer_view);
+	bimg::ImageContainer* decoded = bimg::imageParse(&allocator, bytes, uint32_t(image->buffer_view->size),
+		bimg::TextureFormat::RGBA8);
+	if (!decoded)
+		return BGFX_INVALID_HANDLE;
+	const bgfx::TextureHandle texture = textureCreateRgba8(int(decoded->m_width), int(decoded->m_height), decoded->m_data);
+	bimg::imageFree(decoded);
+	return texture;
+}
+
+bool modelLoad(const char* path, Model& model)
+{
+	cgltf_options options{};
+	cgltf_data* data = nullptr;
+	if (cgltf_parse_file(&options, path, &data) != cgltf_result_success)
+		return false;
+	if (cgltf_load_buffers(&options, data, path) != cgltf_result_success) {
+		cgltf_free(data);
+		return false;
+	}
+
+	// Parts without a texture sample this, so one shader covers everything.
+	const uint32_t white = 0xffffffff;
+	model.textures.push_back(textureCreateRgba8(1, 1, &white));
+	std::unordered_map<const cgltf_image*, bgfx::TextureHandle> textures;
+
+	for (size_t n = 0; n < data->nodes_count; ++n) {
+		const cgltf_node& node = data->nodes[n];
+		if (!node.mesh)
+			continue;
+		std::vector<ModelPart> parts;
+		for (size_t p = 0; p < node.mesh->primitives_count; ++p) {
+			const cgltf_primitive& prim = node.mesh->primitives[p];
+			if (prim.type != cgltf_primitive_type_triangles || !prim.indices)
+				continue;
+			const cgltf_material* mat = prim.material;
+			const cgltf_texture_view* base = mat ? &mat->pbr_metallic_roughness.base_color_texture : nullptr;
+			const int uvSet = base && base->texture ? base->texcoord : 0;
+
+			const cgltf_accessor *position = nullptr, *normal = nullptr, *uv = nullptr;
+			for (size_t a = 0; a < prim.attributes_count; ++a) {
+				const cgltf_attribute& attr = prim.attributes[a];
+				if (attr.type == cgltf_attribute_type_position)
+					position = attr.data;
+				else if (attr.type == cgltf_attribute_type_normal)
+					normal = attr.data;
+				else if (attr.type == cgltf_attribute_type_texcoord && attr.index == uvSet)
+					uv = attr.data;
+			}
+			if (!position)
+				continue;
+
+			std::vector<TexturedVertex> verts(position->count);
+			for (size_t v = 0; v < verts.size(); ++v) {
+				TexturedVertex& out = verts[v];
+				cgltf_accessor_read_float(position, v, &out.x, 3);
+				out.ny = 1.0f;
+				if (normal)
+					cgltf_accessor_read_float(normal, v, &out.nx, 3);
+				if (uv)
+					cgltf_accessor_read_float(uv, v, &out.u, 2);
+			}
+			std::vector<uint32_t> indices(prim.indices->count);
+			for (size_t i = 0; i < indices.size(); ++i)
+				indices[i] = uint32_t(cgltf_accessor_read_index(prim.indices, i));
+
+			ModelPart part{meshCreateTextured(verts, indices), model.textures[0], {1.0f, 1.0f, 1.0f, 0.0f}};
+			if (mat) {
+				const float* factor = mat->pbr_metallic_roughness.base_color_factor;
+				part.material[0] = factor[0];
+				part.material[1] = factor[1];
+				part.material[2] = factor[2];
+				part.material[3] = mat->alpha_mode == cgltf_alpha_mode_mask ? mat->alpha_cutoff : 0.0f;
+				// ponytail: blended materials are drawn as cut-outs at 0.5; this truck has none.
+				if (mat->alpha_mode == cgltf_alpha_mode_blend)
+					part.material[3] = 0.5f;
+				if (base && base->texture && base->texture->image) {
+					auto [it, isNew] = textures.try_emplace(base->texture->image, bgfx::TextureHandle{bgfx::kInvalidHandle});
+					if (isNew) {
+						it->second = loadTexture(base->texture->image);
+						if (bgfx::isValid(it->second))
+							model.textures.push_back(it->second);
+					}
+					if (bgfx::isValid(it->second))
+						part.texture = it->second;
+				}
+			}
+			parts.push_back(part);
+		}
+		model.names.push_back(node.name ? node.name : "");
+		model.nodes.push_back(std::move(parts));
+	}
+	cgltf_free(data);
+	return true;
+}
+
+void modelDestroy(Model& model)
+{
+	for (std::vector<ModelPart>& parts : model.nodes)
+		for (ModelPart& part : parts)
+			meshDestroy(part.mesh);
+	for (bgfx::TextureHandle texture : model.textures)
+		bgfx::destroy(texture);
+	model = {};
+}
+
+void modelDraw(const Model& model, const char* node, const float mtx[16])
+{
+	for (size_t i = 0; i < model.names.size(); ++i)
+		if (model.names[i] == node)
+			for (const ModelPart& part : model.nodes[i])
+				meshDrawTextured(part.mesh, part.texture, part.material, mtx);
+}

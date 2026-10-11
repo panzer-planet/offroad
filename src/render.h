@@ -11,6 +11,13 @@ struct Vertex
 	uint32_t abgr;
 };
 
+struct TexturedVertex
+{
+	float x, y, z;
+	float nx, ny, nz;
+	float u, v;
+};
+
 struct Mesh
 {
 	bgfx::VertexBufferHandle vb;
@@ -36,5 +43,10 @@ Mesh meshBox(float hx, float hy, float hz, uint32_t abgr);
 // Axis along X. Caps alternate two colours so wheel rotation is visible.
 Mesh meshCylinder(float radius, float halfWidth, uint32_t tread, uint32_t hubA, uint32_t hubB);
 void meshDestroy(const Mesh& mesh);
+Mesh meshCreateTextured(const std::vector<TexturedVertex>& verts, const std::vector<uint32_t>& indices);
+// RGBA8 pixels, top row first; mipmaps are generated.
+bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels);
+// material: rgb tints the texture, a is the alpha cut-off (0 for opaque).
+void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const float model[16]);
 // opacity < 1 blends; draw those last.
 void meshDraw(const Mesh& mesh, const float model[16], float opacity = 1.0f);

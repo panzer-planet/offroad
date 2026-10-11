@@ -1,4 +1,5 @@
 #include "course.h"
+#include "model.h"
 #include "render.h"
 #include "sim.h"
 #include "ui.h"
@@ -189,6 +190,13 @@ int main()
 		markers.push_back(bar);
 	}
 
+	// The Defender (see CREDITS.md). Without it, or with F3, the physics shapes are drawn instead.
+	Model defender;
+	if (!modelLoad(OFFROAD_MODEL_FILE, defender))
+		std::fprintf(stderr, "can't load %s, drawing the physics shapes\n", OFFROAD_MODEL_FILE);
+	bool physicsView = defender.names.empty(), prevPhysicsView = false;
+	static const char* const kWheelNodes[kNumWheels] = {"Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"};
+
 	const Mesh axle = meshBox(kAxleHalfExtents[0], kAxleHalfExtents[1], kAxleHalfExtents[2], 0xff1e1e1e);
 	const Mesh wheel = meshCylinder(kWheelRadius, 0.5f * kWheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
 	const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -342,18 +350,29 @@ int main()
 		meshDraw(terrain, identity);
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);
-		for (int i = 0; i < 2; ++i) {
-			float axleMtx[16];
-			simAxleTransform(i, axleMtx);
-			meshDraw(axle, axleMtx);
+		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
+		if (physicsKey && !prevPhysicsView && !defender.names.empty())
+			physicsView = !physicsView;
+		prevPhysicsView = physicsKey;
+		if (physicsView) {
+			for (int i = 0; i < 2; ++i) {
+				float axleMtx[16];
+				simAxleTransform(i, axleMtx);
+				meshDraw(axle, axleMtx);
+			}
 		}
 		for (int i = 0; i < kNumWheels; ++i) {
 			float wheelMtx[16];
 			simWheelTransform(i, wheelMtx);
-			meshDraw(wheel, wheelMtx);
+			if (physicsView)
+				meshDraw(wheel, wheelMtx);
+			else
+				modelDraw(defender, kWheelNodes[i], wheelMtx);
 		}
-		// ponytail: see-through stand-in body so the axles and wheels show; opaque once the real mesh lands (M6).
-		meshDraw(body, bodyMtx, 0.35f);
+		if (physicsView)
+			meshDraw(body, bodyMtx, 0.35f); // see-through, so the axles and wheels show
+		else
+			modelDraw(defender, "Body", bodyMtx);
 
 		const SimStatus s = simStatus();
 		char gear[4];
@@ -366,7 +385,7 @@ int main()
 			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
 			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 		bgfx::dbgTextPrintf(1, 2, 0x08,
-			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  R restart  shift-R recover  F1 panels  F2 save 30 s");
+			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view");
 		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
 		uiFrame(simTime, stats, autopilot);
@@ -376,6 +395,7 @@ int main()
 	uiShutdown();
 	for (const Mesh* m : {&poleOrange, &poleWhite, &gatePole, &gateBar})
 		meshDestroy(*m);
+	modelDestroy(defender);
 	meshDestroy(wheel);
 	meshDestroy(axle);
 	meshDestroy(body);

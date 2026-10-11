@@ -1,6 +1,7 @@
 $input v_normal, v_color0, v_worldPos
 
 #include <bgfx_shader.sh>
+#include "lighting.sh"
 
 uniform vec4 u_opacity; // x: 1 = solid
 
@@ -39,16 +40,7 @@ void main()
 	float lines = max(gridLine(xz, 1.0, 1.0) * 0.12, gridLine(xz, 10.0, 1.5) * 0.3);
 	albedo *= 1.0 - ground * lines;
 
-	// Warm sun plus sky/ground hemisphere ambient, so faces turned away from the sun still read.
-	vec3 sunDir = normalize(vec3(0.4, 0.8, 0.3));
-	vec3 sun = vec3(1.0, 0.95, 0.85) * max(dot(n, sunDir), 0.0);
-	vec3 ambient = mix(vec3(0.22, 0.2, 0.17), vec3(0.42, 0.5, 0.6), 0.5 + 0.5 * n.y);
-	vec3 color = albedo * (sun + ambient);
-
-	// Distance fog into the clear colour (0x9ab8d4).
-	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-	float fog = 1.0 - exp(-length(v_worldPos - eye) * 0.006);
-	color = mix(color, vec3(0.604, 0.722, 0.831), fog);
+	vec3 color = shade(albedo, n, v_worldPos);
 
 	gl_FragColor = vec4(color, u_opacity.x);
 }
