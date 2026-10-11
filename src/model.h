@@ -20,6 +20,7 @@ struct Model
 {
 	std::vector<std::string> names;              // node names
 	std::vector<std::vector<ModelPart>> nodes;   // one entry per name, a part per primitive
+	std::vector<std::vector<float>> positions;   // per name: xyz of every vertex, e.g. for colliders
 	std::vector<bgfx::TextureHandle> textures;
 };
 
@@ -28,4 +29,7 @@ bool modelLoad(const char* path, Model& model);
 void modelDestroy(Model& model);
 // Draws the named node's meshes in the given frame. The node's own placement in the file is
 // ignored: the caller decides where it goes. Unknown names draw nothing.
-void modelDraw(const Model& model, const char* node, const float mtx[16]);
+// castShadow false for small stuff (grass) where a shadow isn't worth the draw.
+void modelDraw(const Model& model, const char* node, const float mtx[16], bool castShadow = true);
+// Vertex positions of the named node (empty if unknown).
+const std::vector<float>& modelPositions(const Model& model, const char* node);

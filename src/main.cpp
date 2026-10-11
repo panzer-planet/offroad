@@ -3,6 +3,7 @@
 #include "dust.h"
 #include "model.h"
 #include "render.h"
+#include "scenery.h"
 #include "sim.h"
 #include "ui.h"
 
@@ -189,6 +190,7 @@ int main()
 		std::fprintf(stderr, "no audio device, running silent\n");
 	courseInit();
 	courseRestart(); // on the run-up to the line, facing down the course
+	sceneryInit(OFFROAD_SCENERY_DIR);
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
 	// and a start/finish gate with a red crossbar.
 	const Mesh poleOrange = meshBox(0.08f, 0.6f, 0.08f, 0xff1a8cff);
@@ -469,6 +471,7 @@ int main()
 		meshDrawTerrain(terrain, ground, identity);
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);
+		sceneryDraw(eye, pos);
 		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
 		if (physicsKey && !prevPhysicsView && !defender.names.empty())
 			physicsView = !physicsView;
@@ -529,6 +532,7 @@ int main()
 		renderEndFrame();
 	}
 
+	sceneryShutdown();
 	audioShutdown();
 	uiShutdown();
 	for (const Mesh* m : {&poleOrange, &poleWhite, &gatePole, &gateBar})

@@ -591,9 +591,15 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 }
 
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
-	const float material[4], const float pbr[4], const float model[16])
+	const float material[4], const float pbr[4], const float model[16], bool casts)
 {
-	castShadow(mesh, model);
+	if (casts) {
+		castShadow(mesh, model); // leaves the buffers bound for the draw below
+	} else {
+		bgfx::setTransform(model);
+		bgfx::setVertexBuffer(0, mesh.vb);
+		bgfx::setIndexBuffer(mesh.ib);
+	}
 	bindLighting();
 	bgfx::setTexture(0, s_albedo, texture);
 	bgfx::setTexture(1, s_metalRough, metalRough);

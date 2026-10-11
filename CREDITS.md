@@ -20,3 +20,14 @@ Ground textures from [Poly Haven](https://polyhaven.com), [CC0](https://creative
 | sand.jpg | [Sand 01](https://polyhaven.com/a/sand_01) | Rob Tuytel |
 | mud.jpg | [Brown Mud 03](https://polyhaven.com/a/brown_mud_03) | Rob Tuytel |
 | gravel.jpg | [Gravel Floor](https://polyhaven.com/a/gravel_floor) | Jenelle van Heerden, Matterfield |
+
+## Scenery models
+
+From [Poly Haven](https://polyhaven.com), CC0, reduced for real time in Blender (leaf cards, decimation)
+and exported to `assets/models/foliage/`:
+
+| File | Poly Haven asset | Author |
+|---|---|---|
+| tree_syringa.glb | [Tree Small 02](https://polyhaven.com/a/tree_small_02) (*Burkea africana*, wild syringa) | Rico Cilliers |
+| boulder_karoo.glb | [Namaqualand Boulder 03](https://polyhaven.com/a/namaqualand_boulder_03) | Dario Barresi, Jenelle van Heerden |
+| grass_tuft.glb | [Grass Medium 02](https://polyhaven.com/a/grass_medium_02) (one tuft) | Rico Cilliers |

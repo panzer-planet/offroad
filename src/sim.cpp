@@ -12,6 +12,7 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
@@ -826,6 +827,32 @@ void simSetTyrePressure(float bar)
 void simOverrideSurface(int surface)
 {
 	s_surfaceOverride = surface;
+}
+
+static void addStatic(const ShapeSettings& settings, RVec3Arg position, QuatArg rotation)
+{
+	const ShapeSettings::ShapeResult shape = settings.Create();
+	if (shape.HasError())
+		return;
+	BodyCreationSettings body(shape.Get(), position, rotation, EMotionType::Static, Layers::kStatic);
+	body.mFriction = kSurfaces[kRock].mu;
+	s_physics->GetBodyInterface().CreateAndAddBody(body, EActivation::DontActivate);
+}
+
+void simAddTrunk(float x, float z, float radius, float height)
+{
+	addStatic(CylinderShapeSettings(0.5f * height, radius), RVec3(x, simTerrainHeight(x, z) + 0.5f * height, z),
+		Quat::sIdentity());
+}
+
+void simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count)
+{
+	Array<Vec3> hull;
+	hull.reserve(size_t(count));
+	for (int i = 0; i < count; ++i)
+		hull.push_back(scale * Vec3(points[3 * i], points[3 * i + 1], points[3 * i + 2]));
+	addStatic(ConvexHullShapeSettings(hull), RVec3(x, simTerrainHeight(x, z) - sink, z),
+		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
 }
 
 void simPlace(float x, float z, float yawDeg)

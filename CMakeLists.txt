@@ -76,7 +76,8 @@ foreach(SHADER fs_lit fs_tex fs_sky fs_terrain)
   add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/lighting.sh)
 endforeach()
 
-add_executable(offroad src/main.cpp src/audio.cpp src/course.cpp src/dust.cpp src/model.cpp src/render.cpp src/sim.cpp src/ui.cpp
+add_executable(offroad src/main.cpp src/audio.cpp src/course.cpp src/dust.cpp src/model.cpp src/render.cpp
+  src/scenery.cpp src/sim.cpp src/ui.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/vs_sky.sc shaders/fs_sky.sc
   shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/lighting.sh)
@@ -86,7 +87,8 @@ target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SO
 # ponytail: params live in the source tree for hot reload while developing; ship next to the exe later.
 target_compile_definitions(offroad PRIVATE OFFROAD_PARAMS_FILE="${CMAKE_SOURCE_DIR}/params/defender.json"
   OFFROAD_MODEL_FILE="${CMAKE_SOURCE_DIR}/assets/models/defender110.glb"
-  OFFROAD_TEXTURE_DIR="${CMAKE_SOURCE_DIR}/assets/textures/")
+  OFFROAD_TEXTURE_DIR="${CMAKE_SOURCE_DIR}/assets/textures/"
+  OFFROAD_SCENERY_DIR="${CMAKE_SOURCE_DIR}/assets/models/foliage/")
 target_link_libraries(offroad PRIVATE bgfx bimg_decode bimg bx glfw Jolt imgui)
 
 add_executable(vehicle_test tests/vehicle_test.cpp src/sim.cpp)

@@ -58,6 +58,7 @@ bool modelLoad(const char* path, Model& model)
 		if (!node.mesh)
 			continue;
 		std::vector<ModelPart> parts;
+		std::vector<float> positions;
 		for (size_t p = 0; p < node.mesh->primitives_count; ++p) {
 			const cgltf_primitive& prim = node.mesh->primitives[p];
 			if (prim.type != cgltf_primitive_type_triangles || !prim.indices)
@@ -89,6 +90,8 @@ bool modelLoad(const char* path, Model& model)
 				if (uv)
 					cgltf_accessor_read_float(uv, v, &out.u, 2);
 			}
+			for (const TexturedVertex& v : verts)
+				positions.insert(positions.end(), {v.x, v.y, v.z});
 			std::vector<uint32_t> indices(prim.indices->count);
 			for (size_t i = 0; i < indices.size(); ++i)
 				indices[i] = uint32_t(cgltf_accessor_read_index(prim.indices, i));
@@ -116,6 +119,7 @@ bool modelLoad(const char* path, Model& model)
 		}
 		model.names.push_back(node.name ? node.name : "");
 		model.nodes.push_back(std::move(parts));
+		model.positions.push_back(std::move(positions));
 	}
 	cgltf_free(data);
 	return true;
@@ -131,10 +135,19 @@ void modelDestroy(Model& model)
 	model = {};
 }
 
-void modelDraw(const Model& model, const char* node, const float mtx[16])
+void modelDraw(const Model& model, const char* node, const float mtx[16], bool castShadow)
 {
 	for (size_t i = 0; i < model.names.size(); ++i)
 		if (model.names[i] == node)
 			for (const ModelPart& part : model.nodes[i])
-				meshDrawTextured(part.mesh, part.texture, part.metalRough, part.material, part.pbr, mtx);
+				meshDrawTextured(part.mesh, part.texture, part.metalRough, part.material, part.pbr, mtx, castShadow);
+}
+
+const std::vector<float>& modelPositions(const Model& model, const char* node)
+{
+	static const std::vector<float> kNone;
+	for (size_t i = 0; i < model.names.size(); ++i)
+		if (model.names[i] == node)
+			return model.positions[i];
+	return kNone;
 }
