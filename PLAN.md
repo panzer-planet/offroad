@@ -165,6 +165,9 @@ Plus a sanity rig in-game: record input traces, replay them, diff telemetry afte
 - **Per-vehicle engine sound** (requested, for future cars): the synth's numbers (cylinders,
   resonances, pipe length, silencer, clatter, turbo) are hard-coded in `src/audio.cpp`; move them
   into the vehicle's params JSON (`params/defender.json`) beside the drivetrain.
+  The synth has hit its realism ceiling ("unrealistic and unrefined"): the real upgrade is recorded
+  loops (diesel at a few rpm, on/off load, from freesound CC0/CC-BY) crossfaded and pitch-shifted by
+  rpm, with the synth turbo and clatter layered on top.
 
 ## Deliberately deferred
 
