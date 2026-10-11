@@ -243,8 +243,12 @@ void renderImguiShutdown()
 static void updateTexture(ImTextureData* tex)
 {
 	if (tex->Status == ImTextureStatus_WantCreate) {
+		// Created empty, then filled: a bgfx texture created with data is immutable, and ImGui bakes
+		// new glyphs into this one whenever a new font size shows up.
 		const bgfx::TextureHandle handle = bgfx::createTexture2D(uint16_t(tex->Width), uint16_t(tex->Height), false, 1,
-			bgfx::TextureFormat::RGBA8, 0, bgfx::copy(tex->GetPixels(), uint32_t(tex->GetSizeInBytes())));
+			bgfx::TextureFormat::RGBA8, 0);
+		bgfx::updateTexture2D(handle, 0, 0, 0, 0, uint16_t(tex->Width), uint16_t(tex->Height),
+			bgfx::copy(tex->GetPixels(), uint32_t(tex->GetSizeInBytes())));
 		tex->SetTexID(ImTextureID(handle.idx));
 		tex->SetStatus(ImTextureStatus_OK);
 	} else if (tex->Status == ImTextureStatus_WantUpdates) {

@@ -105,7 +105,14 @@ int main()
 		return 1;
 	}
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-	GLFWwindow* window = glfwCreateWindow(1280, 720, "Offroad", nullptr, nullptr);
+	// 85% of the main screen's usable area, centred: room for both panels and the dashboard.
+	int areaX = 0, areaY = 0, areaW = 1280, areaH = 720;
+	if (GLFWmonitor* monitor = glfwGetPrimaryMonitor())
+		glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
+	const int windowW = std::max(1280, areaW * 85 / 100), windowH = std::max(720, areaH * 85 / 100);
+	glfwWindowHint(GLFW_POSITION_X, areaX + (areaW - windowW) / 2);
+	glfwWindowHint(GLFW_POSITION_Y, areaY + (areaH - windowH) / 2);
+	GLFWwindow* window = glfwCreateWindow(windowW, windowH, "Offroad", nullptr, nullptr);
 	if (!window) {
 		std::fprintf(stderr, "glfwCreateWindow failed\n");
 		glfwTerminate();

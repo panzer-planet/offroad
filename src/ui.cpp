@@ -6,6 +6,7 @@
 #include <imgui_impl_glfw.h>
 #include <implot.h>
 
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -308,6 +309,99 @@ static void paramsWindow()
 	ImGui::End();
 }
 
+// Round gauge: 270 degree sweep from bottom left, clockwise. Labels every major tick, divided by labelDiv.
+static void gauge(ImDrawList* dl, ImVec2 c, float r, float value, float maxValue, float major, int minors,
+	float redFrom, float labelDiv, const char* title, const char* readout)
+{
+	constexpr float kStart = 0.75f * 3.14159265f, kSweep = 1.5f * 3.14159265f;
+	auto angle = [&](float v) { return kStart + kSweep * std::clamp(v / maxValue, 0.0f, 1.0f); };
+	auto at = [&](float a, float radius) { return ImVec2(c.x + std::cos(a) * radius, c.y + std::sin(a) * radius); };
+	dl->AddCircleFilled(c, r, IM_COL32(18, 20, 24, 255), 48);
+	dl->AddCircle(c, r, IM_COL32(90, 95, 105, 255), 48, 2.0f);
+	if (redFrom < maxValue) {
+		dl->PathArcTo(c, r * 0.88f, angle(redFrom), angle(maxValue), 16);
+		dl->PathStroke(IM_COL32(200, 40, 30, 255), 0, r * 0.08f);
+	}
+	const float step = major / float(minors);
+	for (int k = 0; k * step <= maxValue + 0.01f; ++k) {
+		const bool isMajor = k % minors == 0;
+		const float a = angle(k * step);
+		dl->AddLine(at(a, r * (isMajor ? 0.78f : 0.85f)), at(a, r * 0.94f), IM_COL32(230, 230, 230, 255),
+			isMajor ? 2.0f : 1.0f);
+		if (isMajor) {
+			char text[8];
+			std::snprintf(text, sizeof(text), "%.0f", k * step / labelDiv);
+			const ImVec2 size = ImGui::CalcTextSize(text);
+			const ImVec2 p = at(a, r * 0.62f);
+			dl->AddText(ImVec2(p.x - size.x * 0.5f, p.y - size.y * 0.5f), IM_COL32(230, 230, 230, 255), text);
+		}
+	}
+	ImVec2 size = ImGui::CalcTextSize(title);
+	dl->AddText(ImVec2(c.x - size.x * 0.5f, c.y - r * 0.38f), IM_COL32(150, 155, 165, 255), title);
+	size = ImGui::CalcTextSize(readout);
+	dl->AddText(ImVec2(c.x - size.x * 0.5f, c.y + r * 0.42f), IM_COL32(255, 255, 255, 255), readout);
+	const float a = angle(value);
+	dl->AddLine(at(a + 3.14159265f, r * 0.12f), at(a, r * 0.86f), IM_COL32(255, 120, 30, 255), 3.0f);
+	dl->AddCircleFilled(c, r * 0.07f, IM_COL32(60, 60, 64, 255));
+}
+
+// Tell-tale lamp: dark when off, lit in its colour when on.
+static void lamp(ImDrawList* dl, ImVec2 p, ImVec2 size, const char* text, bool on, ImU32 colour)
+{
+	dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), on ? colour : IM_COL32(38, 40, 46, 255), 4.0f);
+	const ImVec2 t = ImGui::CalcTextSize(text);
+	dl->AddText(ImVec2(p.x + (size.x - t.x) * 0.5f, p.y + (size.y - t.y) * 0.5f),
+		on ? IM_COL32(15, 15, 15, 255) : IM_COL32(85, 88, 96, 255), text);
+}
+
+// The Puma's instrument cluster, roughly: tacho and speedo with the warning lamps between them.
+static void dashboard(float t)
+{
+	const SimStatus st = simStatus();
+	const float handBrake = s_sampleCount ? s_samples[(s_sampleHead + kRecordSteps - 1) % kRecordSteps].input.handBrake : 0.0f;
+	const ImVec2 display = ImGui::GetIO().DisplaySize;
+	const ImVec2 size(600.0f, 200.0f);
+	const ImVec2 origin((display.x - size.x) * 0.5f, display.y - size.y - 10.0f);
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(10, 11, 14, 225), 22.0f);
+
+	const float r = 88.0f;
+	char text[32];
+	std::snprintf(text, sizeof(text), "%4.0f rpm", st.rpm);
+	gauge(dl, ImVec2(origin.x + 100.0f, origin.y + 100.0f), r, st.rpm, 5000.0f, 1000.0f, 4, 4000.0f, 1000.0f,
+		"x1000 r/min", text);
+	std::snprintf(text, sizeof(text), "%3.0f km/h", std::abs(st.speedKmh));
+	gauge(dl, ImVec2(origin.x + size.x - 100.0f, origin.y + 100.0f), r, std::abs(st.speedKmh), 160.0f, 20.0f, 2,
+		1e9f, 1.0f, "km/h", text);
+
+	// Centre column: gear, then the lamps.
+	const float cx = origin.x + size.x * 0.5f;
+	std::snprintf(text, sizeof(text), "%s", st.gear < 0 ? "R" : st.gear == 0 ? "N" : "");
+	if (st.gear > 0)
+		std::snprintf(text, sizeof(text), "%d", st.gear);
+	const float big = ImGui::GetFontSize() * 2.6f;
+	const ImVec2 gearSize = ImGui::CalcTextSize(text);
+	dl->AddText(ImGui::GetFont(), big, ImVec2(cx - gearSize.x * 1.3f, origin.y + 14.0f), IM_COL32(255, 255, 255, 255), text);
+	const char* mode = st.manual ? "MANUAL" : "AUTO";
+	const ImVec2 modeSize = ImGui::CalcTextSize(mode);
+	dl->AddText(ImVec2(cx - modeSize.x * 0.5f, origin.y + 14.0f + big), IM_COL32(150, 155, 165, 255), mode);
+
+	const bool flash = std::fmod(t, 0.5f) < 0.25f; // the real ETC lamp flashes while it works
+	const ImVec2 lampSize(84.0f, 22.0f);
+	const float lx = cx - lampSize.x - 4.0f, rx = cx + 4.0f;
+	float y = origin.y + 92.0f;
+	const ImU32 red = IM_COL32(225, 45, 35, 255), amber = IM_COL32(245, 165, 20, 255), green = IM_COL32(60, 200, 80, 255);
+	lamp(dl, ImVec2(lx, y), lampSize, "BRAKE", handBrake > 0.0f, red);
+	lamp(dl, ImVec2(rx, y), lampSize, "DIFF LOCK", st.centreDiffLocked, amber);
+	y += lampSize.y + 6.0f;
+	lamp(dl, ImVec2(lx, y), lampSize, st.tractionControl ? "TC" : "TC OFF",
+		!st.tractionControl || (st.tcActive && flash), amber);
+	lamp(dl, ImVec2(rx, y), lampSize, "ABS", !st.abs, amber);
+	y += lampSize.y + 6.0f;
+	lamp(dl, ImVec2(lx, y), lampSize, "LOW", st.lowRange, green);
+	lamp(dl, ImVec2(rx, y), lampSize, "ABS ACTIVE", st.absActive, amber);
+}
+
 void uiFrame(double simTime, const FrameStats& stats)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
@@ -328,6 +422,7 @@ void uiFrame(double simTime, const FrameStats& stats)
 		telemetryWindow(t);
 		paramsWindow();
 	}
+	dashboard(t);
 	ImGui::Render();
 	renderImgui(ImGui::GetDrawData());
 }
