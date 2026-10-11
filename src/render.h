@@ -39,6 +39,15 @@ void renderImguiShutdown();
 // Draws over the 3D view. Call between renderBeginFrame and renderEndFrame.
 void renderImgui(ImDrawData* data);
 
+struct Billboard
+{
+	float x, y, z;
+	float size;    // m across
+	uint32_t abgr; // alpha is opacity at the centre
+};
+// Soft round sprites facing the camera, blended over the scene. Draw after everything solid.
+void renderBillboards(const Billboard* billboards, int count);
+
 Mesh meshCreate(const std::vector<Vertex>& verts, const std::vector<uint32_t>& indices);
 Mesh meshBox(float hx, float hy, float hz, uint32_t abgr);
 // Axis along X. Caps alternate two colours so wheel rotation is visible.

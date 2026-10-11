@@ -13,18 +13,24 @@
 #include <generated/shaders/spirv/fs_tex.sc.bin.h>
 #include <generated/shaders/spirv/vs_shadow.sc.bin.h>
 #include <generated/shaders/spirv/fs_shadow.sc.bin.h>
+#include <generated/shaders/spirv/vs_dust.sc.bin.h>
+#include <generated/shaders/spirv/fs_dust.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
 #include <generated/shaders/glsl/fs_tex.sc.bin.h>
 #include <generated/shaders/glsl/vs_shadow.sc.bin.h>
 #include <generated/shaders/glsl/fs_shadow.sc.bin.h>
+#include <generated/shaders/glsl/vs_dust.sc.bin.h>
+#include <generated/shaders/glsl/fs_dust.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
 #include <generated/shaders/essl/fs_tex.sc.bin.h>
 #include <generated/shaders/essl/vs_shadow.sc.bin.h>
 #include <generated/shaders/essl/fs_shadow.sc.bin.h>
+#include <generated/shaders/essl/vs_dust.sc.bin.h>
+#include <generated/shaders/essl/fs_dust.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -32,6 +38,8 @@
 #	include <generated/shaders/metal/fs_tex.sc.bin.h>
 #	include <generated/shaders/metal/vs_shadow.sc.bin.h>
 #	include <generated/shaders/metal/fs_shadow.sc.bin.h>
+#	include <generated/shaders/metal/vs_dust.sc.bin.h>
+#	include <generated/shaders/metal/fs_dust.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -39,12 +47,16 @@
 #	include <generated/shaders/dxbc/fs_tex.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_shadow.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_shadow.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_dust.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_dust.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
 #	include <generated/shaders/dxil/fs_tex.sc.bin.h>
 #	include <generated/shaders/dxil/vs_shadow.sc.bin.h>
 #	include <generated/shaders/dxil/fs_shadow.sc.bin.h>
+#	include <generated/shaders/dxil/vs_dust.sc.bin.h>
+#	include <generated/shaders/dxil/fs_dust.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -63,6 +75,8 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_tex),
 	BGFX_EMBEDDED_SHADER(vs_shadow),
 	BGFX_EMBEDDED_SHADER(fs_shadow),
+	BGFX_EMBEDDED_SHADER(vs_dust),
+	BGFX_EMBEDDED_SHADER(fs_dust),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -85,6 +99,9 @@ static bgfx::ProgramHandle s_shadowProgram;
 static bgfx::FrameBufferHandle s_shadowMap;
 static bgfx::UniformHandle s_shadowSampler, s_sunUniform, s_lightMtxUniform;
 static float s_lightMtx[16];
+static bgfx::VertexLayout s_billboardLayout;
+static bgfx::ProgramHandle s_billboardProgram;
+static float s_view[16]; // this frame's camera, for facing billboards at it
 static bgfx::VertexLayout s_imguiLayout;
 static bgfx::ProgramHandle s_imguiProgram;
 static bgfx::UniformHandle s_imguiTexture;
@@ -162,6 +179,15 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	bgfx::setViewFrameBuffer(kShadowView, s_shadowMap);
 	bgfx::setViewRect(kShadowView, 0, 0, kShadowSize, kShadowSize);
 	bgfx::setViewClear(kShadowView, BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
+	s_billboardLayout.begin()
+		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+		.end();
+	s_billboardProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_dust"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_dust"),
+		true);
 	const bgfx::ViewId order[] = {kShadowView, 0, kImguiView};
 	bgfx::setViewOrder(0, 3, order);
 	return true;
@@ -171,6 +197,7 @@ void renderShutdown()
 {
 	bgfx::destroy(s_imguiTexture);
 	bgfx::destroy(s_imguiProgram);
+	bgfx::destroy(s_billboardProgram);
 	bgfx::destroy(s_lightMtxUniform);
 	bgfx::destroy(s_sunUniform);
 	bgfx::destroy(s_shadowSampler);
@@ -224,6 +251,7 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	bx::mtxProj(proj, 60.0f, float(width) / float(height), 0.1f, 1000.0f,
 		bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
 	bgfx::setViewTransform(0, view, proj);
+	std::copy(std::begin(view), std::end(view), s_view);
 	bgfx::touch(0);
 	bgfx::dbgTextClear();
 }
@@ -477,4 +505,42 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, const float
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
 		| BGFX_STATE_MSAA);
 	bgfx::submit(0, s_texProgram);
+}
+
+void renderBillboards(const Billboard* billboards, int count)
+{
+	struct BillboardVertex
+	{
+		float x, y, z, u, v;
+		uint32_t abgr;
+	};
+	count = int(bgfx::getAvailTransientVertexBuffer(uint32_t(count) * 4, s_billboardLayout) / 4);
+	if (count == 0)
+		return;
+	bgfx::TransientVertexBuffer tvb;
+	bgfx::TransientIndexBuffer tib;
+	bgfx::allocTransientVertexBuffer(&tvb, uint32_t(count) * 4, s_billboardLayout);
+	bgfx::allocTransientIndexBuffer(&tib, uint32_t(count) * 6, true);
+	// The camera's right and up axes are the first two rows of the view matrix.
+	const float right[3] = {s_view[0], s_view[4], s_view[8]}, up[3] = {s_view[1], s_view[5], s_view[9]};
+	auto* verts = reinterpret_cast<BillboardVertex*>(tvb.data);
+	auto* indices = reinterpret_cast<uint32_t*>(tib.data);
+	for (int i = 0; i < count; ++i) {
+		const Billboard& b = billboards[i];
+		const float h = 0.5f * b.size;
+		static constexpr float kCorners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+		for (int c = 0; c < 4; ++c) {
+			const float sx = kCorners[c][0] * h, sy = kCorners[c][1] * h;
+			verts[i * 4 + c] = {b.x + right[0] * sx + up[0] * sy, b.y + right[1] * sx + up[1] * sy,
+				b.z + right[2] * sx + up[2] * sy, 0.5f + 0.5f * kCorners[c][0], 0.5f + 0.5f * kCorners[c][1], b.abgr};
+		}
+		const uint32_t base = uint32_t(i) * 4;
+		const uint32_t quad[6] = {base, base + 1, base + 2, base, base + 2, base + 3};
+		std::copy(std::begin(quad), std::end(quad), indices + i * 6);
+	}
+	bgfx::setVertexBuffer(0, &tvb);
+	bgfx::setIndexBuffer(&tib);
+	// Blended over the scene, depth-tested but not written, so puffs overlap softly.
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
+	bgfx::submit(0, s_billboardProgram);
 }

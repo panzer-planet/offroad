@@ -1,0 +1,6 @@
+#pragma once
+
+// Dust kicked up by the wheels: how much depends on wheelspin, speed and the surface (none off rock).
+void dustUpdate(float dt);
+// Draw after everything solid.
+void dustDraw();

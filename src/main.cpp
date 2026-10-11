@@ -1,4 +1,5 @@
 #include "course.h"
+#include "dust.h"
 #include "model.h"
 #include "render.h"
 #include "sim.h"
@@ -453,6 +454,9 @@ int main()
 			meshDraw(body, bodyMtx, 0.35f); // see-through, so the axles and wheels show
 		else
 			modelDraw(defender, "Body", bodyMtx);
+
+		dustUpdate(frameDt);
+		dustDraw();
 
 		const SimStatus s = simStatus();
 		char gear[4];
