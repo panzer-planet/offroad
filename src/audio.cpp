@@ -113,7 +113,7 @@ namespace
 			const float crack = knock * noise();
 			const float clatter = (clackLow.run(crack, 1200.0f, 600.0f, sampleRate)
 				+ 0.5f * clackHigh.run(crack, 2400.0f, 1000.0f, sampleRate))
-				* 0.8f * (1.0f - 0.45f * rev) * (0.7f + 0.3f * throttle);
+				* 0.8f * (1.0f - 0.85f * rev) * (0.7f + 0.3f * throttle);
 
 			// Turbo: boost builds above ~1300 rpm under throttle, lags on the way up and spools down
 			// slower. A whistle that climbs with turbine speed, and a breathy whoosh.
@@ -136,7 +136,7 @@ namespace
 			pipeLp += (pipe[pipePos] - pipeLp) * (1.0f - std::exp(-2.0f * kPi * 900.0f / sampleRate)); // wall losses
 			const float inPipe = gas - 0.25f * pipeLp;
 			pipe[pipePos] = inPipe;
-			const float muffle = 1.0f - std::exp(-2.0f * kPi * (220.0f + 0.08f * rpm + 200.0f * throttle) / sampleRate);
+			const float muffle = 1.0f - std::exp(-2.0f * kPi * (220.0f + 0.03f * rpm + 150.0f * throttle) / sampleRate);
 			mufflerLp += (inPipe - mufflerLp) * muffle;
 			mufflerLp2 += (mufflerLp - mufflerLp2) * muffle;
 			// What radiates from the tailpipe is the change in flow, not the mean: block the DC.
