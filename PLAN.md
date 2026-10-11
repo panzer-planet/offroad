@@ -154,6 +154,15 @@ Accuracy claims need checks. `tests/vehicle_test.cpp` runs headless (no bgfx) an
 
 Plus a sanity rig in-game: record input traces, replay them, diff telemetry after changes.
 
+## Next up
+
+- **Large maps and a LOD system** (requested): the 512 m single-mesh terrain and per-object draws
+  won't scale. Terrain in chunks with distance LOD (geomipmapping or clipmaps) and skirts; physics
+  heightfield per chunk, loaded around the truck; object LODs (mesh LODs, then billboard impostors
+  for distant trees) chosen by screen size; instanced drawing for scenery; streaming chunks of
+  terrain + scenery in and out; shadow cascades so near shadows stay sharp over a big map.
+- Foliage: wild syringa trees, Karoo boulders (colliders, climbable), grass tufts.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
