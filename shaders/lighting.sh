@@ -1,7 +1,7 @@
 // Shared by the lit shaders: one sun with a shadow map, a sky/ground hemisphere ambient and distance fog.
 uniform vec4 u_sun;      // xyz: direction towards the sun
 uniform mat4 u_lightMtx; // world -> shadow map texture space
-SAMPLER2DSHADOW(s_shadowMap, 4);
+SAMPLER2DSHADOW(s_shadowMap, 7); // stage 7: the terrain uses 0-6
 
 // 0 in shadow, 1 lit. Four hardware-filtered taps soften the edge; outside the map counts as lit.
 float sunVisibility(vec3 worldPos, vec3 n)

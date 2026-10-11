@@ -20,8 +20,10 @@
 #include <GLFW/glfw3native.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 static void* nativeWindow(GLFWwindow* w)
 {
@@ -43,39 +45,40 @@ static void* nativeDisplay()
 #endif
 }
 
-static uint32_t lerpColor(uint32_t a, uint32_t b, float t)
-{
-	uint32_t out = 0;
-	for (int shift = 0; shift < 32; shift += 8) {
-		const float ca = float((a >> shift) & 0xff), cb = float((b >> shift) & 0xff);
-		out |= uint32_t(ca + (cb - ca) * t) << shift;
-	}
-	return out;
-}
-
 static Mesh meshTerrain(const Terrain& t)
 {
-	const uint32_t grass = kSurfaces[kDirt].abgr, dirt = 0xff4b6e8c;
 	const int n = t.samples;
 	auto h = [&](int x, int z) {
 		return t.heights[size_t(std::clamp(z, 0, n - 1)) * n + std::clamp(x, 0, n - 1)];
 	};
 
-	// Colour per sample: the surface's own colour; dirt shades from grass on the flat to bare earth
-	// on slopes. Blurred over 3x3 below so patch edges blend.
-	std::vector<uint32_t> base(size_t(n) * n);
+	// Texture weights per sample (grass, earth, rock, sand, mud, gravel): the surface's own texture;
+	// dirt is grass on the flat giving way to bare earth from ~20 degrees. Blurred over 3x3 below so
+	// patch edges blend.
+	std::vector<std::array<float, kGroundTextures>> base(size_t(n) * n);
 	for (int z = 0; z < n; ++z) {
 		for (int x = 0; x < n; ++x) {
 			const size_t i = size_t(z) * n + x;
 			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * t.spacing);
 			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * t.spacing);
 			const float ny = 1.0f / std::sqrt(dx * dx + 1.0f + dz * dz);
-			base[i] = t.surfaces[i] != kDirt ? kSurfaces[t.surfaces[i]].abgr
-				: ny > 0.94f ? grass : lerpColor(grass, dirt, std::min((0.94f - ny) / 0.12f, 1.0f));
+			auto& w = base[i];
+			w.fill(0.0f);
+			switch (t.surfaces[i]) {
+			case kRock: w[2] = 1.0f; break;
+			case kSand: w[3] = 1.0f; break;
+			case kMud: w[4] = 1.0f; break;
+			case kGravel: w[5] = 1.0f; break;
+			default: {
+				const float grass = std::clamp((ny - 0.88f) / 0.06f, 0.0f, 1.0f);
+				w[0] = grass;
+				w[1] = 1.0f - grass;
+			}
+			}
 		}
 	}
 
-	std::vector<Vertex> verts;
+	std::vector<TerrainVertex> verts;
 	verts.reserve(size_t(n) * n);
 	for (int z = 0; z < n; ++z) {
 		for (int x = 0; x < n; ++x) {
@@ -83,16 +86,18 @@ static Mesh meshTerrain(const Terrain& t)
 			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * t.spacing);
 			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * t.spacing);
 			const float len = std::sqrt(dx * dx + 1.0f + dz * dz);
-			float rgb[3] = {};
+			std::array<float, kGroundTextures> w{};
 			for (int oz = -1; oz <= 1; ++oz)
 				for (int ox = -1; ox <= 1; ++ox) {
-					const uint32_t c = base[size_t(std::clamp(z + oz, 0, n - 1)) * n + std::clamp(x + ox, 0, n - 1)];
-					for (int k = 0; k < 3; ++k)
-						rgb[k] += float((c >> (8 * k)) & 0xff) / 9.0f;
+					const auto& b = base[size_t(std::clamp(z + oz, 0, n - 1)) * n + std::clamp(x + ox, 0, n - 1)];
+					for (int k = 0; k < kGroundTextures; ++k)
+						w[k] += b[k] / 9.0f;
 				}
-			const uint32_t color = uint32_t(rgb[0]) | uint32_t(rgb[1]) << 8 | uint32_t(rgb[2]) << 16;
+			uint32_t packed = 0;
+			for (int k = 0; k < 4; ++k)
+				packed |= uint32_t(std::lround(w[k] * 255.0f)) << (8 * k);
 			verts.push_back({t.originX + float(x) * t.spacing, h(x, z), t.originZ + float(z) * t.spacing,
-				-dx / len, 1.0f / len, -dz / len, color}); // alpha 0 = ground detail in fs_lit
+				-dx / len, 1.0f / len, -dz / len, packed, w[4], w[5]});
 		}
 	}
 
@@ -106,7 +111,7 @@ static Mesh meshTerrain(const Terrain& t)
 			indices.insert(indices.end(), {i, below, i + 1, i + 1, below, below + 1});
 		}
 	}
-	return meshCreate(verts, indices);
+	return meshCreateTerrain(verts, indices);
 }
 
 static float axis(GLFWwindow* w, int positiveKey, int negativeKey)
@@ -167,6 +172,18 @@ int main()
 	uiInit(window, OFFROAD_PARAMS_FILE);
 
 	const Mesh terrain = meshTerrain(simTerrain());
+	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
+	bgfx::TextureHandle ground[kGroundTextures];
+	for (int i = 0; i < kGroundTextures; ++i) {
+		static const char* const kNames[kGroundTextures] = {"grass", "earth", "rock", "sand", "mud", "gravel"};
+		const std::string path = std::string(OFFROAD_TEXTURE_DIR) + kNames[i] + ".jpg";
+		ground[i] = textureLoadFile(path.c_str());
+		if (!bgfx::isValid(ground[i])) {
+			std::fprintf(stderr, "can't load %s\n", path.c_str());
+			const uint32_t grey = 0xff808080;
+			ground[i] = textureCreateRgba8(1, 1, &grey);
+		}
+	}
 	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
@@ -449,7 +466,7 @@ int main()
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
 
 		renderBeginFrame(width, height, eye, at, pos);
-		meshDraw(terrain, identity);
+		meshDrawTerrain(terrain, ground, identity);
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);
 		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
@@ -520,6 +537,8 @@ int main()
 	meshDestroy(wheel);
 	meshDestroy(axle);
 	meshDestroy(body);
+	for (bgfx::TextureHandle t : ground)
+		bgfx::destroy(t);
 	meshDestroy(terrain);
 	simShutdown();
 	renderShutdown();

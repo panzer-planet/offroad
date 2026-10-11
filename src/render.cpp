@@ -1,6 +1,8 @@
 #include "render.h"
 
 #include <bimg/bimg.h>
+#include <bimg/decode.h>
+#include <bx/allocator.h>
 #include <bx/math.h>
 #include <bx/platform.h>
 
@@ -17,6 +19,8 @@
 #include <generated/shaders/spirv/fs_dust.sc.bin.h>
 #include <generated/shaders/spirv/vs_sky.sc.bin.h>
 #include <generated/shaders/spirv/fs_sky.sc.bin.h>
+#include <generated/shaders/spirv/vs_terrain.sc.bin.h>
+#include <generated/shaders/spirv/fs_terrain.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -27,6 +31,8 @@
 #include <generated/shaders/glsl/fs_dust.sc.bin.h>
 #include <generated/shaders/glsl/vs_sky.sc.bin.h>
 #include <generated/shaders/glsl/fs_sky.sc.bin.h>
+#include <generated/shaders/glsl/vs_terrain.sc.bin.h>
+#include <generated/shaders/glsl/fs_terrain.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -37,6 +43,8 @@
 #include <generated/shaders/essl/fs_dust.sc.bin.h>
 #include <generated/shaders/essl/vs_sky.sc.bin.h>
 #include <generated/shaders/essl/fs_sky.sc.bin.h>
+#include <generated/shaders/essl/vs_terrain.sc.bin.h>
+#include <generated/shaders/essl/fs_terrain.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -48,6 +56,8 @@
 #	include <generated/shaders/metal/fs_dust.sc.bin.h>
 #	include <generated/shaders/metal/vs_sky.sc.bin.h>
 #	include <generated/shaders/metal/fs_sky.sc.bin.h>
+#	include <generated/shaders/metal/vs_terrain.sc.bin.h>
+#	include <generated/shaders/metal/fs_terrain.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -59,6 +69,8 @@
 #	include <generated/shaders/dxbc/fs_dust.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_sky.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_sky.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_terrain.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_terrain.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -69,6 +81,8 @@
 #	include <generated/shaders/dxil/fs_dust.sc.bin.h>
 #	include <generated/shaders/dxil/vs_sky.sc.bin.h>
 #	include <generated/shaders/dxil/fs_sky.sc.bin.h>
+#	include <generated/shaders/dxil/vs_terrain.sc.bin.h>
+#	include <generated/shaders/dxil/fs_terrain.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -78,6 +92,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 static const bgfx::EmbeddedShader kShaders[] = {
@@ -91,6 +106,8 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_dust),
 	BGFX_EMBEDDED_SHADER(vs_sky),
 	BGFX_EMBEDDED_SHADER(fs_sky),
+	BGFX_EMBEDDED_SHADER(vs_terrain),
+	BGFX_EMBEDDED_SHADER(fs_terrain),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -119,6 +136,9 @@ static float s_view[16]; // this frame's camera, for facing billboards at it
 static bgfx::ProgramHandle s_skyProgram;
 static Mesh s_skyDome;
 static bgfx::UniformHandle s_metalRough, s_pbr;
+static bgfx::VertexLayout s_terrainLayout;
+static bgfx::ProgramHandle s_terrainProgram;
+static bgfx::UniformHandle s_groundSamplers[kGroundTextures];
 static void bindLighting();
 static bgfx::VertexLayout s_imguiLayout;
 static bgfx::ProgramHandle s_imguiProgram;
@@ -232,6 +252,19 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		s_skyDome = meshCreate(verts, indices);
 	}
 	s_metalRough = bgfx::createUniform("s_metalRough", bgfx::UniformType::Sampler);
+	s_terrainLayout.begin()
+		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+		.end();
+	s_terrainProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_terrain"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_terrain"),
+		true);
+	static const char* const kGroundSamplerNames[kGroundTextures] = {"s_grass", "s_earth", "s_rock", "s_sand", "s_mud", "s_gravel"};
+	for (int i = 0; i < kGroundTextures; ++i)
+		s_groundSamplers[i] = bgfx::createUniform(kGroundSamplerNames[i], bgfx::UniformType::Sampler);
 	s_pbr = bgfx::createUniform("u_pbr", bgfx::UniformType::Vec4);
 	const bgfx::ViewId order[] = {kShadowView, 0, kImguiView};
 	bgfx::setViewOrder(0, 3, order);
@@ -242,6 +275,9 @@ void renderShutdown()
 {
 	bgfx::destroy(s_imguiTexture);
 	bgfx::destroy(s_imguiProgram);
+	for (bgfx::UniformHandle u : s_groundSamplers)
+		bgfx::destroy(u);
+	bgfx::destroy(s_terrainProgram);
 	bgfx::destroy(s_pbr);
 	bgfx::destroy(s_metalRough);
 	meshDestroy(s_skyDome);
@@ -413,7 +449,7 @@ static void bindLighting()
 	const float unit[4] = {sun[0] / len, sun[1] / len, sun[2] / len, 0.0f};
 	bgfx::setUniform(s_sunUniform, unit);
 	bgfx::setUniform(s_lightMtxUniform, s_lightMtx);
-	bgfx::setTexture(4, s_shadowSampler, bgfx::getTexture(s_shadowMap));
+	bgfx::setTexture(7, s_shadowSampler, bgfx::getTexture(s_shadowMap));
 }
 
 void meshDraw(const Mesh& mesh, const float model[16], float opacity)
@@ -605,4 +641,40 @@ void renderBillboards(const Billboard* billboards, int count)
 	// Blended over the scene, depth-tested but not written, so puffs overlap softly.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
 	bgfx::submit(0, s_billboardProgram);
+}
+
+Mesh meshCreateTerrain(const std::vector<TerrainVertex>& verts, const std::vector<uint32_t>& indices)
+{
+	return {bgfx::createVertexBuffer(bgfx::copy(verts.data(), uint32_t(verts.size() * sizeof(TerrainVertex))), s_terrainLayout),
+		bgfx::createIndexBuffer(bgfx::copy(indices.data(), uint32_t(indices.size() * sizeof(uint32_t))), BGFX_BUFFER_INDEX32)};
+}
+
+bgfx::TextureHandle textureLoadFile(const char* path)
+{
+	FILE* f = std::fopen(path, "rb");
+	if (!f)
+		return BGFX_INVALID_HANDLE;
+	std::vector<uint8_t> bytes;
+	uint8_t chunk[65536];
+	for (size_t n; (n = std::fread(chunk, 1, sizeof(chunk), f)) > 0;)
+		bytes.insert(bytes.end(), chunk, chunk + n);
+	std::fclose(f);
+	static bx::DefaultAllocator allocator;
+	bimg::ImageContainer* image = bimg::imageParse(&allocator, bytes.data(), uint32_t(bytes.size()), bimg::TextureFormat::RGBA8);
+	if (!image)
+		return BGFX_INVALID_HANDLE;
+	const bgfx::TextureHandle texture = textureCreateRgba8(int(image->m_width), int(image->m_height), image->m_data);
+	bimg::imageFree(image);
+	return texture;
+}
+
+void meshDrawTerrain(const Mesh& mesh, const bgfx::TextureHandle textures[kGroundTextures], const float model[16])
+{
+	castShadow(mesh, model);
+	bindLighting();
+	for (int i = 0; i < kGroundTextures; ++i)
+		bgfx::setTexture(uint8_t(i), s_groundSamplers[i], textures[i]);
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+		| BGFX_STATE_CULL_CW | BGFX_STATE_MSAA);
+	bgfx::submit(0, s_terrainProgram);
 }

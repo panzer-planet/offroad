@@ -64,28 +64,29 @@ target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/
 target_link_libraries(imgui PRIVATE glfw)
 
 set(SHADER_OUT ${CMAKE_BINARY_DIR}/include/generated/shaders)
-bgfx_compile_shaders(TYPE VERTEX SHADERS shaders/vs_lit.sc shaders/vs_tex.sc shaders/vs_shadow.sc shaders/vs_dust.sc shaders/vs_sky.sc
+bgfx_compile_shaders(TYPE VERTEX SHADERS shaders/vs_lit.sc shaders/vs_tex.sc shaders/vs_shadow.sc shaders/vs_dust.sc shaders/vs_sky.sc shaders/vs_terrain.sc
   VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src ${CMAKE_SOURCE_DIR}/shaders)
-bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc shaders/fs_shadow.sc shaders/fs_dust.sc shaders/fs_sky.sc
+bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc shaders/fs_shadow.sc shaders/fs_dust.sc shaders/fs_sky.sc shaders/fs_terrain.sc
   VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src ${CMAKE_SOURCE_DIR}/shaders)
 # bgfx only tracks the .sc file itself; rebuild the lit shaders when their shared include changes.
 # ponytail: assumes spirv is the first profile bgfx_compile_shaders emits (true on macOS).
-foreach(SHADER fs_lit fs_tex fs_sky)
+foreach(SHADER fs_lit fs_tex fs_sky fs_terrain)
   add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/lighting.sh)
 endforeach()
 
 add_executable(offroad src/main.cpp src/audio.cpp src/course.cpp src/dust.cpp src/model.cpp src/render.cpp src/sim.cpp src/ui.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/vs_sky.sc shaders/fs_sky.sc
-  shaders/lighting.sh)
+  shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/lighting.sh)
 # Prebuilt imgui shaders from the bgfx examples, so we don't compile our own.
 target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
   ${bgfx_SOURCE_DIR}/bgfx/3rdparty ${miniaudio_SOURCE_DIR})
 # ponytail: params live in the source tree for hot reload while developing; ship next to the exe later.
 target_compile_definitions(offroad PRIVATE OFFROAD_PARAMS_FILE="${CMAKE_SOURCE_DIR}/params/defender.json"
-  OFFROAD_MODEL_FILE="${CMAKE_SOURCE_DIR}/assets/models/defender110.glb")
+  OFFROAD_MODEL_FILE="${CMAKE_SOURCE_DIR}/assets/models/defender110.glb"
+  OFFROAD_TEXTURE_DIR="${CMAKE_SOURCE_DIR}/assets/textures/")
 target_link_libraries(offroad PRIVATE bgfx bimg_decode bimg bx glfw Jolt imgui)
 
 add_executable(vehicle_test tests/vehicle_test.cpp src/sim.cpp)

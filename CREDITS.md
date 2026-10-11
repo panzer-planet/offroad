@@ -6,3 +6,17 @@
   [Sketchfab](https://sketchfab.com/3d-models/1996-land-rover-defender-110-c763c9117e344e709f6c0352113ffd5e),
   licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   File: `assets/models/1996_land_rover_defender_110.glb` (Sketchfab's GLB conversion, 1k textures).
+
+## Textures
+
+Ground textures from [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/)
+(no attribution required; credited anyway), 1k diffuse maps in `assets/textures/`:
+
+| File | Poly Haven asset | Author |
+|---|---|---|
+| grass.jpg | [Sparse Grass](https://polyhaven.com/a/sparse_grass) | Amal Kumar |
+| earth.jpg | [Dirt](https://polyhaven.com/a/dirt) | Charlotte Baglioni |
+| rock.jpg | [Rock 01](https://polyhaven.com/a/rock_01) | Rob Tuytel |
+| sand.jpg | [Sand 01](https://polyhaven.com/a/sand_01) | Rob Tuytel |
+| mud.jpg | [Brown Mud 03](https://polyhaven.com/a/brown_mud_03) | Rob Tuytel |
+| gravel.jpg | [Gravel Floor](https://polyhaven.com/a/gravel_floor) | Jenelle van Heerden, Matterfield |

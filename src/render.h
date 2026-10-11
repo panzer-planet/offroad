@@ -39,6 +39,21 @@ void renderImguiShutdown();
 // Draws over the 3D view. Call between renderBeginFrame and renderEndFrame.
 void renderImgui(ImDrawData* data);
 
+// Terrain vertices carry blend weights for the ground textures, in the order
+// grass, earth, rock, sand (weights, 0-255) then mud, gravel (mudGravel, 0-1).
+constexpr int kGroundTextures = 6;
+struct TerrainVertex
+{
+	float x, y, z;
+	float nx, ny, nz;
+	uint32_t weights;
+	float mud, gravel;
+};
+Mesh meshCreateTerrain(const std::vector<TerrainVertex>& verts, const std::vector<uint32_t>& indices);
+// JPEG/PNG from disk, mipmapped. Invalid handle if it can't be read.
+bgfx::TextureHandle textureLoadFile(const char* path);
+void meshDrawTerrain(const Mesh& mesh, const bgfx::TextureHandle textures[kGroundTextures], const float model[16]);
+
 struct Billboard
 {
 	float x, y, z;
