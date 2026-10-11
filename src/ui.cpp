@@ -6,6 +6,8 @@
 #include <imgui_impl_glfw.h>
 #include <implot.h>
 
+#include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <string>
 
@@ -16,12 +18,28 @@ static std::string s_paramsMessage;
 static VehicleParams s_draft;
 static bool s_visible = true;
 
-// Rolling telemetry history, one sample per frame.
+// Rolling telemetry history for the plots, one sample per frame.
 constexpr int kHistory = 1200;
-constexpr int kChannels = 4; // load, slip ratio, slip angle, ground torque
+enum { kLoad, kSlip, kAngle, kTorque, kTreadSpeed, kChannels }; // per wheel
+enum { kSpeed, kRpm, kDrivelineRpm, kClutch, kGear, kFrameMs, kPhysicsMs, kScalars };
 static float s_time[kHistory];
 static float s_values[kChannels][kNumWheels][kHistory];
+static float s_scalars[kScalars][kHistory];
 static int s_head, s_count;
+
+// Recorder: every physics step of the last 30 s, written to CSV on F2.
+struct Sample
+{
+	float t;
+	DriverInput input;
+	SimStatus status;
+	float body[16];
+	WheelTelemetry wheels[kNumWheels];
+};
+constexpr int kRecordSteps = 30000;
+static Sample s_samples[kRecordSteps];
+static int s_sampleHead, s_sampleCount;
+static std::string s_recordMessage = "F2 saves the last 30 s to CSV";
 
 static const char* const kWheelNames[kNumWheels] = {"FL", "FR", "RL", "RR"};
 
@@ -79,32 +97,132 @@ bool uiWantsKeyboard()
 	return ImGui::GetIO().WantCaptureKeyboard;
 }
 
-static void record(float t)
+static void record(float t, const FrameStats& stats)
 {
 	s_time[s_head] = t;
 	for (int i = 0; i < kNumWheels; ++i) {
 		const WheelTelemetry w = simWheelTelemetry(i);
-		s_values[0][i][s_head] = w.loadN;
-		s_values[1][i][s_head] = w.slipRatio;
-		s_values[2][i][s_head] = w.slipAngleDeg;
-		s_values[3][i][s_head] = w.groundTorqueNm;
+		s_values[kLoad][i][s_head] = w.loadN;
+		s_values[kSlip][i][s_head] = w.slipRatio;
+		s_values[kAngle][i][s_head] = w.slipAngleDeg;
+		s_values[kTorque][i][s_head] = w.groundTorqueNm;
+		s_values[kTreadSpeed][i][s_head] = w.wheelSpeed * 3.6f;
 	}
+	const SimStatus st = simStatus();
+	s_scalars[kSpeed][s_head] = st.speedKmh;
+	s_scalars[kRpm][s_head] = st.rpm;
+	s_scalars[kDrivelineRpm][s_head] = st.drivelineRpm;
+	s_scalars[kClutch][s_head] = st.clutch;
+	s_scalars[kGear][s_head] = float(st.gear);
+	s_scalars[kFrameMs][s_head] = stats.frameMs;
+	s_scalars[kPhysicsMs][s_head] = stats.physicsMs;
 	s_head = (s_head + 1) % kHistory;
 	s_count = std::min(s_count + 1, kHistory);
 }
 
-static void plot(const char* title, int channel, float t)
+void uiRecordStep(double simTime, const DriverInput& input)
 {
-	if (!ImPlot::BeginPlot(title, ImVec2(-1, 120)))
+	Sample& s = s_samples[s_sampleHead];
+	s.t = float(simTime);
+	s.input = input;
+	s.status = simStatus();
+	simBodyTransform(s.body);
+	for (int i = 0; i < kNumWheels; ++i)
+		s.wheels[i] = simWheelTelemetry(i);
+	s_sampleHead = (s_sampleHead + 1) % kRecordSteps;
+	s_sampleCount = std::min(s_sampleCount + 1, kRecordSteps);
+}
+
+// ponytail: formats ~30k rows on the main thread, a visible hitch; fine for a debug key.
+static void saveRecording()
+{
+	const std::filesystem::path dir = std::filesystem::path(s_paramsPath).parent_path().parent_path() / "recordings";
+	std::error_code ec;
+	std::filesystem::create_directories(dir, ec);
+	char name[64];
+	const std::time_t now = std::time(nullptr);
+	std::strftime(name, sizeof(name), "offroad-%Y%m%d-%H%M%S.csv", std::localtime(&now));
+	const std::string path = (dir / name).string();
+	FILE* f = std::fopen(path.c_str(), "w");
+	if (!f) {
+		s_recordMessage = "can't write " + path;
 		return;
+	}
+	std::fprintf(f, "t,forward,steer,brake,handbrake,speed_kmh,rpm,driveline_rpm,gear,clutch,manual,low_range,"
+		"centre_locked,artic_front_deg,artic_rear_deg,x,y,z,up_y");
+	for (const char* w : kWheelNames)
+		std::fprintf(f, ",%s_contact,%s_load,%s_slip,%s_angle,%s_torque,%s_travel,%s_wheel_speed,%s_ground_speed", w,
+			w, w, w, w, w, w, w);
+	std::fprintf(f, "\n");
+	const int first = s_sampleCount == kRecordSteps ? s_sampleHead : 0;
+	for (int k = 0; k < s_sampleCount; ++k) {
+		const Sample& s = s_samples[(first + k) % kRecordSteps];
+		const SimStatus& st = s.status;
+		std::fprintf(f, "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%d,%.3f,%d,%d,%d,%.2f,%.2f,%.3f,%.3f,%.3f,%.4f", s.t,
+			s.input.forward, s.input.steer, s.input.brake, s.input.handBrake, st.speedKmh, st.rpm, st.drivelineRpm,
+			st.gear, st.clutch, st.manual, st.lowRange, st.centreDiffLocked, st.articulationDeg[0],
+			st.articulationDeg[1], s.body[12], s.body[13], s.body[14], s.body[5]);
+		for (const WheelTelemetry& w : s.wheels)
+			std::fprintf(f, ",%d,%.0f,%.4f,%.2f,%.1f,%.4f,%.3f,%.3f", w.contact, w.loadN, w.slipRatio, w.slipAngleDeg,
+				w.groundTorqueNm, w.travel, w.wheelSpeed, w.groundSpeed);
+		std::fprintf(f, "\n");
+	}
+	s_recordMessage = (std::fclose(f) == 0 ? "saved " : "error writing ") + path;
+}
+
+static bool beginPlot(const char* title, float t, float height = 120.0f, ImPlotFlags flags = 0)
+{
+	if (!ImPlot::BeginPlot(title, ImVec2(-1, height), flags))
+		return false;
 	ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoTickLabels, ImPlotAxisFlags_AutoFit);
 	ImPlot::SetupAxisLimits(ImAxis_X1, t - 10.0f, t, ImGuiCond_Always);
+	return true;
+}
+
+static ImPlotSpec ringSpec()
+{
 	// Once the ring is full, the oldest sample sits at s_head.
 	ImPlotSpec spec;
 	spec.Offset = s_count == kHistory ? s_head : 0;
+	return spec;
+}
+
+static void plot(const char* title, int channel, float t)
+{
+	if (!beginPlot(title, t))
+		return;
 	for (int i = 0; i < kNumWheels; ++i)
-		ImPlot::PlotLine(kWheelNames[i], s_time, s_values[channel][i], s_count, spec);
+		ImPlot::PlotLine(kWheelNames[i], s_time, s_values[channel][i], s_count, ringSpec());
 	ImPlot::EndPlot();
+}
+
+static void drivetrainPlots(float t)
+{
+	// Engine and driveline rpm part ways = clutch slipping; a staircase in gear = the box hunting.
+	if (beginPlot("Drivetrain (rpm, gear)", t, 140.0f)) {
+		ImPlot::SetupAxis(ImAxis_Y2, nullptr, ImPlotAxisFlags_AuxDefault);
+		ImPlot::SetupAxisLimits(ImAxis_Y2, -1.5, 6.5, ImGuiCond_Always);
+		ImPlot::PlotLine("engine", s_time, s_scalars[kRpm], s_count, ringSpec());
+		ImPlot::PlotLine("driveline", s_time, s_scalars[kDrivelineRpm], s_count, ringSpec());
+		ImPlot::SetAxes(ImAxis_X1, ImAxis_Y2);
+		ImPlot::PlotStairs("gear", s_time, s_scalars[kGear], s_count, ringSpec());
+		ImPlot::EndPlot();
+	}
+	if (beginPlot("Clutch engagement", t, 70.0f, ImPlotFlags_NoLegend)) {
+		ImPlot::SetupAxisLimits(ImAxis_Y1, -0.05, 1.05, ImGuiCond_Always);
+		ImPlot::PlotLine("engaged", s_time, s_scalars[kClutch], s_count, ringSpec());
+		ImPlot::EndPlot();
+	}
+	// A wheel above the ground line is spinning, below it is locking; one alone in the air = cross-axle.
+	if (beginPlot("Tread vs ground speed (km/h)", t)) {
+		for (int i = 0; i < kNumWheels; ++i)
+			ImPlot::PlotLine(kWheelNames[i], s_time, s_values[kTreadSpeed][i], s_count, ringSpec());
+		ImPlotSpec ground = ringSpec();
+		ground.LineColor = ImVec4(1, 1, 1, 1);
+		ground.LineWeight = 2.0f;
+		ImPlot::PlotLine("ground", s_time, s_scalars[kSpeed], s_count, ground);
+		ImPlot::EndPlot();
+	}
 }
 
 static void telemetryWindow(float t)
@@ -137,10 +255,21 @@ static void telemetryWindow(float t)
 		}
 		ImGui::EndTable();
 	}
-	plot("Wheel load (N)", 0, t);
-	plot("Slip ratio", 1, t);
-	plot("Slip angle (deg)", 2, t);
-	plot("Ground torque (Nm)", 3, t);
+	ImGui::TextDisabled("%s", s_recordMessage.c_str());
+	if (ImGui::CollapsingHeader("Drivetrain", ImGuiTreeNodeFlags_DefaultOpen))
+		drivetrainPlots(t);
+	if (ImGui::CollapsingHeader("Tyres", ImGuiTreeNodeFlags_DefaultOpen)) {
+		plot("Wheel load (N)", kLoad, t);
+		plot("Slip ratio", kSlip, t);
+		plot("Slip angle (deg)", kAngle, t);
+		plot("Ground torque (Nm)", kTorque, t);
+	}
+	// Spikes in frame time are hitches; physics creeping towards frame time means 1 kHz is getting expensive.
+	if (ImGui::CollapsingHeader("Performance") && beginPlot("Frame and physics (ms)", t)) {
+		ImPlot::PlotLine("frame", s_time, s_scalars[kFrameMs], s_count, ringSpec());
+		ImPlot::PlotLine("physics", s_time, s_scalars[kPhysicsMs], s_count, ringSpec());
+		ImPlot::EndPlot();
+	}
 	ImGui::End();
 }
 
@@ -179,7 +308,7 @@ static void paramsWindow()
 	ImGui::End();
 }
 
-void uiFrame(double simTime)
+void uiFrame(double simTime, const FrameStats& stats)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
 	// ponytail: polls mtime every frame; one stat() is cheap next to 16 ms.
@@ -187,12 +316,14 @@ void uiFrame(double simTime)
 		loadParams("hot reloaded");
 
 	const float t = float(simTime);
-	record(t);
+	record(t, stats);
 
 	ImGui_ImplGlfw_NewFrame();
 	ImGui::NewFrame();
 	if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
 		s_visible = !s_visible;
+	if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
+		saveRecording();
 	if (s_visible) {
 		telemetryWindow(t);
 		paramsWindow();

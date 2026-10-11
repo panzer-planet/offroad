@@ -135,6 +135,8 @@ int main()
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	double simTime = glfwGetTime();
 	double lastFrame = simTime;
+	FrameStats smooth{};
+	float droppedTotalMs = 0.0f;
 
 	while (!glfwWindowShouldClose(window)) {
 		glfwPollEvents();
@@ -204,11 +206,21 @@ int main()
 		prevRecover = recoverKey;
 
 		// Fixed 1 kHz steps; never simulate more than 50 ms per frame so a hitch can't snowball.
+		// Whatever the cap cuts off is sim time lost: the truck ran slower than real time.
+		FrameStats stats{1000.0f * frameDt};
+		stats.droppedMs = float(1000.0 * std::max(0.0, now - 0.05 - simTime));
+		droppedTotalMs += stats.droppedMs;
 		simTime = std::max(simTime, now - 0.05);
+		const double physicsStart = glfwGetTime();
 		while (simTime + kSimStep <= now) {
 			simStep(input);
 			simTime += kSimStep;
+			uiRecordStep(simTime, input);
+			++stats.steps;
 		}
+		stats.physicsMs = float(1000.0 * (glfwGetTime() - physicsStart));
+		smooth.frameMs += 0.05f * (stats.frameMs - smooth.frameMs);
+		smooth.physicsMs += 0.05f * (stats.physicsMs - smooth.physicsMs);
 
 		int w, h;
 		glfwGetFramebufferSize(window, &w, &h);
@@ -263,8 +275,10 @@ int main()
 			"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg",
 			s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
 			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1]);
-		bgfx::dbgTextPrintf(1, 2, 0x08, "W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  R recover  F1 panels");
-		uiFrame(simTime);
+		bgfx::dbgTextPrintf(1, 2, 0x08, "W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  R recover  F1 panels  F2 save 30 s");
+		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
+			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
+		uiFrame(simTime, stats);
 		renderEndFrame();
 	}
 

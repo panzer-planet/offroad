@@ -20,6 +20,7 @@ struct SimStatus
 	float articulationDeg[2]; // front, rear axle roll relative to the chassis
 	bool manual;
 	float clutch; // engagement 0..1
+	float drivelineRpm; // what the wheels would turn the engine at with the clutch in
 };
 
 struct Terrain
@@ -100,6 +101,8 @@ struct WheelTelemetry
 	float slipAngleDeg;
 	float groundTorqueNm;  // tractive force at the contact patch x radius
 	float travel;          // m from ride height at the wheel end, + = bump
+	float wheelSpeed;      // m/s, tread speed (omega x radius)
+	float groundSpeed;     // m/s, hub speed along the wheel's heading; differs from wheelSpeed = slip
 };
 
 // Body box half extents, for rendering the same box the physics uses.

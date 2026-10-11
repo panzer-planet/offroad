@@ -90,6 +90,7 @@ struct WheelState
 	float travel;
 	bool contact;
 	float fz, kappa, alpha, fx;
+	float hubSpeed; // m/s along the wheel's heading, contact or not
 };
 
 static std::unique_ptr<TempAllocatorImpl> s_tempAllocator;
@@ -303,16 +304,17 @@ static float tyreForces(int i)
 	s_physics->GetNarrowPhaseQueryNoLock().CollideShape(s_wheelShape, Vec3::sOne(),
 		frame * Mat44::sRotationZ(0.5f * JPH_PI), CollideShapeSettings(), RVec3::sZero(), hit, {},
 		SpecifiedObjectLayerFilter(Layers::kStatic));
+	const Vec3 heading = frame.GetAxisZ();
+	const Vec3 vel = axle.GetPointVelocity(frame.GetTranslation());
+	w.hubSpeed = vel.Dot(heading);
 	w.contact = hit.HadHit() && hit.mHit.mPenetrationDepth > 0.0f;
 	if (!w.contact) {
 		w.u = w.v = w.fz = w.kappa = w.alpha = w.fx = 0.0f;
 		return 0.0f;
 	}
 	const Vec3 n = -hit.mHit.mPenetrationAxis.Normalized();
-	const Vec3 heading = frame.GetAxisZ();
 	const Vec3 lon = (heading - n * heading.Dot(n)).NormalizedOr(heading);
 	const Vec3 lat = n.Cross(lon); // left
-	const Vec3 vel = axle.GetPointVelocity(frame.GetTranslation());
 	const float vx = vel.Dot(lon), vy = vel.Dot(lat);
 	const float fz = std::max(0.0f, p.tyreStiffness * hit.mHit.mPenetrationDepth - kDamping * vel.Dot(n));
 	const float vsx = w.omega * kWheelRadius - vx;
@@ -400,6 +402,7 @@ constexpr int kSolverIterations = 30;
 static float s_shiftTimer;
 static float s_clutch; // engagement 0..1, for the HUD
 static bool s_manual;
+static float s_drivelineRpm;
 
 static float forwardSpeed();
 
@@ -422,6 +425,7 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	for (const WheelState& w : s_wheels)
 		meanOmega += 0.25f * w.omega;
 	const float drivelineRpm = meanOmega * ratio * kRpm; // what the engine would turn with the clutch in
+	s_drivelineRpm = drivelineRpm;
 
 	// ponytail: auto box shifts on rpm thresholds with a fixed torque gap; no kickdown or hill logic.
 	// It reads road speed, not wheel speed, so a wheel spinning in the air doesn't upshift it.
@@ -767,13 +771,14 @@ static float articulation(int a)
 SimStatus simStatus()
 {
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
-		{articulation(0), articulation(1)}, s_manual, s_clutch};
+		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)
 {
 	const WheelState& w = s_wheels[wheel];
-	return {w.contact, w.fz, w.kappa, RadiansToDegrees(w.alpha), w.fx * kWheelRadius, w.travel};
+	return {w.contact, w.fz, w.kappa, RadiansToDegrees(w.alpha), w.fx * kWheelRadius, w.travel,
+		w.omega * kWheelRadius, w.hubSpeed};
 }
 
 void simBodyTransform(float out[16])
