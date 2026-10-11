@@ -1,0 +1,311 @@
+#include "render.h"
+
+#include <bx/math.h>
+#include <bx/platform.h>
+
+// Shaders are compiled to headers by CMake; we only build the default profiles, not WGSL.
+#define BGFX_PLATFORM_SUPPORTS_WGSL 0
+#include <bgfx/embedded_shader.h>
+#include <generated/shaders/spirv/vs_lit.sc.bin.h>
+#include <generated/shaders/spirv/fs_lit.sc.bin.h>
+#include <generated/shaders/glsl/vs_lit.sc.bin.h>
+#include <generated/shaders/glsl/fs_lit.sc.bin.h>
+#include <generated/shaders/essl/vs_lit.sc.bin.h>
+#include <generated/shaders/essl/fs_lit.sc.bin.h>
+#if BX_PLATFORM_OSX
+#	include <generated/shaders/metal/vs_lit.sc.bin.h>
+#	include <generated/shaders/metal/fs_lit.sc.bin.h>
+#elif BX_PLATFORM_WINDOWS
+#	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
+#	include <generated/shaders/dxil/vs_lit.sc.bin.h>
+#	include <generated/shaders/dxil/fs_lit.sc.bin.h>
+#endif
+
+#include <imgui/vs_ocornut_imgui.bin.h>
+#include <imgui/fs_ocornut_imgui.bin.h>
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+static const bgfx::EmbeddedShader kShaders[] = {
+	BGFX_EMBEDDED_SHADER(vs_lit),
+	BGFX_EMBEDDED_SHADER(fs_lit),
+	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
+	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
+	BGFX_EMBEDDED_SHADER_END()
+};
+
+constexpr bgfx::ViewId kImguiView = 1;
+
+static bgfx::VertexLayout s_layout;
+static bgfx::ProgramHandle s_program;
+static bgfx::UniformHandle s_opacity;
+static bgfx::VertexLayout s_imguiLayout;
+static bgfx::ProgramHandle s_imguiProgram;
+static bgfx::UniformHandle s_imguiTexture;
+static bgfx::SwapChain s_swapChain;
+
+bool renderInit(void* nwh, void* ndt, int width, int height)
+{
+	// Calling renderFrame before init keeps bgfx single-threaded, which macOS needs.
+	bgfx::renderFrame();
+
+	bgfx::Init init;
+	init.swapChain.nwh = nwh;
+	init.swapChain.ndt = ndt;
+	init.swapChain.width = uint32_t(width);
+	init.swapChain.height = uint32_t(height);
+	init.reset = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
+	if (!bgfx::init(init))
+		return false;
+	s_swapChain = init.swapChain;
+
+	bgfx::setDebug(BGFX_DEBUG_TEXT);
+	bgfx::setViewClear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x9ab8d4ff, 1.0f, 0);
+
+	s_layout.begin()
+		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+		.end();
+
+	bgfx::RendererType::Enum renderer = bgfx::getRendererType();
+	s_program = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_lit"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_lit"),
+		true);
+
+	s_opacity = bgfx::createUniform("u_opacity", bgfx::UniformType::Vec4);
+	// Draw in submit order, so translucent meshes drawn last land on top of what's behind them.
+	bgfx::setViewMode(0, bgfx::ViewMode::Sequential);
+
+	s_imguiLayout.begin()
+		.add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+		.end();
+	s_imguiProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_ocornut_imgui"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_ocornut_imgui"),
+		true);
+	s_imguiTexture = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
+	bgfx::setViewMode(kImguiView, bgfx::ViewMode::Sequential);
+	return true;
+}
+
+void renderShutdown()
+{
+	bgfx::destroy(s_imguiTexture);
+	bgfx::destroy(s_imguiProgram);
+	bgfx::destroy(s_opacity);
+	bgfx::destroy(s_program);
+	bgfx::shutdown();
+}
+
+void renderResize(int width, int height)
+{
+	s_swapChain.width = uint32_t(width);
+	s_swapChain.height = uint32_t(height);
+	bgfx::reset(BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4, &s_swapChain);
+}
+
+void renderBeginFrame(int width, int height, const float eye[3], const float at[3])
+{
+	bgfx::setViewRect(0, 0, 0, uint16_t(width), uint16_t(height));
+	float view[16], proj[16];
+	bx::mtxLookAt(view, {eye[0], eye[1], eye[2]}, {at[0], at[1], at[2]}, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
+	bx::mtxProj(proj, 60.0f, float(width) / float(height), 0.1f, 1000.0f,
+		bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
+	bgfx::setViewTransform(0, view, proj);
+	bgfx::touch(0);
+	bgfx::dbgTextClear();
+}
+
+void renderEndFrame()
+{
+	bgfx::frame();
+}
+
+Mesh meshCreate(const std::vector<Vertex>& verts, const std::vector<uint32_t>& indices)
+{
+	Mesh mesh;
+	mesh.vb = bgfx::createVertexBuffer(bgfx::copy(verts.data(), uint32_t(verts.size() * sizeof(Vertex))), s_layout);
+	mesh.ib = bgfx::createIndexBuffer(bgfx::copy(indices.data(), uint32_t(indices.size() * sizeof(uint32_t))),
+		BGFX_BUFFER_INDEX32);
+	return mesh;
+}
+
+Mesh meshBox(float hx, float hy, float hz, uint32_t abgr)
+{
+	// One quad per face so each face gets a flat normal.
+	static const float faces[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+	std::vector<Vertex> verts;
+	std::vector<uint32_t> indices;
+	for (const auto& n : faces) {
+		// Two tangents u, v with u x v = n, so the quad winds counter-clockwise seen from outside.
+		const float u[3] = {n[1], n[2], n[0]};
+		const float v[3] = {n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]};
+		const uint32_t base = uint32_t(verts.size());
+		static const float corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+		for (const auto& c : corners) {
+			verts.push_back({
+				hx * (n[0] + c[0] * u[0] + c[1] * v[0]),
+				hy * (n[1] + c[0] * u[1] + c[1] * v[1]),
+				hz * (n[2] + c[0] * u[2] + c[1] * v[2]),
+				n[0], n[1], n[2], abgr});
+		}
+		indices.insert(indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+	}
+	return meshCreate(verts, indices);
+}
+
+Mesh meshCylinder(float radius, float halfWidth, uint32_t tread, uint32_t hubA, uint32_t hubB)
+{
+	const int segments = 24;
+	std::vector<Vertex> verts;
+	std::vector<uint32_t> indices;
+	for (int i = 0; i < segments; ++i) {
+		const float a0 = 2.0f * bx::kPi * float(i) / segments;
+		const float a1 = 2.0f * bx::kPi * float(i + 1) / segments;
+		const float y0 = std::cos(a0) * radius, z0 = std::sin(a0) * radius;
+		const float y1 = std::cos(a1) * radius, z1 = std::sin(a1) * radius;
+
+		// Tread quad, smooth normals.
+		uint32_t base = uint32_t(verts.size());
+		verts.push_back({-halfWidth, y0, z0, 0, y0 / radius, z0 / radius, tread});
+		verts.push_back({halfWidth, y0, z0, 0, y0 / radius, z0 / radius, tread});
+		verts.push_back({halfWidth, y1, z1, 0, y1 / radius, z1 / radius, tread});
+		verts.push_back({-halfWidth, y1, z1, 0, y1 / radius, z1 / radius, tread});
+		indices.insert(indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
+
+		// Cap slices on both sides.
+		const uint32_t hub = (i / 3) % 2 ? hubA : hubB;
+		for (float side : {1.0f, -1.0f}) {
+			base = uint32_t(verts.size());
+			const float x = side * halfWidth;
+			verts.push_back({x, 0, 0, side, 0, 0, hub});
+			verts.push_back({x, y0, z0, side, 0, 0, hub});
+			verts.push_back({x, y1, z1, side, 0, 0, hub});
+			if (side > 0)
+				indices.insert(indices.end(), {base, base + 1, base + 2});
+			else
+				indices.insert(indices.end(), {base, base + 2, base + 1});
+		}
+	}
+	return meshCreate(verts, indices);
+}
+
+void meshDestroy(const Mesh& mesh)
+{
+	bgfx::destroy(mesh.vb);
+	bgfx::destroy(mesh.ib);
+}
+
+void meshDraw(const Mesh& mesh, const float model[16], float opacity)
+{
+	bgfx::setTransform(model);
+	bgfx::setVertexBuffer(0, mesh.vb);
+	bgfx::setIndexBuffer(mesh.ib);
+	const float uniform[4] = {opacity, 0.0f, 0.0f, 0.0f};
+	bgfx::setUniform(s_opacity, uniform);
+	const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_CULL_CW
+		| BGFX_STATE_MSAA;
+	// Translucent: blend, and don't write depth so what's behind still draws through it.
+	bgfx::setState(opacity < 1.0f ? state | BGFX_STATE_BLEND_ALPHA : state | BGFX_STATE_WRITE_Z);
+	bgfx::submit(0, s_program);
+}
+
+void renderImguiInit()
+{
+	ImGuiIO& io = ImGui::GetIO();
+	io.BackendRendererName = "offroad_bgfx";
+	io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
+}
+
+static void destroyTexture(ImTextureData* tex)
+{
+	bgfx::destroy(bgfx::TextureHandle{uint16_t(tex->GetTexID())});
+	tex->SetTexID(ImTextureID_Invalid);
+	tex->SetStatus(ImTextureStatus_Destroyed);
+}
+
+void renderImguiShutdown()
+{
+	for (ImTextureData* tex : ImGui::GetPlatformIO().Textures)
+		if (tex->Status != ImTextureStatus_Destroyed && tex->GetTexID() != ImTextureID_Invalid)
+			destroyTexture(tex);
+}
+
+static void updateTexture(ImTextureData* tex)
+{
+	if (tex->Status == ImTextureStatus_WantCreate) {
+		const bgfx::TextureHandle handle = bgfx::createTexture2D(uint16_t(tex->Width), uint16_t(tex->Height), false, 1,
+			bgfx::TextureFormat::RGBA8, 0, bgfx::copy(tex->GetPixels(), uint32_t(tex->GetSizeInBytes())));
+		tex->SetTexID(ImTextureID(handle.idx));
+		tex->SetStatus(ImTextureStatus_OK);
+	} else if (tex->Status == ImTextureStatus_WantUpdates) {
+		// ponytail: re-uploads the whole atlas; only happens when new glyphs get baked.
+		bgfx::updateTexture2D(bgfx::TextureHandle{uint16_t(tex->GetTexID())}, 0, 0, 0, 0, uint16_t(tex->Width),
+			uint16_t(tex->Height), bgfx::copy(tex->GetPixels(), uint32_t(tex->GetSizeInBytes())));
+		tex->SetStatus(ImTextureStatus_OK);
+	} else if (tex->Status == ImTextureStatus_WantDestroy && tex->UnusedFrames > 0) {
+		destroyTexture(tex);
+	}
+}
+
+void renderImgui(ImDrawData* data)
+{
+	if (data->Textures)
+		for (ImTextureData* tex : *data->Textures)
+			if (tex->Status != ImTextureStatus_OK)
+				updateTexture(tex);
+
+	const float sx = data->FramebufferScale.x, sy = data->FramebufferScale.y;
+	const float w = data->DisplaySize.x * sx, h = data->DisplaySize.y * sy;
+	if (w <= 0 || h <= 0)
+		return;
+	float ortho[16];
+	const float x0 = data->DisplayPos.x, y0 = data->DisplayPos.y;
+	bx::mtxOrtho(ortho, x0, x0 + data->DisplaySize.x, y0 + data->DisplaySize.y, y0, 0.0f, 1000.0f, 0.0f,
+		bgfx::getCaps()->homogeneousDepth);
+	bgfx::setViewTransform(kImguiView, nullptr, ortho);
+	bgfx::setViewRect(kImguiView, 0, 0, uint16_t(w), uint16_t(h));
+
+	for (const ImDrawList* list : data->CmdLists) {
+		const uint32_t numVerts = uint32_t(list->VtxBuffer.size()), numIndices = uint32_t(list->IdxBuffer.size());
+		if (numVerts != bgfx::getAvailTransientVertexBuffer(numVerts, s_imguiLayout)
+			|| numIndices != bgfx::getAvailTransientIndexBuffer(numIndices))
+			break; // out of transient memory; drop the rest of the UI this frame
+		bgfx::TransientVertexBuffer tvb;
+		bgfx::TransientIndexBuffer tib;
+		bgfx::allocTransientVertexBuffer(&tvb, numVerts, s_imguiLayout);
+		bgfx::allocTransientIndexBuffer(&tib, numIndices, sizeof(ImDrawIdx) == 4);
+		std::memcpy(tvb.data, list->VtxBuffer.Data, numVerts * sizeof(ImDrawVert));
+		std::memcpy(tib.data, list->IdxBuffer.Data, numIndices * sizeof(ImDrawIdx));
+
+		for (const ImDrawCmd& cmd : list->CmdBuffer) {
+			if (cmd.UserCallback) {
+				if (cmd.UserCallback != ImDrawCallback_ResetRenderState)
+					cmd.UserCallback(list, &cmd);
+				continue;
+			}
+			const float cx0 = std::max((cmd.ClipRect.x - x0) * sx, 0.0f);
+			const float cy0 = std::max((cmd.ClipRect.y - y0) * sy, 0.0f);
+			const float cx1 = std::min((cmd.ClipRect.z - x0) * sx, w);
+			const float cy1 = std::min((cmd.ClipRect.w - y0) * sy, h);
+			if (cx1 <= cx0 || cy1 <= cy0 || cmd.ElemCount == 0)
+				continue;
+			bgfx::setScissor(uint16_t(cx0), uint16_t(cy0), uint16_t(cx1 - cx0), uint16_t(cy1 - cy0));
+			bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_MSAA
+				| BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+			bgfx::setTexture(0, s_imguiTexture, bgfx::TextureHandle{uint16_t(cmd.GetTexID())});
+			bgfx::setVertexBuffer(0, &tvb, cmd.VtxOffset, numVerts);
+			bgfx::setIndexBuffer(&tib, cmd.IdxOffset, cmd.ElemCount);
+			bgfx::submit(kImguiView, s_imguiProgram);
+		}
+	}
+}

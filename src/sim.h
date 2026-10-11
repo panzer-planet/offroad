@@ -1,0 +1,146 @@
+#pragma once
+
+#include <vector>
+
+struct DriverInput
+{
+	float forward = 0;   // -1..1, negative = reverse (auto box)
+	float steer = 0;     // -1..1, positive = right
+	float brake = 0;     // 0..1
+	float handBrake = 0; // 0..1
+};
+
+struct SimStatus
+{
+	float speedKmh;
+	float rpm;
+	int gear; // -1 reverse, 0 neutral, 1..6
+	bool lowRange;
+	bool centreDiffLocked;
+	float articulationDeg[2]; // front, rear axle roll relative to the chassis
+	bool manual;
+	float clutch; // engagement 0..1
+};
+
+struct Terrain
+{
+	int samples;            // per side
+	float spacing;          // metres between samples
+	float originX, originZ; // world position of sample (0, 0)
+	std::vector<float> heights; // heights[z * samples + x]
+};
+
+// Land Rover Defender 110 Puma, the tunable part. Geometry stays constexpr below and in
+// sim.cpp because the renderer draws the same boxes. See PLAN.md; "verify" = unconfirmed.
+struct VehicleParams
+{
+	float mass = 2080.0f;           // kg, Station Wagon kerb (verify)
+	float frontWeightShare = 0.53f; // (verify)
+	float cogHeight = 0.85f;        // m above ground (verify, needs tilt-test data)
+	float rideFrequency = 1.3f;     // Hz (verify)
+	float dampingRatio = 0.35f;     // (verify)
+	float frontBump = 0.085f, frontDroop = 0.105f; // m, ~190 mm total (verify)
+	float rearBump = 0.096f, rearDroop = 0.120f;   // m, ~216 mm total (verify)
+	float axleMass = 180.0f;        // kg per axle incl. wheels and tyres (verify)
+	float tyreStiffness = 250000.0f; // N/m vertical, 235/85R16 at road pressure (verify)
+	float relaxationLength = 0.3f;  // m, carcass lag behind slip (verify)
+	float maxSteer = 35.0f;         // degrees, inner wheel, from 12.8 m turning circle
+	float wheelInertia = 4.0f;      // kg m^2, ~38 kg steel wheel + 235/85R16 (verify)
+	float frontBrakeTorque = 2500.0f, rearBrakeTorque = 1700.0f; // Nm
+	float handBrakeTorque = 700.0f; // Nm per wheel; it's a drum on the transfer box output
+	float maxTorque = 360.0f;       // Nm @ ~2000 rpm
+	float engineInertia = 0.4f;     // kg m^2
+	float shiftUpRpm = 3200.0f, shiftDownRpm = 1400.0f; // auto mode shift points
+	float axleRatio = 3.54f;
+	float transferHigh = 1.211f;
+	float transferLow = 3.32f;      // (verify)
+	float surfaceMu = 0.75f;        // dry dirt; surface materials arrive in M5
+};
+
+struct ParamInfo
+{
+	const char* name;
+	float VehicleParams::*field;
+	float min, max; // file values are clamped to this, and it's the slider range
+};
+
+inline constexpr ParamInfo kParams[] = {
+	{"mass", &VehicleParams::mass, 1500.0f, 3500.0f},
+	{"frontWeightShare", &VehicleParams::frontWeightShare, 0.3f, 0.7f},
+	{"cogHeight", &VehicleParams::cogHeight, 0.5f, 1.4f},
+	{"rideFrequency", &VehicleParams::rideFrequency, 0.6f, 3.0f},
+	{"dampingRatio", &VehicleParams::dampingRatio, 0.05f, 1.5f},
+	{"frontBump", &VehicleParams::frontBump, 0.02f, 0.2f},
+	{"frontDroop", &VehicleParams::frontDroop, 0.02f, 0.25f},
+	{"rearBump", &VehicleParams::rearBump, 0.02f, 0.2f},
+	{"rearDroop", &VehicleParams::rearDroop, 0.02f, 0.25f},
+	{"axleMass", &VehicleParams::axleMass, 80.0f, 300.0f},
+	{"tyreStiffness", &VehicleParams::tyreStiffness, 80000.0f, 600000.0f},
+	{"relaxationLength", &VehicleParams::relaxationLength, 0.05f, 1.0f},
+	{"maxSteer", &VehicleParams::maxSteer, 10.0f, 50.0f},
+	{"wheelInertia", &VehicleParams::wheelInertia, 0.5f, 15.0f},
+	{"frontBrakeTorque", &VehicleParams::frontBrakeTorque, 0.0f, 6000.0f},
+	{"rearBrakeTorque", &VehicleParams::rearBrakeTorque, 0.0f, 6000.0f},
+	{"handBrakeTorque", &VehicleParams::handBrakeTorque, 0.0f, 3000.0f},
+	{"maxTorque", &VehicleParams::maxTorque, 50.0f, 1000.0f},
+	{"engineInertia", &VehicleParams::engineInertia, 0.05f, 2.0f},
+	{"shiftUpRpm", &VehicleParams::shiftUpRpm, 1500.0f, 4000.0f},
+	{"shiftDownRpm", &VehicleParams::shiftDownRpm, 800.0f, 2500.0f},
+	{"axleRatio", &VehicleParams::axleRatio, 2.5f, 6.0f},
+	{"transferHigh", &VehicleParams::transferHigh, 0.8f, 2.0f},
+	{"transferLow", &VehicleParams::transferLow, 1.5f, 5.0f},
+	{"surfaceMu", &VehicleParams::surfaceMu, 0.05f, 1.5f},
+};
+
+struct WheelTelemetry
+{
+	bool contact;
+	float loadN;           // suspension force
+	float slipRatio;       // longitudinal
+	float slipAngleDeg;
+	float groundTorqueNm;  // tractive force at the contact patch x radius
+	float travel;          // m from ride height at the wheel end, + = bump
+};
+
+// Body box half extents, for rendering the same box the physics uses.
+constexpr float kBodyHalfExtents[3] = {0.895f, 0.75f, 2.22f};
+constexpr float kWheelRadius = 0.403f;
+constexpr float kWheelWidth = 0.235f;
+constexpr int kNumWheels = 4;
+// Axle housing box, centred between the wheels.
+constexpr float kAxleHalfExtents[3] = {0.6f, 0.11f, 0.11f};
+
+// Wheel order: front left, front right, rear left, rear right.
+void simInit();
+void simShutdown();
+// Advances the simulation by exactly one fixed step.
+void simStep(const DriverInput& input);
+constexpr float kSimStep = 1.0f / 1000.0f;
+
+void simToggleLowRange();
+void simToggleCentreDiffLock();
+// Manual: simShift picks R/N/1-6 and "reverse" on the pedals brakes. Auto: the box shifts itself.
+void simToggleManual();
+void simShift(int direction); // +1 up, -1 down
+// Scales one tyre's grip, e.g. 0 to put a wheel on ice. Stand-in until M5 surface materials.
+void simSetWheelGrip(int wheel, float scale);
+// Puts the truck back on its wheels where it is.
+void simRecover();
+// Drops the truck on its wheels at (x, z), heading yawDeg from +Z towards +X, settled to the slope.
+void simPlace(float x, float z, float yawDeg);
+
+// Edit freely, then simApplyParams() rebuilds the truck with them where it stands.
+VehicleParams& simParams();
+void simApplyParams();
+// Flat JSON object of numbers. Missing keys keep their current value. False if unreadable.
+bool simLoadParams(const char* path);
+bool simSaveParams(const char* path);
+
+const Terrain& simTerrain();
+float simTerrainHeight(float x, float z);
+SimStatus simStatus();
+WheelTelemetry simWheelTelemetry(int wheel);
+// Column-major 4x4 matrices, ready for bgfx.
+void simBodyTransform(float out[16]);
+void simWheelTransform(int wheel, float out[16]);
+void simAxleTransform(int axle, float out[16]);

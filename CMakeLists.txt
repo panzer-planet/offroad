@@ -1,0 +1,75 @@
+cmake_minimum_required(VERSION 3.24)
+project(offroad CXX C)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(FetchContent)
+
+set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BGFX_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(bgfx
+  GIT_REPOSITORY https://github.com/bkaradzic/bgfx.cmake
+  GIT_TAG v1.166.9546-589
+  GIT_SHALLOW TRUE)
+
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(glfw
+  GIT_REPOSITORY https://github.com/glfw/glfw
+  GIT_TAG 3.4
+  GIT_SHALLOW TRUE)
+
+set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
+set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
+set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
+set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
+set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(jolt
+  GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics
+  GIT_TAG v5.6.0
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR Build)
+
+# No CMakeLists upstream; we compile the sources we need below.
+FetchContent_Declare(imgui
+  GIT_REPOSITORY https://github.com/ocornut/imgui
+  GIT_TAG v1.92.9b
+  GIT_SHALLOW TRUE)
+FetchContent_Declare(implot
+  GIT_REPOSITORY https://github.com/epezent/implot
+  GIT_TAG v1.0
+  GIT_SHALLOW TRUE)
+
+FetchContent_MakeAvailable(bgfx glfw jolt imgui implot)
+
+add_library(imgui STATIC
+  ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+  ${implot_SOURCE_DIR}/implot.cpp ${implot_SOURCE_DIR}/implot_items.cpp)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${implot_SOURCE_DIR})
+target_link_libraries(imgui PRIVATE glfw)
+
+set(SHADER_OUT ${CMAKE_BINARY_DIR}/include/generated/shaders)
+bgfx_compile_shaders(TYPE VERTEX SHADERS shaders/vs_lit.sc
+  VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
+  INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src)
+bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc
+  VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
+  INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src)
+
+add_executable(offroad src/main.cpp src/render.cpp src/sim.cpp src/ui.cpp shaders/vs_lit.sc shaders/fs_lit.sc)
+# Prebuilt imgui shaders from the bgfx examples, so we don't compile our own.
+target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common)
+# ponytail: params live in the source tree for hot reload while developing; ship next to the exe later.
+target_compile_definitions(offroad PRIVATE OFFROAD_PARAMS_FILE="${CMAKE_SOURCE_DIR}/params/defender.json")
+target_link_libraries(offroad PRIVATE bgfx bx glfw Jolt imgui)
+
+add_executable(vehicle_test tests/vehicle_test.cpp src/sim.cpp)
+target_link_libraries(vehicle_test PRIVATE Jolt)

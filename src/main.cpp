@@ -1,0 +1,273 @@
+#include "render.h"
+#include "sim.h"
+#include "ui.h"
+
+#include <bx/platform.h>
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#if BX_PLATFORM_OSX
+#	define GLFW_EXPOSE_NATIVE_COCOA
+#elif BX_PLATFORM_WINDOWS
+#	define GLFW_EXPOSE_NATIVE_WIN32
+#else
+#	define GLFW_EXPOSE_NATIVE_X11
+#endif
+#include <GLFW/glfw3native.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+static void* nativeWindow(GLFWwindow* w)
+{
+#if BX_PLATFORM_OSX
+	return glfwGetCocoaWindow(w);
+#elif BX_PLATFORM_WINDOWS
+	return glfwGetWin32Window(w);
+#else
+	return (void*)(uintptr_t)glfwGetX11Window(w);
+#endif
+}
+
+static void* nativeDisplay()
+{
+#if BX_PLATFORM_LINUX
+	return glfwGetX11Display();
+#else
+	return nullptr;
+#endif
+}
+
+static uint32_t lerpColor(uint32_t a, uint32_t b, float t)
+{
+	uint32_t out = 0;
+	for (int shift = 0; shift < 32; shift += 8) {
+		const float ca = float((a >> shift) & 0xff), cb = float((b >> shift) & 0xff);
+		out |= uint32_t(ca + (cb - ca) * t) << shift;
+	}
+	return out;
+}
+
+static Mesh meshTerrain(const Terrain& t)
+{
+	const uint32_t grass = 0xff467d56, dirt = 0xff4b6e8c, rock = 0xff707678;
+	const int n = t.samples;
+	auto h = [&](int x, int z) {
+		return t.heights[size_t(std::clamp(z, 0, n - 1)) * n + std::clamp(x, 0, n - 1)];
+	};
+
+	std::vector<Vertex> verts;
+	verts.reserve(size_t(n) * n);
+	for (int z = 0; z < n; ++z) {
+		for (int x = 0; x < n; ++x) {
+			// Central differences; normal of the surface y = h(x, z).
+			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * t.spacing);
+			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * t.spacing);
+			const float len = std::sqrt(dx * dx + 1.0f + dz * dz);
+			const float ny = 1.0f / len;
+			// Grass on the flat, dirt from ~20 degrees, rock from ~35.
+			const uint32_t color = ny > 0.94f ? grass
+				: ny > 0.82f ? lerpColor(grass, dirt, (0.94f - ny) / 0.12f)
+				: lerpColor(dirt, rock, std::min((0.82f - ny) / 0.1f, 1.0f));
+			verts.push_back({t.originX + float(x) * t.spacing, h(x, z), t.originZ + float(z) * t.spacing,
+				-dx / len, ny, -dz / len, color & 0x00ffffff}); // alpha 0 = ground detail in fs_lit
+		}
+	}
+
+	std::vector<uint32_t> indices;
+	indices.reserve(size_t(n - 1) * (n - 1) * 6);
+	for (int z = 0; z < n - 1; ++z) {
+		for (int x = 0; x < n - 1; ++x) {
+			const uint32_t i = uint32_t(z * n + x);
+			const uint32_t below = i + uint32_t(n);
+			// Counter-clockwise seen from above (+Y), right-handed.
+			indices.insert(indices.end(), {i, below, i + 1, i + 1, below, below + 1});
+		}
+	}
+	return meshCreate(verts, indices);
+}
+
+static float axis(GLFWwindow* w, int positiveKey, int negativeKey)
+{
+	return float(glfwGetKey(w, positiveKey) == GLFW_PRESS) - float(glfwGetKey(w, negativeKey) == GLFW_PRESS);
+}
+
+static float approach(float value, float target, float maxDelta)
+{
+	return value + std::clamp(target - value, -maxDelta, maxDelta);
+}
+
+int main()
+{
+	if (!glfwInit()) {
+		std::fprintf(stderr, "glfwInit failed\n");
+		return 1;
+	}
+	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+	GLFWwindow* window = glfwCreateWindow(1280, 720, "Offroad", nullptr, nullptr);
+	if (!window) {
+		std::fprintf(stderr, "glfwCreateWindow failed\n");
+		glfwTerminate();
+		return 1;
+	}
+
+	int width, height;
+	glfwGetFramebufferSize(window, &width, &height);
+	if (!renderInit(nativeWindow(window), nativeDisplay(), width, height)) {
+		std::fprintf(stderr, "bgfx::init failed\n");
+		glfwTerminate();
+		return 1;
+	}
+
+	simInit();
+	uiInit(window, OFFROAD_PARAMS_FILE);
+
+	const Mesh terrain = meshTerrain(simTerrain());
+	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
+	const Mesh axle = meshBox(kAxleHalfExtents[0], kAxleHalfExtents[1], kAxleHalfExtents[2], 0xff1e1e1e);
+	const Mesh wheel = meshCylinder(kWheelRadius, 0.5f * kWheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
+	const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+	DriverInput input;
+	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false;
+	float eye[3] = {0.0f, 5.0f, -10.0f};
+	double simTime = glfwGetTime();
+	double lastFrame = simTime;
+
+	while (!glfwWindowShouldClose(window)) {
+		glfwPollEvents();
+		if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
+			glfwSetWindowShouldClose(window, GLFW_TRUE);
+
+		const double now = glfwGetTime();
+		const float frameDt = float(now - lastFrame);
+		lastFrame = now;
+
+		// Typing in a UI field shouldn't drive the truck.
+		const bool keys = !uiWantsKeyboard();
+		float throttle = axis(window, GLFW_KEY_W, GLFW_KEY_S) + axis(window, GLFW_KEY_UP, GLFW_KEY_DOWN);
+		float steer = axis(window, GLFW_KEY_D, GLFW_KEY_A) + axis(window, GLFW_KEY_RIGHT, GLFW_KEY_LEFT);
+		float handBrake = float(glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
+		bool lowKey = glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS;
+		bool lockKey = glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
+		bool recoverKey = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
+		bool manualKey = glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS;
+		bool upKey = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
+		bool downKey = glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS;
+		if (!keys) {
+			throttle = steer = handBrake = 0.0f;
+			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = false;
+		}
+
+		GLFWgamepadstate pad;
+		if (glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
+			// Triggers rest at -1.
+			throttle += 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
+				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
+			const float stick = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
+			if (std::abs(stick) > 0.1f)
+				steer += stick;
+			handBrake = std::max(handBrake, float(pad.buttons[GLFW_GAMEPAD_BUTTON_A]));
+			lowKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_Y] != 0;
+			lockKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_X] != 0;
+			recoverKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_BACK] != 0;
+			manualKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_START] != 0;
+			upKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER] != 0;
+			downKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_LEFT_BUMPER] != 0;
+		}
+
+		input.forward = std::clamp(throttle, -1.0f, 1.0f);
+		// Keyboard steering ramps like a real wheel instead of snapping.
+		input.steer = approach(input.steer, std::clamp(steer, -1.0f, 1.0f), 2.5f * frameDt);
+		input.handBrake = handBrake;
+		if (lowKey && !prevLow)
+			simToggleLowRange();
+		if (lockKey && !prevLock)
+			simToggleCentreDiffLock();
+		if (recoverKey && !prevRecover)
+			simRecover();
+		if (manualKey && !prevManual)
+			simToggleManual();
+		if (upKey && !prevUp)
+			simShift(1);
+		if (downKey && !prevDown)
+			simShift(-1);
+		prevManual = manualKey;
+		prevUp = upKey;
+		prevDown = downKey;
+		prevLow = lowKey;
+		prevLock = lockKey;
+		prevRecover = recoverKey;
+
+		// Fixed 1 kHz steps; never simulate more than 50 ms per frame so a hitch can't snowball.
+		simTime = std::max(simTime, now - 0.05);
+		while (simTime + kSimStep <= now) {
+			simStep(input);
+			simTime += kSimStep;
+		}
+
+		int w, h;
+		glfwGetFramebufferSize(window, &w, &h);
+		if (w != width || h != height) {
+			width = w;
+			height = h;
+			renderResize(width, height);
+		}
+
+		float bodyMtx[16];
+		simBodyTransform(bodyMtx);
+
+		// Chase camera: behind and above the truck, following its heading on the ground plane.
+		const float pos[3] = {bodyMtx[12], bodyMtx[13], bodyMtx[14]};
+		float fx = bodyMtx[8], fz = bodyMtx[10];
+		const float flen = std::max(std::sqrt(fx * fx + fz * fz), 1e-3f);
+		fx /= flen;
+		fz /= flen;
+		float desired[3] = {pos[0] - 9.0f * fx, pos[1] + 3.5f, pos[2] - 9.0f * fz};
+		desired[1] = std::max(desired[1], simTerrainHeight(desired[0], desired[2]) + 1.5f);
+		const float follow = 1.0f - std::exp(-4.0f * frameDt);
+		for (int i = 0; i < 3; ++i)
+			eye[i] += (desired[i] - eye[i]) * follow;
+		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
+
+		renderBeginFrame(width, height, eye, at);
+		meshDraw(terrain, identity);
+		for (int i = 0; i < 2; ++i) {
+			float axleMtx[16];
+			simAxleTransform(i, axleMtx);
+			meshDraw(axle, axleMtx);
+		}
+		for (int i = 0; i < kNumWheels; ++i) {
+			float wheelMtx[16];
+			simWheelTransform(i, wheelMtx);
+			meshDraw(wheel, wheelMtx);
+		}
+		// ponytail: see-through stand-in body so the axles and wheels show; opaque once the real mesh lands (M6).
+		meshDraw(body, bodyMtx, 0.35f);
+
+		const SimStatus s = simStatus();
+		char gear[4];
+		std::snprintf(gear, sizeof(gear), "%s", s.gear < 0 ? "R" : s.gear == 0 ? "N" : "");
+		if (s.gear > 0)
+			std::snprintf(gear, sizeof(gear), "%d", s.gear);
+		bgfx::dbgTextPrintf(1, 1, 0x0f,
+			"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg",
+			s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
+			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1]);
+		bgfx::dbgTextPrintf(1, 2, 0x08, "W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  R recover  F1 panels");
+		uiFrame(simTime);
+		renderEndFrame();
+	}
+
+	uiShutdown();
+	meshDestroy(wheel);
+	meshDestroy(axle);
+	meshDestroy(body);
+	meshDestroy(terrain);
+	simShutdown();
+	renderShutdown();
+	glfwDestroyWindow(window);
+	glfwTerminate();
+	return 0;
+}

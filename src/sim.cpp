@@ -1,0 +1,769 @@
+#include "sim.h"
+
+#include <Jolt/Jolt.h>
+
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
+#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+
+using namespace JPH;
+
+// Land Rover Defender 110 Puma geometry and ratios. Tunables are in VehicleParams (sim.h).
+// See PLAN.md for sources; "verify" = not yet confirmed from a workshop manual or brochure.
+namespace defender
+{
+	constexpr float kWheelbase = 2.794f;       // m
+	constexpr float kTrack = 1.486f;           // m (verify)
+	constexpr float kFrontAxleZ = 1.52f;       // m from body box centre, ~0.7 m front overhang
+	constexpr float kBodyCentreHeight = 1.25f; // box spans 0.5 m .. 2.0 m above ground at ride height
+	constexpr float kCoilSpacing = 1.0f;       // m between the coils on one axle (verify)
+
+	constexpr float kIdleRpm = 750.0f;
+	constexpr float kMaxRpm = 4000.0f;
+
+	constexpr float kGears[] = {5.443f, 2.839f, 1.721f, 1.223f, 1.000f, 0.742f}; // MT82 (verify)
+	constexpr float kReverse = 5.144f; // (verify)
+}
+
+// Magic Formula shape for an all-terrain tyre on dirt, no E term (verify against test data).
+// Peak at ~14% slip ratio and ~12 degrees slip angle.
+namespace tyre
+{
+	constexpr float kBx = 10.0f, kCx = 1.65f;
+	constexpr float kBy = 12.0f, kCy = 1.3f;
+	constexpr float kMaxSlip = 1.0f;      // carcass deflection limit, as combined slip
+	constexpr float kLowSpeed = 2.0f;     // m/s below which the carcass spring gets damping
+	constexpr float kLowSpeedDamping = 0.5f; // fraction of critical
+	constexpr float kDamping = 1000.0f;   // N s/m, vertical
+	constexpr float kRollingResistance = 0.03f; // x load, AT tyre on dirt; per surface in M5
+}
+
+constexpr float kStopRate = 300000.0f; // N/m, bump stop rubbers and limit straps
+constexpr float kGravity = 9.81f;
+
+namespace Layers
+{
+	static constexpr ObjectLayer kStatic = 0;
+	static constexpr ObjectLayer kChassis = 1;
+	static constexpr ObjectLayer kAxle = 2; // hits the ground, not the chassis it hangs from
+	static constexpr uint kCount = 3;
+}
+
+struct Axle
+{
+	Body* body;
+	Ref<Constraint> joint;
+	float z;           // chassis frame
+	float rideY;       // chassis frame, axle centre at ride height
+	float coilPreload; // N per coil at ride height
+	float coilRate, coilDamping;
+	float bump, droop;
+};
+
+struct WheelState
+{
+	float omega, angle; // spin, rad/s and rad; + = rolling forward
+	float steer;        // rad about the axle's up axis
+	float u, v;         // tyre carcass deflection, longitudinal and lateral (m)
+	float travel;
+	bool contact;
+	float fz, kappa, alpha, fx;
+};
+
+static std::unique_ptr<TempAllocatorImpl> s_tempAllocator;
+static std::unique_ptr<JobSystemSingleThreaded> s_jobSystem;
+static std::unique_ptr<BroadPhaseLayerInterfaceTable> s_broadPhaseLayers;
+static std::unique_ptr<ObjectLayerPairFilterTable> s_objectLayerFilter;
+static std::unique_ptr<ObjectVsBroadPhaseLayerFilterTable> s_objectVsBroadPhaseFilter;
+static std::unique_ptr<PhysicsSystem> s_physics;
+static VehicleParams s_params;
+static BodyID s_terrainId;
+static Body* s_chassis;
+static Axle s_axles[2];
+static WheelState s_wheels[kNumWheels];
+static RefConst<Shape> s_wheelShape;
+static Terrain s_terrain;
+static int s_gear; // -1 reverse, 0 neutral, 1..6
+static float s_engineOmega = defender::kIdleRpm * 2.0f * JPH_PI / 60.0f; // rad/s
+static float s_grip[kNumWheels] = {1.0f, 1.0f, 1.0f, 1.0f};
+static bool s_lowRange;
+static bool s_centreDiffLocked;
+
+static float smoothstep(float e0, float e1, float x)
+{
+	const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+	return t * t * (3.0f - 2.0f * t);
+}
+
+static float gaussian(float x, float z, float cx, float cz, float height, float sigma)
+{
+	const float dx = x - cx, dz = z - cz;
+	return height * std::exp(-(dx * dx + dz * dz) / (2.0f * sigma * sigma));
+}
+
+// ponytail: procedural test ground; heightmap PNGs when we need real places.
+static float generateHeight(float x, float z)
+{
+	const float spawnFlat = smoothstep(15.0f, 35.0f, std::sqrt(x * x + z * z));
+	const float rolling = 1.5f * std::sin(x * 0.045f) * std::cos(z * 0.06f)
+		+ 0.8f * std::sin(x * 0.11f + 1.3f) * std::sin(z * 0.09f);
+
+	// Alternating humps ~2.8 m apart, roughly wheelbase/track scale, to twist the axles.
+	const float edge = std::min({x + 90.0f, -35.0f - x, z + 25.0f, 25.0f - z});
+	const float moguls = 0.45f * std::sin(x * 1.12f) * std::sin(z * 1.12f) * smoothstep(0.0f, 5.0f, edge);
+
+	// Big hill with ~31 degree flanks, and a steep one (~42 degrees) that should beat mu = 0.75.
+	const float hills = gaussian(x, z, 55.0f, 45.0f, 22.0f, 22.0f) + gaussian(x, z, -40.0f, 70.0f, 12.0f, 8.0f);
+
+	return spawnFlat * (rolling + moguls + hills);
+}
+
+static void createTerrain()
+{
+	s_terrain.samples = 256;
+	s_terrain.spacing = 1.0f;
+	s_terrain.originX = s_terrain.originZ = -0.5f * float(s_terrain.samples - 1) * s_terrain.spacing;
+	s_terrain.heights.resize(size_t(s_terrain.samples) * s_terrain.samples);
+	for (int z = 0; z < s_terrain.samples; ++z)
+		for (int x = 0; x < s_terrain.samples; ++x)
+			s_terrain.heights[size_t(z) * s_terrain.samples + x] = generateHeight(
+				s_terrain.originX + float(x) * s_terrain.spacing, s_terrain.originZ + float(z) * s_terrain.spacing);
+
+	HeightFieldShapeSettings settings(s_terrain.heights.data(), Vec3(s_terrain.originX, 0.0f, s_terrain.originZ),
+		Vec3(s_terrain.spacing, 1.0f, s_terrain.spacing), uint32(s_terrain.samples));
+	BodyCreationSettings bodySettings(settings.Create().Get(), RVec3::sZero(), Quat::sIdentity(), EMotionType::Static,
+		Layers::kStatic);
+	bodySettings.mFriction = s_params.surfaceMu;
+	s_terrainId = s_physics->GetBodyInterface().CreateAndAddBody(bodySettings, EActivation::DontActivate);
+}
+
+static void createVehicle()
+{
+	using namespace defender;
+	const VehicleParams& p = s_params;
+	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
+
+	// Jolt vehicle frame: +Z forward, +Y up, +X left. Built at the origin; simPlace moves it.
+	const float rearAxleZ = kFrontAxleZ - kWheelbase;
+	const float chassisMass = p.mass - 2.0f * p.axleMass;
+	// Chassis CoG placed so chassis + axles match the whole-truck CoG and weight split.
+	const float comZ = rearAxleZ + kWheelbase * (p.frontWeightShare * p.mass - p.axleMass) / chassisMass;
+	const float comY = (p.cogHeight * p.mass - 2.0f * p.axleMass * kWheelRadius) / chassisMass - kBodyCentreHeight;
+	RefConst<Shape> shape = OffsetCenterOfMassShapeSettings(Vec3(0.0f, comY, comZ),
+		new BoxShape(Vec3(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2]))).Create().Get();
+	BodyCreationSettings chassis(shape, RVec3::sZero(), Quat::sIdentity(), EMotionType::Dynamic, Layers::kChassis);
+	chassis.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+	chassis.mMassPropertiesOverride.mMass = chassisMass;
+	chassis.mAllowSleeping = false;
+	s_chassis = bodies.CreateBody(chassis);
+	bodies.AddBody(s_chassis->GetID(), EActivation::Activate);
+
+	const float omega = 2.0f * JPH_PI * p.rideFrequency;
+	for (int a = 0; a < 2; ++a) {
+		Axle& axle = s_axles[a];
+		const bool front = a == 0;
+		const float cornerLoad = 0.5f * kGravity * p.mass * (front ? p.frontWeightShare : 1.0f - p.frontWeightShare);
+		axle.z = front ? kFrontAxleZ : rearAxleZ;
+		// Body box centre lands at ride height once the tyres squash under the corner load.
+		axle.rideY = kWheelRadius - cornerLoad / p.tyreStiffness - kBodyCentreHeight;
+		axle.coilPreload = cornerLoad - 0.5f * kGravity * p.axleMass;
+		axle.coilRate = axle.coilPreload / kGravity * omega * omega;
+		axle.coilDamping = 2.0f * p.dampingRatio * std::sqrt(axle.coilRate * axle.coilPreload / kGravity);
+		axle.bump = front ? p.frontBump : p.rearBump;
+		axle.droop = front ? p.frontDroop : p.rearDroop;
+
+		const Vec3 centre(0.0f, axle.rideY, axle.z);
+		BodyCreationSettings housing(new BoxShape(Vec3(kAxleHalfExtents[0], kAxleHalfExtents[1], kAxleHalfExtents[2])),
+			centre, Quat::sIdentity(), EMotionType::Dynamic, Layers::kAxle);
+		// Inertia of housing plus wheels: a solid block as wide as the axle and as tall as the tyres.
+		housing.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+		housing.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(
+			Vec3(kTrack + kWheelWidth, 2.0f * kWheelRadius, 2.0f * kWheelRadius), 1.0f);
+		housing.mMassPropertiesOverride.ScaleToMass(p.axleMass);
+		housing.mAllowSleeping = false;
+		axle.body = bodies.CreateBody(housing);
+		bodies.AddBody(axle.body->GetID(), EActivation::Activate);
+
+		// ponytail: radius arms / trailing links / panhard reduced to their result, axle heave + roll
+		// on the chassis. Link geometry (caster change, roll steer, anti-squat) needs the real links.
+		SixDOFConstraintSettings joint;
+		joint.mPosition1 = joint.mPosition2 = centre;
+		joint.mAxisX1 = joint.mAxisX2 = Vec3::sAxisZ(); // roll about the truck's length
+		joint.mAxisY1 = joint.mAxisY2 = Vec3::sAxisY(); // heave along chassis up
+		joint.MakeFixedAxis(SixDOFConstraintSettings::TranslationX);
+		joint.MakeFixedAxis(SixDOFConstraintSettings::TranslationZ);
+		joint.MakeFixedAxis(SixDOFConstraintSettings::RotationY);
+		joint.MakeFixedAxis(SixDOFConstraintSettings::RotationZ);
+		// Hard backstops just past the bump stops and straps, which are springs below.
+		joint.SetLimitedAxis(SixDOFConstraintSettings::TranslationY, -axle.droop - 0.05f, axle.bump + 0.05f);
+		joint.SetLimitedAxis(SixDOFConstraintSettings::RotationX, -DegreesToRadians(30.0f), DegreesToRadians(30.0f));
+		axle.joint = joint.Create(*s_chassis, *axle.body);
+		s_physics->AddConstraint(axle.joint);
+	}
+
+	s_wheelShape = new CylinderShape(0.5f * kWheelWidth, kWheelRadius);
+	for (WheelState& w : s_wheels)
+		w = {};
+}
+
+static void destroyVehicle()
+{
+	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
+	for (Axle& axle : s_axles) {
+		s_physics->RemoveConstraint(axle.joint);
+		axle.joint = nullptr;
+		bodies.RemoveBody(axle.body->GetID());
+		bodies.DestroyBody(axle.body->GetID());
+	}
+	bodies.RemoveBody(s_chassis->GetID());
+	bodies.DestroyBody(s_chassis->GetID());
+	s_wheelShape = nullptr;
+}
+
+// Compression (+) from ride height, and its rate, at x across the axle. Returns the world point.
+static RVec3 travel(const Axle& axle, float x, float& d, float& rate)
+{
+	const RVec3 point = axle.body->GetWorldTransform() * Vec3(x, 0.0f, 0.0f);
+	const RMat44 chassis = s_chassis->GetWorldTransform();
+	d = Vec3(chassis.InversedRotationTranslation() * point).GetY() - axle.rideY;
+	rate = chassis.GetAxisY().Dot(axle.body->GetPointVelocity(point) - s_chassis->GetPointVelocity(point));
+	return point;
+}
+
+static void suspension(int a)
+{
+	Axle& axle = s_axles[a];
+	const Vec3 up = s_chassis->GetWorldTransform().GetAxisY();
+	auto push = [&](RVec3Arg point, float force) {
+		s_chassis->AddForce(up * force, point);
+		axle.body->AddForce(-up * force, point);
+	};
+	for (int side = 0; side < 2; ++side) {
+		const float sign = side == 0 ? 1.0f : -1.0f; // left, right
+		float d, rate;
+		RVec3 point = travel(axle, sign * 0.5f * defender::kCoilSpacing, d, rate);
+		// Coils sit in seats: they push, never pull.
+		push(point, std::max(0.0f, axle.coilPreload + axle.coilRate * d + axle.coilDamping * rate));
+
+		point = travel(axle, sign * 0.5f * defender::kTrack, d, rate);
+		s_wheels[2 * a + side].travel = d;
+		if (d > axle.bump)
+			push(point, kStopRate * (d - axle.bump));
+		else if (d < -axle.droop)
+			push(point, kStopRate * (d + axle.droop)); // limit strap pulls
+	}
+}
+
+// Wheel centre frame, steered, not spinning.
+static RMat44 wheelFrame(int i)
+{
+	const float x = (i % 2 == 0 ? 0.5f : -0.5f) * defender::kTrack;
+	return s_axles[i / 2].body->GetWorldTransform() * Mat44::sTranslation(Vec3(x, 0.0f, 0.0f))
+		* Mat44::sRotationY(s_wheels[i].steer);
+}
+
+static float magicFormula(float slip, float b, float c)
+{
+	return std::sin(c * std::atan(b * slip));
+}
+
+// Contact and tyre forces for one wheel, applied to its axle. Returns the tyre's torque on the wheel.
+static float tyreForces(int i)
+{
+	using namespace tyre;
+	const VehicleParams& p = s_params;
+	WheelState& w = s_wheels[i];
+	Body& axle = *s_axles[i / 2].body;
+	const RMat44 frame = wheelFrame(i);
+
+	// Cylinder, not a ray: a ray drops the wheel into gaps between rocks.
+	ClosestHitCollisionCollector<CollideShapeCollector> hit;
+	s_physics->GetNarrowPhaseQueryNoLock().CollideShape(s_wheelShape, Vec3::sOne(),
+		frame * Mat44::sRotationZ(0.5f * JPH_PI), CollideShapeSettings(), RVec3::sZero(), hit, {},
+		SpecifiedObjectLayerFilter(Layers::kStatic));
+	w.contact = hit.HadHit() && hit.mHit.mPenetrationDepth > 0.0f;
+	if (!w.contact) {
+		w.u = w.v = w.fz = w.kappa = w.alpha = w.fx = 0.0f;
+		return 0.0f;
+	}
+	const Vec3 n = -hit.mHit.mPenetrationAxis.Normalized();
+	const Vec3 heading = frame.GetAxisZ();
+	const Vec3 lon = (heading - n * heading.Dot(n)).NormalizedOr(heading);
+	const Vec3 lat = n.Cross(lon); // left
+	const Vec3 vel = axle.GetPointVelocity(frame.GetTranslation());
+	const float vx = vel.Dot(lon), vy = vel.Dot(lat);
+	const float fz = std::max(0.0f, p.tyreStiffness * hit.mHit.mPenetrationDepth - kDamping * vel.Dot(n));
+	const float vsx = w.omega * kWheelRadius - vx;
+
+	// Carcass deflection lags slip by the relaxation length. At speed it settles to the usual
+	// slip ratio / angle; at standstill it is a spring, so a braked truck holds instead of creeping.
+	const float sigma = p.relaxationLength;
+	const float decay = std::abs(vx) / sigma;
+	w.u += kSimStep * (vsx - decay * w.u);
+	w.v += kSimStep * (-vy - decay * w.v);
+	float slip = std::sqrt(w.u * w.u + w.v * w.v) / sigma;
+	if (slip > kMaxSlip) {
+		w.u *= kMaxSlip / slip;
+		w.v *= kMaxSlip / slip;
+		slip = kMaxSlip;
+	}
+	const float kappa = w.u / sigma, tanAlpha = w.v / sigma;
+
+	// Combined slip: one total slip, each direction keeps its own curve shape.
+	const float peak = p.surfaceMu * s_grip[i] * fz;
+	float fx = 0.0f, fy = 0.0f;
+	if (slip > 1e-6f) {
+		fx = peak * magicFormula(slip, kBx, kCx) * kappa / slip;
+		fy = peak * magicFormula(slip, kBy, kCy) * tanAlpha / slip;
+	}
+	// The carcass spring alone would rock a parked truck forever; damp it at crawling speed.
+	const float fade = std::max(0.0f, 1.0f - std::abs(vx) / kLowSpeed);
+	if (fade > 0.0f) {
+		const float wheelMass = p.wheelInertia / (kWheelRadius * kWheelRadius);
+		fx += fade * kLowSpeedDamping * 2.0f * std::sqrt(peak * kBx * kCx / sigma * wheelMass) * vsx;
+		fy -= fade * kLowSpeedDamping * 2.0f * std::sqrt(peak * kBy * kCy / sigma * fz / kGravity) * vy;
+		const float f = std::sqrt(fx * fx + fy * fy);
+		if (f > peak) {
+			fx *= peak / f;
+			fy *= peak / f;
+		}
+	}
+	axle.AddForce(n * fz + lon * fx + lat * fy, RVec3(hit.mHit.mContactPointOn2));
+
+	w.fz = fz;
+	w.kappa = kappa;
+	w.alpha = std::atan(tanAlpha);
+	w.fx = fx;
+	// Rolling resistance resists the wheel's spin, faded in over the first 0.1 m/s so it can't chatter.
+	const float rolling = kRollingResistance * fz * kWheelRadius * std::clamp(w.omega * kWheelRadius / 0.1f, -1.0f, 1.0f);
+	return fx * kWheelRadius + rolling;
+}
+
+static float totalRatio()
+{
+	using namespace defender;
+	const float gear = s_gear > 0 ? kGears[s_gear - 1] : s_gear < 0 ? -kReverse : 0.0f;
+	return gear * s_params.axleRatio * (s_lowRange ? s_params.transferLow : s_params.transferHigh);
+}
+
+static float engineTorque(float rpm, float throttle)
+{
+	using namespace defender;
+	// X = rpm / max rpm. Peak 360 Nm 2000-2500 rpm, ~245 Nm (90 kW) at 3500 rpm.
+	static constexpr float kCurve[][2] = {
+		{0.0f, 0.5f}, {0.19f, 0.55f}, {0.375f, 0.85f}, {0.5f, 1.0f}, {0.625f, 1.0f}, {0.875f, 0.68f}, {1.0f, 0.5f}};
+	const float x = std::clamp(rpm / kMaxRpm, 0.0f, 1.0f);
+	int k = 1;
+	while (k < 6 && kCurve[k][0] < x)
+		++k;
+	const float t = (x - kCurve[k - 1][0]) / (kCurve[k][0] - kCurve[k - 1][0]);
+	const float curve = kCurve[k - 1][1] + t * (kCurve[k][1] - kCurve[k - 1][1]);
+	if (rpm >= kMaxRpm)
+		throttle = 0.0f; // fuel cut at the limiter
+	const float drag = 0.1f * s_params.maxTorque * std::clamp((rpm - kIdleRpm) / (kMaxRpm - kIdleRpm), 0.0f, 1.0f);
+	return throttle * s_params.maxTorque * curve - (1.0f - throttle) * drag;
+}
+
+// Drivetrain: engine -> clutch -> MT82 -> LT230 centre diff -> open axle diffs -> wheels.
+// States are engine and wheel speeds; everything between is massless. The couplings are velocity
+// constraints solved with bounded impulses each step (projected Gauss-Seidel), so a locked centre
+// diff is rigid, and a slipping clutch or brake simply caps its impulse at its torque capacity.
+// Open diffs need no row of their own: the clutch row spreads its impulse equally to all four
+// wheels, which is exactly an open centre diff feeding two open axle diffs.
+constexpr float kClutchCapacity = 1.4f; // x max engine torque
+constexpr float kShiftTime = 0.25f;     // s with the clutch out for a gear change
+constexpr int kSolverIterations = 30;
+
+static float s_shiftTimer;
+static float s_clutch; // engagement 0..1, for the HUD
+static bool s_manual;
+
+static void changeGear(int gear)
+{
+	gear = std::clamp(gear, -1, 6);
+	if (gear != s_gear) {
+		s_gear = gear;
+		s_shiftTimer = kShiftTime;
+	}
+}
+
+static void drivetrain(float throttle, float brake, float handBrake, const float tyreTorque[kNumWheels])
+{
+	using namespace defender;
+	const VehicleParams& p = s_params;
+	constexpr float kRpm = 60.0f / (2.0f * JPH_PI);
+	const float ratio = totalRatio();
+	float meanOmega = 0.0f;
+	for (const WheelState& w : s_wheels)
+		meanOmega += 0.25f * w.omega;
+	const float drivelineRpm = meanOmega * ratio * kRpm; // what the engine would turn with the clutch in
+
+	// ponytail: auto box shifts on rpm thresholds with a fixed torque gap; no kickdown or hill logic.
+	s_shiftTimer = std::max(0.0f, s_shiftTimer - kSimStep);
+	if (!s_manual && s_shiftTimer == 0.0f) {
+		if (s_gear > 0 && s_gear < 6 && drivelineRpm > p.shiftUpRpm)
+			changeGear(s_gear + 1);
+		else if (s_gear > 1 && drivelineRpm < p.shiftDownRpm)
+			changeGear(s_gear - 1);
+	}
+	const bool shifting = s_shiftTimer > 0.0f;
+
+	// Engine: torque curve, the driver lifts during a shift, and an idle governor keeps it running.
+	const float rpm = s_engineOmega * kRpm;
+	const float governor = std::clamp((kIdleRpm - rpm) / 100.0f, 0.0f, 1.0f);
+	const float te = engineTorque(rpm, std::max(shifting ? 0.0f : throttle, governor));
+
+	// Unconstrained step: engine torque on the engine, tyre torque on the wheels.
+	float v[5] = {s_engineOmega + kSimStep * te / p.engineInertia};
+	for (int i = 0; i < kNumWheels; ++i)
+		v[i + 1] = s_wheels[i].omega - kSimStep * tyreTorque[i] / p.wheelInertia;
+	const float invInertia[5] = {1.0f / p.engineInertia, 1.0f / p.wheelInertia, 1.0f / p.wheelInertia,
+		1.0f / p.wheelInertia, 1.0f / p.wheelInertia};
+
+	struct Row
+	{
+		float j[5];
+		float limit; // max |impulse|
+		float lambda;
+	};
+	Row rows[2 + kNumWheels];
+	int count = 0;
+
+	// Auto clutch: bites as the engine comes off idle, so it launches without stalling and
+	// doesn't creep at idle. Out while shifting and in neutral.
+	s_clutch = ratio == 0.0f || shifting ? 0.0f : smoothstep(kIdleRpm + 50.0f, kIdleRpm + 600.0f, rpm);
+	if (s_clutch > 0.0f) {
+		const float q = -0.25f * ratio;
+		rows[count++] = {{1.0f, q, q, q, q}, s_clutch * kClutchCapacity * p.maxTorque * kSimStep, 0.0f};
+	}
+	if (s_centreDiffLocked) // front axle mean speed = rear axle mean speed
+		rows[count++] = {{0.0f, 0.5f, 0.5f, -0.5f, -0.5f}, FLT_MAX, 0.0f};
+	// Brakes hold the wheel still up to their torque. The Defender handbrake is a drum on the
+	// transfer box output, so it reaches all four wheels.
+	for (int i = 0; i < kNumWheels; ++i) {
+		const float torque = brake * (i < 2 ? p.frontBrakeTorque : p.rearBrakeTorque) + handBrake * p.handBrakeTorque;
+		if (torque > 0.0f) {
+			rows[count] = {{}, torque * kSimStep, 0.0f};
+			rows[count++].j[i + 1] = 1.0f;
+		}
+	}
+
+	for (int iter = 0; iter < kSolverIterations; ++iter) {
+		for (int r = 0; r < count; ++r) {
+			Row& row = rows[r];
+			float jv = 0.0f, k = 0.0f;
+			for (int d = 0; d < 5; ++d) {
+				jv += row.j[d] * v[d];
+				k += row.j[d] * row.j[d] * invInertia[d];
+			}
+			const float lambda = std::clamp(row.lambda - jv / k, -row.limit, row.limit);
+			const float delta = lambda - row.lambda;
+			row.lambda = lambda;
+			for (int d = 0; d < 5; ++d)
+				v[d] += invInertia[d] * row.j[d] * delta;
+		}
+	}
+
+	s_engineOmega = v[0];
+	for (int i = 0; i < kNumWheels; ++i) {
+		s_wheels[i].omega = v[i + 1];
+		s_wheels[i].angle += kSimStep * v[i + 1];
+	}
+}
+
+static void steer(float input)
+{
+	using namespace defender;
+	// Ackermann: the inner wheel gets the full lock, the outer follows the same turn centre.
+	const float inner = std::abs(input) * DegreesToRadians(s_params.maxSteer);
+	const float outer = inner > 1e-4f ? std::atan(1.0f / (1.0f / std::tan(inner) + kTrack / kWheelbase)) : 0.0f;
+	// Steering right (+input) is a negative rotation about +Y; the right wheel (index 1) is inner.
+	const float left = input > 0.0f ? outer : inner, right = input > 0.0f ? inner : outer;
+	s_wheels[0].steer = -std::copysign(left, input);
+	s_wheels[1].steer = -std::copysign(right, input);
+}
+
+void simInit()
+{
+	RegisterDefaultAllocator();
+	Factory::sInstance = new Factory();
+	RegisterTypes();
+
+	s_tempAllocator = std::make_unique<TempAllocatorImpl>(10 * 1024 * 1024);
+	s_jobSystem = std::make_unique<JobSystemSingleThreaded>(cMaxPhysicsJobs);
+
+	s_broadPhaseLayers = std::make_unique<BroadPhaseLayerInterfaceTable>(Layers::kCount, 2);
+	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kStatic, BroadPhaseLayer(0));
+	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kChassis, BroadPhaseLayer(1));
+	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kAxle, BroadPhaseLayer(1));
+	s_objectLayerFilter = std::make_unique<ObjectLayerPairFilterTable>(Layers::kCount);
+	s_objectLayerFilter->EnableCollision(Layers::kChassis, Layers::kStatic);
+	s_objectLayerFilter->EnableCollision(Layers::kAxle, Layers::kStatic);
+	s_objectVsBroadPhaseFilter = std::make_unique<ObjectVsBroadPhaseLayerFilterTable>(*s_broadPhaseLayers, 2,
+		*s_objectLayerFilter, Layers::kCount);
+
+	s_physics = std::make_unique<PhysicsSystem>();
+	s_physics->Init(1024, 0, 1024, 1024, *s_broadPhaseLayers, *s_objectVsBroadPhaseFilter, *s_objectLayerFilter);
+
+	createTerrain();
+	createVehicle();
+	simPlace(0.0f, 0.0f, 0.0f);
+	s_physics->OptimizeBroadPhase();
+}
+
+void simShutdown()
+{
+	destroyVehicle();
+	s_physics.reset();
+	s_objectVsBroadPhaseFilter.reset();
+	s_objectLayerFilter.reset();
+	s_broadPhaseLayers.reset();
+	s_jobSystem.reset();
+	s_tempAllocator.reset();
+	UnregisterTypes();
+	delete Factory::sInstance;
+	Factory::sInstance = nullptr;
+}
+
+static float forwardSpeed()
+{
+	return s_chassis->GetWorldTransform().GetAxisZ().Dot(s_chassis->GetLinearVelocity());
+}
+
+void simStep(const DriverInput& input)
+{
+	// Auto box: asking for the opposite direction while still rolling means brake first.
+	float forward = input.forward, brake = input.brake;
+	const float speed = forwardSpeed();
+	if (forward * speed < 0.0f && std::abs(speed) > 0.5f) {
+		brake = std::max(brake, std::abs(forward));
+		forward = 0.0f;
+	}
+	if (s_manual) {
+		// Manual: the stick picks the gear, so "reverse" on the pedals just means brake.
+		if (forward < 0.0f) {
+			brake = std::max(brake, -forward);
+			forward = 0.0f;
+		}
+	} else if (forward > 0.0f && s_gear <= 0) {
+		changeGear(1);
+	} else if (forward < 0.0f && s_gear >= 0) {
+		changeGear(-1);
+	}
+
+	steer(input.steer);
+	suspension(0);
+	suspension(1);
+	float tyreTorque[kNumWheels];
+	for (int i = 0; i < kNumWheels; ++i)
+		tyreTorque[i] = tyreForces(i);
+	drivetrain(std::abs(forward), brake, input.handBrake, tyreTorque);
+
+	s_physics->Update(kSimStep, 1, s_tempAllocator.get(), s_jobSystem.get());
+}
+
+void simToggleLowRange()
+{
+	s_lowRange = !s_lowRange;
+}
+
+void simToggleCentreDiffLock()
+{
+	s_centreDiffLocked = !s_centreDiffLocked;
+}
+
+void simToggleManual()
+{
+	s_manual = !s_manual;
+}
+
+void simShift(int direction)
+{
+	changeGear(s_gear + direction);
+}
+
+void simSetWheelGrip(int wheel, float scale)
+{
+	s_grip[wheel] = scale;
+}
+
+void simPlace(float x, float z, float yawDeg)
+{
+	using namespace defender;
+	// Sit the chassis on the slope under the four wheels, so the tyres land together.
+	const float yaw = DegreesToRadians(yawDeg);
+	const float fx = std::sin(yaw), fz = std::cos(yaw); // forward on the ground plane
+	const float lx = fz, lz = -fx;                        // left
+	auto ground = [&](float along, float across) {
+		return simTerrainHeight(x + fx * along + lx * across, z + fz * along + lz * across);
+	};
+	const float rearAxleZ = kFrontAxleZ - kWheelbase, half = 0.5f * kTrack;
+	const float fl = ground(kFrontAxleZ, half), fr = ground(kFrontAxleZ, -half);
+	const float rl = ground(rearAxleZ, half), rr = ground(rearAxleZ, -half);
+	const Vec3 forwardAxis = Vec3(fx * kWheelbase, 0.5f * (fl + fr - rl - rr), fz * kWheelbase).Normalized();
+	const Vec3 leftAxis0 = Vec3(lx * kTrack, 0.5f * (fl + rl - fr - rr), lz * kTrack).Normalized();
+	const Vec3 up = forwardAxis.Cross(leftAxis0).Normalized();
+	const Vec3 left = up.Cross(forwardAxis);
+	const Quat rot = Mat44(Vec4(left, 0), Vec4(up, 0), Vec4(forwardAxis, 0), Vec4(0, 0, 0, 1)).GetQuaternion();
+	// The wheels' plane passes through their mean height midway between the axles; the body
+	// centre sits ride height above that plane, plus a little drop.
+	const float midAlong = 0.5f * (kFrontAxleZ + rearAxleZ);
+	const RVec3 mid(x + fx * midAlong, 0.25f * (fl + fr + rl + rr), z + fz * midAlong);
+	const RVec3 pos = mid - forwardAxis * midAlong + up * (kBodyCentreHeight + 0.1f);
+
+	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
+	const RMat44 frame = RMat44::sRotationTranslation(rot, pos);
+	bodies.SetPositionAndRotation(s_chassis->GetID(), pos, rot, EActivation::Activate);
+	bodies.SetLinearAndAngularVelocity(s_chassis->GetID(), Vec3::sZero(), Vec3::sZero());
+	for (const Axle& axle : s_axles) {
+		bodies.SetPositionAndRotation(axle.body->GetID(), frame * Vec3(0.0f, axle.rideY, axle.z), rot,
+			EActivation::Activate);
+		bodies.SetLinearAndAngularVelocity(axle.body->GetID(), Vec3::sZero(), Vec3::sZero());
+	}
+	// Stop the drivetrain too, or spinning wheels drive the truck off after the reset.
+	for (WheelState& w : s_wheels)
+		w.omega = w.u = w.v = 0.0f;
+	s_engineOmega = kIdleRpm * 2.0f * JPH_PI / 60.0f;
+	s_gear = 0; // neutral, so it lands without driving off
+	s_shiftTimer = 0.0f;
+}
+
+void simRecover()
+{
+	const RMat44 chassis = s_chassis->GetWorldTransform();
+	const Vec3 fwd = chassis.GetAxisZ();
+	const RVec3 pos = chassis.GetTranslation();
+	simPlace(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())));
+}
+
+VehicleParams& simParams()
+{
+	return s_params;
+}
+
+void simApplyParams()
+{
+	// Springs and mass just changed, so rebuild and start from rest on the wheels where it stood.
+	const RMat44 chassis = s_chassis->GetWorldTransform();
+	const Vec3 fwd = chassis.GetAxisZ();
+	const RVec3 pos = chassis.GetTranslation();
+	destroyVehicle();
+	createVehicle();
+	s_physics->GetBodyInterfaceNoLock().SetFriction(s_terrainId, s_params.surfaceMu);
+	simPlace(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())));
+}
+
+bool simLoadParams(const char* path)
+{
+	std::ifstream file(path);
+	if (!file)
+		return false;
+	std::stringstream buffer;
+	buffer << file.rdbuf();
+	const std::string text = buffer.str();
+
+	// ponytail: key search over a flat object, not a JSON parser; nested values need a real one.
+	for (const ParamInfo& info : kParams) {
+		const std::string key = std::string("\"") + info.name + "\"";
+		size_t at = text.find(key);
+		if (at == std::string::npos || (at = text.find(':', at + key.size())) == std::string::npos)
+			continue;
+		const char* start = text.c_str() + at + 1;
+		char* end;
+		const float value = std::strtof(start, &end);
+		if (end == start || !std::isfinite(value)) {
+			std::fprintf(stderr, "%s: %s is not a number\n", path, info.name);
+			continue;
+		}
+		if (value < info.min || value > info.max)
+			std::fprintf(stderr, "%s: %s = %g clamped to [%g, %g]\n", path, info.name, value, info.min, info.max);
+		s_params.*info.field = std::clamp(value, info.min, info.max);
+	}
+	return true;
+}
+
+bool simSaveParams(const char* path)
+{
+	FILE* f = std::fopen(path, "w");
+	if (!f)
+		return false;
+	std::fprintf(f, "{\n");
+	for (size_t i = 0; i < std::size(kParams); ++i)
+		std::fprintf(f, "  \"%s\": %.9g%s\n", kParams[i].name, s_params.*kParams[i].field,
+			i + 1 < std::size(kParams) ? "," : "");
+	std::fprintf(f, "}\n");
+	return std::fclose(f) == 0;
+}
+
+const Terrain& simTerrain()
+{
+	return s_terrain;
+}
+
+float simTerrainHeight(float x, float z)
+{
+	const Terrain& t = s_terrain;
+	const float fx = std::clamp((x - t.originX) / t.spacing, 0.0f, float(t.samples - 1) - 0.001f);
+	const float fz = std::clamp((z - t.originZ) / t.spacing, 0.0f, float(t.samples - 1) - 0.001f);
+	const int ix = int(fx), iz = int(fz);
+	const float tx = fx - float(ix), tz = fz - float(iz);
+	auto h = [&](int px, int pz) { return t.heights[size_t(pz) * t.samples + px]; };
+	return (h(ix, iz) * (1 - tx) + h(ix + 1, iz) * tx) * (1 - tz)
+		+ (h(ix, iz + 1) * (1 - tx) + h(ix + 1, iz + 1) * tx) * tz;
+}
+
+static float articulation(int a)
+{
+	const Vec3 across = s_chassis->GetWorldTransform().Multiply3x3Transposed(
+		s_axles[a].body->GetWorldTransform().GetAxisX());
+	return RadiansToDegrees(std::atan2(across.GetY(), across.GetX()));
+}
+
+SimStatus simStatus()
+{
+	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
+		{articulation(0), articulation(1)}, s_manual, s_clutch};
+}
+
+WheelTelemetry simWheelTelemetry(int wheel)
+{
+	const WheelState& w = s_wheels[wheel];
+	return {w.contact, w.fz, w.kappa, RadiansToDegrees(w.alpha), w.fx * kWheelRadius, w.travel};
+}
+
+void simBodyTransform(float out[16])
+{
+	s_chassis->GetWorldTransform().StoreFloat4x4(reinterpret_cast<Float4*>(out));
+}
+
+void simWheelTransform(int wheel, float out[16])
+{
+	(wheelFrame(wheel) * Mat44::sRotationX(s_wheels[wheel].angle)).StoreFloat4x4(reinterpret_cast<Float4*>(out));
+}
+
+void simAxleTransform(int axle, float out[16])
+{
+	s_axles[axle].body->GetWorldTransform().StoreFloat4x4(reinterpret_cast<Float4*>(out));
+}

@@ -1,0 +1,204 @@
+// Headless physics checks. Plain checks instead of assert(), which Release builds compile out.
+#include "../src/sim.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+static int s_failures = 0;
+
+static void check(bool ok, const char* what, float value)
+{
+	std::printf("%s %-40s %.3f\n", ok ? "PASS" : "FAIL", what, value);
+	s_failures += ok ? 0 : 1;
+}
+
+static void run(float seconds, const DriverInput& input)
+{
+	for (int i = 0; i < int(seconds / kSimStep); ++i)
+		simStep(input);
+}
+
+// Same scripted drive from a fresh world; returns the final body transform.
+static void scriptedDrive(float out[16])
+{
+	simInit();
+	DriverInput in;
+	in.forward = 1.0f;
+	in.steer = 0.4f;
+	run(3.0f, in);
+	in.brake = 1.0f;
+	run(1.0f, in);
+	simBodyTransform(out);
+	simShutdown();
+}
+
+int main()
+{
+	simInit();
+	float m[16];
+
+	// Settles on its wheels at the designed ride height: body box centre 1.25 m above ground.
+	run(3.0f, {});
+	simBodyTransform(m);
+	const float rideHeight = m[13] - simTerrainHeight(m[12], m[14]);
+	check(std::abs(rideHeight - 1.25f) < 0.08f, "ride height (m), want 1.25 +- 0.08", rideHeight);
+	check(m[5] > 0.99f, "upright at rest (up.y)", m[5]);
+	check(std::abs(simStatus().speedKmh) < 0.5f, "stationary at rest (km/h)", simStatus().speedKmh);
+
+	// Static load from telemetry: totals the weight, splits it front/rear like the spec.
+	float front = 0, total = 0;
+	for (int i = 0; i < kNumWheels; ++i) {
+		const float load = simWheelTelemetry(i).loadN;
+		total += load;
+		front += i < 2 ? load : 0;
+	}
+	const float weight = simParams().mass * 9.81f;
+	check(std::abs(total - weight) < 0.02f * weight, "wheel loads sum to weight (N)", total);
+	check(std::abs(front / total - simParams().frontWeightShare) < 0.02f, "front weight share", front / total);
+
+	// Params round-trip through the file, and out-of-range values get clamped.
+	const char* path = "vehicle_test_params.json";
+	const VehicleParams defaults = simParams();
+	simParams().mass = 2345.0f;
+	simSaveParams(path);
+	simParams().mass = 0.0f;
+	check(simLoadParams(path) && simParams().mass == 2345.0f, "params save/load round-trip (kg)", simParams().mass);
+	FILE* f = std::fopen(path, "w");
+	std::fputs("{ \"mass\": 99999, \"rideFrequency\": oops }", f);
+	std::fclose(f);
+	simLoadParams(path);
+	check(simParams().mass == 3500.0f, "out-of-range mass clamped (kg)", simParams().mass);
+	check(simParams().rideFrequency == defaults.rideFrequency, "bad number ignored (Hz)",
+		simParams().rideFrequency);
+	std::remove(path);
+
+	// Rebuilding with stiffer springs in place: coil preload keeps the same ride height.
+	simParams() = defaults;
+	simParams().rideFrequency = 2.0f;
+	simApplyParams();
+	run(3.0f, {});
+	simBodyTransform(m);
+	const float stiffHeight = m[13] - simTerrainHeight(m[12], m[14]);
+	check(m[5] > 0.99f && std::abs(stiffHeight - rideHeight) < 0.02f, "stiffer springs, same ride height (m)",
+		stiffHeight);
+	simParams() = defaults;
+	simApplyParams();
+	run(3.0f, {});
+
+	// Full throttle on the flat for 5 s gets going and stays upright.
+	DriverInput go;
+	go.forward = 1.0f;
+	run(5.0f, go);
+	simBodyTransform(m);
+	check(simStatus().speedKmh > 20.0f, "speed after 5 s full throttle (km/h)", simStatus().speedKmh);
+	check(m[5] > 0.95f, "upright while driving (up.y)", m[5]);
+
+	// Recover mid-drive: the truck lands at rest instead of driving off on spinning wheels.
+	// Short settle only; it's in neutral on a ~4 degree slope, so it rolls away after that.
+	simRecover();
+	run(0.5f, {});
+	check(std::abs(simStatus().speedKmh) < 1.0f, "at rest 0.5 s after recover (km/h)", simStatus().speedKmh);
+
+	// Holds still on a 30+ degree slope with the brakes on: no creep. The flank of the big hill
+	// at (55, 45) faces -x; find its steepest point along z = 45 and park facing uphill.
+	float bestX = 0, bestSlope = 0;
+	for (float x = 20.0f; x < 55.0f; x += 0.5f) {
+		const float slope = std::atan((simTerrainHeight(x + 1.0f, 45.0f) - simTerrainHeight(x - 1.0f, 45.0f)) / 2.0f);
+		if (slope > bestSlope)
+			bestSlope = slope, bestX = x;
+	}
+	check(bestSlope * 57.2958f > 30.0f, "test slope (deg)", bestSlope * 57.2958f);
+	simPlace(bestX, 45.0f, 90.0f);
+	DriverInput hold;
+	hold.brake = 1.0f;
+	run(3.0f, hold);
+	simBodyTransform(m);
+	const float x0 = m[12], y0 = m[13];
+	run(10.0f, hold);
+	simBodyTransform(m);
+	const float creep = std::hypot(m[12] - x0, m[13] - y0);
+	check(creep < 0.01f, "creep over 10 s braked on the slope (m)", creep);
+	check(m[5] > 0.8f, "still upright on the slope (up.y)", m[5]);
+
+	// Articulates: crawling across the moguls twists the axles against each other.
+	simPlace(-80.0f, 0.5f, 90.0f);
+	simToggleLowRange();
+	DriverInput crawl;
+	crawl.forward = 0.4f;
+	float maxTwist = 0;
+	for (int i = 0; i < 15000; ++i) {
+		simStep(crawl);
+		const SimStatus st = simStatus();
+		maxTwist = std::max(maxTwist, std::abs(st.articulationDeg[0] - st.articulationDeg[1]));
+	}
+	simBodyTransform(m);
+	check(maxTwist > 8.0f, "max axle twist crossing moguls (deg)", maxTwist);
+	check(m[12] > -70.0f && m[5] > 0.8f, "made progress over the moguls, upright (x)", m[12]);
+	simToggleLowRange();
+
+	// Idles in gear without creeping: the auto clutch stays out at idle.
+	simPlace(0.0f, 0.0f, 0.0f);
+	run(1.0f, {});
+	DriverInput idle;
+	idle.forward = 1e-6f; // puts the auto box in first with the throttle shut
+	run(3.0f, idle);
+	check(simStatus().gear == 1 && std::abs(simStatus().speedKmh) < 0.3f, "idling in first, no creep (km/h)",
+		simStatus().speedKmh);
+
+	// Diff behaviour, on a ~10 degree climb: front left on ice, manual low first, full throttle.
+	// Open diffs give every wheel only the torque the icy one resists with, so it can't climb.
+	// (Manual, because the auto box upshifts on the spinning wheel.)
+	float climbX = 0, climbErr = 90;
+	for (float x = 0.0f; x < 40.0f; x += 0.5f) {
+		const float deg = 57.2958f * std::atan((simTerrainHeight(x + 1.0f, 45.0f) - simTerrainHeight(x - 1.0f, 45.0f)) / 2.0f);
+		if (std::abs(deg - 10.0f) < climbErr)
+			climbErr = std::abs(deg - 10.0f), climbX = x;
+	}
+	simPlace(climbX, 45.0f, 90.0f);
+	simToggleLowRange();
+	simSetWheelGrip(0, 0.0f);
+	simToggleManual();
+	simShift(1);
+	run(1.0f, hold);
+	simBodyTransform(m);
+	const float startX = m[12];
+	DriverInput floor;
+	floor.forward = 1.0f;
+	run(5.0f, floor);
+	simBodyTransform(m);
+	check(m[12] - startX < 0.1f, "one wheel on ice, centre open: climb (m)", m[12] - startX);
+	check(simWheelTelemetry(0).contact && std::abs(simStatus().rpm - 4000.0f) < 100.0f,
+		"  ...icy wheel spinning to the limiter (rpm)", simStatus().rpm);
+	// Lock the centre diff and the rear axle pulls it up.
+	simToggleCentreDiffLock();
+	run(5.0f, floor);
+	check(simStatus().speedKmh > 3.0f, "one wheel on ice, centre locked (km/h)", simStatus().speedKmh);
+	simToggleCentreDiffLock();
+	simToggleLowRange();
+	simToggleManual();
+	simSetWheelGrip(0, 1.0f);
+
+	// Manual box: first-gear limiter speed matches the ratios. 4000 rpm in high first is
+	// 4000 / (5.443 * 1.211 * 3.54) rpm at the wheel, x tyre circumference.
+	simPlace(0.0f, 0.0f, 0.0f);
+	run(1.0f, {});
+	simToggleManual();
+	simShift(1);
+	run(6.0f, floor);
+	const float limiter = 4000.0f / (5.443f * 1.211f * 3.54f) * 2.0f * 3.14159f * kWheelRadius * 60.0f / 1000.0f;
+	check(simStatus().gear == 1 && std::abs(simStatus().speedKmh - limiter) < 0.06f * limiter,
+		"manual first at the limiter (km/h)", simStatus().speedKmh);
+	simToggleManual();
+
+	simShutdown();
+
+	// Determinism: same inputs from a fresh world give a bit-identical result.
+	float a[16], b[16];
+	scriptedDrive(a);
+	scriptedDrive(b);
+	check(std::memcmp(a, b, sizeof(a)) == 0, "deterministic replay (x)", a[12]);
+
+	std::printf(s_failures ? "%d FAILED\n" : "all passed\n", s_failures);
+	return s_failures ? 1 : 0;
+}
