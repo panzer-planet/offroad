@@ -56,6 +56,7 @@ struct VehicleParams
 	float transferHigh = 1.211f;
 	float transferLow = 3.32f;      // (verify)
 	float surfaceMu = 0.75f;        // dry dirt; surface materials arrive in M5
+	float dragArea = 1.8f;          // m^2, Cd x frontal area: ~0.55 x 3.3 for the Defender's brick (verify)
 };
 
 struct ParamInfo
@@ -91,6 +92,7 @@ inline constexpr ParamInfo kParams[] = {
 	{"transferHigh", &VehicleParams::transferHigh, 0.8f, 2.0f},
 	{"transferLow", &VehicleParams::transferLow, 1.5f, 5.0f},
 	{"surfaceMu", &VehicleParams::surfaceMu, 0.05f, 1.5f},
+	{"dragArea", &VehicleParams::dragArea, 0.0f, 4.0f},
 };
 
 struct WheelTelemetry

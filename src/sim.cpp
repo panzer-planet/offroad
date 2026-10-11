@@ -60,8 +60,13 @@ namespace tyre
 	constexpr float kRollingResistance = 0.03f; // x load, AT tyre on dirt; per surface in M5
 }
 
-constexpr float kStopRate = 300000.0f; // N/m, bump stop rubbers and limit straps
+// Bump stop rubbers and limit straps: rate builds over the first few cm, and they soak up energy
+// rather than bouncing the axle back (verify rates against a real stop's load curve).
+constexpr float kStopRate = 300000.0f; // N/m once fully engaged
+constexpr float kStopRamp = 0.02f;     // m to reach full rate
+constexpr float kStopDamping = 5000.0f; // N s/m, ~half critical on the unsprung corner
 constexpr float kGravity = 9.81f;
+constexpr float kAirDensity = 1.225f; // kg/m^3
 
 namespace Layers
 {
@@ -143,7 +148,7 @@ static float generateHeight(float x, float z)
 
 static void createTerrain()
 {
-	s_terrain.samples = 256;
+	s_terrain.samples = 512; // 511 m across: room to reach speed and stop again
 	s_terrain.spacing = 1.0f;
 	s_terrain.originX = s_terrain.originZ = -0.5f * float(s_terrain.samples - 1) * s_terrain.spacing;
 	s_terrain.heights.resize(size_t(s_terrain.samples) * s_terrain.samples);
@@ -178,6 +183,8 @@ static void createVehicle()
 	chassis.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
 	chassis.mMassPropertiesOverride.mMass = chassisMass;
 	chassis.mAllowSleeping = false;
+	// Jolt's default damping is a hidden ~2.4 kN brake at 80 km/h; drag and losses are modelled instead.
+	chassis.mLinearDamping = chassis.mAngularDamping = 0.0f;
 	s_chassis = bodies.CreateBody(chassis);
 	bodies.AddBody(s_chassis->GetID(), EActivation::Activate);
 
@@ -204,6 +211,7 @@ static void createVehicle()
 			Vec3(kTrack + kWheelWidth, 2.0f * kWheelRadius, 2.0f * kWheelRadius), 1.0f);
 		housing.mMassPropertiesOverride.ScaleToMass(p.axleMass);
 		housing.mAllowSleeping = false;
+		housing.mLinearDamping = housing.mAngularDamping = 0.0f;
 		axle.body = bodies.CreateBody(housing);
 		bodies.AddBody(axle.body->GetID(), EActivation::Activate);
 
@@ -270,10 +278,14 @@ static void suspension(int a)
 
 		point = travel(axle, sign * 0.5f * defender::kTrack, d, rate);
 		s_wheels[2 * a + side].travel = d;
-		if (d > axle.bump)
-			push(point, kStopRate * (d - axle.bump));
-		else if (d < -axle.droop)
-			push(point, kStopRate * (d + axle.droop)); // limit strap pulls
+		// A stop only pushes and a strap only pulls, damping included.
+		if (d > axle.bump) {
+			const float x = d - axle.bump;
+			push(point, std::max(0.0f, kStopRate * x * std::min(1.0f, x / kStopRamp) + kStopDamping * rate));
+		} else if (d < -axle.droop) {
+			const float x = -axle.droop - d;
+			push(point, std::min(0.0f, -kStopRate * x * std::min(1.0f, x / kStopRamp) + kStopDamping * rate));
+		}
 	}
 }
 
@@ -607,6 +619,10 @@ void simStep(const DriverInput& input)
 	for (int i = 0; i < kNumWheels; ++i)
 		tyreTorque[i] = tyreForces(i);
 	drivetrain(std::abs(forward), brake, input.handBrake, tyreTorque);
+
+	// Aero drag at the body centre. ponytail: no lift, no crosswind, no pitch moment from it.
+	const Vec3 v = s_chassis->GetLinearVelocity();
+	s_chassis->AddForce(-0.5f * kAirDensity * s_params.dragArea * v.Length() * v, s_chassis->GetWorldTransform().GetTranslation());
 
 	s_physics->Update(kSimStep, 1, s_tempAllocator.get(), s_jobSystem.get());
 }

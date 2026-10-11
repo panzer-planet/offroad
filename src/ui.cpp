@@ -227,8 +227,8 @@ static void drivetrainPlots(float t)
 
 static void telemetryWindow(float t)
 {
-	ImGui::SetNextWindowPos(ImVec2(10, 50), ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSize(ImVec2(420, ImGui::GetIO().DisplaySize.y - 60), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowPos(ImVec2(10, 70), ImGuiCond_FirstUseEver); // below the three HUD lines
+	ImGui::SetNextWindowSize(ImVec2(420, ImGui::GetIO().DisplaySize.y - 80), ImGuiCond_FirstUseEver);
 	if (!ImGui::Begin("Telemetry")) {
 		ImGui::End();
 		return;
@@ -275,7 +275,7 @@ static void telemetryWindow(float t)
 
 static void paramsWindow()
 {
-	ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 370, 50), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 370, 70), ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowSize(ImVec2(360, 640), ImGuiCond_FirstUseEver);
 	if (!ImGui::Begin("Params")) {
 		ImGui::End();

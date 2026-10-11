@@ -241,6 +241,48 @@ int main()
 	simParams() = defaults;
 	simApplyParams();
 
+	// Against the real truck. Long runs start at the map's south edge and drive north across it.
+	// 0-100 km/h: Land Rover quotes 15.8 s for the 2.4 Puma 110.
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	float t100 = 0;
+	while (simStatus().speedKmh < 100.0f && t100 < 30.0f) {
+		simStep(floor);
+		t100 += kSimStep;
+	}
+	check(std::abs(t100 - 15.8f) < 2.0f, "0-100 km/h (s), Defender 110 2.4: 15.8", t100);
+	// 80-0 km/h with locked wheels on dirt (no ABS yet): somewhere between sliding and peak grip.
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	while (simStatus().speedKmh < 80.0f)
+		simStep(floor);
+	DriverInput stop;
+	stop.brake = 1.0f;
+	float tStop = 0;
+	while (simStatus().speedKmh > 0.5f && tStop < 20.0f) {
+		simStep(stop);
+		tStop += kSimStep;
+	}
+	const float decel = 80.0f / 3.6f / tStop / 9.81f;
+	check(decel > 0.45f && decel < simParams().surfaceMu, "80-0 km/h braking (g)", decel);
+	// Full lock at walking pace: the body centre's circle follows from 35 degrees inner lock
+	// and the 2.794 m wheelbase (the outer front wheel's circle is the quoted 12.8 m).
+	simPlace(0.0f, 0.0f, 0.0f);
+	run(1.0f, {});
+	DriverInput turn;
+	turn.steer = 1.0f;
+	float minX = 1e9f, maxX = -1e9f;
+	for (int i = 0; i < 25000; ++i) {
+		turn.forward = simStatus().speedKmh > 6.0f ? 0.0f : 0.15f;
+		simStep(turn);
+		simBodyTransform(m);
+		if (i > 2000) {
+			minX = std::min(minX, m[12]);
+			maxX = std::max(maxX, m[12]);
+		}
+	}
+	check(std::abs(maxX - minX - 9.8f) < 0.5f, "full-lock circle, body centre (m)", maxX - minX);
+
 	simShutdown();
 
 	// Determinism: same inputs from a fresh world give a bit-identical result.
