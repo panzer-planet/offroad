@@ -102,6 +102,13 @@ static void yawMatrix(float x, float y, float z, float ax, float az, float out[1
 	std::copy(std::begin(m), std::end(m), out);
 }
 
+// Mouse wheel: GLFW only reports it through a callback. Installed before ImGui's, which chains to it.
+static float s_scroll;
+static void onScroll(GLFWwindow*, double, double y)
+{
+	s_scroll += float(y);
+}
+
 static float approach(float value, float target, float maxDelta)
 {
 	return value + std::clamp(target - value, -maxDelta, maxDelta);
@@ -137,6 +144,7 @@ int main()
 	}
 
 	simInit();
+	glfwSetScrollCallback(window, onScroll);
 	uiInit(window, OFFROAD_PARAMS_FILE);
 
 	const Mesh terrain = meshTerrain(simTerrain());
@@ -207,6 +215,11 @@ int main()
 		prevAbs = false, prevTc = false, prevAuto = false;
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
+	// Orbit camera, relative to the truck's heading: yaw 0 is straight behind. Defaults are the chase view.
+	constexpr float kChaseYaw = 0.0f, kChasePitch = 0.29f, kChaseDistance = 9.4f; // ~9 m behind, 3.5 m up
+	float camYaw = kChaseYaw, camPitch = kChasePitch, camDistance = kChaseDistance;
+	double prevCursorX = 0.0, prevCursorY = 0.0;
+	bool prevView = false;
 	double simTime = glfwGetTime();
 	double lastFrame = simTime;
 	FrameStats smooth{};
@@ -333,15 +346,55 @@ int main()
 		float bodyMtx[16];
 		simBodyTransform(bodyMtx);
 
-		// Chase camera: behind and above the truck, following its heading on the ground plane.
+		// Orbit: drag with either mouse button (outside the UI) or the right stick; scroll zooms; V resets.
+		double cursorX, cursorY;
+		glfwGetCursorPos(window, &cursorX, &cursorY);
+		const bool dragging = !uiWantsMouse() && (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS
+			|| glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS);
+		if (dragging) {
+			camYaw -= 0.006f * float(cursorX - prevCursorX);
+			camPitch += 0.006f * float(cursorY - prevCursorY);
+		}
+		prevCursorX = cursorX;
+		prevCursorY = cursorY;
+		if (!uiWantsMouse())
+			camDistance *= std::pow(0.9f, s_scroll);
+		s_scroll = 0.0f;
+		GLFWgamepadstate camPad;
+		bool stickOrbit = false;
+		if (glfwGetGamepadState(GLFW_JOYSTICK_1, &camPad)) {
+			const float sx = camPad.axes[GLFW_GAMEPAD_AXIS_RIGHT_X], sy = camPad.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y];
+			stickOrbit = std::abs(sx) > 0.15f || std::abs(sy) > 0.15f;
+			if (stickOrbit) {
+				camYaw -= 2.0f * sx * frameDt;
+				camPitch += 1.5f * sy * frameDt;
+			}
+		}
+		const bool viewKey = keys && glfwGetKey(window, GLFW_KEY_V) == GLFW_PRESS;
+		if (viewKey && !prevView) {
+			camYaw = kChaseYaw;
+			camPitch = kChasePitch;
+			camDistance = kChaseDistance;
+		}
+		prevView = viewKey;
+		camPitch = std::clamp(camPitch, 0.05f, 1.45f);
+		camDistance = std::clamp(camDistance, 4.0f, 40.0f);
+
+		// Camera follows the truck's heading on the ground plane, offset by the orbit.
 		const float pos[3] = {bodyMtx[12], bodyMtx[13], bodyMtx[14]};
 		float fx = bodyMtx[8], fz = bodyMtx[10];
 		const float flen = std::max(std::sqrt(fx * fx + fz * fz), 1e-3f);
 		fx /= flen;
 		fz /= flen;
-		float desired[3] = {pos[0] - 9.0f * fx, pos[1] + 3.5f, pos[2] - 9.0f * fz};
+		// Rotate "behind" (-forward) about +Y by the orbit yaw.
+		const float bx = -fx * std::cos(camYaw) - fz * std::sin(camYaw);
+		const float bz = -fz * std::cos(camYaw) + fx * std::sin(camYaw);
+		const float horizontal = camDistance * std::cos(camPitch);
+		float desired[3] = {pos[0] + horizontal * bx, pos[1] + 0.8f + camDistance * std::sin(camPitch),
+			pos[2] + horizontal * bz};
 		desired[1] = std::max(desired[1], simTerrainHeight(desired[0], desired[2]) + 1.5f);
-		const float follow = 1.0f - std::exp(-4.0f * frameDt);
+		// Smooth chase, but the camera tracks a drag directly so orbiting doesn't feel laggy.
+		const float follow = dragging || stickOrbit ? 1.0f : 1.0f - std::exp(-4.0f * frameDt);
 		for (int i = 0; i < 3; ++i)
 			eye[i] += (desired[i] - eye[i]) * follow;
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
@@ -385,7 +438,7 @@ int main()
 			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
 			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 		bgfx::dbgTextPrintf(1, 2, 0x08,
-			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view");
+			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view");
 		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
 		uiFrame(simTime, stats, autopilot);

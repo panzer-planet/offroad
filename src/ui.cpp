@@ -99,6 +99,11 @@ bool uiWantsKeyboard()
 	return ImGui::GetIO().WantCaptureKeyboard;
 }
 
+bool uiWantsMouse()
+{
+	return ImGui::GetIO().WantCaptureMouse;
+}
+
 static void record(float t, const FrameStats& stats)
 {
 	s_time[s_head] = t;

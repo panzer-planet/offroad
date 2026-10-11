@@ -20,3 +20,5 @@ void uiFrame(double simTime, const FrameStats& stats, bool autopilot);
 void uiRecordStep(double simTime, const DriverInput& input);
 // True while ImGui has keyboard focus (typing in a field), so driving keys should be ignored.
 bool uiWantsKeyboard();
+// True while the mouse is over a UI window, so drags there don't move the camera.
+bool uiWantsMouse();
