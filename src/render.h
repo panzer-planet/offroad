@@ -28,7 +28,8 @@ bool renderInit(void* nwh, void* ndt, int width, int height);
 void renderShutdown();
 void renderResize(int width, int height);
 // Right-handed, y-up, matching Jolt.
-void renderBeginFrame(int width, int height, const float eye[3], const float at[3]);
+// focus: where the sun's shadow map is centred (the truck); it covers 40 m either side.
+void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);
 void renderEndFrame();
 
 struct ImDrawData;

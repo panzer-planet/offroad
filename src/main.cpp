@@ -426,7 +426,7 @@ int main()
 			eye[i] += (desired[i] - eye[i]) * follow;
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
 
-		renderBeginFrame(width, height, eye, at);
+		renderBeginFrame(width, height, eye, at, pos);
 		meshDraw(terrain, identity);
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);

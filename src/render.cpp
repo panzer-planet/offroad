@@ -11,28 +11,40 @@
 #include <generated/shaders/spirv/fs_lit.sc.bin.h>
 #include <generated/shaders/spirv/vs_tex.sc.bin.h>
 #include <generated/shaders/spirv/fs_tex.sc.bin.h>
+#include <generated/shaders/spirv/vs_shadow.sc.bin.h>
+#include <generated/shaders/spirv/fs_shadow.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
 #include <generated/shaders/glsl/fs_tex.sc.bin.h>
+#include <generated/shaders/glsl/vs_shadow.sc.bin.h>
+#include <generated/shaders/glsl/fs_shadow.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
 #include <generated/shaders/essl/fs_tex.sc.bin.h>
+#include <generated/shaders/essl/vs_shadow.sc.bin.h>
+#include <generated/shaders/essl/fs_shadow.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
 #	include <generated/shaders/metal/vs_tex.sc.bin.h>
 #	include <generated/shaders/metal/fs_tex.sc.bin.h>
+#	include <generated/shaders/metal/vs_shadow.sc.bin.h>
+#	include <generated/shaders/metal/fs_shadow.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_tex.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_tex.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_shadow.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_shadow.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
 #	include <generated/shaders/dxil/fs_tex.sc.bin.h>
+#	include <generated/shaders/dxil/vs_shadow.sc.bin.h>
+#	include <generated/shaders/dxil/fs_shadow.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -49,12 +61,19 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_lit),
 	BGFX_EMBEDDED_SHADER(vs_tex),
 	BGFX_EMBEDDED_SHADER(fs_tex),
+	BGFX_EMBEDDED_SHADER(vs_shadow),
+	BGFX_EMBEDDED_SHADER(fs_shadow),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
 };
 
 constexpr bgfx::ViewId kImguiView = 1;
+constexpr bgfx::ViewId kShadowView = 2; // drawn first, see setViewOrder
+constexpr uint16_t kShadowSize = 2048;  // texels; also in lighting.sh
+constexpr float kShadowArea = 40.0f;    // m either side of the focus point
+// Towards the sun. Shared with the shaders through u_sun so lighting and shadows agree.
+constexpr float kSun[3] = {0.4f, 0.8f, 0.3f};
 
 static bgfx::VertexLayout s_layout;
 static bgfx::ProgramHandle s_program;
@@ -62,6 +81,10 @@ static bgfx::UniformHandle s_opacity;
 static bgfx::VertexLayout s_texLayout;
 static bgfx::ProgramHandle s_texProgram;
 static bgfx::UniformHandle s_albedo, s_material;
+static bgfx::ProgramHandle s_shadowProgram;
+static bgfx::FrameBufferHandle s_shadowMap;
+static bgfx::UniformHandle s_shadowSampler, s_sunUniform, s_lightMtxUniform;
+static float s_lightMtx[16];
 static bgfx::VertexLayout s_imguiLayout;
 static bgfx::ProgramHandle s_imguiProgram;
 static bgfx::UniformHandle s_imguiTexture;
@@ -124,6 +147,23 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		true);
 	s_imguiTexture = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
 	bgfx::setViewMode(kImguiView, bgfx::ViewMode::Sequential);
+
+	// Sun shadow map: a depth texture the lit shaders compare against (hardware PCF).
+	s_shadowProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_shadow"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_shadow"),
+		true);
+	const bgfx::TextureHandle depth = bgfx::createTexture2D(kShadowSize, kShadowSize, false, 1, bgfx::TextureFormat::D16,
+		BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_UVW_CLAMP);
+	s_shadowMap = bgfx::createFrameBuffer(1, &depth, true);
+	s_shadowSampler = bgfx::createUniform("s_shadowMap", bgfx::UniformType::Sampler);
+	s_sunUniform = bgfx::createUniform("u_sun", bgfx::UniformType::Vec4);
+	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4);
+	bgfx::setViewFrameBuffer(kShadowView, s_shadowMap);
+	bgfx::setViewRect(kShadowView, 0, 0, kShadowSize, kShadowSize);
+	bgfx::setViewClear(kShadowView, BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
+	const bgfx::ViewId order[] = {kShadowView, 0, kImguiView};
+	bgfx::setViewOrder(0, 3, order);
 	return true;
 }
 
@@ -131,6 +171,11 @@ void renderShutdown()
 {
 	bgfx::destroy(s_imguiTexture);
 	bgfx::destroy(s_imguiProgram);
+	bgfx::destroy(s_lightMtxUniform);
+	bgfx::destroy(s_sunUniform);
+	bgfx::destroy(s_shadowSampler);
+	bgfx::destroy(s_shadowMap);
+	bgfx::destroy(s_shadowProgram);
 	bgfx::destroy(s_material);
 	bgfx::destroy(s_albedo);
 	bgfx::destroy(s_texProgram);
@@ -146,8 +191,33 @@ void renderResize(int width, int height)
 	bgfx::reset(BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4, &s_swapChain);
 }
 
-void renderBeginFrame(int width, int height, const float eye[3], const float at[3])
+void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3])
 {
+	// Sun camera: orthographic, looking down the sun's rays at the focus point.
+	const bx::Vec3 sun = bx::normalize(bx::Vec3{kSun[0], kSun[1], kSun[2]});
+	const bx::Vec3 centre = {focus[0], focus[1], focus[2]};
+	float lightView[16], lightProj[16];
+	bx::mtxLookAt(lightView, bx::mad(sun, 150.0f, centre), centre, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
+	// Snap to whole texels so shadow edges don't crawl as the truck moves.
+	const float texel = 2.0f * kShadowArea / kShadowSize;
+	const float lx = lightView[0] * focus[0] + lightView[4] * focus[1] + lightView[8] * focus[2] + lightView[12];
+	const float ly = lightView[1] * focus[0] + lightView[5] * focus[1] + lightView[9] * focus[2] + lightView[13];
+	lightView[12] += std::round(lx / texel) * texel - lx;
+	lightView[13] += std::round(ly / texel) * texel - ly;
+	const bgfx::Caps* caps = bgfx::getCaps();
+	bx::mtxOrtho(lightProj, -kShadowArea, kShadowArea, -kShadowArea, kShadowArea, 1.0f, 300.0f, 0.0f,
+		caps->homogeneousDepth, bx::Handedness::Right);
+	bgfx::setViewTransform(kShadowView, lightView, lightProj);
+	bgfx::touch(kShadowView);
+	// Clip space to shadow map texture coordinates, per backend conventions.
+	const float sy = caps->originBottomLeft ? 0.5f : -0.5f;
+	const float sz = caps->homogeneousDepth ? 0.5f : 1.0f;
+	const float tz = caps->homogeneousDepth ? 0.5f : 0.0f;
+	const float crop[16] = {0.5f, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0.5f, 0.5f, tz, 1.0f};
+	float projCrop[16];
+	bx::mtxMul(projCrop, lightProj, crop);
+	bx::mtxMul(s_lightMtx, lightView, projCrop);
+
 	bgfx::setViewRect(0, 0, 0, uint16_t(width), uint16_t(height));
 	float view[16], proj[16];
 	bx::mtxLookAt(view, {eye[0], eye[1], eye[2]}, {at[0], at[1], at[2]}, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
@@ -238,11 +308,31 @@ void meshDestroy(const Mesh& mesh)
 	bgfx::destroy(mesh.ib);
 }
 
-void meshDraw(const Mesh& mesh, const float model[16], float opacity)
+// Casts into the sun's shadow map, keeping the buffers bound for the main draw that follows.
+static void castShadow(const Mesh& mesh, const float model[16])
 {
 	bgfx::setTransform(model);
 	bgfx::setVertexBuffer(0, mesh.vb);
 	bgfx::setIndexBuffer(mesh.ib);
+	bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+	bgfx::submit(kShadowView, s_shadowProgram, 0, BGFX_DISCARD_STATE);
+}
+
+// Sun direction, shadow matrix and shadow map for the lit shaders.
+static void bindLighting()
+{
+	const float sun[4] = {kSun[0], kSun[1], kSun[2], 0.0f};
+	const float len = std::sqrt(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
+	const float unit[4] = {sun[0] / len, sun[1] / len, sun[2] / len, 0.0f};
+	bgfx::setUniform(s_sunUniform, unit);
+	bgfx::setUniform(s_lightMtxUniform, s_lightMtx);
+	bgfx::setTexture(4, s_shadowSampler, bgfx::getTexture(s_shadowMap));
+}
+
+void meshDraw(const Mesh& mesh, const float model[16], float opacity)
+{
+	castShadow(mesh, model);
+	bindLighting();
 	const float uniform[4] = {opacity, 0.0f, 0.0f, 0.0f};
 	bgfx::setUniform(s_opacity, uniform);
 	const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_CULL_CW
@@ -379,9 +469,8 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const float model[16])
 {
-	bgfx::setTransform(model);
-	bgfx::setVertexBuffer(0, mesh.vb);
-	bgfx::setIndexBuffer(mesh.ib);
+	castShadow(mesh, model);
+	bindLighting();
 	bgfx::setTexture(0, s_albedo, texture);
 	bgfx::setUniform(s_material, material);
 	// No culling: the glTF materials are two-sided.
