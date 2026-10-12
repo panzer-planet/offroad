@@ -137,7 +137,7 @@ void skyLighting(const SkyBodies& b, Lighting& l)
 
 	// Sky: how bright (log10, relative to midday) and what colour, by the sun's elevation. Twilight
 	// is compressed: civil dusk (-6) still shows the land dimly, astronomical night (-18) is gone.
-	static constexpr float kLevel[][2] = {{-18.0f, -3.4f}, {-12.0f, -2.7f}, {-9.0f, -2.2f}, {-6.0f, -1.6f}, {-3.0f, -1.1f},
+	static constexpr float kLevel[][2] = {{-18.0f, -3.4f}, {-12.0f, -2.7f}, {-9.0f, -1.9f}, {-6.0f, -1.35f}, {-3.0f, -0.95f},
 		{0.0f, -0.75f}, {3.0f, -0.55f}, {6.0f, -0.4f}, {10.0f, -0.3f}, {20.0f, -0.15f}, {58.0f, 0.0f}, {90.0f, 0.05f}};
 	// elevation, zenith rgb, horizon rgb, glow rgb (x the sun's colour), glow power: blue day, warm
 	// horizon and a broad glow round a low sun, violet-blue twilight.
@@ -159,9 +159,9 @@ void skyLighting(const SkyBodies& b, Lighting& l)
 
 	// Moon: lit fraction cubed (a half moon gives about a tenth of a full one), dimmed through the
 	// air near the horizon, bluish (how moonlight looks to night-adapted eyes). Full and high it is
-	// a fiftieth of the midday sun: compressed from the real 1 / 400000 so hills and the track show.
+	// about a thirtieth of the midday sun: compressed from the real 1 / 400000 so hills and the track show.
 	const float moonUp = smoothstep(-0.8f, 4.0f, b.moonElevation);
-	const float moonStrength = 0.02f * b.moonPhase * b.moonPhase * b.moonPhase * moonUp
+	const float moonStrength = 0.035f * b.moonPhase * b.moonPhase * b.moonPhase * moonUp
 		* (0.55f + 0.45f * smoothstep(0.0f, 30.0f, b.moonElevation));
 	const float kMoon[3] = {0.62f, 0.74f, 1.0f};
 
