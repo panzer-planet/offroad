@@ -18,7 +18,7 @@ void settingsPreset(int level)
 	GraphicsSettings preset;
 	preset.showStats = s_settings.showStats;
 	preset.resolution = level == 0 ? 0 : 2;
-	preset.antiAliasing = std::min(level, 2); // ponytail: 8x capped since stage 5; its shadow blackout was the reset bug (render.cpp createShadowMaps), lift after measuring its cost
+	preset.antiAliasing = std::min(level, 2); // 8x is menu-only: ~+9 ms GPU on High in the valley, too much for any preset
 	preset.shadows = level > 0;
 	preset.terrainDetail = preset.foliageDetail = preset.viewDistance = level;
 	preset.frameCap = level == 2 ? 0 : 1;
@@ -36,7 +36,7 @@ bool settingsLoad(const char* path)
 	GraphicsSettings& s = s_settings;
 	auto level = [&](const char* key, int value, int max) { return std::clamp(int(j[key].num(float(value))), 0, max); };
 	s.resolution = level("resolution", s.resolution, 2);
-	s.antiAliasing = level("antiAliasing", s.antiAliasing, 2);
+	s.antiAliasing = level("antiAliasing", s.antiAliasing, 3);
 	s.vsync = j["vsync"].num(s.vsync) != 0.0f;
 	s.frameCap = level("frameCap", s.frameCap, 2);
 	s.shadows = j["shadows"].num(s.shadows) != 0.0f;
