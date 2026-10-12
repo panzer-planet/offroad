@@ -657,6 +657,8 @@ int main(int argc, char** argv)
 		skyLighting(sky, lighting);
 		// Eye adaptation: exposure eases towards the sky model's in log space, quickly when it gets
 		// brighter (the eye stops down in a second or so), slowly into the dark.
+		// ponytail: metered from the sky model, not the image, so it ignores the headlights and a
+		// shadowed valley; a luminance downsample of the float target if that matters.
 		exposure = exposure > 0.0f ? exposure * std::pow(lighting.exposure / exposure, 1.0f - std::exp(-frameDt
 			/ (lighting.exposure < exposure ? 0.7f : 3.0f))) : lighting.exposure;
 		lighting.exposure = exposure;
