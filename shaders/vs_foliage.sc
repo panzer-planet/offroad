@@ -11,9 +11,10 @@ void main()
 	mat4 model = mtxFromCols(vec4(i_data0.xyz, 0.0), vec4(i_data1.xyz, 0.0), vec4(i_data2.xyz, 0.0), i_data3);
 	vec4 worldPos = mul(model, vec4(a_position, 1.0));
 	// Wind (wind.sh), phase from the instance position so neighbours don't move in step.
-	float phase = dot(i_data3.xz, vec2(0.37, 0.61));
+	vec2 at = i_data3.xz + u_origin.xz; // map coordinates, so the phase survives an origin jump
+	float phase = dot(at, vec2(0.37, 0.61));
 	float height = max(a_position.y, 0.0);
-	worldPos.xz += windSway(i_data3.xz, phase) * height * height;
+	worldPos.xz += windSway(at, phase) * height * height;
 	gl_Position = mul(u_viewProj, worldPos);
 	v_normal = mul(model, vec4(a_normal, 0.0)).xyz;
 	v_worldPos = worldPos.xyz;

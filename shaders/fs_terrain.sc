@@ -11,6 +11,7 @@ SAMPLER2D(s_rock, 2);
 SAMPLER2D(s_sand, 3);
 SAMPLER2D(s_mud, 4);
 SAMPLER2D(s_gravel, 5);
+uniform vec4 u_origin; // the floating origin (render.cpp): v_worldPos is relative to it
 
 float hash(vec2 p)
 {
@@ -29,7 +30,10 @@ float valueNoise(vec2 p)
 void main()
 {
 	vec3 n = normalize(v_normal);
-	vec2 xz = v_worldPos.xz;
+	// Textures by map position. ponytail: float, so ~1 mm steps 30 km out (fine at 1-2 m texture repeats);
+	// per-period offsets from the CPU if a texture ever repeats at the mm scale.
+	vec3 mapPos = v_worldPos + vec3(u_origin.x, 0.0, u_origin.z);
+	vec2 xz = mapPos.xz;
 	// Each texture at its real-world size, mixed with a 7x larger copy so tiling doesn't show far off.
 	vec3 grass = mix(texture2D(s_grass, xz / 2.0).rgb, texture2D(s_grass, xz / 14.0).rgb, 0.4);
 	vec3 earth = mix(texture2D(s_earth, xz / 2.0).rgb, texture2D(s_earth, xz / 14.0).rgb, 0.4);
@@ -38,7 +42,7 @@ void main()
 	vec3 gravel = mix(texture2D(s_gravel, xz / 2.25).rgb, texture2D(s_gravel, xz / 15.0).rgb, 0.4);
 	// Rock sits on steep slopes: project from all three axes so faces don't smear.
 	vec3 axis = abs(n) / (abs(n).x + abs(n).y + abs(n).z);
-	vec3 p = v_worldPos / 3.0;
+	vec3 p = mapPos / 3.0;
 	vec3 rock = texture2D(s_rock, p.zy).rgb * axis.x + texture2D(s_rock, p.xz).rgb * axis.y
 		+ texture2D(s_rock, p.xy).rgb * axis.z;
 

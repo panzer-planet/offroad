@@ -12,7 +12,7 @@ uniform vec4 u_push[8]; // spheres (xyz, radius) the blades lean away from: whee
 // scale, colour bias, rnd).
 void main()
 {
-	vec3 base = i_data0.xyz;
+	vec3 base = mul(u_model[0], vec4(i_data0.xyz, 1.0)).xyz; // the cell's corner, from the origin
 	float h = i_data1.x, rnd = i_data1.w, t = a_position.y;
 	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	// Distance thinning: past the full-density range the clumps whose rnd is over the density there
@@ -30,7 +30,7 @@ void main()
 	// truck, so the blades spring back.
 	float rise = t * t * h;
 	offset += vec2(cos(rnd * 37.0), sin(rnd * 37.0)) * (0.35 * fract(rnd * 13.7)) * rise;
-	offset += windSway(base.xz, rnd * 6.28) * 6.0 * rise * h;
+	offset += windSway(base.xz + u_origin.xz, rnd * 6.28) * 6.0 * rise * h;
 	vec2 push = vec2(0.0, 0.0);
 	for (int i = 0; i < 8; ++i) {
 		vec3 d = vec3(base.x, base.y + 0.5 * h, base.z) - u_push[i].xyz;

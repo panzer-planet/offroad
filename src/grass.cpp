@@ -338,6 +338,10 @@ void grassDraw(const float eye[3], const float pushers[][4], int pusherCount, do
 			continue;
 		}
 		if (c.state.load(std::memory_order_acquire) == 2 && uploads < kUploadsPerFrame) {
+			for (Clump& k : c.clumps) { // relative to the cell's corner, which the draw adds back
+				k.x -= float(c.cx) * kGrassCell;
+				k.z -= float(c.cz) * kGrassCell;
+			}
 			if (!c.clumps.empty())
 				c.vb = bgfx::createVertexBuffer(bgfx::copy(c.clumps.data(), uint32_t(c.clumps.size() * sizeof(Clump))),
 					grassInstanceLayout());
@@ -391,7 +395,8 @@ void grassDraw(const float eye[3], const float pushers[][4], int pusherCount, do
 		if (!worldBoxInFrustum(planes, min, max))
 			continue;
 		const int lod = d < kLod0 ? 0 : d < kLod1 ? 1 : 2;
-		meshDrawGrass(s_lods[lod], c.vb, count);
+		const float corner[3] = {float(c.cx) * kGrassCell, 0.0f, float(c.cz) * kGrassCell};
+		meshDrawGrass(s_lods[lod], c.vb, count, corner);
 		clumps += int(count);
 		triangles += int(count) * s_lodTriangles[lod];
 	}

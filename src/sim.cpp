@@ -143,8 +143,9 @@ static void buildTile(Tile& t)
 	for (int j = 0; j < kTileSamples; ++j)
 		for (int i = 0; i < kTileSamples; ++i)
 			t.heights[size_t(j) * kTileSamples + i] = worldHeight(x0 + float(i), z0 + float(j));
-	// Jolt rounds 65 samples up to its block size and pads with no-collision samples.
-	HeightFieldShapeSettings settings(t.heights.data(), Vec3(x0, 0.0f, z0), Vec3::sOne(), uint32(kTileSamples));
+	// Jolt rounds 65 samples up to its block size and pads with no-collision samples. The shape is
+	// local to its corner (the body sits there, in doubles), so collision math stays near zero on a 64 km map.
+	HeightFieldShapeSettings settings(t.heights.data(), Vec3::sZero(), Vec3::sOne(), uint32(kTileSamples));
 	t.shape = settings.Create().Get();
 	t.state.store(2, std::memory_order_release);
 }
@@ -214,7 +215,8 @@ static void updateTiles()
 	for (auto& [key, t] : s_tiles) {
 		if (!t->body.IsInvalid() || t->state.load(std::memory_order_acquire) != 2)
 			continue;
-		BodyCreationSettings body(t->shape, RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, Layers::kStatic);
+		BodyCreationSettings body(t->shape, RVec3(Real(t->tx) * kLeafSize, 0.0, Real(t->tz) * kLeafSize), Quat::sIdentity(),
+			EMotionType::Static, Layers::kStatic);
 		body.mFriction = s_params.surfaceMu;
 		t->body = bodies.CreateAndAddBody(body, EActivation::DontActivate);
 	}
@@ -289,7 +291,7 @@ static void createVehicle()
 
 		const Vec3 centre(0.0f, axle.rideY, axle.z);
 		BodyCreationSettings housing(new BoxShape(Vec3(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2])),
-			centre, Quat::sIdentity(), EMotionType::Dynamic, Layers::kAxle);
+			RVec3(centre), Quat::sIdentity(), EMotionType::Dynamic, Layers::kAxle);
 		// Inertia of housing plus wheels: a solid block as wide as the axle and as tall as the tyres.
 		housing.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
 		housing.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(
@@ -303,7 +305,7 @@ static void createVehicle()
 		// ponytail: radius arms / trailing links / panhard reduced to their result, axle heave + roll
 		// on the chassis. Link geometry (caster change, roll steer, anti-squat) needs the real links.
 		SixDOFConstraintSettings joint;
-		joint.mPosition1 = joint.mPosition2 = centre;
+		joint.mPosition1 = joint.mPosition2 = RVec3(centre);
 		joint.mAxisX1 = joint.mAxisX2 = Vec3::sAxisZ(); // roll about the truck's length
 		joint.mAxisY1 = joint.mAxisY2 = Vec3::sAxisY(); // heave along chassis up
 		joint.MakeFixedAxis(SixDOFConstraintSettings::TranslationX);
@@ -417,10 +419,11 @@ static float tyreForces(int i)
 	Body& axle = *s_axles[i / 2].body;
 	const RMat44 frame = wheelFrame(i);
 
-	// Cylinder, not a ray: a ray drops the wheel into gaps between rocks.
+	// Cylinder, not a ray: a ray drops the wheel into gaps between rocks. Hits come back relative to
+	// the hub, so the contact maths is float-exact however far out on the map.
 	ClosestHitCollisionCollector<CollideShapeCollector> hit;
 	s_physics->GetNarrowPhaseQueryNoLock().CollideShape(s_wheelShape, Vec3::sOne(),
-		frame * Mat44::sRotationZ(0.5f * JPH_PI), CollideShapeSettings(), RVec3::sZero(), hit, {},
+		frame * Mat44::sRotationZ(0.5f * JPH_PI), CollideShapeSettings(), frame.GetTranslation(), hit, {},
 		SpecifiedObjectLayerFilter(Layers::kStatic));
 	const Vec3 heading = frame.GetAxisZ();
 	const Vec3 vel = axle.GetPointVelocity(frame.GetTranslation());
@@ -441,7 +444,7 @@ static float tyreForces(int i)
 	const float depth = hit.mHit.mPenetrationDepth;
 	const float fz = std::max(0.0f, stiffness * depth - p.verticalDamping * vel.Dot(n));
 	const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * p.wheelRadius * std::min(depth, p.wheelRadius)));
-	const RVec3 contact(hit.mHit.mContactPointOn2);
+	const RVec3 contact = frame.GetTranslation() + hit.mHit.mContactPointOn2;
 	// Static scenery carries its surface in the user data (see addStatic); ground tiles have none.
 	const uint64 tag = s_physics->GetBodyInterfaceNoLock().GetUserData(hit.mHit.mBodyID2);
 	w.surface = tag && s_surfaceOverride < 0 ? int(tag - 1) : simSurfaceAt(float(contact.GetX()), float(contact.GetZ()));
@@ -1451,17 +1454,27 @@ WheelTelemetry simWheelTelemetry(int wheel)
 		w.omega * s_params.wheelRadius, w.hubSpeed, w.surface, w.sinkage};
 }
 
+// Float out: 1-2 mm steps at 30 km from the centre, below a pixel; the renderer draws relative to the eye.
+static void storeTransform(RMat44Arg m, float out[16])
+{
+	m.GetRotation().StoreFloat4x4(reinterpret_cast<Float4*>(out));
+	const RVec3 t = m.GetTranslation();
+	out[12] = float(t.GetX());
+	out[13] = float(t.GetY());
+	out[14] = float(t.GetZ());
+}
+
 void simBodyTransform(float out[16])
 {
-	s_chassis->GetWorldTransform().StoreFloat4x4(reinterpret_cast<Float4*>(out));
+	storeTransform(s_chassis->GetWorldTransform(), out);
 }
 
 void simWheelTransform(int wheel, float out[16])
 {
-	(wheelFrame(wheel) * Mat44::sRotationX(s_wheels[wheel].angle)).StoreFloat4x4(reinterpret_cast<Float4*>(out));
+	storeTransform(wheelFrame(wheel) * Mat44::sRotationX(s_wheels[wheel].angle), out);
 }
 
 void simAxleTransform(int axle, float out[16])
 {
-	s_axles[axle].body->GetWorldTransform().StoreFloat4x4(reinterpret_cast<Float4*>(out));
+	storeTransform(s_axles[axle].body->GetWorldTransform(), out);
 }
