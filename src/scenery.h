@@ -12,6 +12,12 @@ void sceneryShutdown();
 void sceneryDraw(const float eye[3], const float focus[3], double now);
 // Instances and triangles drawn per kind this frame, for the HUD.
 const char* sceneryStats();
+// Main-thread work this frame, for spike logging: cells added/removed, colliders added/removed.
+struct SceneryFrame
+{
+	int cellsAdded, cellsRemoved, collidersAdded, collidersRemoved;
+};
+SceneryFrame sceneryFrame();
 
 // Test hooks: the instances a cell would hold (x, z, yaw, scale per instance, flattened), and the
 // LOD level picked for a projected size with hysteresis from the current level.

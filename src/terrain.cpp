@@ -226,6 +226,7 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		if (n->state.load(std::memory_order_acquire) == 2 && uploads < kUploadsPerFrame) {
 			upload(*n);
 			++uploads;
+			++stats.uploads;
 		}
 		stats.resident += n->state.load(std::memory_order_relaxed) == 3;
 	}
@@ -243,6 +244,7 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 				bgfx::destroy(n.vb);
 			delete n.verts;
 			s_nodes.erase(nodeKey(n.id));
+			++stats.evicted;
 		}
 	}
 

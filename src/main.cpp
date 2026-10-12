@@ -261,8 +261,11 @@ int main(int argc, char** argv)
 	applySettings();
 	FrameStats smooth{};
 	float droppedTotalMs = 0.0f;
+	float lastFrameMs = 0.0f, lastUiMs = 0.0f, lastCapMs = 0.0f; // this frame's bgfx::frame, UI and frame-cap time
+	int lastStalls = 0;
 
 	while (!glfwWindowShouldClose(window)) {
+		const double frameStart = glfwGetTime();
 		glfwPollEvents();
 		if (!(settings() == applied))
 			applySettings();
@@ -371,6 +374,7 @@ int main(int argc, char** argv)
 		droppedTotalMs += stats.droppedMs;
 		simTime = std::max(simTime, now - 0.05);
 		const double physicsStart = glfwGetTime();
+		const float inputMs = float(1000.0 * (physicsStart - frameStart)); // events, keys, respawn
 		while (simTime + kSimStep <= now) {
 			const DriverInput stepInput = autopilot ? courseAutopilot() : input;
 			simStep(stepInput);
@@ -467,11 +471,19 @@ int main(int argc, char** argv)
 			eye[i] += (desired[i] - eye[i]) * follow;
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
 
+		double tick = glfwGetTime();
 		renderBeginFrame(width, height, eye, at, pos);
+		const float beginMs = float(1000.0 * (glfwGetTime() - tick));
+		(void)beginMs;
+		tick = glfwGetTime();
 		const TerrainStats terrain = terrainDraw(eye, pos, ground);
+		const float terrainMs = float(1000.0 * (glfwGetTime() - tick));
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);
+		tick = glfwGetTime();
 		sceneryDraw(eye, pos, now);
+		const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
+		tick = glfwGetTime();
 		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
 		if (physicsKey && !prevPhysicsView && !defender.names.empty())
 			physicsView = !physicsView;
@@ -513,6 +525,7 @@ int main(int argc, char** argv)
 		}
 		dustUpdate(frameDt);
 		dustDraw();
+		const float truckMs = float(1000.0 * (glfwGetTime() - tick)); // truck, audio, dust
 
 		const SimStatus s = simStatus();
 		char gear[4];
@@ -531,22 +544,38 @@ int main(int argc, char** argv)
 		}
 		const bgfx::Stats* gpu = bgfx::getStats();
 		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));
-		char hud[256];
+		// Spikes: the smoothed averages hide hitches, so keep the last 5 s of frame times and count
+		// the ones over 1.5 x the target period (33 ms on a 30 fps cap, 16.7 ms otherwise).
+		static float recent[300];
+		static int recentAt = 0;
+		recent[recentAt] = stats.frameMs;
+		recentAt = (recentAt + 1) % 300;
+		const float period = float(1000.0 * (settingsFramePeriod() > 0.0 ? settingsFramePeriod() : 1.0 / 60.0));
+		const float spikeMs = 1.5f * period;
+		float worstMs = 0.0f;
+		int spikes = 0;
+		for (float f : recent) {
+			worstMs = std::max(worstMs, f);
+			spikes += f > spikeMs;
+		}
+		char hud[320];
 		std::snprintf(hud, sizeof(hud),
-			"%3.0f fps  frame %5.2f ms  gpu %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms  terrain %d nodes %dk tris, %d resident, %d pending  tiles %d, %d stalls",
-			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, droppedTotalMs,
+			"%3.0f fps  frame %5.2f ms  gpu %5.2f ms  physics %5.2f ms (%2d steps)  worst %.0f ms, %d spikes/5 s  dropped %.0f ms  terrain %d nodes %dk tris, %d resident, %d pending  tiles %d, %d stalls",
+			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, worstMs, spikes, droppedTotalMs,
 			terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls);
 		if (showStats) {
 			bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
 			bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s", sceneryStats());
 		}
-		// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal.
+		// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal, and
+		// every spike with what the main thread was doing that frame.
 		static const bool logStats = std::getenv("OFFROAD_STATS") != nullptr;
 		static double nextLog = 0.0;
 		if (logStats && now >= nextLog) {
 			nextLog = now + 1.0;
 			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats());
 		}
+		tick = glfwGetTime();
 		switch (uiFrame(simTime, stats, autopilot, paused)) {
 		case UiAction::Pause: paused = true; break;
 		case UiAction::Resume: paused = false; break;
@@ -559,13 +588,30 @@ int main(int argc, char** argv)
 			settingsSave(OFFROAD_SETTINGS_FILE);
 			saved = settings();
 		}
+		lastUiMs = float(1000.0 * (glfwGetTime() - tick));
+		tick = glfwGetTime();
 		renderEndFrame();
+		lastFrameMs = float(1000.0 * (glfwGetTime() - tick)); // bgfx::frame: submit + the vsync wait
+		// This frame's whole main-thread time, section by section; anything left is the HUD text and
+		// the frame cap below. "input" includes glfwPollEvents, which stalls when another app is activated.
+		const float thisFrameMs = float(1000.0 * (glfwGetTime() - frameStart));
+		if (logStats && thisFrameMs > spikeMs && wall > 2.0) {
+			const SceneryFrame sf = sceneryFrame();
+			std::fprintf(stderr, "SPIKE t=%.1f frame %.1f ms (wall since last %.1f): input %.1f  physics %.1f (%d steps, %d stalls)  "
+				"terrain %.1f (uploads %d evicted %d)  scenery %.1f (cells +%d -%d colliders +%d -%d)  truck %.1f  ui %.1f  bgfx %.1f  dropped %.0f  gpu %.1f\n",
+				wall, thisFrameMs, stats.frameMs, inputMs, stats.physicsMs, stats.steps, s.tileStalls - lastStalls, terrainMs, terrain.uploads,
+				terrain.evicted, sceneryMs, sf.cellsAdded, sf.cellsRemoved, sf.collidersAdded, sf.collidersRemoved, truckMs, lastUiMs, lastFrameMs,
+				stats.droppedMs, gpuMs);
+		}
+		lastStalls = s.tileStalls;
 		// Frame cap: a steady 30 feels better than 30-45 wandering. With vsync on, 30 lands on every
 		// other refresh. ponytail: sleep-based, ~1 ms jitter; the swap interval isn't exposed by bgfx.
 		if (const double period = settingsFramePeriod(); period > 0.0) {
 			nextFrame = std::max(nextFrame + period, glfwGetTime() - period);
+			tick = glfwGetTime();
 			while (glfwGetTime() < nextFrame)
 				std::this_thread::sleep_for(std::chrono::microseconds(500));
+			lastCapMs = float(1000.0 * (glfwGetTime() - tick));
 		}
 	}
 

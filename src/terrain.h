@@ -9,6 +9,7 @@ struct TerrainStats
 {
 	int drawn, resident, pending; // nodes
 	int triangles;
+	int uploads, evicted; // this frame, main thread
 };
 // After renderInit and worldLoad. The root is built now so there is ground from the first frame.
 void terrainInit();

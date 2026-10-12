@@ -27,6 +27,10 @@ namespace
 	constexpr float kShadowReach = 45.0f; // m from the truck; the shadow map covers 40 m
 	constexpr float kFovDeg = 60.0f;      // render.cpp's projection
 	constexpr int kMaxInstances = 60000;  // per draw list, keeps the transient buffer bounded
+	// Ring changes are spread over frames so a teleport (spawn, R) doesn't create thousands of
+	// cells and a hundred Jolt bodies in one frame: a 128 ms hitch measured.
+	constexpr int kCellsPerFrame = 120;   // new or dropped cells
+	constexpr int kCollidersPerFrame = 8;  // Jolt bodies added or removed (hull creation is the cost)
 
 	struct Lod
 	{
@@ -81,8 +85,10 @@ namespace
 static std::vector<Kind> s_kinds;
 static std::unordered_map<uint64_t, std::unique_ptr<Cell>> s_cells;
 static int s_ringCx = INT32_MIN, s_ringCz;
+static bool s_ringDirty; // cells still to create or drop for the current ring
 static std::vector<Instance> s_draw;
 static char s_stats[512];
+static SceneryFrame s_frame;
 
 static float cellRandom(int x, int z, uint32_t salt)
 {
@@ -175,6 +181,7 @@ static Cell& cellGet(int cx, int cz, float distance)
 	std::unique_ptr<Cell>& slot = s_cells[cellKey(cx, cz)];
 	if (!slot) {
 		slot = std::make_unique<Cell>();
+		++s_frame.cellsAdded;
 		Cell* c = slot.get();
 		c->cx = cx;
 		c->cz = cz;
@@ -188,23 +195,33 @@ static Cell& cellGet(int cx, int cz, float distance)
 	return *slot;
 }
 
-static void removeColliders(Cell& c)
+// Both return how many bodies they touched, for the per-frame budget.
+static int removeColliders(Cell& c)
 {
+	int n = 0;
 	for (Inst& inst : c.insts)
 		if (inst.body != 0xffffffffu) {
 			simRemoveStatic(inst.body);
 			inst.body = 0xffffffffu;
+			++s_frame.collidersRemoved;
+			++n;
 		}
 	c.colliders = false;
+	return n;
 }
 
-static void addColliders(Cell& c)
+static int addColliders(Cell& c)
 {
+	int n = 0;
 	for (Inst& inst : c.insts) {
 		const Kind& kind = s_kinds[inst.kind];
 		if (kind.collider == Kind::kTrunk) {
 			inst.body = simAddTrunk(inst.x, inst.z, kind.trunkRadius * inst.scale, kind.trunkHeight * inst.scale);
+			++s_frame.collidersAdded;
+			++n;
 		} else if (kind.collider == Kind::kHull) {
+			++s_frame.collidersAdded;
+			++n;
 			const std::vector<float>& points = modelPositions(kind.model, kind.lods[0].node.c_str());
 			if (!points.empty())
 				inst.body = simAddBoulder(inst.x, inst.z, inst.yaw, inst.scale, kind.sink * kind.height * inst.scale,
@@ -212,6 +229,7 @@ static void addColliders(Cell& c)
 		}
 	}
 	c.colliders = true;
+	return n;
 }
 
 // Keeps the far ring around the truck's cell and the near ring inside it; called when the truck
@@ -223,25 +241,42 @@ static void updateRings(const float focus[3])
 	if (fx != s_ringCx || fz != s_ringCz) {
 		s_ringCx = fx;
 		s_ringCz = fz;
-		for (int j = -kFarCells; j <= kFarCells; ++j)
-			for (int i = -kFarCells; i <= kFarCells; ++i) {
-				const int cx = fx + i, cz = fz + j;
-				if (cx < -half || cx >= half || cz < -half || cz >= half)
-					continue;
-				Cell& c = cellGet(cx, cz, kLeafSize * std::sqrt(float(i * i + j * j)));
-				c.wantNear = std::abs(i) <= kNearCells && std::abs(j) <= kNearCells;
-			}
-		for (auto it = s_cells.begin(); it != s_cells.end();) {
+		s_ringDirty = true;
+		for (auto& [key, slot] : s_cells) {
+			Cell& c = *slot;
+			c.wantNear = std::abs(c.cx - fx) <= kNearCells && std::abs(c.cz - fz) <= kNearCells;
+		}
+	}
+	if (s_ringDirty) {
+		// Nearest ring first, a few hundred cells a frame; the near ring always lands in the first.
+		int budget = kCellsPerFrame;
+		for (int r = 0; r <= kFarCells && budget > 0; ++r)
+			for (int j = -r; j <= r && budget > 0; ++j)
+				for (int i = -r; i <= r && budget > 0; ++i) {
+					if (std::max(std::abs(i), std::abs(j)) != r)
+						continue;
+					const int cx = fx + i, cz = fz + j;
+					if (cx < -half || cx >= half || cz < -half || cz >= half || s_cells.count(cellKey(cx, cz)))
+						continue;
+					Cell& c = cellGet(cx, cz, kLeafSize * float(r));
+					c.wantNear = r <= kNearCells;
+					--budget;
+				}
+		for (auto it = s_cells.begin(); it != s_cells.end() && budget > 0;) {
 			Cell& c = *it->second;
 			const bool outside = std::abs(c.cx - fx) > kFarCells || std::abs(c.cz - fz) > kFarCells;
 			if (outside && c.jobDone.load(std::memory_order_acquire) && c.nearJobDone.load(std::memory_order_acquire)) {
 				removeColliders(c);
 				it = s_cells.erase(it);
+				++s_frame.cellsRemoved;
+				--budget;
 			} else {
 				++it;
 			}
 		}
+		s_ringDirty = budget <= 0;
 	}
+	int colliderBudget = kCollidersPerFrame;
 	for (auto& [key, slot] : s_cells) {
 		Cell& c = *slot;
 		if (c.state.load(std::memory_order_acquire) != 2)
@@ -255,10 +290,10 @@ static void updateRings(const float focus[3])
 				p->nearJobDone.store(true, std::memory_order_release);
 			});
 		}
-		if (c.wantNear && !c.colliders)
-			addColliders(c);
-		else if (!c.wantNear && c.colliders)
-			removeColliders(c);
+		if (c.wantNear && !c.colliders && colliderBudget > 0)
+			colliderBudget -= addColliders(c);
+		else if (!c.wantNear && c.colliders && colliderBudget > 0)
+			colliderBudget -= removeColliders(c);
 		if (!c.wantNear && c.nearState.load(std::memory_order_acquire) == 2 && c.nearJobDone.load(std::memory_order_acquire)) {
 			c.nearInsts.clear(); // grass isn't kept for far cells
 			c.nearState.store(0);
@@ -328,6 +363,7 @@ static void impostorInstance(const Inst& inst, const Kind& kind, float fade, Ins
 
 void sceneryDraw(const float eye[3], const float focus[3], double now)
 {
+	s_frame = {};
 	updateRings(focus);
 	float viewProj[16];
 	renderViewProj(viewProj);
@@ -453,6 +489,11 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 const char* sceneryStats()
 {
 	return s_stats;
+}
+
+SceneryFrame sceneryFrame()
+{
+	return s_frame;
 }
 
 int sceneryCellInstances(int cx, int cz, int kind, float* out, int max)
