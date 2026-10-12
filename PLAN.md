@@ -809,9 +809,10 @@ User: "let's turn it into a real cruiser", engine choice the 4.5 V8 turbo diesel
 - **Gaps:** the model's 0.445 m tyres vs the real 265/70R16's 0.389 make the overall gearing 14 % tall
   (160 km/h at 3330 rpm instead of ~3810; low first crawls faster). 0-100 was 1-2 s quick; turbo lag
   (engine.boostTorque 0.45, full boost from 1200 rpm, the sound's spool times) brought 12.3 s to 13.0 s;
-  no drivetrain losses yet. The Defender has boostTorque 0 so far (its benchmarks unchanged). The sim is permanent 4WD with an open centre diff and TC on by
-  default; the real V8 is part-time with free-wheel hubs, front and rear lockers and no TRC (aids
-  on/off and lockers aren't in the file). Separate front/rear ride rates need a per-axle frequency.
+  no drivetrain losses yet. The Defender has boostTorque 0 so far (its benchmarks unchanged). The
+  table predates the part-time box: in 2H the numbers are 0-100 13.6 s (rock as tarmac), 100-0 50.3 m,
+  top speed 164 km/h, 15 deg climb in 4L 19.5 m (see Drivetrain types). Separate front/rear ride rates
+  need a per-axle frequency.
   Tacho range and redline are still the Defender's (step 3 of the vehicle definitions).
 
 ### Sources
@@ -829,7 +830,95 @@ User: "let's turn it into a real cruiser", engine choice the 4.5 V8 turbo diesel
   sources), weight split, CoG, drag area, idle 650 / cut 4000 rpm, the curve outside 1200-3400 rpm,
   engine inertia, brake torques, suspension rates, axle mass, tyre stiffness and pressure.
 
-## Drivetrain types: part-time 4WD and axle lockers (planned 2026-10-12)
+## Drivetrain types: part-time 4WD and axle lockers ✅ (2026-10-12, branch time-of-day)
+User: "adjust the cruiser's 4WD system to be accurate".
+
+### What the real LC79 4.5 V8 single cab (SA) has
+- **Part-time 4WD**, transfer lever 2H / 4H / 4L ("4WD Selector: Standard Lever", "Transfer Case" fitted,
+  Toyota SA spec sheet). 2H <-> 4H on the move: a 79 fleet guide says up to 100 km/h (80 on dirt is
+  safer) with the hubs locked; with the hubs on AUTO, the sun-visor label says under 8 km/h or stopped.
+  4L: stop first (both sources); from 4L back out through 4H.
+- **Free-wheel hubs**: fitted (spec sheet); auto-locking (AUTO / LOCK) on the V8 since the 2014 update
+  (Motoring, Wheels24; Australia from 2018, the fleet guide).
+- **Diff locks front and rear**, electric, on every SA single cab including the V8 (spec sheet, "Differential
+  Lock: Front and Rear"). Rules from 70-series operating guides (owner-written, not Toyota text): in L4
+  only, rear first, the front only with the rear ("you cannot engage the front locker only"), stopped,
+  keep under 8 km/h. ABS works in H2 and H4 "except when differential locks are engaged" (Drive.com.au
+  on the 70's ABS update).
+- **Aids**: ABS only. BA, EBD, HAC, TRC/A-TRC, VSC and DAC are fitted to the 2.8 GD-6 single cabs and not
+  the V8 (spec sheet). The parking brake is a drum behind the transfer, like the Defender's (not checked
+  in a source; the handbrake row is unchanged).
+
+### Done
+- Vehicle file: `drivetrain` { `type` "permanent" | "partTime", `frontLocker`, `rearLocker` (fitted) },
+  and `aids.abs` / `aids.tractionControl` "on" | "off" | "none" (fitted and on at the start / fitted,
+  starts off / not fitted). Bad values warned and ignored; the writer puts `drivetrain` after
+  `transmission` and the two switches first in `aids`; file == defaults test covers them. Defender:
+  permanent, no lockers, both aids on. LC79: partTime, both lockers, ABS on, TC none.
+- Solver (`drivetrain()` in sim.cpp): 2H puts the clutch row on the rear wheels only (front axle free;
+  ponytail: hubs treated as locked, the front diff/shafts' drag ignored). 4H/4L is the existing centre
+  lock row (front prop = rear prop, no centre diff). Lockers are unbounded rows left = right on an axle.
+  Either locker switches ABS and TC off (status shows them off). Unfitted aids can't be toggled on.
+  Driver switches reset to the vehicle's defaults (2H/centre open, high, lockers off, aids as fitted)
+  when the drivetrain or aids config changes (vehicle switch, Apply), not on other param edits.
+- Shift rules (approximated): part-time L only under 2 km/h ("stopped"), 2H/4H -> 4L, 4L -> 4H; C is
+  2H <-> 4H under 100 km/h and not in 4L; lockers engage under 8 km/h in low range, front only with the
+  rear locked; releasing the rear releases both; leaving low releases both. Permanent 4WD keeps
+  today's free L and C.
+- Keys: C centre lock / 2H-4H, L range, X rear locker, Z front locker; gamepad d-pad up / down for the
+  lockers. Dashboard: a 2H/4H/4L lamp replaces DIFF LOCK on part-time trucks, a DIFF LOCK / REAR LOCK /
+  F+R LOCK lamp replaces LOW where lockers are fitted, no TC lamp where none is fitted. HUD line shows
+  "4L  diff locks F+R" and "ABS off / TC none"; help line and controls page updated; params panel has the
+  drivetrain combo and locker checkboxes under transmission, abs/tractionControl combos under aids.
+  `OFFROAD_EVENTS` t:l / t:c / t:x / t:z press those keys for measuring runs (checked: screenshot in 4L
+  with both lockers shows the lamps and the HUD line).
+- vehicle_test (Defender output byte-identical; LC79 block changed):
+
+  | check | LC79 |
+  |---|---|
+  | 2H, left rear on ice, 10 deg, manual high first, 5 s | rolls back 11.2 m, icy wheel at 23.8 m/s |
+  | 4H, same | climbs 8.4 m |
+  | full lock on rock at 5 km/h, mean tyre scrub | 4H 0.096 m/s, 2H 0.012 (8x: wind-up) |
+  | twister, 4L, open diffs, diagonal pair on ice, no TC | stuck at z -200.6 |
+  | twister, 4L, rear + front lockers | across, z -164.9 (Defender with TC: -162.2) |
+  | refused: front locker alone, rear locker in 2H, leaving 4L at 14.7 km/h, TC on (not fitted) | yes |
+  | 0-100 km/h, 2H, rock as tarmac | 13.6 s (was 13.0 in permanent 4WD on dirt) |
+  | 100-0 km/h, ABS, dirt | 50.3 m (was 54.7; run-up on rock, braking spot differs) |
+  | top speed (launch in 4H, 2H from 80 km/h) | 164 km/h |
+  | 15 deg rock climb, 4L, 12 s | 19.5 m |
+
+### Gaps
+- The proving ground's twister is built to the Defender's 2.79 m wheelbase: the LC79 (3.03 m) lifts two
+  wheels on it but rolls across on open diffs, so ice on the diagonal pair stands in for the hang-up.
+- Flat out from rest in 2H on dirt (and even rock) the light rear axle (40 %) spins a wheel through its
+  open diff and doesn't recover (Magic Formula past peak), slewing the truck; the 0-100 run uses rock and
+  the top-speed run launches in 4H. A real driver feathers it; the tyre curve past peak may be too steep.
+- Shift rules are thresholds, not mechanics: no synchro/dog-clutch timing, no wind-up preventing the
+  4H -> 2H shift on grip (real levers stick until you reverse a little), auto hubs not modelled (always
+  locked), no 8 km/h cap while locked. Locker engagement rules come from owner guides, not Toyota's
+  manual (not found online); "leaving low releases the lockers" is assumed.
+- Wind-up shows as tyre scrub only; no driveline compliance or stored torque, and nothing breaks.
+
+### Sources
+- Toyota South Africa, *Land Cruiser 79 Single Cab specifications* (2025-03-14),
+  https://cms.motuscorp.co.za/api/assets/toyota/c9b81a70-4d65-4351-b598-1e5e9d1428c2: Transfer Case, Free
+  Wheel Hub fitted; Differential Lock Front and Rear (all single cabs); 4WD Selector Standard Lever; ABS on
+  all; BA, EBD, HAC, A-TRC, VSC, DAC on the 2.8 GD-6 only.
+- Motoring (IOL), *Toyota updates 70 Series workhorses* (2014), https://m.motoring.co.za/motoring/cars/toyota-updates-70-series-workhorses-1781340,
+  and Wheels24 (2014-11-17), https://www.wheels24.co.za/NewModels/Toyota-SA-upgrades-Land-Cruiser-70-range-20141117:
+  V8 single cabs gained auto-locking hubs. TopAuto, https://topauto.co.za/?p=97697: selectable 4x4 and
+  front and rear diff locks on all versions.
+- Adventure 4WD, *A basic guide to 4WD for fleet users of Toyota Hilux and 79 Land Cruiser*,
+  https://adventure4wd.com.au/uncategorized/a-basic-guide-to-4wd-and-tyre-use-for-fleet-users-of-commercial-toyota-hilux-and-79-lc/:
+  AUTO/LOCK hubs (2018 on in AU), high-range shifts on the move up to 100 km/h, stop for low.
+- 4x4 Community (SA forum), *Land Cruiser 79 2H to 4H shift*, https://www.4x4community.co.za/forum/showthread.php/341525-Land-Cruiser-79-2H-to-4H-shift:
+  sun-visor label, hubs on AUTO: under 8 km/h or stop for 2H -> 4H.
+- IH8MUD, *70 Series 4x4 operation*, https://forum.ih8mud.com/threads/70-series-4x4-operation-hubs-buttons-switches-etc.1051921/:
+  lockers in L4, stopped, rear first, never the front alone, under 8 km/h.
+- Drive.com.au, *Toyota LandCruiser 70 Series update adds ABS*, https://www.drive.com.au/news/toyota-landcruiser-70-series-update-brings-safety-equipment/
+  (via search snippet; the page refused the fetch): ABS works in H2 and H4 except with the diff locks engaged.
+
+### The plan as it was
 User: "adjust the cruiser's 4WD system to be accurate". Today every vehicle is the Defender's
 permanent 4WD (open centre diff, C locks it), open axle diffs, ABS and TC on by default.
 - **Vehicle file** gets `drivetrain`: `type` "permanent" (Defender) or "partTime" (LC79), `frontLocker`
