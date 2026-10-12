@@ -518,7 +518,7 @@ axles, diffs, lockers/TC and surfaces.
   handbrake (4 x 700 Nm) can't hold the truck on 30 deg, so the hill start is on the 20 deg ramp.
   No water in the troughs.
 
-## Time of day (planned, after M7)
+## Time of day ✅ (first pass, branch time-of-day)
 
 Requested: a real-time cycle (the sun follows the real clock) with night driving and headlights.
 - **Sun and moon from the real clock:** solar position (NOAA algorithm) from the system date/time
@@ -545,6 +545,59 @@ Requested: a real-time cycle (the sun follows the real clock) with night driving
 - Headlights: a key to toggle (low beam / high beam / off); the dashboard shows it.
 - Budgets as everywhere: Low/Medium 60, High 30 at 1080p, no new spikes when the hour changes or
   lights toggle.
+- Done 2026-10-12 (not yet looked at by the user):
+  - `src/sky.*`: sun from NOAA's ecliptic longitude/obliquity, moon from the Astronomical Almanac's
+    low-precision series (~0.3 deg, no parallax), both through GMST to the map (+X west, +Z north),
+    refraction included; lit fraction from the elongation. `MapInfo.lat/lon` from map.json
+    (procedural maps default to Sani's). Time: the clock, the pause menu's "Time of day" (Real time
+    / 00:00-23:00 today, saved as `timeOfDay`, kept by presets) or `OFFROAD_TIME="YYYY-MM-DD HH:MM"`,
+    both in the map's standard time (UTC + round(lon/15) h; Sani = SAST). `sky_test`: solstice noon
+    elevations at Sani within 0.2 deg, solar noon and the June sunrise within 3 min, moon full/new
+    at the 2026 eclipses, half at last quarter, the midday sky = the old fixed look.
+  - Sky model (`skyLighting`): sun colour by Kasten-Young air mass with per-channel extinction
+    fitted to the old colour at the old fixed sun (58 deg); sky level (log table, twilight
+    compressed so civil dusk is dim but readable) and zenith/horizon/glow colours by elevation; a
+    broad warm glow round a low sun; ambient from sky + ground bounce; fog and clear colour = the
+    horizon. At night the moon is the key light (lit fraction cubed, bluish, 0.035 of midday sun
+    when full and high, i.e. compressed from 1/400000) and casts the cascades; an airglow floor
+    makes a new moon near black. The dome draws the sun disc, the moon with its phase, stars.
+    Dust puffs are lit (they were daylight-coloured).
+  - HDR: RGBA16F + D24S8 target carrying the MSAA (Metal resolves at the pass end), tonemap pass =
+    exposure, identity to 0.7 then a soft shoulder, dither; ImGui/HUD after it in LDR. The swap
+    chain has no MSAA now, so an MSAA change only recreates the target; resets and resizes recreate
+    every target (`createTargets`). Found on the way: OR-ing BGFX_TEXTURE_RT onto an MSAA mode
+    changes the mode (RT | X2 = X4), which mismatched colour and depth and rendered black on 2x.
+    Exposure: from the sky model (the light on the ground vs midday, ^0.8, at most 3 stops up),
+    eased in log space (0.7 s brighter, 3 s darker).
+  - Low sun: the terrain only cast into cascades 1+, so at a low sun a ring of light (or a
+    straight edge) followed the camera at cascade 0's end where the hills' shadows stopped. Now
+    the terrain also casts into cascade 0 below ~20 deg, and a node casts when the cascade sphere
+    swept up-sun by the caster reach touches it (was: the sphere only). Sun shadows fade with the
+    sun's colour as it sets; the moon's come in as the dusk dims.
+  - Headlights: H cycles low / high / off (dashboard LIGHTS + blue MAIN BEAM; `OFFROAD_EVENTS`
+    t:h, and t:o<n> sets the time of day). Lamps from the model's Main_Headlights bounds (the loader
+    keeps part material names and bounds). Spot term in shade/shadeGlossy (terrain, truck,
+    scenery, impostors, foliage), grass (as flat ground, so no beam edge where the blades end) and
+    dust; beam pattern shaped so 5-30 m of ground is lit about evenly, low beam cut off at the
+    lamps' horizon.
+  - Measured 1920x1080 (Low 1280x720), 30 s parked, the user's game closed, before = the vehicle-defs
+    build. GPU ms before -> noon -> new-moon night with low beam: Low valley 3.7 -> 4.3 -> 4.4,
+    plateau 3.2 -> 3.4 -> 3.5; Medium valley 8.9 -> 9.8 -> 10.3, plateau 8.0 -> 8.1 -> 8.7; High
+    valley 17.4 -> 18.9 -> 19.8, plateau 14.4 -> 14.5 -> 15.1; all at their cap (60/60/30), 0
+    spikes after warm-up, worst frame 19 ms (Low/Medium) / 34 ms (High) in every after-run (the
+    before runs had 10 and 2 spikes on Low, worst 40 ms, noise). 48 s drives per preset with
+    lights on/high/off, the hour set to 23:00, 12:00, 05:00, back to real time and a preset change
+    and back: 0 spikes after warm-up before and after (min fps 30 = the High preset's cap while in it).
+  - Screenshots via OFFROAD_TIME: dawn, noon, dusk, full moon and new moon with low beam, new moon
+    with high beam in the valley.
+  - Not done / known gaps: exposure is metered from the sky model, not the image (no adaptation to
+    the headlights or to looking into a shadowed valley; a luminance chain if that matters); no
+    headlight shadow map (lights pass through rocks; High has ~13 ms spare, untried); no headlight
+    specular on the truck/grass; stars don't wheel with the sidereal time and have no twinkle; no
+    moon parallax; no hill shadows beyond the last cascade (600 m on High), so a valley at sunset
+    stays sunlit past that; the sky is a fitted gradient, not Preetham/Hosek; dawn/dusk look is
+    tuned by eye on one valley; no lens flare or headlight glow sprites; gamepad has no lights
+    button.
 
 ## Next up
 
