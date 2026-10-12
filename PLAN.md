@@ -829,6 +829,28 @@ User: "let's turn it into a real cruiser", engine choice the 4.5 V8 turbo diesel
   sources), weight split, CoG, drag area, idle 650 / cut 4000 rpm, the curve outside 1200-3400 rpm,
   engine inertia, brake torques, suspension rates, axle mass, tyre stiffness and pressure.
 
+## Drivetrain types: part-time 4WD and axle lockers (planned 2026-10-12)
+User: "adjust the cruiser's 4WD system to be accurate". Today every vehicle is the Defender's
+permanent 4WD (open centre diff, C locks it), open axle diffs, ABS and TC on by default.
+- **Vehicle file** gets `drivetrain`: `type` "permanent" (Defender) or "partTime" (LC79), `frontLocker`
+  / `rearLocker` (fitted or not), and the aids' defaults and availability (`abs`, `tractionControl`:
+  fitted / on by default). The Defender keeps exactly today's behaviour (its tests unchanged).
+- **Part-time (LC79):** 2H drives the rear axle only (front axle free; ponytail: hubs treated as
+  locked, drag ignored), 4H locks front and rear together (no centre diff: wind-up and scrub on grip
+  come out of the solver), 4L the same in low range. Shifts as Toyota allows (2H<->4H on the move
+  at low speed, 4L stopped or crawling).
+- **Lockers:** axle diff rows that tie the left and right wheels of an axle (like the centre lock ties
+  the axles). Toyota's rules (research the LC79 manual): rear first, front only with rear, 4L only for
+  the front, and what they switch off (ABS, traction control). Defender: none fitted.
+- **Aids:** what the SA LC79 V8 single cab actually has (ABS/EBD/BA; check for VSC/A-TRC on the current
+  SA spec sheet). Unfitted aids can't be switched on.
+- **Controls and display:** C cycles 2H/4H on a part-time truck (centre lock on a permanent one), L low
+  range as now, X rear locker, Z front locker; the dashboard shows 2H/4H/4L and the locker lamps;
+  the help line, controls page and gamepad mapping follow; the params panel shows the new fields.
+- **Checks:** vehicle_test: LC79 in 2H spins a rear wheel on ice where 4H moves; lockers take a
+  diagonally-unloaded LC79 across the proving-ground twister without TC; 4H on high grip shows
+  wind-up (tyre scrub) in a tight turn; Defender numbers unchanged.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
