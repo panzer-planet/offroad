@@ -940,7 +940,7 @@ permanent 4WD (open centre diff, C locks it), open axle diffs, ABS and TC on by 
   diagonally-unloaded LC79 across the proving-ground twister without TC; 4H on high grip shows
   wind-up (tyre scrub) in a tight turn; Defender numbers unchanged.
 
-## Tyre model: wheelspin that never recovers (planned 2026-10-12)
+## Tyre model: wheelspin that never recovers ✅ (2026-10-12, branch tyre-model)
 Found while doing the LC79's 2H: a full-throttle launch in 2H spins one rear wheel through the open
 diff and it never hooks up again; the truck slews sideways, on dirt and even on rock. Some of that is
 real (40 % on the rear of an empty bakkie, open diff, 430 Nm), but a real truck spinning a wheel
@@ -994,6 +994,55 @@ spots x 8 headings, 6 s each) for statistics.
   3. *One drop for every surface*: mud and sand lose as much past the peak as rock.
 - Defender (permanent 4WD, 2.4 diesel): torque split four ways never beats the grip on dirt; peak rear
   slip 0.42 with TC off, heading within 2.6 deg in all 24 launches.
+
+### Fix
+- **Curve:** bx 17, cx 1.5 in both vehicle files (same tyre family): peak at 10.2% slip, 77% of peak at
+  the clamp (kappa 1), 71% asymptote. Was 14%, 65.5%, 52%. Lateral (by 12, cy 1.3) unchanged.
+- **Per-surface drop** (`SurfaceInfo::drop`, the share of the curve's fall past its peak): rock and dirt
+  1, gravel 0.6, mud and sand 0.3, so at full spin they keep 86% and 93% of peak (loose ground
+  ploughs a wedge instead of polishing). Guesses, under the table's existing "verify" ponytail.
+- **Crawl damper on the deflection rate** (u, v change per step, after the clamp) instead of slip
+  speed: identical for a parked truck (no decay at rest), nothing for a tread sliding at the clamp.
+- **ABS slip 0.1 -> 0.07**: 0.1 now sits exactly on the peak and gave 0.801 g (window < 0.80); 0.07
+  keeps ABS at 96% of peak, as 0.1 was on the old curve.
+- **Tests:** 2H launch on dirt, hands off, for both trucks (Defender with TC off): km/h after 6 s,
+  heading change, rear slip after a 1 s lift. The LC79 top-speed run launches in 2H on the dirt strip
+  with a driver holding its centre line (gain eased off with speed); with the old tyres the same
+  driver loses it off the strip. 0-100 and the 100-0 run-up stay on rock: the published runs were on
+  tarmac, and on dirt the 2H truck is traction-limited and reaches ~96 km/h at 14 s where the test road
+  starts climbing, so it doesn't make 100 inside the map.
+
+### Before / after
+Launches, LC79 2H on dirt, 24 runs of 6 s: spinning 4.75 -> 4.63 s; heading change mean 5.6 -> 3.9 deg,
+worst 16.6 -> 11.4; speed at 6 s 34.0 -> 38.4 km/h. Strip start, 10 s hands off: heading 8.6 -> 4.9
+deg. Defender: unchanged (58.4 -> 58.7 km/h, worst 2.6 -> 2.4 deg).
+
+| vehicle_test | before | after | why |
+|---|---|---|---|
+| Defender 0-100 (s, 15.8 +- 2) | 17.62 | 17.55 | curve; it never spins on dirt |
+| 80-0 ABS (g, 0.65-0.80) | 0.781 | 0.782 | absSlip moved with the peak |
+| 80-0 locked (g) | 0.565 | 0.650 | sliding grip 65% -> 77% of peak (published: 70-80%) |
+| 15 deg rock climb (m) | 13.42 | 13.17 | curve -0.65 (less grip at 15-30% slip), damper +0.4 |
+| 15 deg mud climb (m, < 1) | 0.26 | -0.05 | the damper's free grip at crawl gone |
+| sand climb 2.4 / 1.2 bar (m) | 2.79 / 7.31 | 2.43 / 6.34 | damper -2.4 m aired; flatter sand curve +1.4 m |
+| LC79 0-100 on rock (s, 10.9-15) | 13.56 | 12.65 | 2H wheelspin in 1st/2nd pushes 77% not 65% |
+| LC79 100-0 ABS (m, 48-62) | 50.3 | 51.2 | ABS at 96% of peak, as before, on a new curve |
+| LC79 4L rock climb (m, > 10) | 19.5 | 16.8 | curve -0.9, damper -1.8 |
+| LC79 4H ice climb (m, > 3) | 8.37 | 8.08 | curve +0.9, damper -1.2 |
+| LC79 top speed (km/h, 160 +- 10) | 164.2 (4H launch) | 164.0 (2H launch) | |
+| LC79 2H launch / Defender launch | - | 43.8 km/h, 2.9 deg / 59.2 km/h | new |
+| RTI at 3 km/h | 509.8 | 498.1 | crawl damper |
+Everything else within 1%.
+
+### Gaps
+- Flat out in 1st and 2nd in 2H on dirt, the V8 still spins a rear wheel until the box upshifts on
+  road speed (32, 59 km/h): real, given its torque, but a driver of the real manual would short-shift
+  or feather it. ponytail candidates: shift on driveline speed, or a throttle-feathering driver aid.
+- Hands off, the heading still drifts a few degrees while both rears spin: no steering compliance or
+  caster, so the front wheels don't self-steer into the slide as a real truck's do.
+- No E term, no load sensitivity of mu, drop per surface guessed; true slip beyond maxSlip (1) is never
+  seen, so the 71% asymptote is unused. LC79 0-100 on rock is now 0.75 s quicker than the quickest
+  test (no drivetrain losses, already a ponytail).
 
 ## Deliberately deferred
 
