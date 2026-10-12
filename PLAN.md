@@ -537,6 +537,14 @@ Requested: a real-time cycle (the sun follows the real clock) with night driving
   light positions, in every lit shader including terrain, grass and foliage; light cones on dust;
   one spot shadow map for the headlights if affordable on High.
 - Check: screenshots at dawn/noon/dusk/night via the override; fps per preset at night with lights.
+- User decisions (2026-10-12): **realistic moonlight** (full moon shows hills and the track, new
+  moon is near black beyond the headlights, stars; eye adaptation lifts it only a little). **Real
+  time plus a pause-menu override**: Graphics/World gets "Time of day: Real time / fixed hour"
+  (saved in settings.json like the graphics options), no speed-up. The grass season stays on the
+  real date (it's only the grass colour).
+- Headlights: a key to toggle (low beam / high beam / off); the dashboard shows it.
+- Budgets as everywhere: Low/Medium 60, High 30 at 1080p, no new spikes when the hour changes or
+  lights toggle.
 
 ## Next up
 
