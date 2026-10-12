@@ -542,7 +542,7 @@ Requested: a real-time cycle (the sun follows the real clock) with night driving
 
 - **M7: vast real-world maps** — full plan in the next section.
 - Foliage: wild syringa trees, Karoo boulders (colliders, climbable), grass tufts.
-- **Vehicle definitions** (requested, for future cars) — plan in the next section.
+- **Vehicle definitions** — done on `vehicle-defs` except the model/dashboard part (see the section).
 - **Sample-based engine sound**: the synth has hit its realism ceiling ("unrealistic and unrefined").
   Recorded loops (diesel at a few rpm, on/off load, freesound CC0/CC-BY) crossfaded and pitch-shifted
   by rpm, synth turbo and clatter layered on top; selected by `sound.engine.type` in the vehicle file.
@@ -556,7 +556,42 @@ Don't worry about the model, just all the engine, suspension etc." So: every veh
 number in the physics, drivetrain, aids, tyres and sound moves to the file; the 3D model, dashboard
 and HUD title stay Defender-only for now (steps 3 and the model part of the schema wait).
 
-### Where things stand
+### Done (2026-10-12, branch vehicle-defs)
+- **Steps 1, 2, 5 and the body shape are in; step 4 mostly; step 3 only the HUD title.**
+- `vehicles/<id>/vehicle.json`, grouped (`name`, `body`, `suspension`, `tyres`, `steering`, `engine`,
+  `transmission`, `brakes`, `aids`, `sound.engine`), read with `json.h`, written by a Json-tree
+  printer in `sim.cpp`. `kParams` is a table of dotted paths over every scalar (~110, sound included);
+  arrays by hand: `body.inertiaHalfExtents`, `body.shapes`, `suspension.axleHalfExtents`,
+  `engine.torqueCurve`, `transmission.gears`, `sound.engine.cylinders` (strike level per cylinder; the
+  count is the cylinder count). Unknown keys warned, out-of-range clamped, bad arrays ignored whole,
+  unparseable files leave the truck as it was. Loads start from the code defaults. The old flat
+  `params/defender.json` is read once if present and moved (`.old`).
+- No Defender number left in `sim.cpp`/`audio.cpp`: the `defender` and `tyre` namespaces, stops, clutch,
+  shift time, ABS/TC, the sim.h geometry constants and `kNominalTyrePressure` are all `simParams()`
+  fields. Physical constants (gravity, air density) and the surface table stay in code. The
+  twister obstacle keeps the Defender's wheelbase/track as its own constants (it's concrete).
+- Test: `vehicles/defender110/vehicle.json` loaded over a zeroed struct == the code defaults.
+- Sound: `EngineSound` (audio.h) inside `VehicleParams`; the audio thread gets an immutable copy via an
+  atomic pointer, read once per callback (ponytail: the replaced copy is freed one swap later). Synth
+  output bit-identical before/after (hash of steady cases and a sweep, game flags `-O3 -mfma`).
+- `--vehicle <id>`; the params panel has a vehicle combo (rebuilds where it stands, ~0.3 ms, no frame
+  spike), headers per group, gears as sliders and the torque curve as draggable points on a
+  torque/power plot (step 4, the cheap version). `OFFROAD_EVENTS` `t:v<id>` switches in measuring runs.
+  `vehicles/landcruiser70` = the Defender's numbers named "Toyota Land Cruiser 70", Defender model.
+- Body shape: tub from 0.64 m, rails/sills/floor between the axles from 0.32 m, rear crossmember from
+  0.58 m. Ramp sweeps (crawling, 1 deg steps): breakover / approach / departure first contact 40 / 40 /
+  30 deg before, 25 / 49 / 34 after. Proving ground crawled headless (stations 4-6): crests 20 clear,
+  30 grounds, 40/50 high-centre; the 30 deg climb grounds on its top crest, 35-45 high-centre; logs
+  300/450 brush the rails; the 400 step high-centres once the front wheels are up. vehicle_test: only
+  the moguls crossing changes (chassis contact there) and two later checks by carry-over; a 20 deg crest
+  stays clear and a 26 deg one grounds.
+- **Not done:** model/dashboard from the file (step 3: model path, node names, tacho range, redline);
+  `aids` on/off defaults (`abs`/`tractionControl` booleans) not in the file; `sound.engine.type` only
+  accepts "synth"; the panel can't add/remove gears or curve points (edit the file); the vehicle
+  list is scanned once at start; real LC70 numbers and model. Shapes' heights are fitted to the quoted
+  angles, not measured off a chassis.
+
+### Where things stood before
 - `params/defender.json` holds 28 flat numbers (`VehicleParams` in `sim.h`, listed in `kParams`
   with min/max). `simLoadParams` is a key search, not a JSON parser ("nested values need a real
   one"). F-key/ImGui edits a draft, saves, and the file hot-reloads; `simApplyParams` already
