@@ -37,6 +37,36 @@ static void scriptedDrive(float out[16])
 	simShutdown();
 }
 
+// Full throttle from rest on dirt, hands off the wheel, then off the throttle. Returns the speed after
+// 6 s (km/h), the heading change by then (deg), the most rear slip seen, and rear slip after a 1 s lift.
+struct Launch
+{
+	float kmh, yawDeg, spin, lifted;
+};
+static Launch launchOnDirt()
+{
+	simOverrideSurface(kDirt);
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	float m[16];
+	simBodyTransform(m);
+	const float yaw0 = std::atan2(m[8], m[10]);
+	DriverInput in;
+	in.forward = 1.0f;
+	Launch l = {};
+	for (int i = 0; i < 6000; ++i) {
+		simStep(in);
+		l.spin = std::max({l.spin, simWheelTelemetry(2).slipRatio, simWheelTelemetry(3).slipRatio});
+	}
+	l.kmh = simStatus().speedKmh;
+	simBodyTransform(m);
+	l.yawDeg = std::abs(std::remainder(std::atan2(m[8], m[10]) - yaw0, 2.0f * 3.14159f)) * 57.2958f;
+	run(1.0f, {});
+	l.lifted = std::max(simWheelTelemetry(2).slipRatio, simWheelTelemetry(3).slipRatio);
+	simOverrideSurface(-1);
+	return l;
+}
+
 int main()
 {
 	worldLoad("testground", nullptr);
@@ -375,6 +405,11 @@ int main()
 	simSetTyrePressure(simParams().nominalPressure);
 	simToggleCentreDiffLock();
 	simToggleLowRange();
+	simToggleTractionControl(); // off
+	const Launch def = launchOnDirt();
+	check(def.kmh > 45.0f && def.yawDeg < 5.0f, "launch on dirt, TC off: km/h after 6 s", def.kmh);
+	check(def.lifted < 0.05f, "  ...rear slip after lifting off", def.lifted);
+	simToggleTractionControl();
 
 	simShutdown();
 
@@ -494,6 +529,12 @@ int main()
 	simOverrideSurface(-1);
 	check(scrub4H > 3.0f * scrub2H, "LC79: full lock on rock, 4H tyre scrub (m/s)", scrub4H);
 	check(scrub2H < 0.05f, "  ...2H (m/s)", scrub2H);
+	const Launch lc = launchOnDirt();
+	// 2H on dirt: the V8 out-pulls the light rear axle in first and second, so a rear wheel spins, but
+	// a spinning tyre still pushes (~77% of peak) and the truck keeps roughly straight.
+	check(lc.spin > 0.5f && lc.kmh > 35.0f, "LC79: 2H launch on dirt, wheelspin: km/h after 6 s", lc.kmh);
+	check(lc.yawDeg < 10.0f, "  ...heading change hands off (deg)", lc.yawDeg);
+	check(lc.lifted < 0.05f, "  ...rear slip after lifting off", lc.lifted);
 	// Top speed: Toyota quotes 160 km/h. The map is 512 m, so a 5 km flat dirt strip runs south off its
 	// edge, above the terrain's waves (<= 0.98 m there), with a ramp up from where the truck starts.
 	std::vector<float> strip = {10.0f, 0.45f, -252.0f, -10.0f, 0.45f, -252.0f};
@@ -505,17 +546,19 @@ int main()
 		tris.insert(tris.end(), {a, a + 2, a + 1, a + 1, a + 2, a + 3});
 	}
 	const uint32_t road = simAddMesh(strip.data(), int(strip.size() / 3), tris.data(), int(tris.size() / 3), kDirt);
-	// It launches in 4H and shifts to 2H on the move at 80 km/h: flat out from rest in 2H, the light rear
-	// axle spins a wheel through its open diff and slews the truck off the 20 m strip.
+	// Flat out from rest in 2H: the light rear axle spins a wheel through its open diff, so the driver
+	// steers to hold the strip's centre line, gently, the more so the faster it goes.
 	simPlace(0.0f, -246.0f, 180.0f);
 	run(1.0f, {});
-	simToggleCentreDiffLock();
 	float vmax = 0;
+	DriverInput flat = floor;
 	for (float t = 0.0f; t < 90.0f; t += kSimStep) {
-		simStep(floor);
+		simBodyTransform(m);
+		const float off = std::remainder(std::atan2(m[8], m[10]) * 57.2958f - 180.0f - std::atan(m[12] / 20.0f) * 57.2958f, 360.0f);
+		const float v = simStatus().speedKmh / 3.6f;
+		flat.steer = std::clamp(0.05f * off / (1.0f + v * v / 100.0f), -1.0f, 1.0f);
+		simStep(flat);
 		vmax = std::max(vmax, simStatus().speedKmh);
-		if (simStatus().centreDiffLocked && vmax > 80.0f)
-			simToggleCentreDiffLock();
 	}
 	simBodyTransform(m);
 	simRemoveStatic(road);
