@@ -155,12 +155,6 @@ int main(int argc, char** argv)
 	}
 
 	simInit();
-	// Before vehicles/, the Defender's numbers lived in a flat params/defender.json: read it once.
-	if (simLoadParams(OFFROAD_OLD_PARAMS_FILE)) {
-		std::fprintf(stderr, "%s is now %s: moved it there\n", OFFROAD_OLD_PARAMS_FILE, OFFROAD_VEHICLE_DIR "defender110/vehicle.json");
-		simSaveParams(OFFROAD_VEHICLE_DIR "defender110/vehicle.json");
-		std::rename(OFFROAD_OLD_PARAMS_FILE, OFFROAD_OLD_PARAMS_FILE ".old");
-	}
 	glfwSetScrollCallback(window, onScroll);
 	uiInit(window, (OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
 	uiSetRenderSize(width, height);

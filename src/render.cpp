@@ -139,6 +139,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -565,7 +566,8 @@ void renderSetOptions(bool vsync, int msaa, int cascades)
 
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3])
 {
-	s_time += 1.0f / 60.0f; // wind clock; ponytail: assumes ~60 fps, only the sway speed depends on it
+	static const auto start = std::chrono::steady_clock::now(); // wind clock, real seconds
+	s_time = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 	// Sun cascades: each an orthographic camera down the sun's rays, sized to the bounding sphere
 	// of its slice of the view frustum (so turning the camera doesn't change the texel grid) and
 	// snapped to whole texels so edges don't crawl. The depth range reaches kCasterReach up-sun of

@@ -579,6 +579,9 @@ int main()
 	// M7, the Sani Pass map: the height function has no steps at the 32 m DEM lines, tile seams are
 	// exact, and the truck can be dropped anywhere along 2 km of it and land on the ground.
 	if (worldLoad("sani", OFFROAD_MAP_DIR)) {
+		const MapInfo& meta = worldMap();
+		check(meta.size == 16384.0f && meta.spawnX == 288.5f && meta.spawnZ == 160.3f && meta.spawnHeading == 90.0f,
+			"Sani: map.json read (spawn x)", meta.spawnX);
 		float maxStep = 0.0f, mean = 0.0f;
 		for (float x = -2000.0f; x < 2000.0f; x += 0.05f) {
 			const float step = std::abs(worldHeight(x + 0.05f, 123.4f) - worldHeight(x, 123.4f));
@@ -587,7 +590,7 @@ int main()
 		}
 		check(maxStep < 0.1f && maxStep < 20.0f * mean, "Sani: height function max step over 5 cm (m)", maxStep);
 		// Eyeball check: height as brightness, tinted by surface, one pixel per 64 m (build/sani_map.ppm).
-		if (FILE* ppm = std::fopen("sani_map.ppm", "wb")) {
+		if (FILE* ppm = std::fopen(OFFROAD_BUILD_DIR "sani_map.ppm", "wb")) {
 			const int n = 256;
 			std::fprintf(ppm, "P6 %d %d 255\n", n, n);
 			for (int j = n - 1; j >= 0; --j)

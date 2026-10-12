@@ -461,22 +461,6 @@ static void buildBounds()
 	}
 }
 
-// ponytail: key search over a flat object; nested values need a real parser (json.h).
-static const char* jsonValue(const std::string& text, const char* key)
-{
-	const std::string quoted = std::string("\"") + key + "\"";
-	size_t at = text.find(quoted);
-	if (at == std::string::npos || (at = text.find(':', at + quoted.size())) == std::string::npos)
-		return nullptr;
-	return text.c_str() + at + 1;
-}
-
-static float jsonNumber(const std::string& text, const char* key, float fallback)
-{
-	const char* v = jsonValue(text, key);
-	return v ? std::strtof(v, nullptr) : fallback;
-}
-
 bool worldLoad(const char* name, const char* mapDir)
 {
 	worldUnload();
@@ -540,22 +524,18 @@ bool worldLoad(const char* name, const char* mapDir)
 	}
 	std::stringstream buffer;
 	buffer << json.rdbuf();
-	const std::string text = buffer.str();
+	const Json meta = Json::parse(buffer.str());
 	s_map.real = true;
-	s_map.size = jsonNumber(text, "size", 16384.0f);
-	s_demSpacing = jsonNumber(text, "spacing", 32.0f);
-	s_demN = int(jsonNumber(text, "samples", 513.0f));
-	s_demOffset = jsonNumber(text, "heightOffset", 0.0f);
-	const float scale = jsonNumber(text, "heightScale", 1.0f);
-	s_map.spawnHeading = jsonNumber(text, "heading", 0.0f);
-	s_map.lat = jsonNumber(text, "lat", s_map.lat);
-	s_map.lon = jsonNumber(text, "lon", s_map.lon);
-	if (const char* spawn = jsonValue(text, "spawn")) {
-		char* end;
-		spawn = std::strchr(spawn, '[');
-		s_map.spawnX = spawn ? std::strtof(spawn + 1, &end) : 0.0f;
-		s_map.spawnZ = spawn ? std::strtof(end + 1, nullptr) : 0.0f;
-	}
+	s_map.size = meta["size"].num(16384.0f);
+	s_demSpacing = meta["spacing"].num(32.0f);
+	s_demN = int(meta["samples"].num(513.0f));
+	s_demOffset = meta["heightOffset"].num(0.0f);
+	const float scale = meta["heightScale"].num(1.0f);
+	s_map.spawnHeading = meta["heading"].num(0.0f);
+	s_map.lat = meta["lat"].num(s_map.lat);
+	s_map.lon = meta["lon"].num(s_map.lon);
+	s_map.spawnX = meta["spawn"][0].num(0.0f);
+	s_map.spawnZ = meta["spawn"][1].num(0.0f);
 	s_levels = int(std::lround(std::log2(s_map.size / kLeafSize)));
 
 	std::vector<uint16_t> raw(size_t(s_demN) * s_demN);
