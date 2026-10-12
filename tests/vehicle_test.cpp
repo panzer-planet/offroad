@@ -722,6 +722,47 @@ int main()
 		parked(again, jitter2);
 		simShutdown();
 		check(std::memcmp(far, again, sizeof(far)) == 0, "  ...deterministic (x)", again[12]);
+
+		// Wading off the Strandfontein beach (False Bay): crawl south into the sea in low range until the
+		// engine floods. Returns the water depth at the truck when it stalled (or the deepest it got,
+		// negative, if it never did) and the deepest it went with the engine running.
+		auto wadeIn = [&](const char* vehicle, float& runningDepth) {
+			simInit();
+			simParams() = VehicleParams{};
+			if (vehicle)
+				simLoadParams(vehicle);
+			simApplyParams();
+			simPlace(4000.0f, -690.0f, 180.0f);
+			run(1.0f, {});
+			simToggleLowRange();
+			if (simStatus().partTime && !simStatus().centreDiffLocked)
+				simToggleCentreDiffLock();
+			runningDepth = 0.0f;
+			DriverInput in;
+			for (int i = 0; i < 120000; ++i) {
+				in.forward = simStatus().speedKmh < 5.0f ? 0.6f : 0.0f;
+				simStep(in);
+				const SimStatus s = simStatus();
+				if (s.flooded)
+					return s.waterDepth;
+				runningDepth = std::max(runningDepth, s.waterDepth);
+			}
+			return -runningDepth;
+		};
+		float defRunning, lcRunning;
+		const float defStall = wadeIn(nullptr, defRunning);
+		check(defStall > 0.6f && defStall < 1.0f && !simStatus().engineOn, "cape: Defender floods wading at (m deep)", defStall);
+		check(defRunning > 0.5f, "  ...still running through the 0.5 m it's rated for (m)", defRunning);
+		simToggleEngine();
+		check(!simStatus().engineOn, "  ...won't start with the intake under", 0.0f);
+		simPlace(map.spawnX, map.spawnZ, map.spawnHeading); // R: back on dry land
+		run(1.0f, {});
+		check(simStatus().engineRunning && !simStatus().flooded, "  ...runs again after R", simStatus().rpm);
+		simShutdown();
+		const float lcStall = wadeIn(OFFROAD_VEHICLE_DIR "landcruiser70/vehicle.json", lcRunning);
+		check(lcRunning > defStall, "cape: LC79 on its snorkel wades deeper than the Defender (m)", lcRunning);
+		std::printf("     LC79 stall depth %.2f m (negative: never stalled)\n", lcStall);
+		simShutdown();
 		int bad = 0;
 		uint32_t seed = 777u;
 		auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24); };

@@ -1,6 +1,7 @@
 #include "dust.h"
 #include "render.h"
 #include "sim.h"
+#include "world.h"
 
 #include <algorithm>
 #include <cmath>
@@ -59,6 +60,10 @@ void dustUpdate(float dt)
 		s_debt[i] += dt * look.rate * (spin + 0.6f * std::max(0.0f, speed - 2.0f));
 		float m[16];
 		simWheelTransform(i, m);
+		if (worldMap().sea && m[13] - simParams().wheelRadius < worldMap().seaLevel) {
+			s_debt[i] = 0.0f; // the tread is under water: nothing to throw up
+			continue;
+		}
 		const float heading[3] = {m[8], m[9], m[10]};
 		// Thrown backwards off the tread, relative to which way the wheel is going.
 		const float throwBack = (w.wheelSpeed >= 0.0f ? -1.0f : 1.0f) * (0.3f * speed + 0.5f * spin);

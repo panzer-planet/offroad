@@ -37,6 +37,8 @@ struct SimStatus
 	bool partTime;                 // the vehicle's transfer: centreDiffLocked then means 4H/4L, else 2H
 	bool frontLocked, rearLocked;  // axle diff locks
 	bool engineOn, engineRunning;  // switched on (cranking until it runs), and firing
+	bool flooded;                  // the air intake is under water: stalled, won't start
+	float waterDepth;              // m of water over the ground at the truck (0 on dry land)
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
@@ -153,6 +155,10 @@ struct VehicleParams
 	float boostTorque = 0.45f;      // 0 = no lag (verify: a guess, like the Land Cruiser's)
 	float fullBoostRpm = 1750.0f;   // Puma: torque builds to its 2000 rpm peak
 	float speedLimitKmh = 132.0f;   // ECU road-speed limiter
+	// Air intake, m above the ground at ride height: under water it swallows it and the engine stops.
+	// Puma: in the front wing, its bottom ~0.9 m up (owners' figure, verify); Land Rover rates it to
+	// wade 0.5 m, the margin being the bow wave and the fan.
+	float intakeHeight = 0.9f;
 	// rpm, fraction of peak. Land Rover figures: 360 Nm at 2000 rpm, 90 kW (122 PS) at 3500, >= 85 % torque
 	// from 1500 and >= 90 % power from 2200 to 4350 rpm. 90 kW caps torque past 2000: it can't hold 360 Nm
 	// to 2500 (that's 94 kW), so power plateaus at 88-90 kW from 2500 to 3500. Below 1500 is a guess.
@@ -255,6 +261,7 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("engine.boostTorque", boostTorque, 0.0f, 0.9f),
 	VEHICLE_PARAM("engine.fullBoostRpm", fullBoostRpm, 500.0f, 6000.0f),
 	VEHICLE_PARAM("engine.speedLimitKmh", speedLimitKmh, 20.0f, 300.0f),
+	VEHICLE_PARAM("engine.intakeHeight", intakeHeight, 0.3f, 3.0f),
 	VEHICLE_PARAM("transmission.reverse", reverse, 1.0f, 10.0f),
 	VEHICLE_PARAM("transmission.axleRatio", axleRatio, 2.5f, 6.0f, "axleRatio"),
 	VEHICLE_PARAM("transmission.transferHigh", transferHigh, 0.8f, 2.0f, "transferHigh"),
@@ -365,6 +372,7 @@ void simToggleAbs();
 void simToggleTractionControl();
 void simToggleManual();
 // Ignition: a stopped engine cranks on the starter and fires; a running (or cranking) one is switched off.
+// Not while the air intake is under water (map.json seaLevel): it stalled when the water got in.
 void simToggleEngine();
 void simShift(int direction); // +1 up, -1 down
 // Scales one tyre's grip, e.g. 0 to put a wheel on ice. Stand-in until M5 surface materials.
