@@ -26,3 +26,7 @@ void uiRecordStep(double simTime, const DriverInput& input);
 bool uiWantsKeyboard();
 // True while the mouse is over a UI window, so drags there don't move the camera.
 bool uiWantsMouse();
+// The proving ground's overlay for the next uiFrame: text over a world position (big = a station
+// sign), and the station panel (lines) with a warning banner (empty for none).
+void uiLabel(const float pos[3], const char* text, bool big);
+void uiPanel(const char* text, const char* warning);

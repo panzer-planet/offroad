@@ -1,4 +1,5 @@
 #include "world.h"
+#include "json.h"
 
 #include <algorithm>
 #include <cmath>
@@ -114,8 +115,72 @@ namespace
 	constexpr float kNoiseMargin = 1.0f; // m: more than the octaves can add up to
 }
 
+// ---- proving: flat compacted gravel plus the terrain features of assets/maps/proving/obstacles.json
+// (troughs and V ditches; the concrete and timber obstacles are meshes, see proving.cpp) ----
+
+namespace
+{
+	struct Feature
+	{
+		bool ditch;               // else a trough
+		float x, z, fx, fz;       // centre, unit heading
+		float length, width, depth, edge, tanSlope;
+		Surface surface;
+	};
+	std::vector<Feature> s_features;
+	float s_gravel[4]; // x0, z0, x1, z1: compacted gravel inside, grass and rolling veld outside
+
+	// Depth (m, >= 0) a feature cuts at (x, z), and whether (x, z) is on its own surface.
+	float featureDepth(const Feature& f, float x, float z, bool& inside)
+	{
+		const float dx = x - f.x, dz = z - f.z;
+		const float v = std::abs(dx * f.fx + dz * f.fz), u = std::abs(dx * f.fz - dz * f.fx);
+		if (v > 0.5f * f.length || u > 0.5f * f.width) {
+			inside = false;
+			return 0.0f;
+		}
+		if (f.ditch) { // V across, its ends eased out so you can drive round them
+			inside = true;
+			return std::max(0.0f, f.depth - u * f.tanSlope) * smoothstep(0.0f, 3.0f, 0.5f * f.length - v);
+		}
+		const float w = smoothstep(0.0f, f.edge, 0.5f * f.length - v) * smoothstep(0.0f, f.edge, 0.5f * f.width - u);
+		inside = w > 0.3f;
+		return f.depth * w;
+	}
+
+	// Metres outside the gravel rectangle.
+	float outsideGravel(float x, float z)
+	{
+		const float dx = std::max({s_gravel[0] - x, x - s_gravel[2], 0.0f}), dz = std::max({s_gravel[1] - z, z - s_gravel[3], 0.0f});
+		return std::sqrt(dx * dx + dz * dz);
+	}
+
+	float provingHeight(float x, float z)
+	{
+		float h = smoothstep(5.0f, 60.0f, outsideGravel(x, z))
+			* (1.5f * std::sin(x * 0.045f) * std::cos(z * 0.06f) + 0.8f * std::sin(x * 0.11f + 1.3f) * std::sin(z * 0.09f) + 1.0f);
+		for (const Feature& f : s_features) {
+			bool inside;
+			h -= featureDepth(f, x, z, inside);
+		}
+		return h;
+	}
+
+	Surface provingSurface(float x, float z)
+	{
+		for (const Feature& f : s_features) {
+			bool inside;
+			featureDepth(f, x, z, inside);
+			if (inside)
+				return f.surface;
+		}
+		return outsideGravel(x, z) > 0.0f ? kDirt : kGravel;
+	}
+}
+
 static MapInfo s_map;
 static std::string s_name;
+static bool s_proving;
 static int s_levels;
 // DEM grid of a real map: heights above the crop's minimum, rise/run and curvature per sample.
 static int s_demN;
@@ -156,10 +221,16 @@ static float bilinear(const std::vector<float>& grid, float x, float z)
 		+ (dem(grid, ix, iz + 1) * (1.0f - tx) + dem(grid, ix + 1, iz + 1) * tx) * tz;
 }
 
+// The two procedural maps.
+static float syntheticHeight(float x, float z)
+{
+	return s_proving ? provingHeight(x, z) : generateHeight(x, z);
+}
+
 float worldHeight(float x, float z, float spacing)
 {
 	if (!s_map.real)
-		return generateHeight(x, z);
+		return syntheticHeight(x, z);
 	float h = bicubic(s_dem, x, z);
 	// Rougher where it's steep; valley floors stay drivable at speed.
 	const float rough = 0.25f + 0.75f * smoothstep(0.05f, 0.35f, bilinear(s_demSlope, x, z));
@@ -176,14 +247,16 @@ float worldSlope(float x, float z)
 {
 	if (s_map.real)
 		return bilinear(s_demSlope, x, z);
-	const float dx = generateHeight(x + 1.0f, z) - generateHeight(x - 1.0f, z);
-	const float dz = generateHeight(x, z + 1.0f) - generateHeight(x, z - 1.0f);
+	const float dx = syntheticHeight(x + 1.0f, z) - syntheticHeight(x - 1.0f, z);
+	const float dz = syntheticHeight(x, z + 1.0f) - syntheticHeight(x, z - 1.0f);
 	return 0.5f * std::sqrt(dx * dx + dz * dz);
 }
 
 Surface worldSurface(float x, float z)
 {
 	const float slope = worldSlope(x, z);
+	if (s_proving)
+		return provingSurface(x, z);
 	if (!s_map.real)
 		return generateSurface(x, z, std::atan(slope) * 180.0f / kPi);
 	// ponytail: slope, altitude and curvature only; satellite land cover when it looks wrong.
@@ -205,7 +278,7 @@ Surface worldSurface(float x, float z)
 
 float worldAltitude(float x, float z)
 {
-	return s_map.real ? s_demOffset + bilinear(s_dem, x, z) : generateHeight(x, z);
+	return s_map.real ? s_demOffset + bilinear(s_dem, x, z) : syntheticHeight(x, z);
 }
 
 float worldWetness(float x, float z)
@@ -361,7 +434,7 @@ static void buildBounds()
 			} else {
 				for (int j = 0; j <= 16; ++j)
 					for (int i = 0; i <= 16; ++i) {
-						const float h = generateHeight(x0 + float(i) * kLeafSize / 16.0f, z0 + float(j) * kLeafSize / 16.0f);
+						const float h = syntheticHeight(x0 + float(i) * kLeafSize / 16.0f, z0 + float(j) * kLeafSize / 16.0f);
 						lo = std::min(lo, h);
 						hi = std::max(hi, h);
 					}
@@ -417,6 +490,47 @@ bool worldLoad(const char* name, const char* mapDir)
 		return true;
 	}
 	const std::string dir = std::string(mapDir ? mapDir : "") + name + "/";
+	if (s_name == "proving") {
+		std::ifstream file(dir + "obstacles.json");
+		std::stringstream buffer;
+		buffer << file.rdbuf();
+		const Json json = Json::parse(buffer.str());
+		if (json.type != Json::kObject) {
+			std::fprintf(stderr, "can't read %sobstacles.json\n", dir.c_str());
+			s_map = {};
+			return false;
+		}
+		s_proving = true;
+		s_map.size = 512.0f;
+		s_levels = 3;
+		s_map.spawnX = json["spawn"][0].num();
+		s_map.spawnZ = json["spawn"][1].num();
+		s_map.spawnHeading = json["spawn"][2].num();
+		for (int i = 0; i < 4; ++i)
+			s_gravel[i] = json["gravel"][i].num();
+		static const char* const kSurfaceNames[kSurfaceCount] = {"dirt", "rock", "gravel", "mud", "sand"};
+		for (const Json& j : json["terrain"].items) {
+			Feature f;
+			f.ditch = j["type"].is("ditch");
+			f.x = j["pos"][0].num();
+			f.z = j["pos"][1].num();
+			const float heading = j["heading"].num() * kPi / 180.0f;
+			f.fx = std::sin(heading);
+			f.fz = std::cos(heading);
+			f.length = j["length"].num(10.0f);
+			f.depth = j["depth"].num(0.5f);
+			f.edge = j["edge"].num(2.0f);
+			f.tanSlope = std::tan(j["slope"].num(30.0f) * kPi / 180.0f);
+			f.width = f.ditch ? 2.0f * f.depth / f.tanSlope : j["width"].num(5.0f);
+			f.surface = kDirt;
+			for (int k = 0; k < kSurfaceCount; ++k)
+				if (j["surface"].is(kSurfaceNames[k]))
+					f.surface = Surface(k);
+			s_features.push_back(f);
+		}
+		buildBounds();
+		return true;
+	}
 	std::ifstream json(dir + "map.json");
 	std::ifstream r16(dir + "height.r16", std::ios::binary);
 	if (!json || !r16) {
@@ -563,6 +677,8 @@ void worldUnload()
 	s_workers.clear();
 	s_poolQuit = false;
 	s_map = {};
+	s_proving = false;
+	s_features.clear();
 	s_dem.clear();
 	s_demSlope.clear();
 	s_demCurve.clear();

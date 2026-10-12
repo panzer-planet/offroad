@@ -9,7 +9,7 @@
 
 ## Textures
 
-Ground textures from [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/)
+Ground and obstacle textures from [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/)
 (no attribution required; credited anyway), 1k diffuse maps in `assets/textures/`:
 
 | File | Poly Haven asset | Author |
@@ -20,6 +20,8 @@ Ground textures from [Poly Haven](https://polyhaven.com), [CC0](https://creative
 | sand.jpg | [Sand 01](https://polyhaven.com/a/sand_01) | Rob Tuytel |
 | mud.jpg | [Brown Mud 03](https://polyhaven.com/a/brown_mud_03) | Rob Tuytel |
 | gravel.jpg | [Gravel Floor](https://polyhaven.com/a/gravel_floor) | Jenelle van Heerden, Matterfield |
+| concrete.jpg | [Concrete Floor 01](https://polyhaven.com/a/concrete_floor_01) (proving ground obstacles) | Rob Tuytel |
+| bark.jpg | [Bark Brown 02](https://polyhaven.com/a/bark_brown_02) (proving ground logs) | Rob Tuytel |
 
 ## Scenery models
 

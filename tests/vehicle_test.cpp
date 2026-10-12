@@ -1,4 +1,5 @@
 // Headless physics checks. Plain checks instead of assert(), which Release builds compile out.
+#include "../src/proving.h"
 #include "../src/sim.h"
 #include "../src/world.h"
 
@@ -453,6 +454,77 @@ int main()
 		check(bad == 0, "Sani: LOD selection covers every leaf exactly once", float(bad));
 	} else {
 		check(false, "Sani map present (tools/import_dem.py)", 0.0f);
+	}
+
+	// Proving ground (assets/maps/proving/obstacles.json). RTI: crawl the left front wheel up the 20 deg
+	// ramp and stop when another wheel lifts, as in the real test; the score shouldn't depend on the speed.
+	// The Defender 110's published scores are in the high 400s.
+	if (worldLoad("proving", OFFROAD_MAP_DIR)) {
+		simInit();
+		check(provingInit(OFFROAD_MAP_DIR "proving/obstacles.json"), "proving: obstacles load", 0.0f);
+		double t = 0.0;
+		auto step = [&](const DriverInput& in) {
+			simStep(in);
+			t += kSimStep;
+			provingUpdate(t);
+		};
+		auto rti = [&](float kmh) {
+			simPlace(50.0f, -160.0f, 0.0f);
+			for (int i = 0; i < 1000; ++i)
+				step({});
+			DriverInput in;
+			bool lifted = false;
+			for (int i = 0; i < 60000 && !lifted; ++i) {
+				in.forward = simStatus().speedKmh < kmh ? 0.6f : 0.0f;
+				step(in);
+				for (int w = 1; w < kNumWheels; ++w)
+					lifted |= !simWheelTelemetry(w).contact && provingRti() > 100.0f;
+			}
+			DriverInput stop;
+			stop.brake = 1.0f;
+			for (int i = 0; i < 2000; ++i)
+				step(stop);
+			return provingRti();
+		};
+		simToggleLowRange();
+		const float slow = rti(1.5f), fast = rti(3.0f);
+		check(provingStation() == 1 && slow > 400.0f && slow < 600.0f, "proving: RTI score at 1.5 km/h", slow);
+		check(std::abs(fast - slow) < 0.05f * slow, "  ...the same at 3 km/h", fast);
+
+		// Severe axle twister (600 mm): diagonal wheels lift. Open axle diffs send the torque to the
+		// lifted wheel, so without traction control it stops on the humps, centre diff locked or not;
+		// with it, it walks across.
+		auto twister = [&](float seconds, int& mostOff) {
+			simPlace(46.5f, -203.0f, 0.0f);
+			for (int i = 0; i < 1000; ++i)
+				step({});
+			DriverInput in;
+			mostOff = 0;
+			for (int i = 0; i < int(seconds / kSimStep); ++i) {
+				in.forward = simStatus().speedKmh < 3.0f ? 0.6f : 0.0f;
+				step(in);
+				int off = 0;
+				for (int w = 0; w < kNumWheels; ++w)
+					off += !simWheelTelemetry(w).contact;
+				mostOff = std::max(mostOff, off);
+			}
+			simBodyTransform(m);
+			return m[14];
+		};
+		int off = 0;
+		simToggleTractionControl();
+		simToggleCentreDiffLock();
+		const float stuck = twister(40.0f, off);
+		check(stuck < -180.0f, "proving: twister, no TC, centre locked: stuck at (z)", stuck);
+		check(off >= 1, "  ...wheels in the air at once", float(off));
+		simToggleTractionControl();
+		simToggleCentreDiffLock();
+		const float across = twister(45.0f, off);
+		check(across > -170.0f && m[5] > 0.9f, "proving: twister with traction control: across (z)", across);
+		provingShutdown();
+		simShutdown();
+	} else {
+		check(false, "proving map present", 0.0f);
 	}
 	worldUnload();
 

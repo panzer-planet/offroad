@@ -30,6 +30,16 @@
    "scale": [1.5, 2.5], "cell": 3, "chance": 0.35, "surfaces": ["dirt"], "slope": 0.33, "altitude": [-1000, 9000],
    "thin": true, "keepClear": 4, "exclude": [[-95, -30, -30, 30]]}
  ],
+ "proving": [
+  {"name": "tree", "file": "tree_syringa.glb", "lods": [["Tree", 40], ["TreeFar", 5]], "height": 4.6,
+   "impostor": "tree_syringa_impostor.png", "impostorPixels": 2, "impostorSize": 5.86, "impostorBase": -0.6,
+   "scale": [0.8, 1.6], "cell": 16, "chance": 0.3, "surfaces": ["dirt"], "slope": 0.5, "altitude": [-1000, 9000],
+   "far": true, "collider": "trunk", "trunk": [0.12, 2.5], "shadow": true, "keepClear": 10,
+   "exclude": [[-105, -250, 105, 115]]},
+  {"name": "grass", "file": "grass_tuft.glb", "lods": [["GrassTuft", 6]], "height": 0.4,
+   "scale": [1.5, 2.5], "cell": 3, "chance": 0.35, "surfaces": ["dirt"], "slope": 0.4, "altitude": [-1000, 9000],
+   "thin": true, "keepClear": 4, "exclude": [[-97, -242, 97, 107]]}
+ ],
  "sani": [
   {"name": "tussock", "file": "tussock.glb", "lods": [["Tussock", 6]], "height": 0.5, "tint": [1.15, 1.05, 0.7],
    "scale": [0.9, 1.5], "cell": 2.4, "chance": 0.45, "surfaces": ["dirt"], "slope": 0.7, "altitude": [2400, 9000],

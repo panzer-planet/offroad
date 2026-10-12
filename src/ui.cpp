@@ -8,11 +8,14 @@
 #include <imgui_impl_glfw.h>
 #include <implot.h>
 
+#include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 static std::string s_paramsPath;
 static std::filesystem::file_time_type s_paramsTime;
@@ -549,6 +552,85 @@ static UiAction pauseMenu()
 	return action;
 }
 
+struct Label
+{
+	float pos[3];
+	std::string text;
+	bool big;
+};
+static std::vector<Label> s_labels;
+static std::string s_panel, s_warning;
+
+void uiLabel(const float pos[3], const char* text, bool big)
+{
+	s_labels.push_back({{pos[0], pos[1], pos[2]}, text, big});
+}
+
+void uiPanel(const char* text, const char* warning)
+{
+	s_panel = text;
+	s_warning = warning;
+}
+
+// Labels projected onto the screen, faded out with distance; the panel top centre, the warning under it.
+static void provingOverlay()
+{
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	const ImVec2 display = ImGui::GetIO().DisplaySize;
+	ImFont* font = ImGui::GetFont();
+	float vp[16];
+	renderViewProj(vp);
+	for (const Label& l : s_labels) {
+		const float* p = l.pos;
+		const float cx = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
+		const float cy = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+		const float cw = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15]; // distance in front of the eye
+		if (cw < 2.0f || cw > 120.0f)
+			continue;
+		const int alpha = int(255.0f * std::clamp((120.0f - cw) / 40.0f, 0.0f, 1.0f));
+		float size = ImGui::GetFontSize() * (l.big ? 1.7f : 1.15f) * std::clamp(30.0f / cw, 0.7f, 1.4f);
+		ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.text.c_str());
+		if (l.big) { // fit the 2.6 m board, less a margin: metres x focal length / distance
+			const float board = 2.4f * 0.5f * display.y * 1.732f / cw; // 60 deg fov
+			if (extent.x > board) {
+				size *= board / extent.x;
+				extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.text.c_str());
+			}
+			if (size < 6.0f)
+				continue;
+		}
+		const ImVec2 at((cx / cw * 0.5f + 0.5f) * display.x - 0.5f * extent.x, (0.5f - cy / cw * 0.5f) * display.y - 0.5f * extent.y);
+		if (l.big) // on the yellow sign board
+			dl->AddText(font, size, at, IM_COL32(20, 20, 20, alpha), l.text.c_str());
+		else {
+			dl->AddRectFilled(ImVec2(at.x - 5.0f, at.y - 2.0f), ImVec2(at.x + extent.x + 5.0f, at.y + extent.y + 2.0f),
+				IM_COL32(10, 11, 14, alpha * 3 / 4), 4.0f);
+			dl->AddText(font, size, at, IM_COL32(255, 220, 40, alpha), l.text.c_str());
+		}
+	}
+	s_labels.clear();
+	float y = 100.0f; // under the HUD text lines
+	if (!s_panel.empty()) {
+		const float size = ImGui::GetFontSize() * 1.1f;
+		const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s_panel.c_str());
+		const ImVec2 at(0.5f * (display.x - extent.x), y);
+		dl->AddRectFilled(ImVec2(at.x - 12.0f, at.y - 8.0f), ImVec2(at.x + extent.x + 12.0f, at.y + extent.y + 8.0f),
+			IM_COL32(10, 11, 14, 215), 10.0f);
+		dl->AddText(font, size, at, IM_COL32(235, 235, 235, 255), s_panel.c_str());
+		y += extent.y + 24.0f;
+	}
+	if (!s_warning.empty()) {
+		const float size = ImGui::GetFontSize() * 2.2f;
+		const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s_warning.c_str());
+		const ImVec2 at(0.5f * (display.x - extent.x), y);
+		dl->AddRectFilled(ImVec2(at.x - 14.0f, at.y - 6.0f), ImVec2(at.x + extent.x + 14.0f, at.y + extent.y + 6.0f),
+			IM_COL32(150, 20, 20, 230), 8.0f);
+		dl->AddText(font, size, at, IM_COL32(255, 255, 255, 255), s_warning.c_str());
+	}
+	s_panel.clear();
+	s_warning.clear();
+}
+
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
@@ -585,6 +667,9 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 		paramsWindow();
 	}
 	dashboard(t, autopilot);
+	if (!paused)
+		provingOverlay();
+	s_labels.clear();
 	if (paused) {
 		const UiAction chosen = pauseMenu();
 		if (chosen != UiAction::None)

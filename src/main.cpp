@@ -2,6 +2,7 @@
 #include "course.h"
 #include "dust.h"
 #include "model.h"
+#include "proving.h"
 #include "render.h"
 #include "scenery.h"
 #include "settings.h"
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -94,10 +96,12 @@ int main(int argc, char** argv)
 	if (!worldLoad(mapName, OFFROAD_MAP_DIR))
 		return 1;
 	MapInfo map = worldMap();
+	const bool proving = std::strcmp(map.name, "proving") == 0;
+	bool course = !map.real && !proving; // the testground circuit, its markers and the autopilot
 	if (customSpawn) {
 		map.spawnX = spawnX;
 		map.spawnZ = spawnZ;
-		map.real = true; // no course here either way
+		course = false; // no course here either way
 	}
 	if (!glfwInit()) {
 		std::fprintf(stderr, "glfwInit failed\n");
@@ -164,13 +168,64 @@ int main(int argc, char** argv)
 	// The course, its markers and the scenery are built for the testground; a real map just spawns
 	// the truck where map.json says (scenery streams in stage 4, a course needs real tracks, stage 7).
 	auto respawn = [&] {
-		if (map.real)
-			simPlace(map.spawnX, map.spawnZ, map.spawnHeading);
-		else
+		if (course)
 			courseRestart(); // on the run-up to the line, facing down the course
+		else
+			simPlace(map.spawnX, map.spawnZ, map.spawnHeading);
 	};
-	if (!map.real)
+	if (course)
 		courseInit();
+	// The proving ground's obstacles: one mesh per material in world space, and hand-placed boulders.
+	struct Rock
+	{
+		float mtx[16];
+		uint32_t body;
+	};
+	std::vector<Rock> rocks;
+	Mesh provingMesh[kProvingMaterials];
+	for (Mesh& m : provingMesh)
+		m = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+	bgfx::TextureHandle provingTexture[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}, flatRough = BGFX_INVALID_HANDLE;
+	Model boulder;
+	if (proving && provingInit(OFFROAD_MAP_DIR "proving/obstacles.json")) {
+		for (int m = 0; m < kProvingMaterials; ++m) {
+			const ProvingGeometry& g = provingGeometry(m);
+			if (g.indices.empty())
+				continue;
+			if (m == kPaint) {
+				std::vector<Vertex> verts;
+				for (const ProvingVertex& v : g.verts)
+					verts.push_back({v.x, v.y, v.z, v.nx, v.ny, v.nz, v.abgr});
+				provingMesh[m] = meshCreate(verts, g.indices);
+			} else {
+				std::vector<TexturedVertex> verts;
+				for (const ProvingVertex& v : g.verts)
+					verts.push_back({v.x, v.y, v.z, v.nx, v.ny, v.nz, v.u, v.v});
+				provingMesh[m] = meshCreateTextured(verts, g.indices);
+			}
+		}
+		for (int i = 0; i < 2; ++i) {
+			const std::string path = std::string(OFFROAD_TEXTURE_DIR) + (i ? "bark.jpg" : "concrete.jpg");
+			provingTexture[i] = textureLoadFile(path.c_str());
+			if (!bgfx::isValid(provingTexture[i])) {
+				const uint32_t grey = 0xff909090;
+				provingTexture[i] = textureCreateRgba8(1, 1, &grey);
+			}
+		}
+		const uint32_t rough = 0xff00ff00; // glTF metal-rough: green = roughness 1, not metal
+		flatRough = textureCreateRgba8(1, 1, &rough);
+		if (modelLoad(OFFROAD_SCENERY_DIR "boulder_karoo.glb", boulder)) {
+			const std::vector<float>& points = modelPositions(boulder, "Boulder");
+			for (const ProvingRock& r : provingRocks()) {
+				Rock rock;
+				const float c = std::cos(r.yaw * 0.0174533f) * r.scale, s = std::sin(r.yaw * 0.0174533f) * r.scale;
+				const float m[16] = {c, 0, -s, 0, 0, r.scale, 0, 0, s, 0, c, 0, r.x, simTerrainHeight(r.x, r.z) - r.sink, r.z, 1};
+				std::copy(std::begin(m), std::end(m), rock.mtx);
+				rock.body = simAddBoulder(r.x, r.z, r.yaw, r.scale, r.sink, points.data(), int(points.size() / 3));
+				rocks.push_back(rock);
+			}
+		}
+	}
 	sceneryInit(OFFROAD_SCENERY_DIR, OFFROAD_BIOME_FILE);
 	respawn();
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
@@ -185,7 +240,7 @@ int main(int argc, char** argv)
 		float mtx[16];
 	};
 	std::vector<Marker> markers;
-	if (!map.real) {
+	if (course) {
 		const std::vector<CoursePoint>& path = coursePath();
 		const int count = int(path.size());
 		auto across = [&](int i, float& ax, float& az) { // unit vector to the left of the track at i
@@ -235,6 +290,7 @@ int main(int argc, char** argv)
 	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
 		prevAbs = false, prevTc = false, prevAuto = false,
 		prevAirDown = false, prevAirUp = false, prevMute = false;
+	bool prevStation[9] = {};
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	float drawnSink = 0.0f; // m the truck is drawn into soft ground
@@ -330,6 +386,14 @@ int main(int argc, char** argv)
 			simToggleLowRange();
 		if (lockKey && !prevLock)
 			simToggleCentreDiffLock();
+		// Proving ground: 1-9 drop the truck at a station's start.
+		for (int i = 0; i < 9; ++i) {
+			const bool down = keys && proving && glfwGetKey(window, GLFW_KEY_1 + i) == GLFW_PRESS;
+			float x, z, heading;
+			if (down && !prevStation[i] && provingStationStart(i, x, z, heading))
+				simPlace(x, z, heading);
+			prevStation[i] = down;
+		}
 		if (recoverKey && !prevRecover) {
 			if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)
 				simRecover(); // right it in place
@@ -346,7 +410,7 @@ int main(int argc, char** argv)
 			simToggleAbs();
 		if (tcKey && !prevTc)
 			simToggleTractionControl();
-		if (autoKey && !prevAuto && !map.real) { // the autopilot follows the testground course
+		if (autoKey && !prevAuto && course) { // the autopilot follows the testground course
 			autopilot = !autopilot;
 			if (autopilot && simStatus().manual)
 				simToggleManual();
@@ -383,8 +447,10 @@ int main(int argc, char** argv)
 			const DriverInput stepInput = autopilot ? courseAutopilot() : input;
 			simStep(stepInput);
 			simTime += kSimStep;
-			if (!map.real)
+			if (course)
 				courseUpdate(simTime);
+			if (proving)
+				provingUpdate(simTime);
 			uiRecordStep(simTime, stepInput);
 			++stats.steps;
 		}
@@ -484,6 +550,17 @@ int main(int argc, char** argv)
 		const float terrainMs = float(1000.0 * (glfwGetTime() - tick));
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);
+		if (proving) {
+			static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+			const float material[4] = {1.0f, 1.0f, 1.0f, 0.0f}, pbr[4] = {0.85f, 0.0f, 0.0f, 0.0f};
+			for (int m : {kConcrete, kBark})
+				if (bgfx::isValid(provingMesh[m].vb))
+					meshDrawTextured(provingMesh[m], provingTexture[m], flatRough, material, pbr, kIdentity, kShadowNear);
+			if (bgfx::isValid(provingMesh[kPaint].vb))
+				meshDraw(provingMesh[kPaint], kIdentity);
+			for (const Rock& r : rocks)
+				modelDraw(boulder, "Boulder", r.mtx, kShadowNear);
+		}
 		tick = glfwGetTime();
 		sceneryDraw(eye, pos, now);
 		const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
@@ -544,7 +621,7 @@ int main(int argc, char** argv)
 				s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
 				!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 			bgfx::dbgTextPrintf(1, 2, 0x08,
-				"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause");
+				"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
 		}
 		const bgfx::Stats* gpu = bgfx::getStats();
 		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));
@@ -578,6 +655,12 @@ int main(int argc, char** argv)
 		if (logStats && now >= nextLog) {
 			nextLog = now + 1.0;
 			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats());
+		}
+		if (proving) {
+			for (const ProvingLabel& l : provingLabels())
+				if ((eye[0] - l.pos[0]) * l.facing[0] + (eye[2] - l.pos[2]) * l.facing[1] >= 0.0f) // signs: front only
+					uiLabel(l.pos, l.text.c_str(), l.big);
+			uiPanel(provingPanel().c_str(), provingWarning().c_str());
 		}
 		tick = glfwGetTime();
 		switch (uiFrame(simTime, stats, autopilot, paused)) {
@@ -620,6 +703,16 @@ int main(int argc, char** argv)
 	}
 
 	sceneryShutdown();
+	for (const Rock& r : rocks)
+		simRemoveStatic(r.body);
+	modelDestroy(boulder);
+	provingShutdown();
+	for (const Mesh& m : provingMesh)
+		if (bgfx::isValid(m.vb))
+			meshDestroy(m);
+	for (bgfx::TextureHandle t : {provingTexture[0], provingTexture[1], flatRough})
+		if (bgfx::isValid(t))
+			bgfx::destroy(t);
 	audioShutdown();
 	uiShutdown();
 	for (const Mesh* m : {&poleOrange, &poleWhite, &gatePole, &gateBar})
