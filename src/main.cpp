@@ -507,7 +507,7 @@ int main(int argc, char** argv)
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, droppedTotalMs,
 			terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls);
 		bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
-		bgfx::dbgTextPrintf(1, 4, 0x08, "scenery (instances/triangles, ! = over budget): %s", sceneryStats());
+		bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s", sceneryStats());
 		// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal.
 		static const bool logStats = std::getenv("OFFROAD_STATS") != nullptr;
 		static double nextLog = 0.0;

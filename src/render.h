@@ -69,6 +69,9 @@ struct Instance
 };
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
 	int count, bool castShadow);
+// Impostor cards from an atlas of 8 azimuth views: instance col0 = (x, y, z, fade),
+// col1 = (yaw radians, card size m, card centre height m, 0). Face the eye, no shadows.
+void meshDrawImpostors(bgfx::TextureHandle atlas, const Instance* instances, int count, const float eye[3]);
 
 struct Billboard
 {

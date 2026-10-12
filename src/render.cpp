@@ -24,6 +24,8 @@
 #include <generated/shaders/spirv/vs_foliage.sc.bin.h>
 #include <generated/shaders/spirv/fs_foliage.sc.bin.h>
 #include <generated/shaders/spirv/vs_shadow_inst.sc.bin.h>
+#include <generated/shaders/spirv/vs_impostor.sc.bin.h>
+#include <generated/shaders/spirv/fs_impostor.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -39,6 +41,8 @@
 #include <generated/shaders/glsl/vs_foliage.sc.bin.h>
 #include <generated/shaders/glsl/fs_foliage.sc.bin.h>
 #include <generated/shaders/glsl/vs_shadow_inst.sc.bin.h>
+#include <generated/shaders/glsl/vs_impostor.sc.bin.h>
+#include <generated/shaders/glsl/fs_impostor.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -54,6 +58,8 @@
 #include <generated/shaders/essl/vs_foliage.sc.bin.h>
 #include <generated/shaders/essl/fs_foliage.sc.bin.h>
 #include <generated/shaders/essl/vs_shadow_inst.sc.bin.h>
+#include <generated/shaders/essl/vs_impostor.sc.bin.h>
+#include <generated/shaders/essl/fs_impostor.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -70,6 +76,8 @@
 #	include <generated/shaders/metal/vs_foliage.sc.bin.h>
 #	include <generated/shaders/metal/fs_foliage.sc.bin.h>
 #	include <generated/shaders/metal/vs_shadow_inst.sc.bin.h>
+#	include <generated/shaders/metal/vs_impostor.sc.bin.h>
+#	include <generated/shaders/metal/fs_impostor.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -86,6 +94,8 @@
 #	include <generated/shaders/dxbc/vs_foliage.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_foliage.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_shadow_inst.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_impostor.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_impostor.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -101,6 +111,8 @@
 #	include <generated/shaders/dxil/vs_foliage.sc.bin.h>
 #	include <generated/shaders/dxil/fs_foliage.sc.bin.h>
 #	include <generated/shaders/dxil/vs_shadow_inst.sc.bin.h>
+#	include <generated/shaders/dxil/vs_impostor.sc.bin.h>
+#	include <generated/shaders/dxil/fs_impostor.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -129,6 +141,8 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(vs_foliage),
 	BGFX_EMBEDDED_SHADER(fs_foliage),
 	BGFX_EMBEDDED_SHADER(vs_shadow_inst),
+	BGFX_EMBEDDED_SHADER(vs_impostor),
+	BGFX_EMBEDDED_SHADER(fs_impostor),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -161,7 +175,9 @@ static bgfx::VertexLayout s_terrainLayout;
 static bgfx::ProgramHandle s_terrainProgram;
 static bgfx::UniformHandle s_groundSamplers[kGroundTextures];
 static bgfx::UniformHandle s_lodUniform;
-static bgfx::ProgramHandle s_foliageProgram, s_shadowInstProgram;
+static bgfx::ProgramHandle s_foliageProgram, s_shadowInstProgram, s_impostorProgram;
+static bgfx::UniformHandle s_impostorUniform;
+static Mesh s_card; // unit quad for impostors: x -0.5..0.5, y 0..1
 static bgfx::VertexLayout s_instanceLayout;
 static float s_viewProj[16];
 static void bindLighting();
@@ -301,6 +317,17 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_shadow_inst"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_shadow"),
 		true);
+	s_impostorProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_impostor"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_impostor"),
+		true);
+	s_impostorUniform = bgfx::createUniform("u_impostor", bgfx::UniformType::Vec4);
+	{
+		// v flipped: atlas row 0 is the top of the tree.
+		const std::vector<TexturedVertex> card = {{-0.5f, 0.0f, 0.0f, 0, 1, 0, 0.0f, 1.0f}, {0.5f, 0.0f, 0.0f, 0, 1, 0, 1.0f, 1.0f},
+			{0.5f, 1.0f, 0.0f, 0, 1, 0, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f, 0, 1, 0, 0.0f, 0.0f}};
+		s_card = meshCreateTextured(card, {0, 1, 2, 0, 2, 3});
+	}
 	const bgfx::ViewId order[] = {kShadowView, 0, kImguiView};
 	bgfx::setViewOrder(0, 3, order);
 	return true;
@@ -316,6 +343,9 @@ void renderShutdown()
 	bgfx::destroy(s_lodUniform);
 	bgfx::destroy(s_foliageProgram);
 	bgfx::destroy(s_shadowInstProgram);
+	bgfx::destroy(s_impostorProgram);
+	bgfx::destroy(s_impostorUniform);
+	meshDestroy(s_card);
 	bgfx::destroy(s_pbr);
 	bgfx::destroy(s_metalRough);
 	meshDestroy(s_skyDome);
@@ -677,6 +707,26 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
 		| BGFX_STATE_MSAA);
 	bgfx::submit(0, s_foliageProgram);
+}
+
+void meshDrawImpostors(bgfx::TextureHandle atlas, const Instance* instances, int count, const float eye[3])
+{
+	count = std::min(count, int(bgfx::getAvailInstanceDataBuffer(uint32_t(count), sizeof(Instance))));
+	if (count <= 0)
+		return;
+	bgfx::InstanceDataBuffer idb;
+	bgfx::allocInstanceDataBuffer(&idb, uint32_t(count), sizeof(Instance));
+	std::memcpy(idb.data, instances, size_t(count) * sizeof(Instance));
+	bgfx::setVertexBuffer(0, s_card.vb);
+	bgfx::setIndexBuffer(s_card.ib);
+	bgfx::setInstanceDataBuffer(&idb);
+	bindLighting();
+	bgfx::setTexture(0, s_albedo, atlas);
+	const float uniform[4] = {eye[0], eye[2], 0.125f, 0.0f};
+	bgfx::setUniform(s_impostorUniform, uniform);
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+		| BGFX_STATE_MSAA);
+	bgfx::submit(0, s_impostorProgram);
 }
 
 void renderBillboards(const Billboard* billboards, int count)

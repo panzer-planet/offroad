@@ -32,7 +32,7 @@ namespace
 	{
 		std::string node;
 		float minPixels;
-		int index;     // node index in the model
+		int index;     // node index in the model; -1: the impostor card
 		int triangles;
 	};
 
@@ -48,6 +48,8 @@ namespace
 		float trunkRadius, trunkHeight, sink;
 		uint32_t surfaces; // bit per Surface
 		float tint[3];     // multiplies the model's base colour
+		bgfx::TextureHandle atlas = BGFX_INVALID_HANDLE; // impostor views, the last Lod when valid
+		float impostorSize, impostorBase; // card size (m) and where its bottom sits relative to the base
 		std::vector<std::array<float, 4>> exclude; // x0, z0, x1, z1 rectangles
 		float pixelScale = 1.0f; // budget feedback: > 1 makes every threshold stricter
 		int budgetTriangles = 400000;
@@ -305,6 +307,13 @@ static void instanceMatrix(const Inst& inst, float fade, Instance& out)
 	out = m;
 }
 
+static void impostorInstance(const Inst& inst, const Kind& kind, float fade, Instance& out)
+{
+	const Instance m = {{inst.x, inst.y, inst.z, fade},
+		{inst.yaw * kPi / 180.0f, kind.impostorSize * inst.scale, kind.impostorBase * inst.scale, 0.0f}, {}, {}};
+	out = m;
+}
+
 void sceneryDraw(const float eye[3], const float focus[3], double now)
 {
 	updateRings(focus);
@@ -340,7 +349,10 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 		if (out.size() >= size_t(kMaxInstances))
 			return;
 		out.emplace_back();
-		instanceMatrix(inst, fade, out.back());
+		if (kind.lods[size_t(lod)].index < 0)
+			impostorInstance(inst, kind, fade, out.back());
+		else
+			instanceMatrix(inst, fade, out.back());
 		(void)distance;
 	};
 	auto visit = [&](Inst& inst) {
@@ -401,6 +413,10 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 					continue;
 				kind.instances += int(list->size());
 				kind.triangles += int(list->size()) * lod.triangles;
+				if (lod.index < 0) {
+					meshDrawImpostors(kind.atlas, list->data(), int(list->size()), eye);
+					continue;
+				}
 				for (const ModelPart& part : kind.model.nodes[size_t(lod.index)]) {
 					const float material[4] = {part.material[0] * kind.tint[0], part.material[1] * kind.tint[1],
 						part.material[2] * kind.tint[2], part.material[3]};
@@ -469,6 +485,17 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 		}
 		if (kind.lods.empty())
 			continue;
+		if (j["impostor"].type == Json::kString) {
+			const std::string dir(biomeFile, std::string(biomeFile).find_last_of('/') + 1);
+			kind.atlas = textureLoadFile((dir + j["impostor"].str()).c_str());
+			if (bgfx::isValid(kind.atlas)) {
+				kind.lods.push_back({"impostor", j["impostorPixels"].num(2.0f), -1, 2});
+				kind.impostorSize = j["impostorSize"].num(1.0f);
+				kind.impostorBase = j["impostorBase"].num(0.0f);
+			} else {
+				std::fprintf(stderr, "can't load impostor %s\n", j["impostor"].str());
+			}
+		}
 		kind.height = j["height"].num(1.0f);
 		kind.scaleMin = j["scale"][0].num(1.0f);
 		kind.scaleMax = j["scale"][1].num(1.0f);
@@ -508,7 +535,10 @@ void sceneryShutdown()
 	for (auto& [key, c] : s_cells)
 		removeColliders(*c);
 	s_cells.clear();
-	for (Kind& kind : s_kinds)
+	for (Kind& kind : s_kinds) {
 		modelDestroy(kind.model);
+		if (bgfx::isValid(kind.atlas))
+			bgfx::destroy(kind.atlas);
+	}
 	s_kinds.clear();
 }
