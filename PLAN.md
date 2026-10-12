@@ -489,8 +489,12 @@ Requested: a real-time cycle (the sun follows the real clock) with night driving
 
 ## Vehicle definitions (plan)
 
-Requested: "the engine audio config would be saved along the rest of the config for the defender as
-we will be adding other cars", and the torque curve should live in the JSON too.
+Requested: "the engine audio config would be saved along the rest of the config for the defender
+as we will be adding other cars", the torque curve in the JSON too, and (later) "ensure all vars
+related to the defender specifically can be customised with json so we can add in a 2nd vehicle.
+Don't worry about the model, just all the engine, suspension etc." So: every vehicle-specific
+number in the physics, drivetrain, aids, tyres and sound moves to the file; the 3D model, dashboard
+and HUD title stay Defender-only for now (steps 3 and the model part of the schema wait).
 
 ### Where things stand
 - `params/defender.json` holds 28 flat numbers (`VehicleParams` in `sim.h`, listed in `kParams`
@@ -516,8 +520,8 @@ we will be adding other cars", and the torque curve should live in the JSON too.
   which stay the Defender so tests and first runs still work.
 - **Real JSON, grouped**: sections `body`, `suspension`, `tyres`, `engine`, `transmission`, `brakes`,
   `aids`, `model`, `dashboard`, `sound`. Arrays for the torque curve and gears. Use a real parser
-  (nlohmann/json via FetchContent, header-only, already the de-facto choice) instead of growing the
-  key search; keep the existing behaviour: unknown keys warned, out-of-range values clamped and
+  (`src/json.h`, the nested reader already used for biome.json and settings, plus a hand-written
+  grouped writer like `settings.cpp`) instead of growing the key search; keep the existing behaviour: unknown keys warned, out-of-range values clamped and
   warned, missing keys keep defaults.
 - **The file is the source of truth for tuning; code defaults mirror it.** A test loads
   `vehicles/defender110/vehicle.json` and checks it equals the defaults, so they can't drift silently.
@@ -556,7 +560,7 @@ we will be adding other cars", and the torque curve should live in the JSON too.
 (Body extents and other values not shown above are copied from the code when implementing.)
 
 ### Steps
-1. **Parser and grouped file, no behaviour change.** Add nlohmann/json; `VehicleParams` grows the
+1. **Parser and grouped file, no behaviour change.** Use `src/json.h`; `VehicleParams` grows the
    new fields (gears as a small fixed array + count, curve as a fixed array of points, max ~16);
    `kParams` becomes a table of JSON paths (`"engine.idleRpm"`) for scalars; arrays handled by hand
    with validation (curve rpm strictly rising, fractions 0..1.5, gears positive and falling, 1-10
@@ -568,17 +572,21 @@ we will be adding other cars", and the torque curve should live in the JSON too.
 2. **Sound settings.** An `EngineSound` struct for every `audio.cpp` constant, filled from
    `sound.engine`; handed to the audio thread as an immutable copy swapped through an atomic pointer
    (no locks in the callback). `synthcheck` output identical before/after.
-3. **Model and dashboard.** Model path and node names from the file; HUD title from `name`; tacho
+3. **Model and dashboard (later, not requested yet).** Model path and node names from the file; HUD title from `name`; tacho
    range/redline from `dashboard`.
 4. **ImGui editor.** Groups as collapsing headers; the torque curve as an ImPlot plot with draggable
    points and a live power curve (kW) beside it; gears as a list. Same draft/save/hot-reload flow.
 5. **`--vehicle <id>`** and a vehicle list in the panel (switching rebuilds the truck where it is).
    Second car comes when there is one; the folder layout is the whole contract.
 
-### Not now
-- Per-vehicle tyre model coefficients (Magic Formula B/C, surface table): shared until a car needs
-  different tyres. Multiple engines/variants per vehicle: a second file. Sample-based engine sound:
-  `sound.engine.type = "samples"` slot reserved, implemented with the recorded-loops item.
+### Scope notes
+- The surface table (ground properties) stays shared: it describes the ground, not the car.
+- Tyres ARE per vehicle (in scope): Magic Formula B/C (kBx/kCx/kBy/kCy), carcass slip limit and
+  low-speed damping, vertical damping, nominal pressure. Also bump stop rate/ramp/damping, shift
+  time, motoring drag, ABS/TC slip and speed thresholds (sim.cpp ~45-75, ~554-563). Physical
+  constants (gravity, air density) stay in code.
+- Not now: multiple engines/variants per vehicle (a second file covers it); sample-based engine
+  sound (`sound.engine.type = "samples"` slot reserved, implemented with the recorded-loops item).
 
 ## Deliberately deferred
 
