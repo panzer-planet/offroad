@@ -5,6 +5,7 @@
 #include "render.h"
 #include "scenery.h"
 #include "sim.h"
+#include "terrain.h"
 #include "ui.h"
 #include "world.h"
 
@@ -25,6 +26,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 static void* nativeWindow(GLFWwindow* w)
@@ -45,86 +47,6 @@ static void* nativeDisplay()
 #else
 	return nullptr;
 #endif
-}
-
-// ponytail: one mesh of at most 513 x 513 samples over the whole map; stage 3's quadtree replaces it.
-static Mesh meshTerrain()
-{
-	const float size = worldMap().size;
-	const float spacing = std::max(1.0f, size / 512.0f);
-	const int n = int(size / spacing) + 1;
-	const float originX = -0.5f * size, originZ = -0.5f * size;
-	std::vector<float> heights(size_t(n) * n);
-	std::vector<uint8_t> surfaces(size_t(n) * n);
-	for (int z = 0; z < n; ++z)
-		for (int x = 0; x < n; ++x) {
-			heights[size_t(z) * n + x] = worldHeight(originX + float(x) * spacing, originZ + float(z) * spacing, spacing);
-			surfaces[size_t(z) * n + x] = worldSurface(originX + float(x) * spacing, originZ + float(z) * spacing);
-		}
-	auto h = [&](int x, int z) {
-		return heights[size_t(std::clamp(z, 0, n - 1)) * n + std::clamp(x, 0, n - 1)];
-	};
-
-	// Texture weights per sample (grass, earth, rock, sand, mud, gravel): the surface's own texture;
-	// dirt is grass on the flat giving way to bare earth from ~20 degrees. Blurred over 3x3 below so
-	// patch edges blend.
-	std::vector<std::array<float, kGroundTextures>> base(size_t(n) * n);
-	for (int z = 0; z < n; ++z) {
-		for (int x = 0; x < n; ++x) {
-			const size_t i = size_t(z) * n + x;
-			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * spacing);
-			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * spacing);
-			const float ny = 1.0f / std::sqrt(dx * dx + 1.0f + dz * dz);
-			auto& w = base[i];
-			w.fill(0.0f);
-			switch (surfaces[i]) {
-			case kRock: w[2] = 1.0f; break;
-			case kSand: w[3] = 1.0f; break;
-			case kMud: w[4] = 1.0f; break;
-			case kGravel: w[5] = 1.0f; break;
-			default: {
-				const float grass = std::clamp((ny - 0.88f) / 0.06f, 0.0f, 1.0f);
-				w[0] = grass;
-				w[1] = 1.0f - grass;
-			}
-			}
-		}
-	}
-
-	std::vector<TerrainVertex> verts;
-	verts.reserve(size_t(n) * n);
-	for (int z = 0; z < n; ++z) {
-		for (int x = 0; x < n; ++x) {
-			// Central differences; normal of the surface y = h(x, z).
-			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * spacing);
-			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * spacing);
-			const float len = std::sqrt(dx * dx + 1.0f + dz * dz);
-			std::array<float, kGroundTextures> w{};
-			for (int oz = -1; oz <= 1; ++oz)
-				for (int ox = -1; ox <= 1; ++ox) {
-					const auto& b = base[size_t(std::clamp(z + oz, 0, n - 1)) * n + std::clamp(x + ox, 0, n - 1)];
-					for (int k = 0; k < kGroundTextures; ++k)
-						w[k] += b[k] / 9.0f;
-				}
-			uint32_t packed = 0;
-			for (int k = 0; k < 4; ++k)
-				packed |= uint32_t(std::lround(w[k] * 255.0f)) << (8 * k);
-			verts.push_back({originX + float(x) * spacing, h(x, z), originZ + float(z) * spacing,
-				-dx / len, 1.0f / len, -dz / len, packed, w[4], w[5]});
-		}
-	}
-
-	std::vector<uint32_t> indices;
-	indices.reserve(size_t(n - 1) * (n - 1) * 6);
-	for (int z = 0; z < n - 1; ++z) {
-		for (int x = 0; x < n - 1; ++x) {
-			const uint32_t i = uint32_t(z * n + x);
-			const uint32_t below = i + uint32_t(n);
-			// Counter-clockwise seen from above (+Y), right-handed.
-			indices.insert(indices.end(), {i, below, i + 1, i + 1, below, below + 1});
-		}
-	}
-	return meshCreateTerrain(verts, indices);
 }
 
 static float axis(GLFWwindow* w, int positiveKey, int negativeKey)
@@ -192,7 +114,6 @@ int main(int argc, char** argv)
 	glfwSetScrollCallback(window, onScroll);
 	uiInit(window, OFFROAD_PARAMS_FILE);
 
-	const Mesh terrain = meshTerrain();
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
 	bgfx::TextureHandle ground[kGroundTextures];
 	for (int i = 0; i < kGroundTextures; ++i) {
@@ -205,6 +126,7 @@ int main(int argc, char** argv)
 			ground[i] = textureCreateRgba8(1, 1, &grey);
 		}
 	}
+	terrainInit();
 	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
@@ -277,7 +199,6 @@ int main(int argc, char** argv)
 
 	const Mesh axle = meshBox(kAxleHalfExtents[0], kAxleHalfExtents[1], kAxleHalfExtents[2], 0xff1e1e1e);
 	const Mesh wheel = meshCylinder(kWheelRadius, 0.5f * kWheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
-	const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 	DriverInput input;
 	float keySteer = 0.0f;
@@ -499,7 +420,7 @@ int main(int argc, char** argv)
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
 
 		renderBeginFrame(width, height, eye, at, pos);
-		meshDrawTerrain(terrain, ground, identity);
+		const TerrainStats terrain = terrainDraw(eye, pos, ground);
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);
 		if (!map.real)
@@ -558,8 +479,21 @@ int main(int argc, char** argv)
 			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 		bgfx::dbgTextPrintf(1, 2, 0x08,
 			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view");
-		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
-			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
+		const bgfx::Stats* gpu = bgfx::getStats();
+		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));
+		char hud[256];
+		std::snprintf(hud, sizeof(hud),
+			"%3.0f fps  frame %5.2f ms  gpu %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms  terrain %d nodes %dk tris, %d resident, %d pending  tiles %d, %d stalls",
+			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, droppedTotalMs,
+			terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls);
+		bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
+		// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal.
+		static const bool logStats = std::getenv("OFFROAD_STATS") != nullptr;
+		static double nextLog = 0.0;
+		if (logStats && now >= nextLog) {
+			nextLog = now + 1.0;
+			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f\n", hud, pos[0], pos[1], pos[2]);
+		}
 		uiFrame(simTime, stats, autopilot);
 		renderEndFrame();
 	}
@@ -575,7 +509,7 @@ int main(int argc, char** argv)
 	meshDestroy(body);
 	for (bgfx::TextureHandle t : ground)
 		bgfx::destroy(t);
-	meshDestroy(terrain);
+	terrainShutdown();
 	simShutdown();
 	worldUnload();
 	renderShutdown();

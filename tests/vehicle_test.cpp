@@ -415,6 +415,32 @@ int main()
 		check(landed == 20, "Sani: drops along 2 km that land on their wheels", float(landed));
 		check(simStatus().tiles <= 49, "  ...tiles resident after the drive", float(simStatus().tiles));
 		simShutdown();
+		// LOD selection tiles the map exactly: from random eyes, with everything resident and no
+		// culling, every 64 m leaf is covered by exactly one selected node, and a node only splits
+		// when within its children's range.
+		int bad = 0;
+		uint32_t seed = 12345u;
+		auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24); };
+		for (int trial = 0; trial < 50 && bad == 0; ++trial) {
+			const float eye[3] = {(rnd() - 0.5f) * 16384.0f, 1800.0f + 1500.0f * rnd(), (rnd() - 0.5f) * 16384.0f};
+			std::vector<WorldNode> nodes;
+			worldSelect(eye, nullptr, [](const WorldNode&, float) { return true; }, nodes);
+			std::vector<int> cover(256 * 256, 0);
+			for (const WorldNode& n : nodes) {
+				const int span = 1 << n.level;
+				for (int j = 0; j < span; ++j)
+					for (int i = 0; i < span; ++i)
+						++cover[size_t(n.iz * span + j) * 256 + size_t(n.ix * span + i)];
+				if (n.level < worldLevels()) { // its parent split, so the parent was within this level's range
+					float min[3], max[3];
+					worldNodeBox({n.level + 1, n.ix / 2, n.iz / 2}, min, max);
+					bad += worldBoxDistance(eye, min, max) >= worldNodeRange(n.level);
+				}
+			}
+			for (int c : cover)
+				bad += c != 1;
+		}
+		check(bad == 0, "Sani: LOD selection covers every leaf exactly once", float(bad));
 	} else {
 		check(false, "Sani map present (tools/import_dem.py)", 0.0f);
 	}

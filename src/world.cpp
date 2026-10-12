@@ -211,6 +211,102 @@ void worldNodeBounds(int level, int ix, int iz, float& lo, float& hi)
 	hi = s_boundsHi[level][i];
 }
 
+float worldNodeRange(int level)
+{
+	return kRangeFactor * kLeafSize * float(1 << level);
+}
+
+void worldNodeBox(const WorldNode& node, float min[3], float max[3])
+{
+	const float size = kLeafSize * float(1 << node.level);
+	min[0] = -0.5f * s_map.size + float(node.ix) * size;
+	min[2] = -0.5f * s_map.size + float(node.iz) * size;
+	max[0] = min[0] + size;
+	max[2] = min[2] + size;
+	worldNodeBounds(node.level, node.ix, node.iz, min[1], max[1]);
+}
+
+float worldBoxDistance(const float p[3], const float min[3], const float max[3])
+{
+	float d2 = 0.0f;
+	for (int i = 0; i < 3; ++i) {
+		const float d = p[i] < min[i] ? min[i] - p[i] : p[i] > max[i] ? p[i] - max[i] : 0.0f;
+		d2 += d * d;
+	}
+	return std::sqrt(d2);
+}
+
+// Frustum planes (a, b, c, d with ax + by + cz + d >= 0 inside) from a column-major view-projection.
+static void frustumPlanes(const float* m, float planes[6][4])
+{
+	auto row = [&](int i, float out[4]) {
+		for (int c = 0; c < 4; ++c)
+			out[c] = m[4 * c + i];
+	};
+	float r0[4], r1[4], r2[4], r3[4];
+	row(0, r0);
+	row(1, r1);
+	row(2, r2);
+	row(3, r3);
+	for (int c = 0; c < 4; ++c) {
+		planes[0][c] = r3[c] + r0[c];
+		planes[1][c] = r3[c] - r0[c];
+		planes[2][c] = r3[c] + r1[c];
+		planes[3][c] = r3[c] - r1[c];
+		planes[4][c] = r3[c] + r2[c]; // near, GL style: a little loose on Metal's 0..1 depth, which is harmless
+		planes[5][c] = r3[c] - r2[c];
+	}
+}
+
+static bool boxInFrustum(const float planes[6][4], const float min[3], const float max[3])
+{
+	for (int p = 0; p < 6; ++p) {
+		// The box corner furthest along the plane normal; if even that is outside, the box is.
+		const float x = planes[p][0] >= 0.0f ? max[0] : min[0];
+		const float y = planes[p][1] >= 0.0f ? max[1] : min[1];
+		const float z = planes[p][2] >= 0.0f ? max[2] : min[2];
+		if (planes[p][0] * x + planes[p][1] * y + planes[p][2] * z + planes[p][3] < 0.0f)
+			return false;
+	}
+	return true;
+}
+
+static void select(const WorldNode& node, const float eye[3], const float (*planes)[4],
+	const std::function<bool(const WorldNode&, float)>& resident, std::vector<WorldNode>& out)
+{
+	float min[3], max[3];
+	worldNodeBox(node, min, max);
+	if (planes && !boxInFrustum(planes, min, max))
+		return;
+	if (node.level > 0 && worldBoxDistance(eye, min, max) < worldNodeRange(node.level - 1)) {
+		// All four children are asked for even if culled, so a culled one stays resident while its
+		// siblings draw and the parent can keep splitting.
+		WorldNode children[4];
+		bool ready = true;
+		for (int i = 0; i < 4; ++i) {
+			children[i] = {node.level - 1, 2 * node.ix + (i & 1), 2 * node.iz + (i >> 1)};
+			float cmin[3], cmax[3];
+			worldNodeBox(children[i], cmin, cmax);
+			ready &= resident(children[i], worldBoxDistance(eye, cmin, cmax));
+		}
+		if (ready) {
+			for (const WorldNode& child : children)
+				select(child, eye, planes, resident, out);
+			return;
+		}
+	}
+	out.push_back(node);
+}
+
+void worldSelect(const float eye[3], const float* viewProj,
+	const std::function<bool(const WorldNode&, float)>& resident, std::vector<WorldNode>& out)
+{
+	float planes[6][4];
+	if (viewProj)
+		frustumPlanes(viewProj, planes);
+	select({s_levels, 0, 0}, eye, viewProj ? planes : nullptr, resident, out);
+}
+
 static void buildBounds()
 {
 	const int n0 = 1 << s_levels;

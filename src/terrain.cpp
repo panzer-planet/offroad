@@ -1,0 +1,264 @@
+#include "terrain.h"
+#include "world.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <memory>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace
+{
+	constexpr int kGrid = int(kLeafSize) + 1;                // vertices per side
+	constexpr int kVertsPerNode = kGrid * kGrid + 4 * kGrid; // plus a skirt all round
+	constexpr int kCacheCap = 700;        // nodes, ~140 MB of vertices
+	constexpr int kUploadsPerFrame = 8;
+	constexpr uint32_t kKeepFrames = 30;  // a node unused this long may be evicted
+	constexpr float kShadowReach = 60.0f; // m from the truck; the shadow map covers 40 m
+
+	struct Node
+	{
+		WorldNode id;
+		std::atomic<int> state{0};       // 0 queued, 1 building, 2 built (CPU), 3 resident (GPU)
+		std::atomic<bool> jobDone{false}; // the pool job has run; only then may the node be freed
+		std::vector<TerrainVertex>* verts = nullptr; // built on the pool, owned by bgfx once uploaded
+		bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE;
+		uint32_t lastUsed = 0; // frame
+	};
+}
+
+static std::unordered_map<uint64_t, std::unique_ptr<Node>> s_nodes;
+static bgfx::IndexBufferHandle s_ib;
+static uint32_t s_frame;
+
+static uint64_t nodeKey(const WorldNode& n)
+{
+	return uint64_t(n.level) << 48 | uint64_t(n.ix) << 24 | uint64_t(n.iz);
+}
+
+// Heights, normals and texture weights at this level's spacing, plus the height the parent level
+// gives at every vertex for the geomorph. Runs on the pool: only world calls and local memory.
+static void buildNode(Node& n)
+{
+	const float spacing = float(1 << n.id.level), size = kLeafSize * spacing;
+	const float half = 0.5f * worldMap().size;
+	const float x0 = -half + float(n.id.ix) * size, z0 = -half + float(n.id.iz) * size;
+
+	// One sample of border for the normals' central differences.
+	constexpr int kB = kGrid + 2;
+	std::vector<float> h(size_t(kB) * kB);
+	std::vector<std::array<float, kGroundTextures>> base(size_t(kB) * kB);
+	for (int j = 0; j < kB; ++j) {
+		for (int i = 0; i < kB; ++i) {
+			const float x = x0 + float(i - 1) * spacing, z = z0 + float(j - 1) * spacing;
+			const size_t at = size_t(j) * kB + i;
+			h[at] = worldHeight(x, z, spacing);
+			// Texture weights (grass, earth, rock, sand, mud, gravel): the surface's own texture; dirt is
+			// grass on the flat giving way to bare earth from ~20 degrees. From the DEM slope, so every
+			// level agrees. Blurred over 3x3 below so patch edges blend.
+			auto& w = base[at];
+			w.fill(0.0f);
+			switch (worldSurface(x, z)) {
+			case kRock: w[2] = 1.0f; break;
+			case kSand: w[3] = 1.0f; break;
+			case kMud: w[4] = 1.0f; break;
+			case kGravel: w[5] = 1.0f; break;
+			default: {
+				const float slope = worldSlope(x, z);
+				const float grass = std::clamp((1.0f / std::sqrt(1.0f + slope * slope) - 0.88f) / 0.06f, 0.0f, 1.0f);
+				w[0] = grass;
+				w[1] = 1.0f - grass;
+			}
+			}
+		}
+	}
+	// The parent's lattice: every other vertex, at the parent's spacing (so with its coarser noise).
+	// The root is its own parent and never morphs.
+	constexpr int kP = kGrid / 2 + 1;
+	std::vector<float> parent(size_t(kP) * kP);
+	const bool root = n.id.level == worldLevels();
+	for (int j = 0; j < kP; ++j)
+		for (int i = 0; i < kP; ++i)
+			parent[size_t(j) * kP + i] = root ? h[size_t(2 * j + 1) * kB + 2 * i + 1]
+				: worldHeight(x0 + float(2 * i) * spacing, z0 + float(2 * j) * spacing, 2.0f * spacing);
+
+	auto* verts = new std::vector<TerrainVertex>;
+	verts->reserve(kVertsPerNode);
+	auto hb = [&](int i, int j) { return h[size_t(j + 1) * kB + i + 1]; };
+	for (int j = 0; j < kGrid; ++j) {
+		for (int i = 0; i < kGrid; ++i) {
+			const float dx = (hb(i + 1, j) - hb(i - 1, j)) / (2.0f * spacing);
+			const float dz = (hb(i, j + 1) - hb(i, j - 1)) / (2.0f * spacing);
+			const float len = std::sqrt(dx * dx + 1.0f + dz * dz);
+			std::array<float, kGroundTextures> w{};
+			for (int oz = -1; oz <= 1; ++oz)
+				for (int ox = -1; ox <= 1; ++ox) {
+					const auto& b = base[size_t(j + 1 + oz) * kB + i + 1 + ox];
+					for (int k = 0; k < kGroundTextures; ++k)
+						w[k] += b[k] / 9.0f;
+				}
+			uint32_t packed = 0;
+			for (int k = 0; k < 4; ++k)
+				packed |= uint32_t(std::lround(w[k] * 255.0f)) << (8 * k);
+			// Parent height: its own sample on even vertices, the midpoint of the parent's edge on odd
+			// ones, and on the cell centre the midpoint of the parent's diagonal, which runs
+			// (x, z)-(x+1, z+1) like Jolt's and this mesh's.
+			const int pi = i / 2, pj = j / 2;
+			auto p = [&](int a, int b) { return parent[size_t(b) * kP + a]; };
+			const float parentY = (i & 1) && (j & 1) ? 0.5f * (p(pi, pj) + p(pi + 1, pj + 1))
+				: (i & 1) ? 0.5f * (p(pi, pj) + p(pi + 1, pj))
+				: (j & 1) ? 0.5f * (p(pi, pj) + p(pi, pj + 1))
+				: p(pi, pj);
+			verts->push_back({x0 + float(i) * spacing, hb(i, j), z0 + float(j) * spacing, -dx / len, 1.0f / len, -dz / len,
+				packed, w[4], w[5], parentY, 0.0f});
+		}
+	}
+	// Skirt: the edge vertices again, dropped by a couple of cells, hiding cracks while a neighbour
+	// is still streaming in at another level.
+	const float drop = 2.0f * spacing + 1.0f;
+	for (int edge = 0; edge < 4; ++edge) {
+		for (int k = 0; k < kGrid; ++k) {
+			const int i = edge < 2 ? k : edge == 2 ? 0 : kGrid - 1;
+			const int j = edge < 2 ? (edge == 0 ? 0 : kGrid - 1) : k;
+			TerrainVertex v = (*verts)[size_t(j) * kGrid + i];
+			v.y -= drop;
+			v.parentY -= drop;
+			verts->push_back(v);
+		}
+	}
+	n.verts = verts;
+	n.state.store(2, std::memory_order_release);
+}
+
+static Node& nodeGet(const WorldNode& id, float distance)
+{
+	std::unique_ptr<Node>& slot = s_nodes[nodeKey(id)];
+	if (!slot) {
+		slot = std::make_unique<Node>();
+		Node* n = slot.get();
+		n->id = id;
+		// Nearest first; physics tiles (priority 0) still go ahead of everything.
+		worldPoolPush(1 + int(distance), [n] {
+			int queued = 0;
+			if (n->state.compare_exchange_strong(queued, 1))
+				buildNode(*n);
+			n->jobDone.store(true, std::memory_order_release);
+		});
+	}
+	slot->lastUsed = s_frame;
+	return *slot;
+}
+
+static void releaseVerts(void*, void* userData)
+{
+	delete static_cast<std::vector<TerrainVertex>*>(userData);
+}
+
+static void upload(Node& n)
+{
+	// bgfx keeps the pointer until the data is on the GPU, then releases it: no copy here.
+	n.vb = bgfx::createVertexBuffer(bgfx::makeRef(n.verts->data(), uint32_t(n.verts->size() * sizeof(TerrainVertex)),
+		releaseVerts, n.verts), terrainVertexLayout());
+	n.verts = nullptr;
+	n.state.store(3, std::memory_order_relaxed);
+}
+
+void terrainInit()
+{
+	// One index buffer for every node: the grid split on the (x, z)-(x+1, z+1) diagonal like Jolt's
+	// heightfield, then the skirt quads both ways round so they show from either side.
+	std::vector<uint16_t> indices;
+	indices.reserve(size_t(kGrid - 1) * (kGrid - 1) * 6 + 4 * (kGrid - 1) * 12);
+	for (int j = 0; j < kGrid - 1; ++j)
+		for (int i = 0; i < kGrid - 1; ++i) {
+			const uint16_t a = uint16_t(j * kGrid + i), b = a + 1, c = uint16_t(a + kGrid), d = c + 1;
+			indices.insert(indices.end(), {a, c, d, a, d, b}); // counter-clockwise seen from above
+		}
+	for (int edge = 0; edge < 4; ++edge)
+		for (int k = 0; k < kGrid - 1; ++k) {
+			const int i = edge < 2 ? k : edge == 2 ? 0 : kGrid - 1;
+			const int j = edge < 2 ? (edge == 0 ? 0 : kGrid - 1) : k;
+			const uint16_t t0 = uint16_t(j * kGrid + i), t1 = uint16_t(t0 + (edge < 2 ? 1 : kGrid));
+			const uint16_t s0 = uint16_t(kGrid * kGrid + edge * kGrid + k), s1 = s0 + 1;
+			indices.insert(indices.end(), {t0, s0, t1, t1, s0, s1, t0, t1, s0, t1, s1, s0});
+		}
+	s_ib = bgfx::createIndexBuffer(bgfx::copy(indices.data(), uint32_t(indices.size() * sizeof(uint16_t))));
+	s_frame = 1;
+	// The root right now, so there is ground under the first frame.
+	Node& root = nodeGet({worldLevels(), 0, 0}, 0.0f);
+	int queued = 0;
+	if (root.state.compare_exchange_strong(queued, 1))
+		buildNode(root);
+	while (root.state.load(std::memory_order_acquire) < 2)
+		std::this_thread::yield();
+	upload(root);
+}
+
+void terrainShutdown()
+{
+	worldPoolDrain();
+	for (auto& [key, n] : s_nodes) {
+		if (bgfx::isValid(n->vb))
+			bgfx::destroy(n->vb);
+		delete n->verts;
+	}
+	s_nodes.clear();
+	bgfx::destroy(s_ib);
+}
+
+TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::TextureHandle textures[kGroundTextures])
+{
+	++s_frame;
+	float viewProj[16];
+	renderViewProj(viewProj);
+	std::vector<WorldNode> draw;
+	worldSelect(eye, viewProj, [](const WorldNode& id, float distance) {
+		return nodeGet(id, distance).state.load(std::memory_order_acquire) == 3;
+	}, draw);
+
+	// Uploads, a few per frame; then evict what hasn't been wanted for a while if over the cap.
+	TerrainStats stats{};
+	int uploads = 0;
+	for (auto& [key, n] : s_nodes) {
+		if (n->state.load(std::memory_order_acquire) == 2 && uploads < kUploadsPerFrame) {
+			upload(*n);
+			++uploads;
+		}
+		stats.resident += n->state.load(std::memory_order_relaxed) == 3;
+	}
+	stats.pending = int(s_nodes.size()) - stats.resident;
+	if (s_nodes.size() > size_t(kCacheCap)) {
+		std::vector<Node*> old;
+		for (auto& [key, n] : s_nodes)
+			if (n->lastUsed + kKeepFrames < s_frame && n->jobDone.load(std::memory_order_acquire)
+				&& n->id.level != worldLevels()) // the root stays: it is the fallback for everything
+				old.push_back(n.get());
+		std::sort(old.begin(), old.end(), [](const Node* a, const Node* b) { return a->lastUsed < b->lastUsed; });
+		for (size_t i = 0; i < old.size() && s_nodes.size() > size_t(kCacheCap); ++i) {
+			Node& n = *old[i];
+			if (bgfx::isValid(n.vb))
+				bgfx::destroy(n.vb);
+			delete n.verts;
+			s_nodes.erase(nodeKey(n.id));
+		}
+	}
+
+	for (const WorldNode& id : draw) {
+		const auto it = s_nodes.find(nodeKey(id));
+		if (it == s_nodes.end() || it->second->state.load(std::memory_order_relaxed) != 3)
+			continue; // an eviction race: a frame of hole at worst
+		Node& n = *it->second;
+		n.lastUsed = s_frame; // split parents are touched as their parent's children; drawn nodes here
+		float min[3], max[3];
+		worldNodeBox(id, min, max);
+		const float range = worldNodeRange(id.level), start = kMorphStart * range;
+		const float lod[8] = {eye[0], eye[1], eye[2], 0.0f, start, 1.0f / (range - start), 0.0f, 0.0f};
+		meshDrawTerrainNode(n.vb, s_ib, textures, lod, worldBoxDistance(focus, min, max) < kShadowReach);
+		++stats.drawn;
+	}
+	stats.triangles = stats.drawn * (kGrid - 1) * (kGrid - 1) * 2;
+	return stats;
+}

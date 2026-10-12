@@ -77,7 +77,7 @@ foreach(SHADER fs_lit fs_tex fs_sky fs_terrain)
 endforeach()
 
 add_executable(offroad src/main.cpp src/audio.cpp src/course.cpp src/dust.cpp src/model.cpp src/render.cpp
-  src/scenery.cpp src/sim.cpp src/ui.cpp src/world.cpp
+  src/scenery.cpp src/sim.cpp src/terrain.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/vs_sky.sc shaders/fs_sky.sc
   shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/lighting.sh)

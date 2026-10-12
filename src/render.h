@@ -40,7 +40,8 @@ void renderImguiShutdown();
 void renderImgui(ImDrawData* data);
 
 // Terrain vertices carry blend weights for the ground textures, in the order
-// grass, earth, rock, sand (weights, 0-255) then mud, gravel (mudGravel, 0-1).
+// grass, earth, rock, sand (weights, 0-255) then mud, gravel (mudGravel, 0-1), and the height the
+// parent LOD level gives at this vertex, for the geomorph (terrain.cpp).
 constexpr int kGroundTextures = 6;
 struct TerrainVertex
 {
@@ -48,11 +49,16 @@ struct TerrainVertex
 	float nx, ny, nz;
 	uint32_t weights;
 	float mud, gravel;
+	float parentY, pad;
 };
-Mesh meshCreateTerrain(const std::vector<TerrainVertex>& verts, const std::vector<uint32_t>& indices);
+const bgfx::VertexLayout& terrainVertexLayout();
 // JPEG/PNG from disk, mipmapped. Invalid handle if it can't be read.
 bgfx::TextureHandle textureLoadFile(const char* path);
-void meshDrawTerrain(const Mesh& mesh, const bgfx::TextureHandle textures[kGroundTextures], const float model[16]);
+// One terrain node, in world space. lod: eye xyz, then morph start and 1 / morph length (m).
+void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib,
+	const bgfx::TextureHandle textures[kGroundTextures], const float lod[8], bool castShadow);
+// This frame's view-projection (column-major), for culling.
+void renderViewProj(float out[16]);
 
 struct Billboard
 {

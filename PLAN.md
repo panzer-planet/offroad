@@ -195,7 +195,7 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
   until stage 4: `sceneryInit` walks the whole map and makes a Jolt body per tree, and the course
   waypoints are testground coordinates.
 
-### Stage 1: map data and the height/surface function
+### Stage 1: map data and the height/surface function ✅
 - `tools/import_dem.py <name> <lat> <lon> <size_km>`: fetch the Copernicus GLO-30 COG tile(s) from the
   public AWS bucket (`copernicus-dem-30m`) into a gitignored cache, crop a square around the centre,
   resample from degrees onto a metric grid (local equirectangular is fine at 16 km), write
@@ -217,7 +217,7 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
 - Check: a unit test that the function is continuous (no steps across the 30 m DEM cells) and a
   quick image dump of the height + surface map for eyeballing.
 
-### Stage 2: streamed physics tiles
+### Stage 2: streamed physics tiles ✅
 - 64 m physics tiles at 1 m spacing (65 x 65 samples, sharing edge samples so seams are exact),
   each its own static `HeightFieldShape` body. Jolt rounds 65 up to its block size (66) and pads with
   no-collision samples, so that's fine. It splits each cell on the (x, z)-(x+1, z+1) diagonal; the
@@ -236,7 +236,7 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
   Sani Pass (a straight 30 m/s line doesn't exist there) with every landing on solid ground and no
   stalls; the existing testground runs cross seams at speed already.
 
-### Stage 3: variable-LOD terrain rendering (chunked quadtree, CDLOD-style)
+### Stage 3: variable-LOD terrain rendering (chunked quadtree, CDLOD-style) ✅
 - Quadtree over the map: root 16384 m, leaves 64 m; every node is a 65 x 65 vertex grid (so leaves are
   1 m, each level doubles spacing) plus a skirt to hide cracks.
 - Selection each frame: a node at level L splits if its box (3D, using per-node height bounds from a
@@ -263,7 +263,8 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
 - Distance fog / aerial perspective towards the sky colour in `lighting.sh`: coefficient 0.006 ->
   ~0.00025 so 3 km is half fogged and the map edge is gone; hides far LOD too.
 - Check: a test that selected nodes tile the map exactly with no gaps or overlaps at random camera
-  positions; HUD line with nodes drawn, resident, pending, stalls.
+  positions; HUD line with nodes drawn, resident, pending, stalls (`OFFROAD_STATS=1` prints it to
+  stderr once a second, with bgfx's GPU time).
 
 ### Stage 4: streamed, instanced scenery
 - Placement per 64 m cell from a hash of the cell coordinates (same result every visit), density

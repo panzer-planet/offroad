@@ -3,6 +3,7 @@
 #include "sim.h"
 
 #include <functional>
+#include <vector>
 
 // The ground as a function of position, for every consumer (physics tiles, render nodes, scenery).
 // A map is the procedural "testground" or assets/maps/<name>/ from tools/import_dem.py: a 32 m DEM
@@ -33,6 +34,23 @@ Surface worldSurface(float x, float z);
 int worldLevels();
 // Height bounds (with margin) of node (level, ix, iz), for culling and LOD distance.
 void worldNodeBounds(int level, int ix, int iz, float& lo, float& hi);
+
+// Render LOD selection (CDLOD-style), pure so it can be tested headless.
+struct WorldNode
+{
+	int level, ix, iz;
+};
+// A level's range is 3 x its node size; a node draws morphed into its parent's shape over the last
+// 30 % of it. Crack-free needs morph start >= 0.5 + size / (2 x range) = 0.67 (see PLAN.md).
+constexpr float kRangeFactor = 3.0f, kMorphStart = 0.7f;
+float worldNodeRange(int level);
+void worldNodeBox(const WorldNode& node, float min[3], float max[3]);
+float worldBoxDistance(const float p[3], const float min[3], const float max[3]);
+// The nodes to draw from eye: a node splits when it is within its children's range and resident()
+// says all four are there (it is called for each child, so the caller can touch and request them).
+// viewProj (column-major) culls against the frustum; null means draw everything.
+void worldSelect(const float eye[3], const float* viewProj,
+	const std::function<bool(const WorldNode&, float distance)>& resident, std::vector<WorldNode>& out);
 
 // Worker pool shared by physics tiles and render nodes; lower priority runs first. Threads start
 // on first use. Jobs must not touch Jolt bodies or bgfx: hand results back to the main thread.

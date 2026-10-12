@@ -139,6 +139,8 @@ static bgfx::UniformHandle s_metalRough, s_pbr;
 static bgfx::VertexLayout s_terrainLayout;
 static bgfx::ProgramHandle s_terrainProgram;
 static bgfx::UniformHandle s_groundSamplers[kGroundTextures];
+static bgfx::UniformHandle s_lodUniform;
+static float s_viewProj[16];
 static void bindLighting();
 static bgfx::VertexLayout s_imguiLayout;
 static bgfx::ProgramHandle s_imguiProgram;
@@ -257,7 +259,9 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		.add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
 		.add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
 		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::TexCoord1, 2, bgfx::AttribType::Float)
 		.end();
+	s_lodUniform = bgfx::createUniform("u_lod", bgfx::UniformType::Vec4, 2);
 	s_terrainProgram = bgfx::createProgram(
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_terrain"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_terrain"),
@@ -278,6 +282,7 @@ void renderShutdown()
 	for (bgfx::UniformHandle u : s_groundSamplers)
 		bgfx::destroy(u);
 	bgfx::destroy(s_terrainProgram);
+	bgfx::destroy(s_lodUniform);
 	bgfx::destroy(s_pbr);
 	bgfx::destroy(s_metalRough);
 	meshDestroy(s_skyDome);
@@ -333,10 +338,12 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	bgfx::setViewRect(0, 0, 0, uint16_t(width), uint16_t(height));
 	float view[16], proj[16];
 	bx::mtxLookAt(view, {eye[0], eye[1], eye[2]}, {at[0], at[1], at[2]}, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
-	bx::mtxProj(proj, 60.0f, float(width) / float(height), 0.1f, 1000.0f,
+	// 24-bit depth from 0.5 m: ~0.1 m of error at 1 km, ~20 m at 10 km, under the fog by then.
+	bx::mtxProj(proj, 60.0f, float(width) / float(height), 0.5f, 24000.0f,
 		bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
 	bgfx::setViewTransform(0, view, proj);
 	std::copy(std::begin(view), std::end(view), s_view);
+	bx::mtxMul(s_viewProj, view, proj);
 	bgfx::touch(0);
 
 	// Sky first: a dome centred on the eye, behind everything (no depth write).
@@ -649,10 +656,14 @@ void renderBillboards(const Billboard* billboards, int count)
 	bgfx::submit(0, s_billboardProgram);
 }
 
-Mesh meshCreateTerrain(const std::vector<TerrainVertex>& verts, const std::vector<uint32_t>& indices)
+const bgfx::VertexLayout& terrainVertexLayout()
 {
-	return {bgfx::createVertexBuffer(bgfx::copy(verts.data(), uint32_t(verts.size() * sizeof(TerrainVertex))), s_terrainLayout),
-		bgfx::createIndexBuffer(bgfx::copy(indices.data(), uint32_t(indices.size() * sizeof(uint32_t))), BGFX_BUFFER_INDEX32)};
+	return s_terrainLayout;
+}
+
+void renderViewProj(float out[16])
+{
+	std::copy(std::begin(s_viewProj), std::end(s_viewProj), out);
 }
 
 bgfx::TextureHandle textureLoadFile(const char* path)
@@ -674,10 +685,20 @@ bgfx::TextureHandle textureLoadFile(const char* path)
 	return texture;
 }
 
-void meshDrawTerrain(const Mesh& mesh, const bgfx::TextureHandle textures[kGroundTextures], const float model[16])
+void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib,
+	const bgfx::TextureHandle textures[kGroundTextures], const float lod[8], bool casts)
 {
-	castShadow(mesh, model);
+	static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+	if (casts) {
+		// The shadow pass has no morph: nodes this close to the truck are leaves, which don't morph.
+		castShadow({vb, ib}, identity);
+	} else {
+		bgfx::setTransform(identity);
+		bgfx::setVertexBuffer(0, vb);
+		bgfx::setIndexBuffer(ib);
+	}
 	bindLighting();
+	bgfx::setUniform(s_lodUniform, lod, 2);
 	for (int i = 0; i < kGroundTextures; ++i)
 		bgfx::setTexture(uint8_t(i), s_groundSamplers[i], textures[i]);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
