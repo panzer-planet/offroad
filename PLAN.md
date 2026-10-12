@@ -395,6 +395,9 @@ the lighting is constants: `kSun` (render.cpp), sun colour / ambient / sky / fog
    dawn/dusk); shaded darker towards the root; shader written so a few spot lights (headlights)
    can be added to the same loop later. Receives the cascaded shadows; casts only in cascade 0 on
    High (or not at all).
+- User choices (2026-10-12): colour follows the real date (season input: October = fresh green
+  through last year's straw, July = straw-gold); height mixed, a short ankle-high grazed sward with
+  knee-high tussock clumps in wetter patches.
 - Budgets: Medium 60 fps, High 30 fps at 1080p in the valley and on the plateau, spike count 0
   while driving. HUD shows grass clumps/triangles.
 - Checks: before/after screenshots (spawn, valley, plateau) per preset, close-up of the truck
