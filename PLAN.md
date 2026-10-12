@@ -807,8 +807,9 @@ User: "let's turn it into a real cruiser", engine choice the 4.5 V8 turbo diesel
   Also measured (scratch harness): ride height 1.200, front share 0.600, roll 6.3 deg/g at 0.31 g
   (Defender 8.9), full-lock body-centre circle 11.9 m = 7.19 m outer front wheel radius (Toyota 7.2).
 - **Gaps:** the model's 0.445 m tyres vs the real 265/70R16's 0.389 make the overall gearing 14 % tall
-  (160 km/h at 3330 rpm instead of ~3810; low first crawls faster). 0-100 is 1-2 s quick: no turbo
-  lag or drivetrain losses in the sim. The sim is permanent 4WD with an open centre diff and TC on by
+  (160 km/h at 3330 rpm instead of ~3810; low first crawls faster). 0-100 was 1-2 s quick; turbo lag
+  (engine.boostTorque 0.45, full boost from 1200 rpm, the sound's spool times) brought 12.3 s to 13.0 s;
+  no drivetrain losses yet. The Defender has boostTorque 0 so far (its benchmarks unchanged). The sim is permanent 4WD with an open centre diff and TC on by
   default; the real V8 is part-time with free-wheel hubs, front and rear lockers and no TRC (aids
   on/off and lockers aren't in the file). Separate front/rear ride rates need a per-axle frequency.
   Tacho range and redline are still the Defender's (step 3 of the vehicle definitions).

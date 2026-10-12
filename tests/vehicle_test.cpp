@@ -390,7 +390,7 @@ int main()
 		simStep(floor);
 		t100 += kSimStep;
 	}
-	// ponytail: no turbo lag or drivetrain losses, so it runs quicker than the tests; widen when they're in.
+	// ponytail: no drivetrain losses yet (turbo lag is in, engine.boostTorque), so still a touch quick.
 	check(t100 > 10.9f && t100 < 15.0f, "LC79: 0-100 km/h (s), tests: 13.4-14.5", t100);
 	// 100-0 km/h with ABS on dirt (mu 0.75): ~0.7 g and drag make about 55 m; no published figure.
 	auto stopFrom100 = [&] {
