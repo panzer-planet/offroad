@@ -184,16 +184,29 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
   pass (about 29.59 S, 29.29 E). One argument to the import tool picks another place.
 - **Coordinates:** local metres around the map centre, right-handed with +Y up: +Z north, +X west
   (check against a known landmark), heights in metres above the crop's minimum. Single-precision floats are fine to +/-8 km (~1 mm);
-  a floating origin is only needed for bigger maps (stage 7).
+  a floating origin is only needed for bigger maps (stage 7). Texture UVs (`xz / 2`) lose ~1/4 texel
+  at 8 km; acceptable, camera-relative UVs if it shimmers.
+- **The height function takes the sample spacing.** `worldHeight(x, z, spacing)` drops noise octaves
+  shorter than 2 x spacing, so a 32 m LOD node doesn't alias the 1 m bumps and the geomorph fades
+  them in. Physics always samples at 1 m. Surface / texture weights come from the DEM slope only
+  (no noise), so every LOD level agrees with the next and the ground under the tyre is what's drawn.
+- **Testground goes through the same tiles and quadtree** (512 m root, 8 x 8 tiles): one code path, and
+  `vehicle_test` exercises streaming and seams for free. Course, markers and scenery stay testground-only
+  until stage 4: `sceneryInit` walks the whole map and makes a Jolt body per tree, and the course
+  waypoints are testground coordinates.
 
-### Stage 1: map data and the height/surface function
+### Stage 1: map data and the height/surface function ✅
 - `tools/import_dem.py <name> <lat> <lon> <size_km>`: fetch the Copernicus GLO-30 COG tile(s) from the
   public AWS bucket (`copernicus-dem-30m`) into a gitignored cache, crop a square around the centre,
   resample from degrees onto a metric grid (local equirectangular is fine at 16 km), write
   `assets/maps/<name>/height.r16` (uint16, little endian) and `map.json` (centre lat/lon, size,
-  spacing, height offset/scale, spawn point and heading, attribution). Python venv with numpy,
-  tifffile, imagecodecs; document the command at the top of the script like
-  `prepare_defender_model.py`.
+  spacing, height offset/scale, spawn point and heading, attribution). Grid spacing 32 m (513 x 513
+  for 16384 m, ~0.5 MB) so DEM samples sit on the level-5 node grid. Python venv with numpy and
+  tifffile (imagecodecs only if the tile's codec needs it); document the command at the top of the
+  script like `prepare_defender_model.py`.
+- `--map <name>` on the command line (default `testground` until stage 6); on a real map the truck
+  spawns from `map.json`, R respawns there, P (autopilot) is ignored. Moved up from stage 6 because
+  the user drives it after stage 3.
 - `src/world.{h,cpp}`: load a map; `worldHeight(x, z)` = bicubic DEM + detail noise (a few octaves,
   ~0.3 m at 10 m wavelength down to ~5 cm at 1-2 m, scaled by local roughness so flat valley floors
   stay drivable); `worldSurface(x, z)` from slope, altitude and curvature (rock on steep or high,
@@ -204,52 +217,236 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
 - Check: a unit test that the function is continuous (no steps across the 30 m DEM cells) and a
   quick image dump of the height + surface map for eyeballing.
 
-### Stage 2: streamed physics tiles
+### Stage 2: streamed physics tiles ✅
 - 64 m physics tiles at 1 m spacing (65 x 65 samples, sharing edge samples so seams are exact),
-  each its own static `HeightFieldShape` body. Keep a 5 x 5 ring (320 m) around the truck; build
-  missing tiles on the worker pool, add/remove bodies on the main thread between steps.
-- Prefetch along the velocity vector so 30 m/s never outruns it; if a needed tile is not ready,
-  block for it (correctness beats a hitch) and count it in the HUD.
-- `simTerrainHeight` / `simSurfaceAt` call the world function (bilinear on the 1 m grid so they
-  match the collision mesh). Scenery colliders move into the tiles (stage 4).
-- Check: a test drives a straight 2 km line at 30 m/s with no missing-tile stalls and no bumps at
-  tile seams (wheel load trace stays smooth).
+  each its own static `HeightFieldShape` body. Jolt rounds 65 up to its block size (66) and pads with
+  no-collision samples, so that's fine. It splits each cell on the (x, z)-(x+1, z+1) diagonal; the
+  render mesh must use the same one (the current mesh doesn't). Keep a 5 x 5 ring (320 m) around a
+  look-ahead point (truck + 1.5 s of velocity); build missing tiles on the worker pool, add/remove
+  bodies on the main thread between steps. The pool (plain std::thread) lives in `world.cpp` and is
+  shared with the render nodes; physics tiles get top priority. Shape creation is thread-safe
+  (immutable, no physics-system access); body add/remove isn't, so only the main thread does it.
+- If one of the 3 x 3 tiles under the truck is missing, the main thread builds it itself (steals
+  the job) rather than waiting on a worker; count stalls in the HUD.
+- `simTerrainHeight` / `simSurfaceAt` read the resident tile (bilinear on the 1 m grid, so they match
+  the collision mesh) and fall back to the function when nothing is resident (camera, scenery
+  placement). Scenery colliders move into the tiles (stage 4). `simInit` caps bodies at 1024: fine
+  for 25 tiles plus the testground's ~350 colliders; raise it when scenery streams.
+- Check: `simTerrainHeight` is continuous across a seam, and a test hops the truck along 2 km of
+  Sani Pass (a straight 30 m/s line doesn't exist there) with every landing on solid ground and no
+  stalls; the existing testground runs cross seams at speed already.
 
-### Stage 3: variable-LOD terrain rendering (chunked quadtree, CDLOD-style)
+### Stage 3: variable-LOD terrain rendering (chunked quadtree, CDLOD-style) ✅
 - Quadtree over the map: root 16384 m, leaves 64 m; every node is a 65 x 65 vertex grid (so leaves are
   1 m, each level doubles spacing) plus a skirt to hide cracks.
-- Selection each frame by distance to the camera against a per-level range (CDLOD ranges, tuned by
-  screen-space error), frustum-culled. A node is drawn split only if all 4 children are resident;
-  otherwise the parent draws. Never a hole.
-- Geomorphing: each vertex also stores the height its parent level would give; the vertex shader
-  blends to it across the last ~30 % of the node's range, so LOD changes don't pop.
-- Nodes built on the worker pool (heights, normals, texture weights from `worldSurface`), uploaded on
-  the main thread with a per-frame budget, kept in an LRU cache with a memory cap; requests
-  prioritised by distance.
-- Reuse `TerrainVertex` / `fs_terrain`; extend `vs_terrain` for the morph. Add the new shader inputs
-  to the `lighting.sh` dependency list in CMake if they include it.
-- Far plane out to the map edge (~12 km); fix depth precision (reversed-Z float depth, or a near
-  plane pushed out with a separate near pass, whichever bgfx/Metal makes simplest).
-- Distance fog / aerial perspective towards the sky colour in `lighting.sh`: hides far LOD and the
-  map edge.
+- Selection each frame: a node at level L splits if its box (3D, using per-node height bounds from a
+  min/max pyramid of the DEM) is within range[L-1] = 3 x the child's size, and all 4 children are
+  resident; otherwise it draws. Never a hole. A child beyond its own range still draws at its level:
+  its morph is 1 there, so it is the parent's shape anyway (no need for CDLOD's partial-quadrant
+  draws). Frustum-culled. ~15 nodes per level, ~1 M triangles before culling.
+- Geomorphing: each vertex also stores the height its parent level would give (even vertices: the
+  same sample; odd: the midpoint of the parent's edge or diagonal, matching the triangulation); the
+  vertex shader blends to it over the last 30 % of the node's range by vertex distance. Crack-free
+  needs morph start >= 0.5 + size / (2 x range) = 0.67 with range = 3 x size; use 0.7. Skirts hide
+  the transient case where a parent is drawn closer than its range while children stream in.
+  Normals aren't morphed (a small shading step beyond ~200 m; accepted).
+- Nodes built on the worker pool (heights at the level's spacing, normals, texture weights from
+  `worldSurface`), uploaded on the main thread (`bgfx::makeRef`, no copy) with a per-frame budget,
+  kept in an LRU cache capped by count (~800 nodes = ~135 MB); requests prioritised by distance. One
+  shared index buffer; the root is built synchronously at load.
+- Reuse `TerrainVertex` / `fs_terrain`; add a parent-height attribute and extend `vs_terrain` for the
+  morph. Add the new shader inputs to the `lighting.sh` dependency list in CMake if they include it.
+- Far plane 20 km, near plane 0.1 -> 0.5 m. bgfx gives this Mac a D24S8 backbuffer (Metal
+  `Depth24Unorm`), so reversed-Z gains nothing as is; 24-bit depth from 0.5 m is ~0.1 m of error at
+  1 km and ~20 m at 10 km, under the fog. If it ever fights: `init.swapChain.formatDepthStencil =
+  D32F`, flip the projection and swap the depth tests to GREATER (about ten lines).
+- Distance fog / aerial perspective towards the sky colour in `lighting.sh`: coefficient 0.006 ->
+  ~0.00025 so 3 km is half fogged and the map edge is gone; hides far LOD too.
 - Check: a test that selected nodes tile the map exactly with no gaps or overlaps at random camera
-  positions; HUD line with nodes drawn, resident, pending, upload ms.
+  positions; HUD line with nodes drawn, resident, pending, stalls (`OFFROAD_STATS=1` prints it to
+  stderr once a second, with bgfx's GPU time).
 
-### Stage 4: streamed, instanced scenery
-- Placement per 64 m cell from a hash of the cell coordinates (same result every visit), density
-  from `worldSurface`, slope and altitude. Generated with the cell, dropped when far.
-- Instanced draws per kind and LOD (bgfx instance data buffers): grass < 60 m, Tree < 70 m,
-  TreeFar < 300 m, billboard impostors (pre-rendered in Blender) out to ~2 km; boulders by size.
-- Colliders for trees and boulders created with the physics tile they sit in.
+### Stage 4: streamed scenery with dynamic LOD ✅
+Requested: "proper dynamic LOD for foliage". Today (`scenery.cpp`) only the testground has scenery:
+placed over the whole map at startup, one draw call each, fixed metre cut-offs (Tree < 70 m,
+TreeFar < 250 m, boulders < 200 m, grass < 50 m) that pop.
 
-### Stage 5: cascaded shadows
-- 3 cascades (e.g. 30 m, 150 m, 800 m) replacing the single truck-centred map; terrain casts into the
-  far cascade only.
+- **Streaming:** placement per 64 m cell from a hash of the cell coordinates (same result every
+  visit), built on the worker pool with the cell, dropped when far. Colliders for trees and
+  boulders created with the physics tile they sit in (main thread, between steps).
+- **Ecology, not one list:** density and species from `worldSurface`, slope, altitude and the DEM
+  hollow/wetness term. Sani: tussock grass and rock above ~2500 m, shrubs on the slopes, syringa
+  and other trees only in the lower valleys; nothing on steep rock or in mud. Species table in
+  data (`assets/scenery/biome.json`), so maps can differ.
+- **LOD by projected screen size, not metres:** each kind has LOD meshes with a target size in
+  pixels; the level is chosen from object radius / distance, scaled by FOV and viewport height. A
+  big tree keeps detail further than a shrub; zooming the camera does the right thing.
+- **No pops:** a ~10 % hysteresis band plus a short dithered cross-fade (screen-door alpha in the
+  fragment shader, both levels drawn during the fade, ~0.3 s), which also works with shadows.
+- **Distance thinning:** small things (grass, pebbles, small shrubs) get sparser with distance by
+  a per-instance random threshold against a density curve, and shrink/fade out before their end
+  distance, so there is no grass line.
+- **Impostors for the far field:** each tree/shrub species pre-rendered in Blender from 8 azimuths
+  (plus top) into an atlas with colour + normal; the shader picks/blends the two nearest views
+  and lights them like the terrain, so a far tree doesn't swivel to face you. Out to ~2-3 km,
+  then fog takes over.
+- **Instanced draws:** per kind and LOD one bgfx instance buffer per frame (transform + fade +
+  tint); frustum culling per cell first, then per instance.
+- **Budget:** per-kind caps on instances and triangles; if exceeded, the screen-size thresholds
+  are scaled up for the next frame (a simple feedback loop) instead of dropping frames. HUD line
+  with instances and triangles per kind.
+- **Shadows:** only the nearest LODs cast (cascade 0/1 once stage 5 lands); impostors don't.
+- Checks: a test that cell placement is deterministic and stable across reloads; the LOD choice
+  is monotonic in distance with hysteresis (no flapping at a fixed distance); screenshots of a
+  dense valley at three camera distances; fps at the densest spot within budget.
+- Done 2026-10-12 (`scenery_test` covers the first two). Notes: budget feedback is a sqrt step
+  capped at 3 %/frame (a 10 % multiplicative step oscillated); `--spawn x z` to look at other
+  parts of the map; impostors are one more LOD level so hysteresis/cross-fade/thinning apply
+  unchanged; the syringa Tree LOD0 is 48k triangles, so its budget keeps only ~8 at full detail.
+  Not done: the terrain-cast shadow for scenery (stage 5), per-kind instance caps (the triangle
+  budget covers it), and a top view in the atlases.
+
+### Stage 5: cascaded shadows ✅
+Today: one 2048 map covering 80 m around the truck (`render.cpp` kShadowArea), terrain casts within
+60 m, scenery within 45 m, `lighting.sh` hard-codes the texel size. User report: "a large square
+shadow appearing above the vehicle sometimes" — reproduce and root-cause first (suspects: terrain
+self-shadowing inside the map's square footprint; shadow pass drawing a node at a different LOD /
+morph / detail noise than the visible pass; light near/far clipping; the 1-texel "off" rect).
+
+- 3 cascades (e.g. 0-25 m, 25-120 m, 120-600 m, split by a log/linear blend), one atlas or array,
+  each fitted to its slice of the view frustum by a bounding sphere so it doesn't shimmer when the
+  camera turns, and snapped to whole texels.
+- Cascade chosen per pixel by view depth, blended over a short band at the splits; PCF sized per
+  cascade; bias scaled by cascade texel size and slope.
+- Casters per cascade: truck and near foliage LOD0 into cascade 0/1, trees and boulders into all,
+  terrain into the far cascade(s) only (it shadows itself through hills, not its own bumps).
+  Impostors cast a cheap card shadow into the far cascade or none. Same LOD/morph/noise in the
+  shadow pass as the visible pass for anything that casts.
+- Settings: Low off; Medium 2 cascades x 2048 to ~150 m; High 3 cascades x 2048 (or 4096 near) to
+  ~600 m with foliage casting. Pass texel sizes to the shader instead of the hard-coded 1/2048.
+- Checks: screenshots at the three distances and while turning the camera (no swimming, no seams
+  at splits, no square), fps on Medium (60) and High (30) at the spawn and the tree valley.
+- Done 2026-10-12. Square shadow: reproduced once (`s5_rep3`, 130 km/h on a 31 degree slope facing
+  away from the sun): a dark region with the straight edges of the light-space footprint, acne
+  from the fixed 0.0008 bias at grazing incidence, cut off where the footprint ends; what looked
+  like a checker inside it was the gravel surface band (present with casters off too). Fixed by
+  construction: cascades fitted to view-frustum slices (no truck-centred square), slope-scaled
+  bias and normal offset in that cascade's texels, every cascade blending to the next / to
+  daylight over its last 10 %. Not seen again in ~15 drives on that slope.
+- As built: up to 3 cascades of 2048 D16, splits 25/120/600 m (Medium 30/150 m), each the
+  bounding sphere of its slice, texel-snapped, depth range reaching 300 m up-sun for hills.
+  Casters by mask: truck/markers near cascades, terrain all but the first, shadow kinds' finest
+  LOD into every cascade holding it, coarser LODs into the last, impostors none.
+- Known ceiling: MSAA 8x blacks out every shadow lookup (whole scene in shadow) on this
+  Metal/bgfx, also on the build before the cascades; the option is capped at 4x until that's
+  understood. High preset now 4x.
+
+### Stage 5b: foliage quality pass (spend High's spare GPU) ✅ (first pass)
+Measured: High in the tree valley uses 11.7 of its 33 ms; trees are not budget-limited any more,
+placement and assets are. The valley reads as scattered trees and thin tufts on bare ground.
+
+1. Ground cover: dense, clumped grass near the camera (cheap cards/blades, noise- and
+   wetness-driven patches, per-instance colour variation), not evenly sprinkled thin tufts.
+2. Riparian vegetation: trees and shrubs concentrated along the D8 stream lines (already computed
+   for mud), thinning away from them; valleys should read as bush in the folds, open grass above.
+3. Assets: dense tussock clumps; Sani flora (Helichrysum everlastings, red-hot pokers, proteas
+   lower down); a syringa LOD0 of leaf cards (~5-8k tris, not 48k) so trees stay detailed to
+   ~100 m; impostor top view.
+4. Shading: wind sway in the vertex shader (per-instance phase, stronger at the tips), leaf
+   translucency when backlit, darkening at plant bases, alpha-to-coverage with MSAA for leaf edges.
+5. Foliage casts into the cascades from stage 5 on High.
+- Checks: before/after screenshots at the spawn and the valley on each preset; Medium stays at
+  60 fps, High at 30 with headroom; budgets and `!` flags in the HUD.
+- Done 2026-10-12, first pass: leaf-card syringa LOD0 (7.5k tris from 28.5k, 1 in 4 leaf islands
+  scaled 1.9x, wood decimated) and a 2.9k TreeFar, so High holds ~475 full-detail trees in the
+  valley (1.6 M tris, GPU 18 ms of 33); an aloe (Quiver Tree 02 decimated) on dry rocky slopes;
+  riparian density (wet-loving kinds thin out with distance from the stream lines, dry ones
+  towards them); per-plant colour variation, base darkening, backlight through leaves, wind sway
+  in the vertex shader, alpha-to-coverage edges. Not done: dense clumped ground-cover cards
+  (the tussock/tuft assets are still thin), everlastings/proteas (none on Poly Haven), impostor
+  top view, foliage casting on Medium (High casts from the shadow kinds' finest LOD).
+
+### Stage 5c: lighting state, dense clumped grass ✅ (first pass)
+Requested: "dense, clumped grass", keeping the coming time of day in mind (real-time cycle, night
+driving with headlights). Today the ground cover is thin tufts sprinkled evenly on bare ground, and
+the lighting is constants: `kSun` (render.cpp), sun colour / ambient / sky / fog colours in
+`lighting.sh`, the fog colour again in `fs_dust.sc`, the clear colour 0x9ab8d4.
+
+0. **Prerequisites.**
+   - One lighting state, set per frame: sun direction + colour, sky zenith/horizon colours,
+     ambient sky/ground, fog colour + density, clear colour; uniforms read by every lit shader
+     (incl. dust, sky, impostors, foliage). Default values = today's look, so nothing changes yet.
+     Nothing may bake lighting into textures or vertex colours from here on.
+   - Trim Medium back to a steady 60 fps in the tree valley (55-60 since the cascades).
+1. **Grass field:** a camera-centred ring of small cells (e.g. 4-8 m) filled on the worker pool
+   with grass clumps; clump meshes of crossed blade cards (a Blender-made clump in 2-3 LODs, ~60-200
+   tris near, one card far) drawn instanced, thousands to tens of thousands per frame by preset.
+2. **Clumping:** density = surface/slope/wetness x a two-scale noise (patches of tens of metres,
+   tufts within them) so it reads as meadow, bare patches and dense swathes, not a sprinkle; denser
+   near streams; none on rock, gravel bands, mud or steep slopes. Per-clump height, lean, colour
+   (green <-> straw, by altitude/wetness + noise), so it isn't uniform.
+3. **No grass line:** density and height fade out with distance; the terrain under and beyond the
+   grass gets the same grass colour/texture weighting, so the far field reads as grass, not dirt.
+4. **Wind:** shared with foliage (gusts travelling across the field, per-blade phase, bend ~ height^2).
+5. **Bends as the truck passes:** wheels and body as a few spheres/capsules in a uniform; blades
+   within reach lean away, smoothly springing back. Lasting flattened tracks come later with
+   ruts (deferred list).
+6. **Lighting:** lit only through the lighting state; translucency when backlit (strong at
+   dawn/dusk); shaded darker towards the root; shader written so a few spot lights (headlights)
+   can be added to the same loop later. Receives the cascaded shadows; casts only in cascade 0 on
+   High (or not at all).
+- User choices (2026-10-12): colour follows the real date (season input: October = fresh green
+  through last year's straw, July = straw-gold); height mixed, a short ankle-high grazed sward with
+  knee-high tussock clumps in wetter patches.
+- Budgets: Medium 60 fps, High 30 fps at 1080p in the valley and on the plateau, spike count 0
+  while driving. HUD shows grass clumps/triangles.
+- Checks: before/after screenshots (spawn, valley, plateau) per preset, close-up of the truck
+  pushing through grass, a far shot showing no grass line; a headless test that clump placement is
+  deterministic per cell.
+- Done 2026-10-12 (first pass, not yet looked at by the user):
+  - Lighting state (`render.h Lighting`, `u_light[8]`): sun dir/colour/glow, sky zenith/horizon,
+    ambient sky/ground, fog colour + density, clear colour; every lit shader incl. dust and sky.
+    Before/after screenshots identical but for wind sway and HUD digits.
+  - Medium valley: bisected (GPU ms, Medium valley): no cascades 5.3, one 7.1, two 8.8; the truck
+    (174k triangles) cast into every cascade for 2.1 of that. `renderShadowMask` now sends a caster
+    only into cascades whose receiver band its reach overlaps (chase cam: the first). 8.8 -> 7.6.
+  - Found on the way: shadows were black (whole range in shadow, sharp edge at its end) after any
+    `bgfx::reset` (MSAA, vsync or window size change) on Metal: render targets made before a reset
+    are never written again. Medium/Low pick MSAA 2x/off while bgfx starts at 4x, so Medium never
+    had shadows, and changing a setting or resizing broke them on any preset until a restart; the
+    stage-5 "MSAA 8x blackout" was this. Fixed by recreating the cascade maps after each reset; 8x
+    shadows work now (the 4x cap stays until its cost is measured).
+  - Grass (`src/grass.*`, `vs/fs_grass`, `grass.sh`, `wind.sh`): 8 m cells in a ring around the eye,
+    32 x 32 jittered slots, built on the pool; clumps sorted by a random key into one static
+    instance buffer per cell, drawn as a prefix (preset density x distance fade), nothing copied
+    per frame. Procedural crossed-blade clumps 70/21/4 triangles by cell distance (12/26 m), solid
+    blades (no alpha test), drawn before the terrain. `grassAt()` (dirt only, the terrain's slope
+    weight, ~30 m patches x ~2 m tufts, wetter = denser/greener/tussocks) feeds both the placement
+    and the terrain vertices (Color1: mud, gravel, grass density, colour bias; vertex 48 -> 40 B),
+    so the ground beyond the blades is the same grass. Season from the date (October: green through
+    straw, July: straw-gold; `OFFROAD_MONTH` overrides). Wind shared with foliage; the wheels, body
+    and a shrinking trail of the body push blades aside and let them spring back. Lit only through
+    the lighting state, receives cascades, backlit translucency, dark roots; casts nothing.
+    Presets: Low 25 m x 0.5, Medium 40 m x 0.7, High 65 m x 1.0. The old tuft kinds are gone.
+  - Measured 1920x1080 (Low 1280x720), 30 s parked + a 48 s drive with respawn, teleport and
+    preset changes, old build vs new back to back. GPU ms before -> after: Low valley 3.4 -> 3.6,
+    plateau 3.1 -> 3.2; Medium valley 8.3 -> 7.7 (now with working shadows and 14.6k clumps / 466k
+    tris), plateau 8.0 -> 7.2; High valley 17.1 -> 17.6 (39k clumps / 653k tris), plateau 15.8 ->
+    14.2. All at their cap. Spikes (frames > 1.5 periods after warm-up, screenshots excluded):
+    before 0-3 per run, after 0-4, every one of them time in bgfx::frame (vsync misses) with
+    grass/terrain/scenery under 0.6 ms; none at respawn, teleport or preset change. Caveat: the
+    user's own game shared the GPU throughout, so frame time ~ both games' GPU time.
+  - Measuring hooks (main.cpp): `OFFROAD_PRESET`, `OFFROAD_DRIVE`, `OFFROAD_CAMERA`, `OFFROAD_EVENTS`
+    (respawn/preset/teleport at times), `OFFROAD_SHOTS` (in-game screenshots, work on a locked
+    screen), `OFFROAD_WINDOW`; measuring runs never save settings.
+  - Not done: grass casting shadows (cascade 0 on High); LOD changes per whole cell, no cross-fade
+    (blade pop at 12/26 m, small at that size); flattened tracks (deferred with ruts); headlight
+    terms (time of day); dust puffs are still unlit colours; the season curve is southern
+    hemisphere for every map; no per-map grass tuning (biome.json); the user's eyes on it.
 
 ### Stage 6: the map in play
-- Spawn from `map.json`; R/Shift-R/autopilot still work; course only on `testground` for now.
-- Map select on the command line (`--map sani`) and in the ImGui panel; minimap/map overlay with
-  the truck position.
+- Default map becomes `sani`; map select in the ImGui panel; minimap/map overlay with the truck
+  position. (Spawn, R and `--map` arrived in stage 1.)
 - World-edge handling: a soft wall or turn-back at the map edge.
 
 ### Stage 7 (stretch, separate approval)
@@ -257,9 +454,89 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
   resolve), floating origin for maps bigger than 16 km, disk-baked hand-edited tiles.
 
 ### Budgets
-- 60 fps on this Mac at the current window size with the truck at speed; terrain < 4 ms GPU,
+- Render at most 1920x1080. Low/Medium presets: 60 fps on this Mac (Radeon Pro Vega 20); High: 30 fps,
+  capped there, and its spare GPU time goes to foliage (user: "use the budget for better foliage").
+- Terrain < 4 ms GPU on Medium,
   streaming < 1 ms main thread per frame; physics never waits more than one step for a tile.
 - Memory: render node cache <= ~150 MB, physics tiles trivial.
+
+## Proving ground map (stations 1-9 built)
+
+Requested: "a new map which will be more like a contrived obstacle course. Think of the classic axle
+twister tests etc." A manufacturer-style test track (`--map proving`), the showcase for the solid
+axles, diffs, lockers/TC and surfaces.
+
+### How it's built
+- A procedural map like `testground` (a height function in `world.cpp`, ~512 m-1 km, flat
+  compacted gravel between stations) plus **obstacles as static meshes**, because a 1 m heightfield
+  can't do vertical steps, sharp crests or exact ramps. Obstacles are data: `assets/maps/proving/
+  obstacles.json`, each a type + position + heading + parameters, built into Jolt static bodies
+  (boxes, convex hulls, mesh shapes; `addStatic` in sim.cpp already does trunks/boulders) and
+  matching render meshes with a concrete/timber texture. Adding a station = adding JSON.
+- Every station has a sign, a start and end gate, and readouts on the HUD while you're in it.
+
+### Stations
+1. **Axle twister:** alternating humps and pits offset by the wheelbase and track (staggered ~400-
+   600 mm, concrete), so diagonally opposite wheels lift; a gentle and a severe version. Readout:
+   max articulation per axle, wheels off the ground, which aids/lockers were on.
+2. **RTI ramp:** a 20 degree ramp; drive one front wheel up until another wheel lifts. Readout:
+   the Ramp Travel Index score (distance up the ramp / wheelbase x 1000), as in the real test.
+3. **Side slope:** traverse lanes at 20, 25, 30 and 35 degrees with the tilt angle on the HUD and a
+   warning near the truck's static tip angle.
+4. **Climb and descent ramps:** 20/30/35/40/45 degree concrete ramps, one with a mid-slope stop
+   line (hill start, handbrake), and a long descent for low range/engine braking.
+5. **Breakover / approach / departure:** crests and ditches at set angles around the Defender's
+   (approach ~51, departure ~35, breakover ~25 degrees), so you find where it grounds. Needs a
+   "chassis touching" detector and HUD warning.
+6. **Steps and logs:** 200/300/400/500 mm square steps and log crossings (single, staggered).
+7. **Rock garden:** boulders placed by hand (existing boulder colliders) in a narrow lane.
+8. **V-gully and ditch crossing:** diagonal approach forces cross-axle.
+9. **Mud and sand troughs:** the M5 surfaces in marked lanes with depth markers (water waits
+   for a water system).
+10. **Later/fun:** a see-saw (dynamic plank), a tilting platform, a timed full course linking all
+    stations with a lap clock (reuses `course.cpp` gates).
+
+### Checks
+- vehicle_test gets a station test or two (RTI on the ramp gives a stable number; the truck lifts a
+  wheel on the twister with the centre diff open and crosses it with lockers/TC), screenshots per
+  station, Medium 60 fps.
+
+### As built (stations 1-9; 10 not started)
+- `--map proving`, keys 1-9 drop the truck at a station, R back to the start. Concrete decks are
+  one generic type (profile of [angle, run] segments, bank, twister pattern, painted stripes);
+  boxes (steps, kerbs), logs, hand-placed boulders; troughs and V ditches are carved terrain.
+- Measured (vehicle_test and scripted drives): RTI ~516 at 1.5 and 3 km/h (published 110 figures
+  are high 400s). Severe twister: stuck without traction control (centre locked or not), across
+  with it; gentle crossed with open diffs. Side slope 25 deg tilts the body ~30. Climbs: 20-40 deg
+  go, the tail scrapes from 30; 45 deg stops on the bumper. Crests ground at 50 deg breakover, not
+  40; ditches: 30 deg passes with scrapes, 40 and 50 bury the bumper. Steps: 500 mm stops on the
+  bumper. Long descent: manual low first, centre locked holds ~11 km/h; the auto box upshifts and
+  runs away.
+- Known gaps: the body is one box with 0.5 m clearance, so breakover is ~40-50 deg instead of the
+  real ~25 and departure ~30 (real ~35); a sill/bumper shape would fix both. The axle housing box is
+  fatter than a real tube, so it touches the RTI ramp edge just after the score is taken. The
+  handbrake (4 x 700 Nm) can't hold the truck on 30 deg, so the hill start is on the 20 deg ramp.
+  No water in the troughs.
+
+## Time of day (planned, after M7)
+
+Requested: a real-time cycle (the sun follows the real clock) with night driving and headlights.
+- **Sun and moon from the real clock:** solar position (NOAA algorithm) from the system date/time
+  and the map's centre lat/lon (`map.json`), so Sani Top gets its real sunrise; moon position and
+  phase for night light. No speed-up or chosen time (the user picked real time only); a debug
+  override for testing.
+- **Sky:** analytic sky (e.g. Preetham/Hosek-Wilkie-style, or a cheap gradient fit) driving the
+  lighting state from stage 5c: sun colour and strength through the atmosphere, ambient sky/ground,
+  fog colour, clear colour; stars at night.
+- **HDR + exposure:** render to a float target, auto exposure (eye adaptation) and a tonemapper, so
+  noon and moonlight both work; the HUD/UI stay LDR.
+- **Shadows at low sun:** long shadows stress the cascades (ranges, bias at grazing light — the
+  square-shadow class of bug); fade sun shadows out below the horizon, switch to moon shadows (or
+  none) at night.
+- **Headlights:** two low-beam spot lights (plus high beam / spots as a toggle) from the truck's
+  light positions, in every lit shader including terrain, grass and foliage; light cones on dust;
+  one spot shadow map for the headlights if affordable on High.
+- Check: screenshots at dawn/noon/dusk/night via the override; fps per preset at night with lights.
 
 ## Next up
 
@@ -272,8 +549,12 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
 
 ## Vehicle definitions (plan)
 
-Requested: "the engine audio config would be saved along the rest of the config for the defender as
-we will be adding other cars", and the torque curve should live in the JSON too.
+Requested: "the engine audio config would be saved along the rest of the config for the defender
+as we will be adding other cars", the torque curve in the JSON too, and (later) "ensure all vars
+related to the defender specifically can be customised with json so we can add in a 2nd vehicle.
+Don't worry about the model, just all the engine, suspension etc." So: every vehicle-specific
+number in the physics, drivetrain, aids, tyres and sound moves to the file; the 3D model, dashboard
+and HUD title stay Defender-only for now (steps 3 and the model part of the schema wait).
 
 ### Where things stand
 - `params/defender.json` holds 28 flat numbers (`VehicleParams` in `sim.h`, listed in `kParams`
@@ -299,8 +580,8 @@ we will be adding other cars", and the torque curve should live in the JSON too.
   which stay the Defender so tests and first runs still work.
 - **Real JSON, grouped**: sections `body`, `suspension`, `tyres`, `engine`, `transmission`, `brakes`,
   `aids`, `model`, `dashboard`, `sound`. Arrays for the torque curve and gears. Use a real parser
-  (nlohmann/json via FetchContent, header-only, already the de-facto choice) instead of growing the
-  key search; keep the existing behaviour: unknown keys warned, out-of-range values clamped and
+  (`src/json.h`, the nested reader already used for biome.json and settings, plus a hand-written
+  grouped writer like `settings.cpp`) instead of growing the key search; keep the existing behaviour: unknown keys warned, out-of-range values clamped and
   warned, missing keys keep defaults.
 - **The file is the source of truth for tuning; code defaults mirror it.** A test loads
   `vehicles/defender110/vehicle.json` and checks it equals the defaults, so they can't drift silently.
@@ -339,7 +620,7 @@ we will be adding other cars", and the torque curve should live in the JSON too.
 (Body extents and other values not shown above are copied from the code when implementing.)
 
 ### Steps
-1. **Parser and grouped file, no behaviour change.** Add nlohmann/json; `VehicleParams` grows the
+1. **Parser and grouped file, no behaviour change.** Use `src/json.h`; `VehicleParams` grows the
    new fields (gears as a small fixed array + count, curve as a fixed array of points, max ~16);
    `kParams` becomes a table of JSON paths (`"engine.idleRpm"`) for scalars; arrays handled by hand
    with validation (curve rpm strictly rising, fractions 0..1.5, gears positive and falling, 1-10
@@ -351,17 +632,21 @@ we will be adding other cars", and the torque curve should live in the JSON too.
 2. **Sound settings.** An `EngineSound` struct for every `audio.cpp` constant, filled from
    `sound.engine`; handed to the audio thread as an immutable copy swapped through an atomic pointer
    (no locks in the callback). `synthcheck` output identical before/after.
-3. **Model and dashboard.** Model path and node names from the file; HUD title from `name`; tacho
+3. **Model and dashboard (later, not requested yet).** Model path and node names from the file; HUD title from `name`; tacho
    range/redline from `dashboard`.
 4. **ImGui editor.** Groups as collapsing headers; the torque curve as an ImPlot plot with draggable
    points and a live power curve (kW) beside it; gears as a list. Same draft/save/hot-reload flow.
 5. **`--vehicle <id>`** and a vehicle list in the panel (switching rebuilds the truck where it is).
    Second car comes when there is one; the folder layout is the whole contract.
 
-### Not now
-- Per-vehicle tyre model coefficients (Magic Formula B/C, surface table): shared until a car needs
-  different tyres. Multiple engines/variants per vehicle: a second file. Sample-based engine sound:
-  `sound.engine.type = "samples"` slot reserved, implemented with the recorded-loops item.
+### Scope notes
+- The surface table (ground properties) stays shared: it describes the ground, not the car.
+- Tyres ARE per vehicle (in scope): Magic Formula B/C (kBx/kCx/kBy/kCy), carcass slip limit and
+  low-speed damping, vertical damping, nominal pressure. Also bump stop rate/ramp/damping, shift
+  time, motoring drag, ABS/TC slip and speed thresholds (sim.cpp ~45-75, ~554-563). Physical
+  constants (gravity, air density) stay in code.
+- Not now: multiple engines/variants per vehicle (a second file covers it); sample-based engine
+  sound (`sound.engine.type = "samples"` slot reserved, implemented with the recorded-loops item).
 
 ## Deliberately deferred
 

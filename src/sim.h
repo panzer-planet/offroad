@@ -1,6 +1,6 @@
 #pragma once
 
-#include <vector>
+#include <cstdint>
 
 struct DriverInput
 {
@@ -26,6 +26,11 @@ struct SimStatus
 	float handBrake; // last applied handbrake input, 0..1
 	float tyrePressure; // bar, all four
 	float throttle;     // last applied throttle, 0..1, whoever was driving
+	int tiles;          // ground tiles resident (M7 streaming)
+	int tileStalls;     // tiles the main thread had to build itself, total
+	// Physics steps so far with the body box / an axle housing touching the ground or an obstacle
+	// (grounded on a crest, diff on a rock). Counts, so a one-step scrape between frames still shows.
+	int chassisContacts, axleContacts;
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
@@ -55,15 +60,6 @@ inline constexpr SurfaceInfo kSurfaces[kSurfaceCount] = {
 	{"gravel", 0.6f, 0.04f, 3.0e6f, 0xff80919a},
 	{"mud", 0.3f, 0.05f, 7.0e5f, 0xff283a4a},
 	{"sand", 0.55f, 0.04f, 6.0e5f, 0xff8cc4d8},
-};
-
-struct Terrain
-{
-	int samples;            // per side
-	float spacing;          // metres between samples
-	float originX, originZ; // world position of sample (0, 0)
-	std::vector<float> heights; // heights[z * samples + x]
-	std::vector<uint8_t> surfaces; // Surface, same layout
 };
 
 // Land Rover Defender 110 Puma, the tunable part. Geometry stays constexpr below and in
@@ -152,6 +148,7 @@ struct WheelTelemetry
 // Body box half extents, for rendering the same box the physics uses.
 constexpr float kBodyHalfExtents[3] = {0.895f, 0.75f, 2.22f};
 constexpr float kWheelbase = 2.794f; // m
+constexpr float kTrack = 1.486f;     // m (verify)
 constexpr float kWheelRadius = 0.403f;
 constexpr float kWheelWidth = 0.235f;
 constexpr int kNumWheels = 4;
@@ -183,12 +180,17 @@ Surface simSurfaceAt(float x, float z);
 // Test hook: pretend the whole map is one surface (-1 back to the map).
 void simOverrideSurface(int surface);
 
-// Static scenery the truck can hit. The game places these; tests run without them.
+// Static scenery the truck can hit. The game places these with its streamed scenery cells and
+// removes them again by the returned handle; tests run without them. A tyre on one grips like its
+// surface (rock for trunks and boulders), not like the ground under it.
 // A tree trunk: vertical cylinder standing on the ground at (x, z).
-void simAddTrunk(float x, float z, float radius, float height);
+uint32_t simAddTrunk(float x, float z, float radius, float height);
 // A boulder: convex hull of the given model-space points (y up, base at 0), scaled, rotated by
 // yawDeg about +Y and placed at (x, z) sunk `sink` m into the ground.
-void simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count);
+uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count);
+// A static triangle mesh in world space (counter-clockwise seen from outside), e.g. concrete obstacles.
+uint32_t simAddMesh(const float* xyz, int vertices, const uint32_t* indices, int triangles, Surface surface);
+void simRemoveStatic(uint32_t handle);
 // Puts the truck back on its wheels where it is.
 void simRecover();
 // Drops the truck on its wheels at (x, z), heading yawDeg from +Z towards +X, settled to the slope.
@@ -201,7 +203,8 @@ void simApplyParams();
 bool simLoadParams(const char* path);
 bool simSaveParams(const char* path);
 
-const Terrain& simTerrain();
+// Ground height under (x, z), from the resident tile's 1 m grid (see world.h for the map itself).
+// The map is picked with worldLoad before simInit.
 float simTerrainHeight(float x, float z);
 SimStatus simStatus();
 WheelTelemetry simWheelTelemetry(int wheel);

@@ -1,11 +1,16 @@
 #include "audio.h"
 #include "course.h"
 #include "dust.h"
+#include "grass.h"
 #include "model.h"
+#include "proving.h"
 #include "render.h"
 #include "scenery.h"
+#include "settings.h"
 #include "sim.h"
+#include "terrain.h"
 #include "ui.h"
+#include "world.h"
 
 #include <bx/platform.h>
 
@@ -21,10 +26,14 @@
 #include <GLFW/glfw3native.h>
 
 #include <algorithm>
-#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
+#include <thread>
+#include <vector>
 
 static void* nativeWindow(GLFWwindow* w)
 {
@@ -44,75 +53,6 @@ static void* nativeDisplay()
 #else
 	return nullptr;
 #endif
-}
-
-static Mesh meshTerrain(const Terrain& t)
-{
-	const int n = t.samples;
-	auto h = [&](int x, int z) {
-		return t.heights[size_t(std::clamp(z, 0, n - 1)) * n + std::clamp(x, 0, n - 1)];
-	};
-
-	// Texture weights per sample (grass, earth, rock, sand, mud, gravel): the surface's own texture;
-	// dirt is grass on the flat giving way to bare earth from ~20 degrees. Blurred over 3x3 below so
-	// patch edges blend.
-	std::vector<std::array<float, kGroundTextures>> base(size_t(n) * n);
-	for (int z = 0; z < n; ++z) {
-		for (int x = 0; x < n; ++x) {
-			const size_t i = size_t(z) * n + x;
-			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * t.spacing);
-			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * t.spacing);
-			const float ny = 1.0f / std::sqrt(dx * dx + 1.0f + dz * dz);
-			auto& w = base[i];
-			w.fill(0.0f);
-			switch (t.surfaces[i]) {
-			case kRock: w[2] = 1.0f; break;
-			case kSand: w[3] = 1.0f; break;
-			case kMud: w[4] = 1.0f; break;
-			case kGravel: w[5] = 1.0f; break;
-			default: {
-				const float grass = std::clamp((ny - 0.88f) / 0.06f, 0.0f, 1.0f);
-				w[0] = grass;
-				w[1] = 1.0f - grass;
-			}
-			}
-		}
-	}
-
-	std::vector<TerrainVertex> verts;
-	verts.reserve(size_t(n) * n);
-	for (int z = 0; z < n; ++z) {
-		for (int x = 0; x < n; ++x) {
-			// Central differences; normal of the surface y = h(x, z).
-			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * t.spacing);
-			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * t.spacing);
-			const float len = std::sqrt(dx * dx + 1.0f + dz * dz);
-			std::array<float, kGroundTextures> w{};
-			for (int oz = -1; oz <= 1; ++oz)
-				for (int ox = -1; ox <= 1; ++ox) {
-					const auto& b = base[size_t(std::clamp(z + oz, 0, n - 1)) * n + std::clamp(x + ox, 0, n - 1)];
-					for (int k = 0; k < kGroundTextures; ++k)
-						w[k] += b[k] / 9.0f;
-				}
-			uint32_t packed = 0;
-			for (int k = 0; k < 4; ++k)
-				packed |= uint32_t(std::lround(w[k] * 255.0f)) << (8 * k);
-			verts.push_back({t.originX + float(x) * t.spacing, h(x, z), t.originZ + float(z) * t.spacing,
-				-dx / len, 1.0f / len, -dz / len, packed, w[4], w[5]});
-		}
-	}
-
-	std::vector<uint32_t> indices;
-	indices.reserve(size_t(n - 1) * (n - 1) * 6);
-	for (int z = 0; z < n - 1; ++z) {
-		for (int x = 0; x < n - 1; ++x) {
-			const uint32_t i = uint32_t(z * n + x);
-			const uint32_t below = i + uint32_t(n);
-			// Counter-clockwise seen from above (+Y), right-handed.
-			indices.insert(indices.end(), {i, below, i + 1, i + 1, below, below + 1});
-		}
-	}
-	return meshCreateTerrain(verts, indices);
 }
 
 static float axis(GLFWwindow* w, int positiveKey, int negativeKey)
@@ -139,8 +79,32 @@ static float approach(float value, float target, float maxDelta)
 	return value + std::clamp(target - value, -maxDelta, maxDelta);
 }
 
-int main()
+int main(int argc, char** argv)
 {
+	// --map <name>: a folder in assets/maps, or the procedural testground (default until stage 6).
+	// --spawn <x> <z>: start somewhere else on the map (metres from its centre), for looking around.
+	const char* mapName = "testground";
+	bool customSpawn = false;
+	float spawnX = 0.0f, spawnZ = 0.0f;
+	for (int i = 1; i + 1 < argc; ++i) {
+		if (std::string(argv[i]) == "--map")
+			mapName = argv[++i];
+		else if (std::string(argv[i]) == "--spawn" && i + 2 < argc) {
+			customSpawn = true;
+			spawnX = std::strtof(argv[++i], nullptr);
+			spawnZ = std::strtof(argv[++i], nullptr);
+		}
+	}
+	if (!worldLoad(mapName, OFFROAD_MAP_DIR))
+		return 1;
+	MapInfo map = worldMap();
+	const bool proving = std::strcmp(map.name, "proving") == 0;
+	bool course = !map.real && !proving; // the testground circuit, its markers and the autopilot
+	if (customSpawn) {
+		map.spawnX = spawnX;
+		map.spawnZ = spawnZ;
+		course = false; // no course here either way
+	}
 	if (!glfwInit()) {
 		std::fprintf(stderr, "glfwInit failed\n");
 		return 1;
@@ -150,18 +114,39 @@ int main()
 	int areaX = 0, areaY = 0, areaW = 1280, areaH = 720;
 	if (GLFWmonitor* monitor = glfwGetPrimaryMonitor())
 		glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-	const int windowW = std::max(1280, areaW * 85 / 100), windowH = std::max(720, areaH * 85 / 100);
-	glfwWindowHint(GLFW_POSITION_X, areaX + (areaW - windowW) / 2);
-	glfwWindowHint(GLFW_POSITION_Y, areaY + (areaH - windowH) / 2);
-	GLFWwindow* window = glfwCreateWindow(windowW, windowH, "Offroad", nullptr, nullptr);
+	const int windowW = std::clamp(areaW * 85 / 100, 1280, 1920), windowH = std::clamp(areaH * 85 / 100, 720, 1080);
+	int windowX = areaX + (areaW - windowW) / 2, windowY = areaY + (areaH - windowH) / 2;
+	int windowSize[2] = {windowW, windowH};
+	// OFFROAD_WINDOW="x y w h": for measuring on another screen without taking the focus.
+	if (const char* place = std::getenv("OFFROAD_WINDOW"); place && std::sscanf(place, "%d %d %d %d", &windowX, &windowY, &windowSize[0], &windowSize[1]) == 4) {
+		glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+		glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+	}
+	glfwWindowHint(GLFW_POSITION_X, windowX);
+	glfwWindowHint(GLFW_POSITION_Y, windowY);
+	GLFWwindow* window = glfwCreateWindow(windowSize[0], windowSize[1], "Offroad", nullptr, nullptr);
 	if (!window) {
 		std::fprintf(stderr, "glfwCreateWindow failed\n");
 		glfwTerminate();
 		return 1;
 	}
+	glfwSetWindowSizeLimits(window, 1280, 720, 1920, 1080);
 
+	// Never more than 1920 x 1080 pixels: the Vega 20 can't fill a 4K Retina backbuffer at 60 fps.
+	// GLFW's Retina hint only covers OpenGL views, so the backbuffer is sized here from the window's
+	// points (the window is capped at 1080p above) and Metal scales it onto the Retina layer.
+	// The graphics setting lowers the cap further (720p/900p), scaled to keep the window's shape.
+	settingsLoad(OFFROAD_SETTINGS_FILE); // missing file: defaults
+	auto renderSize = [&](int& w, int& h) {
+		glfwGetWindowSize(window, &w, &h);
+		int maxW, maxH;
+		settingsRenderSize(maxW, maxH);
+		const float scale = std::min({1.0f, float(maxW) / float(std::max(w, 1)), float(maxH) / float(std::max(h, 1))});
+		w = int(float(w) * scale);
+		h = int(float(h) * scale);
+	};
 	int width, height;
-	glfwGetFramebufferSize(window, &width, &height);
+	renderSize(width, height);
 	if (!renderInit(nativeWindow(window), nativeDisplay(), width, height)) {
 		std::fprintf(stderr, "bgfx::init failed\n");
 		glfwTerminate();
@@ -171,8 +156,8 @@ int main()
 	simInit();
 	glfwSetScrollCallback(window, onScroll);
 	uiInit(window, OFFROAD_PARAMS_FILE);
+	uiSetRenderSize(width, height);
 
-	const Mesh terrain = meshTerrain(simTerrain());
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
 	bgfx::TextureHandle ground[kGroundTextures];
 	for (int i = 0; i < kGroundTextures; ++i) {
@@ -185,12 +170,74 @@ int main()
 			ground[i] = textureCreateRgba8(1, 1, &grey);
 		}
 	}
+	terrainInit();
+	grassInit();
 	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
-	courseInit();
-	courseRestart(); // on the run-up to the line, facing down the course
-	sceneryInit(OFFROAD_SCENERY_DIR);
+	// The course, its markers and the scenery are built for the testground; a real map just spawns
+	// the truck where map.json says (scenery streams in stage 4, a course needs real tracks, stage 7).
+	auto respawn = [&] {
+		if (course)
+			courseRestart(); // on the run-up to the line, facing down the course
+		else
+			simPlace(map.spawnX, map.spawnZ, map.spawnHeading);
+	};
+	if (course)
+		courseInit();
+	// The proving ground's obstacles: one mesh per material in world space, and hand-placed boulders.
+	struct Rock
+	{
+		float mtx[16];
+		uint32_t body;
+	};
+	std::vector<Rock> rocks;
+	Mesh provingMesh[kProvingMaterials];
+	for (Mesh& m : provingMesh)
+		m = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+	bgfx::TextureHandle provingTexture[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}, flatRough = BGFX_INVALID_HANDLE;
+	Model boulder;
+	if (proving && provingInit(OFFROAD_MAP_DIR "proving/obstacles.json")) {
+		for (int m = 0; m < kProvingMaterials; ++m) {
+			const ProvingGeometry& g = provingGeometry(m);
+			if (g.indices.empty())
+				continue;
+			if (m == kPaint) {
+				std::vector<Vertex> verts;
+				for (const ProvingVertex& v : g.verts)
+					verts.push_back({v.x, v.y, v.z, v.nx, v.ny, v.nz, v.abgr});
+				provingMesh[m] = meshCreate(verts, g.indices);
+			} else {
+				std::vector<TexturedVertex> verts;
+				for (const ProvingVertex& v : g.verts)
+					verts.push_back({v.x, v.y, v.z, v.nx, v.ny, v.nz, v.u, v.v});
+				provingMesh[m] = meshCreateTextured(verts, g.indices);
+			}
+		}
+		for (int i = 0; i < 2; ++i) {
+			const std::string path = std::string(OFFROAD_TEXTURE_DIR) + (i ? "bark.jpg" : "concrete.jpg");
+			provingTexture[i] = textureLoadFile(path.c_str());
+			if (!bgfx::isValid(provingTexture[i])) {
+				const uint32_t grey = 0xff909090;
+				provingTexture[i] = textureCreateRgba8(1, 1, &grey);
+			}
+		}
+		const uint32_t rough = 0xff00ff00; // glTF metal-rough: green = roughness 1, not metal
+		flatRough = textureCreateRgba8(1, 1, &rough);
+		if (modelLoad(OFFROAD_SCENERY_DIR "boulder_karoo.glb", boulder)) {
+			const std::vector<float>& points = modelPositions(boulder, "Boulder");
+			for (const ProvingRock& r : provingRocks()) {
+				Rock rock;
+				const float c = std::cos(r.yaw * 0.0174533f) * r.scale, s = std::sin(r.yaw * 0.0174533f) * r.scale;
+				const float m[16] = {c, 0, -s, 0, 0, r.scale, 0, 0, s, 0, c, 0, r.x, simTerrainHeight(r.x, r.z) - r.sink, r.z, 1};
+				std::copy(std::begin(m), std::end(m), rock.mtx);
+				rock.body = simAddBoulder(r.x, r.z, r.yaw, r.scale, r.sink, points.data(), int(points.size() / 3));
+				rocks.push_back(rock);
+			}
+		}
+	}
+	sceneryInit(OFFROAD_SCENERY_DIR, OFFROAD_BIOME_FILE);
+	respawn();
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
 	// and a start/finish gate with a red crossbar.
 	const Mesh poleOrange = meshBox(0.08f, 0.6f, 0.08f, 0xff1a8cff);
@@ -203,7 +250,7 @@ int main()
 		float mtx[16];
 	};
 	std::vector<Marker> markers;
-	{
+	if (course) {
 		const std::vector<CoursePoint>& path = coursePath();
 		const int count = int(path.size());
 		auto across = [&](int i, float& ax, float& az) { // unit vector to the left of the track at i
@@ -247,37 +294,84 @@ int main()
 
 	const Mesh axle = meshBox(kAxleHalfExtents[0], kAxleHalfExtents[1], kAxleHalfExtents[2], 0xff1e1e1e);
 	const Mesh wheel = meshCylinder(kWheelRadius, 0.5f * kWheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
-	const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 	DriverInput input;
 	float keySteer = 0.0f;
 	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
 		prevAbs = false, prevTc = false, prevAuto = false,
 		prevAirDown = false, prevAirUp = false, prevMute = false;
+	bool prevStation[9] = {};
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	float drawnSink = 0.0f; // m the truck is drawn into soft ground
 	// Orbit camera, relative to the truck's heading: yaw 0 is straight behind. Defaults are the chase view.
 	constexpr float kChaseYaw = 0.0f, kChasePitch = 0.29f, kChaseDistance = 9.4f; // ~9 m behind, 3.5 m up
 	float camYaw = kChaseYaw, camPitch = kChasePitch, camDistance = kChaseDistance;
+	if (const char* cam = std::getenv("OFFROAD_CAMERA"))
+		std::sscanf(cam, "%f %f %f", &camYaw, &camPitch, &camDistance);
 	double prevCursorX = 0.0, prevCursorY = 0.0;
 	bool prevView = false;
 	double simTime = glfwGetTime();
 	double lastFrame = simTime;
+	// Esc pauses: the sim clock (wall time minus time spent paused) stands still, so lap times and
+	// the physics catch-up don't see the pause.
+	double nextFrame = glfwGetTime(); // frame cap deadline
+	bool paused = false;
+	double pausedTime = 0.0;
+	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
+	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
+	// pitch distance" sets the orbit (radians, m).
+	if (const char* preset = std::getenv("OFFROAD_PRESET"))
+		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
+	// OFFROAD_SHOTS="prefix t1 t2 ...": a screenshot at each wall time (s), as <prefix><t>.tga.
+	char shotPrefix[256] = "";
+	std::vector<float> shotTimes;
+	if (const char* shots = std::getenv("OFFROAD_SHOTS")) {
+		int used = 0;
+		float t;
+		for (std::sscanf(shots, "%255s%n", shotPrefix, &used); std::sscanf(shots += used, "%f%n", &t, &used) == 1;)
+			shotTimes.push_back(t);
+	}
+	// OFFROAD_EVENTS="t:r t:p2 t:x,z ...": at wall time t respawn, pick preset n, or teleport to (x, z).
+	const char* events = std::getenv("OFFROAD_EVENTS");
+	float driveThrottle = 0.0f, driveSteer = 0.0f;
+	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
+	GraphicsSettings applied, saved = settings();
+	auto applySettings = [&] {
+		const GraphicsSettings& gs = settings();
+		// Medium: two cascades to 150 m; High: three to 600 m (PLAN.md stage 5).
+		int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
+		if (const char* forced = std::getenv("OFFROAD_CASCADES")) // for measuring
+			cascades = std::clamp(std::atoi(forced), 0, kMaxCascades);
+		renderSetOptions(gs.vsync, gs.antiAliasing, cascades);
+		worldSetRangeFactor(settingsTerrainRange());
+		scenerySetDetail(settingsFoliageScale());
+		float grassRange, grassDensity;
+		settingsGrass(grassRange, grassDensity);
+		grassSetDetail(grassRange, grassDensity);
+		applied = gs;
+	};
+	applySettings();
 	FrameStats smooth{};
 	float droppedTotalMs = 0.0f;
+	float lastFrameMs = 0.0f, lastUiMs = 0.0f, lastCapMs = 0.0f; // this frame's bgfx::frame, UI and frame-cap time
+	int lastStalls = 0;
 
 	while (!glfwWindowShouldClose(window)) {
+		const double frameStart = glfwGetTime();
 		glfwPollEvents();
-		if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
-			glfwSetWindowShouldClose(window, GLFW_TRUE);
+		if (!(settings() == applied))
+			applySettings();
 
-		const double now = glfwGetTime();
-		const float frameDt = float(now - lastFrame);
-		lastFrame = now;
+		const double wall = glfwGetTime();
+		const float frameDt = float(wall - lastFrame);
+		lastFrame = wall;
+		if (paused)
+			pausedTime += frameDt;
+		const double now = wall - pausedTime;
 
-		// Typing in a UI field shouldn't drive the truck.
-		const bool keys = !uiWantsKeyboard();
+		// Typing in a UI field, or the pause menu, shouldn't drive the truck.
+		const bool keys = !uiWantsKeyboard() && !paused;
 		float throttle = axis(window, GLFW_KEY_W, GLFW_KEY_S) + axis(window, GLFW_KEY_UP, GLFW_KEY_DOWN);
 		float steer = axis(window, GLFW_KEY_D, GLFW_KEY_A) + axis(window, GLFW_KEY_RIGHT, GLFW_KEY_LEFT);
 		float handBrake = float(glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
@@ -300,7 +394,7 @@ int main()
 
 		float padSteer = 0.0f;
 		GLFWgamepadstate pad;
-		if (glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
+		if (!paused && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
 			// Triggers rest at -1.
 			throttle += 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
 				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
@@ -316,6 +410,10 @@ int main()
 			downKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_LEFT_BUMPER] != 0;
 		}
 
+		if (drive && !paused) {
+			throttle += driveThrottle;
+			steer += driveSteer;
+		}
 		input.forward = std::clamp(throttle, -1.0f, 1.0f);
 		// Keyboard steering ramps like a real wheel instead of snapping; the stick is already analog.
 		keySteer = approach(keySteer, std::clamp(steer, -1.0f, 1.0f), 2.5f * frameDt);
@@ -325,11 +423,31 @@ int main()
 			simToggleLowRange();
 		if (lockKey && !prevLock)
 			simToggleCentreDiffLock();
+		// Proving ground: 1-9 drop the truck at a station's start.
+		for (int i = 0; i < 9; ++i) {
+			const bool down = keys && proving && glfwGetKey(window, GLFW_KEY_1 + i) == GLFW_PRESS;
+			float x, z, heading;
+			if (down && !prevStation[i] && provingStationStart(i, x, z, heading))
+				simPlace(x, z, heading);
+			prevStation[i] = down;
+		}
+		if (float t, a, b; events && *events && std::sscanf(events, "%f:", &t) == 1 && wall >= t) {
+			int used = 0;
+			char what = 0;
+			std::sscanf(events, "%*f:%c%n", &what, &used);
+			if (what == 'r')
+				respawn();
+			else if (what == 'p' && std::sscanf(events + used, "%f", &a) == 1)
+				settingsPreset(int(a));
+			else if (std::sscanf(events + used - 1, "%f,%f", &a, &b) == 2)
+				simPlace(a, b, 0.0f);
+			events = std::strchr(events, ' ') ? std::strchr(events, ' ') + 1 : "";
+		}
 		if (recoverKey && !prevRecover) {
 			if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)
 				simRecover(); // right it in place
 			else
-				courseRestart();
+				respawn();
 		}
 		if (manualKey && !prevManual && !autopilot) // the autopilot only works the pedals, so it needs the auto box
 			simToggleManual();
@@ -341,7 +459,7 @@ int main()
 			simToggleAbs();
 		if (tcKey && !prevTc)
 			simToggleTractionControl();
-		if (autoKey && !prevAuto) {
+		if (autoKey && !prevAuto && course) { // the autopilot follows the testground course
 			autopilot = !autopilot;
 			if (autopilot && simStatus().manual)
 				simToggleManual();
@@ -373,11 +491,15 @@ int main()
 		droppedTotalMs += stats.droppedMs;
 		simTime = std::max(simTime, now - 0.05);
 		const double physicsStart = glfwGetTime();
+		const float inputMs = float(1000.0 * (physicsStart - frameStart)); // events, keys, respawn
 		while (simTime + kSimStep <= now) {
 			const DriverInput stepInput = autopilot ? courseAutopilot() : input;
 			simStep(stepInput);
 			simTime += kSimStep;
-			courseUpdate(simTime);
+			if (course)
+				courseUpdate(simTime);
+			if (proving)
+				provingUpdate(simTime);
 			uiRecordStep(simTime, stepInput);
 			++stats.steps;
 		}
@@ -386,8 +508,8 @@ int main()
 		smooth.physicsMs += 0.05f * (stats.physicsMs - smooth.physicsMs);
 
 		int w, h;
-		glfwGetFramebufferSize(window, &w, &h);
-		// Minimised: 0x0 framebuffer, nothing to draw. The sim keeps running so time doesn't jump on restore.
+		renderSize(w, h);
+		// Minimised: 0x0 window, nothing to draw. The sim keeps running so time doesn't jump on restore.
 		if (w == 0 || h == 0) {
 			glfwWaitEventsTimeout(0.01); // no vsync to pace us while hidden, so don't spin a core
 			continue;
@@ -396,6 +518,7 @@ int main()
 			width = w;
 			height = h;
 			renderResize(width, height);
+			uiSetRenderSize(width, height);
 		}
 
 		float bodyMtx[16];
@@ -467,11 +590,49 @@ int main()
 			eye[i] += (desired[i] - eye[i]) * follow;
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
 
+		Lighting lighting; // midday until time of day fills it in
+		lighting.fogDensity = settingsFogDensity();
+		renderSetLighting(lighting);
+		double tick = glfwGetTime();
 		renderBeginFrame(width, height, eye, at, pos);
-		meshDrawTerrain(terrain, ground, identity);
+		const float beginMs = float(1000.0 * (glfwGetTime() - tick));
+		(void)beginMs;
+		// Grass before the terrain, so early depth spares the terrain's texturing under the blades.
+		// It leans away from the wheels and the body.
+		tick = glfwGetTime();
+		{
+			float pushers[kNumWheels + 1][4];
+			for (int i = 0; i < kNumWheels; ++i) {
+				float wheelMtx[16];
+				simWheelTransform(i, wheelMtx);
+				const float p[4] = {wheelMtx[12], wheelMtx[13] - drawnSink, wheelMtx[14], kWheelRadius + 0.25f};
+				std::copy(p, p + 4, pushers[i]);
+			}
+			const float b[4] = {bodyMtx[12], bodyMtx[13], bodyMtx[14], 1.9f};
+			std::copy(b, b + 4, pushers[kNumWheels]);
+			grassDraw(eye, pushers, kNumWheels + 1, now);
+		}
+		const float grassMs = float(1000.0 * (glfwGetTime() - tick));
+		tick = glfwGetTime();
+		const TerrainStats terrain = terrainDraw(eye, pos, ground);
+		const float terrainMs = float(1000.0 * (glfwGetTime() - tick));
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);
-		sceneryDraw(eye, pos);
+		if (proving) {
+			static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+			const float material[4] = {1.0f, 1.0f, 1.0f, 0.0f}, pbr[4] = {0.85f, 0.0f, 0.0f, 0.0f};
+			for (int m : {kConcrete, kBark})
+				if (bgfx::isValid(provingMesh[m].vb))
+					meshDrawTextured(provingMesh[m], provingTexture[m], flatRough, material, pbr, kIdentity, kShadowNear);
+			if (bgfx::isValid(provingMesh[kPaint].vb))
+				meshDraw(provingMesh[kPaint], kIdentity);
+			for (const Rock& r : rocks)
+				modelDraw(boulder, "Boulder", r.mtx, kShadowNear);
+		}
+		tick = glfwGetTime();
+		sceneryDraw(eye, pos, now);
+		const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
+		tick = glfwGetTime();
 		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
 		if (physicsKey && !prevPhysicsView && !defender.names.empty())
 			physicsView = !physicsView;
@@ -484,6 +645,8 @@ int main()
 				meshDraw(axle, axleMtx);
 			}
 		}
+		// The truck is 174k triangles: it casts only into the cascades its shadow (~5 m) can land in.
+		const int truckShadow = renderShadowMask(pos, 5.0f);
 		for (int i = 0; i < kNumWheels; ++i) {
 			float wheelMtx[16];
 			simWheelTransform(i, wheelMtx);
@@ -491,12 +654,12 @@ int main()
 			if (physicsView)
 				meshDraw(wheel, wheelMtx);
 			else
-				modelDraw(defender, kWheelNodes[i], wheelMtx);
+				modelDraw(defender, kWheelNodes[i], wheelMtx, truckShadow);
 		}
 		if (physicsView)
 			meshDraw(body, bodyMtx, 0.35f); // see-through, so the axles and wheels show
 		else
-			modelDraw(defender, "Body", bodyMtx);
+			modelDraw(defender, "Body", bodyMtx, truckShadow);
 
 		{
 			// Sound follows the sim: engine rpm and pedal, speed, and how much the tyres are scrubbing.
@@ -513,26 +676,120 @@ int main()
 		}
 		dustUpdate(frameDt);
 		dustDraw();
+		const float truckMs = float(1000.0 * (glfwGetTime() - tick)); // truck, audio, dust
 
 		const SimStatus s = simStatus();
 		char gear[4];
 		std::snprintf(gear, sizeof(gear), "%s", s.gear < 0 ? "R" : s.gear == 0 ? "N" : "");
 		if (s.gear > 0)
 			std::snprintf(gear, sizeof(gear), "%d", s.gear);
-		bgfx::dbgTextPrintf(1, 1, 0x0f,
-			"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
-			s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
-			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
-			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
-		bgfx::dbgTextPrintf(1, 2, 0x08,
-			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view");
-		bgfx::dbgTextPrintf(1, 3, 0x08, "%3.0f fps  frame %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms",
-			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, smooth.physicsMs, stats.steps, droppedTotalMs);
-		uiFrame(simTime, stats, autopilot);
+		const bool showStats = settings().showStats; // graphics setting: the debug text lines
+		if (showStats) {
+			bgfx::dbgTextPrintf(1, 1, 0x0f,
+				"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
+				s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
+				s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
+				!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
+			bgfx::dbgTextPrintf(1, 2, 0x08,
+				"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
+		}
+		const bgfx::Stats* gpu = bgfx::getStats();
+		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));
+		// Spikes: the smoothed averages hide hitches, so keep the last 5 s of frame times and count
+		// the ones over 1.5 x the target period (33 ms on a 30 fps cap, 16.7 ms otherwise).
+		static float recent[300];
+		static int recentAt = 0;
+		recent[recentAt] = stats.frameMs;
+		recentAt = (recentAt + 1) % 300;
+		const float period = float(1000.0 * (settingsFramePeriod() > 0.0 ? settingsFramePeriod() : 1.0 / 60.0));
+		const float spikeMs = 1.5f * period;
+		float worstMs = 0.0f;
+		int spikes = 0;
+		for (float f : recent) {
+			worstMs = std::max(worstMs, f);
+			spikes += f > spikeMs;
+		}
+		char hud[320];
+		std::snprintf(hud, sizeof(hud),
+			"%3.0f fps  frame %5.2f ms  gpu %5.2f ms  physics %5.2f ms (%2d steps)  worst %.0f ms, %d spikes/5 s  dropped %.0f ms  terrain %d nodes %dk tris, %d resident, %d pending  tiles %d, %d stalls",
+			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, worstMs, spikes, droppedTotalMs,
+			terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls);
+		if (showStats) {
+			bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
+			bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s  %s", sceneryStats(), grassStats());
+		}
+		// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal, and
+		// every spike with what the main thread was doing that frame.
+		static const bool logStats = std::getenv("OFFROAD_STATS") != nullptr;
+		static double nextLog = 0.0;
+		if (logStats && now >= nextLog) {
+			nextLog = now + 1.0;
+			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s  %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats(),
+				grassStats());
+		}
+		if (proving) {
+			for (const ProvingLabel& l : provingLabels())
+				if ((eye[0] - l.pos[0]) * l.facing[0] + (eye[2] - l.pos[2]) * l.facing[1] >= 0.0f) // signs: front only
+					uiLabel(l.pos, l.text.c_str(), l.big);
+			uiPanel(provingPanel().c_str(), provingWarning().c_str());
+		}
+		tick = glfwGetTime();
+		switch (uiFrame(simTime, stats, autopilot, paused)) {
+		case UiAction::Pause: paused = true; break;
+		case UiAction::Resume: paused = false; break;
+		case UiAction::Restart: respawn(); paused = false; break;
+		case UiAction::Quit: glfwSetWindowShouldClose(window, GLFW_TRUE); break;
+		case UiAction::None: break;
+		}
+		audioSetPaused(paused);
+		if (!paused && !(settings() == saved) && !std::getenv("OFFROAD_PRESET")) { // measuring runs leave the file alone
+			settingsSave(OFFROAD_SETTINGS_FILE);
+			saved = settings();
+		}
+		lastUiMs = float(1000.0 * (glfwGetTime() - tick));
+		if (!shotTimes.empty() && wall >= shotTimes.front()) {
+			const std::string path = shotPrefix + std::to_string(int(shotTimes.front())) + ".tga";
+			renderScreenshot(path.c_str());
+			shotTimes.erase(shotTimes.begin());
+		}
+		tick = glfwGetTime();
 		renderEndFrame();
+		lastFrameMs = float(1000.0 * (glfwGetTime() - tick)); // bgfx::frame: submit + the vsync wait
+		// This frame's whole main-thread time, section by section; anything left is the HUD text and
+		// the frame cap below. "input" includes glfwPollEvents, which stalls when another app is activated.
+		const float thisFrameMs = float(1000.0 * (glfwGetTime() - frameStart));
+		if (logStats && thisFrameMs > spikeMs && wall > 2.0) {
+			const SceneryFrame sf = sceneryFrame();
+			std::fprintf(stderr, "SPIKE t=%.1f frame %.1f ms (wall since last %.1f): input %.1f  physics %.1f (%d steps, %d stalls)  "
+				"grass %.1f  terrain %.1f (uploads %d evicted %d)  scenery %.1f (cells +%d -%d colliders +%d -%d)  truck %.1f  ui %.1f  bgfx %.1f  dropped %.0f  gpu %.1f\n",
+				wall, thisFrameMs, stats.frameMs, inputMs, stats.physicsMs, stats.steps, s.tileStalls - lastStalls, grassMs, terrainMs, terrain.uploads,
+				terrain.evicted, sceneryMs, sf.cellsAdded, sf.cellsRemoved, sf.collidersAdded, sf.collidersRemoved, truckMs, lastUiMs, lastFrameMs,
+				stats.droppedMs, gpuMs);
+		}
+		lastStalls = s.tileStalls;
+		// Frame cap: a steady 30 feels better than 30-45 wandering. With vsync on, 30 lands on every
+		// other refresh. ponytail: sleep-based, ~1 ms jitter; the swap interval isn't exposed by bgfx.
+		if (const double period = settingsFramePeriod(); period > 0.0) {
+			nextFrame = std::max(nextFrame + period, glfwGetTime() - period);
+			tick = glfwGetTime();
+			while (glfwGetTime() < nextFrame)
+				std::this_thread::sleep_for(std::chrono::microseconds(500));
+			lastCapMs = float(1000.0 * (glfwGetTime() - tick));
+		}
 	}
 
 	sceneryShutdown();
+	grassShutdown();
+	for (const Rock& r : rocks)
+		simRemoveStatic(r.body);
+	modelDestroy(boulder);
+	provingShutdown();
+	for (const Mesh& m : provingMesh)
+		if (bgfx::isValid(m.vb))
+			meshDestroy(m);
+	for (bgfx::TextureHandle t : {provingTexture[0], provingTexture[1], flatRough})
+		if (bgfx::isValid(t))
+			bgfx::destroy(t);
 	audioShutdown();
 	uiShutdown();
 	for (const Mesh* m : {&poleOrange, &poleWhite, &gatePole, &gateBar})
@@ -543,8 +800,9 @@ int main()
 	meshDestroy(body);
 	for (bgfx::TextureHandle t : ground)
 		bgfx::destroy(t);
-	meshDestroy(terrain);
+	terrainShutdown();
 	simShutdown();
+	worldUnload();
 	renderShutdown();
 	glfwDestroyWindow(window);
 	glfwTerminate();

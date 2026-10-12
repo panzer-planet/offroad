@@ -64,36 +64,54 @@ target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/
 target_link_libraries(imgui PRIVATE glfw)
 
 set(SHADER_OUT ${CMAKE_BINARY_DIR}/include/generated/shaders)
-bgfx_compile_shaders(TYPE VERTEX SHADERS shaders/vs_lit.sc shaders/vs_tex.sc shaders/vs_shadow.sc shaders/vs_dust.sc shaders/vs_sky.sc shaders/vs_terrain.sc
+bgfx_compile_shaders(TYPE VERTEX SHADERS shaders/vs_lit.sc shaders/vs_tex.sc shaders/vs_shadow.sc shaders/vs_dust.sc shaders/vs_sky.sc shaders/vs_terrain.sc shaders/vs_foliage.sc shaders/vs_shadow_inst.sc shaders/vs_impostor.sc shaders/vs_grass.sc
   VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src ${CMAKE_SOURCE_DIR}/shaders)
-bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc shaders/fs_shadow.sc shaders/fs_dust.sc shaders/fs_sky.sc shaders/fs_terrain.sc
+bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc shaders/fs_shadow.sc shaders/fs_dust.sc shaders/fs_sky.sc shaders/fs_terrain.sc shaders/fs_foliage.sc shaders/fs_impostor.sc shaders/fs_grass.sc
   VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src ${CMAKE_SOURCE_DIR}/shaders)
-# bgfx only tracks the .sc file itself; rebuild the lit shaders when their shared include changes.
+# bgfx only tracks the .sc file itself; rebuild the shaders when a shared include changes.
 # ponytail: assumes spirv is the first profile bgfx_compile_shaders emits (true on macOS).
-foreach(SHADER fs_lit fs_tex fs_sky fs_terrain)
-  add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/lighting.sh)
+foreach(SHADER fs_lit fs_tex fs_sky fs_terrain fs_foliage fs_impostor fs_dust fs_grass vs_grass vs_foliage)
+  add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/lighting.sh
+    ${CMAKE_SOURCE_DIR}/shaders/grass.sh ${CMAKE_SOURCE_DIR}/shaders/wind.sh)
 endforeach()
 
-add_executable(offroad src/main.cpp src/audio.cpp src/course.cpp src/dust.cpp src/model.cpp src/render.cpp
-  src/scenery.cpp src/sim.cpp src/ui.cpp
+add_executable(offroad src/main.cpp src/audio.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp
+  src/scenery.cpp src/settings.cpp src/sim.cpp src/terrain.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/vs_sky.sc shaders/fs_sky.sc
-  shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/lighting.sh)
+  shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/vs_foliage.sc shaders/fs_foliage.sc shaders/vs_shadow_inst.sc
+  shaders/vs_impostor.sc shaders/fs_impostor.sc shaders/vs_grass.sc shaders/fs_grass.sc shaders/lighting.sh
+  shaders/grass.sh shaders/wind.sh)
 # Prebuilt imgui shaders from the bgfx examples, so we don't compile our own.
 target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
   ${bgfx_SOURCE_DIR}/bgfx/3rdparty ${miniaudio_SOURCE_DIR})
 # ponytail: params live in the source tree for hot reload while developing; ship next to the exe later.
 target_compile_definitions(offroad PRIVATE OFFROAD_PARAMS_FILE="${CMAKE_SOURCE_DIR}/params/defender.json"
+  OFFROAD_SETTINGS_FILE="${CMAKE_SOURCE_DIR}/params/settings.json"
   OFFROAD_MODEL_FILE="${CMAKE_SOURCE_DIR}/assets/models/defender110.glb"
   OFFROAD_TEXTURE_DIR="${CMAKE_SOURCE_DIR}/assets/textures/"
-  OFFROAD_SCENERY_DIR="${CMAKE_SOURCE_DIR}/assets/models/foliage/")
+  OFFROAD_SCENERY_DIR="${CMAKE_SOURCE_DIR}/assets/models/foliage/"
+  OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
+  OFFROAD_BIOME_FILE="${CMAKE_SOURCE_DIR}/assets/scenery/biome.json")
 target_link_libraries(offroad PRIVATE bgfx bimg_decode bimg bx glfw Jolt imgui)
 
-add_executable(vehicle_test tests/vehicle_test.cpp src/sim.cpp)
+add_executable(vehicle_test tests/vehicle_test.cpp src/proving.cpp src/sim.cpp src/world.cpp)
+target_compile_definitions(vehicle_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/")
 target_link_libraries(vehicle_test PRIVATE Jolt)
+
+# Scenery checks need the models' loader and the renderer's types but never touch the GPU.
+add_executable(scenery_test tests/scenery_test.cpp src/scenery.cpp src/course.cpp src/grass.cpp src/model.cpp src/render.cpp
+  src/sim.cpp src/world.cpp)
+target_include_directories(scenery_test PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
+  ${bgfx_SOURCE_DIR}/bgfx/3rdparty)
+target_compile_definitions(scenery_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
+  OFFROAD_BIOME_FILE="${CMAKE_SOURCE_DIR}/assets/scenery/biome.json")
+target_link_libraries(scenery_test PRIVATE bgfx bimg_decode bimg bx Jolt imgui)
+add_dependencies(scenery_test offroad) # the generated shader headers
 
 enable_testing()
 # Writes a scratch params file into its working directory, so keep it in build/.
 add_test(NAME vehicle_test COMMAND vehicle_test WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME scenery_test COMMAND scenery_test WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

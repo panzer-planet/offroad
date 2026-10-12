@@ -1,5 +1,7 @@
 // Headless physics checks. Plain checks instead of assert(), which Release builds compile out.
+#include "../src/proving.h"
 #include "../src/sim.h"
+#include "../src/world.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +38,7 @@ static void scriptedDrive(float out[16])
 
 int main()
 {
+	worldLoad("testground", nullptr);
 	simInit();
 	float m[16];
 
@@ -371,6 +374,159 @@ int main()
 	scriptedDrive(a);
 	scriptedDrive(b);
 	check(std::memcmp(a, b, sizeof(a)) == 0, "deterministic replay (x)", a[12]);
+
+	// M7, the Sani Pass map: the height function has no steps at the 32 m DEM lines, tile seams are
+	// exact, and the truck can be dropped anywhere along 2 km of it and land on the ground.
+	if (worldLoad("sani", OFFROAD_MAP_DIR)) {
+		float maxStep = 0.0f, mean = 0.0f;
+		for (float x = -2000.0f; x < 2000.0f; x += 0.05f) {
+			const float step = std::abs(worldHeight(x + 0.05f, 123.4f) - worldHeight(x, 123.4f));
+			maxStep = std::max(maxStep, step);
+			mean += step / 80000.0f;
+		}
+		check(maxStep < 0.1f && maxStep < 20.0f * mean, "Sani: height function max step over 5 cm (m)", maxStep);
+		// Eyeball check: height as brightness, tinted by surface, one pixel per 64 m (build/sani_map.ppm).
+		if (FILE* ppm = std::fopen("sani_map.ppm", "wb")) {
+			const int n = 256;
+			std::fprintf(ppm, "P6 %d %d 255\n", n, n);
+			for (int j = n - 1; j >= 0; --j)
+				for (int i = n - 1; i >= 0; --i) { // +X is west, so flip it to put west on the left
+					const float x = (float(i) + 0.5f) * 64.0f - 8192.0f, z = (float(j) + 0.5f) * 64.0f - 8192.0f;
+					const uint32_t abgr = kSurfaces[worldSurface(x, z)].abgr;
+					const float shade = 0.4f + 0.6f * std::clamp(worldHeight(x, z, 32.0f) / 1600.0f, 0.0f, 1.0f);
+					const unsigned char rgb[3] = {(unsigned char)(shade * (abgr & 0xff)), (unsigned char)(shade * (abgr >> 8 & 0xff)),
+						(unsigned char)(shade * (abgr >> 16 & 0xff))};
+					std::fwrite(rgb, 1, 3, ppm);
+				}
+			std::fclose(ppm);
+		}
+		{
+			const MapInfo& map = worldMap();
+			int muddy = 0, mud = 0;
+			for (float dz = -6.0f; dz <= 6.0f; dz += 1.0f)
+				for (float dx = -6.0f; dx <= 6.0f; dx += 1.0f)
+					muddy += worldSurface(map.spawnX + dx, map.spawnZ + dz) == kMud;
+			for (int i = 0; i < 10000; ++i) // mud is stream lines and bogs, a few percent at most
+				mud += worldSurface(-8192.0f + 16384.0f * float(i % 100) / 99.0f, -8192.0f + 16384.0f * float(i / 100) / 99.0f) == kMud;
+			check(muddy == 0 && mud > 50 && mud < 500, "Sani: spawn dry, mud a few percent of the map (of 10000)", float(mud));
+		}
+		simInit();
+		run(0.01f, {}); // the first step streams the tiles in around the truck
+		const float seam = std::abs(simTerrainHeight(63.999f, 10.0f) - simTerrainHeight(64.001f, 10.0f));
+		check(seam < 0.01f, "Sani: height continuous across a tile seam (m)", seam);
+		const MapInfo& map = worldMap();
+		int landed = 0;
+		for (int i = 0; i < 20; ++i) {
+			simPlace(map.spawnX + 100.0f * float(i), map.spawnZ, map.spawnHeading); // heading 90: west, +X
+			run(1.0f, {});
+			simBodyTransform(m);
+			const float above = m[13] - simTerrainHeight(m[12], m[14]);
+			landed += above > 0.5f && above < 2.0f;
+		}
+		check(landed == 20, "Sani: drops along 2 km that land on their wheels", float(landed));
+		check(simStatus().tiles <= 49, "  ...tiles resident after the drive", float(simStatus().tiles));
+		simShutdown();
+		// LOD selection tiles the map exactly: from random eyes, with everything resident and no
+		// culling, every 64 m leaf is covered by exactly one selected node, and a node only splits
+		// when within its children's range.
+		int bad = 0;
+		uint32_t seed = 12345u;
+		auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24); };
+		for (int trial = 0; trial < 50 && bad == 0; ++trial) {
+			const float eye[3] = {(rnd() - 0.5f) * 16384.0f, 1800.0f + 1500.0f * rnd(), (rnd() - 0.5f) * 16384.0f};
+			std::vector<WorldNode> nodes;
+			worldSelect(eye, nullptr, [](const WorldNode&, float) { return true; }, nodes);
+			std::vector<int> cover(256 * 256, 0);
+			for (const WorldNode& n : nodes) {
+				const int span = 1 << n.level;
+				for (int j = 0; j < span; ++j)
+					for (int i = 0; i < span; ++i)
+						++cover[size_t(n.iz * span + j) * 256 + size_t(n.ix * span + i)];
+				if (n.level < worldLevels()) { // its parent split, so the parent was within this level's range
+					float min[3], max[3];
+					worldNodeBox({n.level + 1, n.ix / 2, n.iz / 2}, min, max);
+					bad += worldBoxDistance(eye, min, max) >= worldNodeRange(n.level);
+				}
+			}
+			for (int c : cover)
+				bad += c != 1;
+		}
+		check(bad == 0, "Sani: LOD selection covers every leaf exactly once", float(bad));
+	} else {
+		check(false, "Sani map present (tools/import_dem.py)", 0.0f);
+	}
+
+	// Proving ground (assets/maps/proving/obstacles.json). RTI: crawl the left front wheel up the 20 deg
+	// ramp and stop when another wheel lifts, as in the real test; the score shouldn't depend on the speed.
+	// The Defender 110's published scores are in the high 400s.
+	if (worldLoad("proving", OFFROAD_MAP_DIR)) {
+		simInit();
+		check(provingInit(OFFROAD_MAP_DIR "proving/obstacles.json"), "proving: obstacles load", 0.0f);
+		double t = 0.0;
+		auto step = [&](const DriverInput& in) {
+			simStep(in);
+			t += kSimStep;
+			provingUpdate(t);
+		};
+		auto rti = [&](float kmh) {
+			simPlace(50.0f, -160.0f, 0.0f);
+			for (int i = 0; i < 1000; ++i)
+				step({});
+			DriverInput in;
+			bool lifted = false;
+			for (int i = 0; i < 60000 && !lifted; ++i) {
+				in.forward = simStatus().speedKmh < kmh ? 0.6f : 0.0f;
+				step(in);
+				for (int w = 1; w < kNumWheels; ++w)
+					lifted |= !simWheelTelemetry(w).contact && provingRti() > 100.0f;
+			}
+			DriverInput stop;
+			stop.brake = 1.0f;
+			for (int i = 0; i < 2000; ++i)
+				step(stop);
+			return provingRti();
+		};
+		simToggleLowRange();
+		const float slow = rti(1.5f), fast = rti(3.0f);
+		check(provingStation() == 1 && slow > 400.0f && slow < 600.0f, "proving: RTI score at 1.5 km/h", slow);
+		check(std::abs(fast - slow) < 0.05f * slow, "  ...the same at 3 km/h", fast);
+
+		// Severe axle twister (600 mm): diagonal wheels lift. Open axle diffs send the torque to the
+		// lifted wheel, so without traction control it stops on the humps, centre diff locked or not;
+		// with it, it walks across.
+		auto twister = [&](float seconds, int& mostOff) {
+			simPlace(46.5f, -203.0f, 0.0f);
+			for (int i = 0; i < 1000; ++i)
+				step({});
+			DriverInput in;
+			mostOff = 0;
+			for (int i = 0; i < int(seconds / kSimStep); ++i) {
+				in.forward = simStatus().speedKmh < 3.0f ? 0.6f : 0.0f;
+				step(in);
+				int off = 0;
+				for (int w = 0; w < kNumWheels; ++w)
+					off += !simWheelTelemetry(w).contact;
+				mostOff = std::max(mostOff, off);
+			}
+			simBodyTransform(m);
+			return m[14];
+		};
+		int off = 0;
+		simToggleTractionControl();
+		simToggleCentreDiffLock();
+		const float stuck = twister(40.0f, off);
+		check(stuck < -180.0f, "proving: twister, no TC, centre locked: stuck at (z)", stuck);
+		check(off >= 1, "  ...wheels in the air at once", float(off));
+		simToggleTractionControl();
+		simToggleCentreDiffLock();
+		const float across = twister(45.0f, off);
+		check(across > -170.0f && m[5] > 0.9f, "proving: twister with traction control: across (z)", across);
+		provingShutdown();
+		simShutdown();
+	} else {
+		check(false, "proving map present", 0.0f);
+	}
+	worldUnload();
 
 	std::printf(s_failures ? "%d FAILED\n" : "all passed\n", s_failures);
 	return s_failures ? 1 : 0;

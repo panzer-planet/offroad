@@ -1,4 +1,5 @@
 #include "sim.h"
+#include "world.h"
 
 #include <Jolt/Jolt.h>
 
@@ -14,13 +15,17 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
+#include <atomic>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +33,8 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <unordered_map>
 
 using namespace JPH;
 
@@ -35,7 +42,6 @@ using namespace JPH;
 // See PLAN.md for sources; "verify" = not yet confirmed from a workshop manual or brochure.
 namespace defender
 {
-	constexpr float kTrack = 1.486f;           // m (verify)
 	constexpr float kFrontAxleZ = 1.52f;       // m from body box centre, ~0.7 m front overhang
 	constexpr float kBodyCentreHeight = 1.25f; // box spans 0.5 m .. 2.0 m above ground at ride height
 	constexpr float kCoilSpacing = 1.0f;       // m between the coils on one axle (verify)
@@ -107,12 +113,10 @@ static std::unique_ptr<ObjectLayerPairFilterTable> s_objectLayerFilter;
 static std::unique_ptr<ObjectVsBroadPhaseLayerFilterTable> s_objectVsBroadPhaseFilter;
 static std::unique_ptr<PhysicsSystem> s_physics;
 static VehicleParams s_params;
-static BodyID s_terrainId;
 static Body* s_chassis;
 static Axle s_axles[2];
 static WheelState s_wheels[kNumWheels];
 static RefConst<Shape> s_wheelShape;
-static Terrain s_terrain;
 static int s_gear; // -1 reverse, 0 neutral, 1..6
 static float s_engineOmega = defender::kIdleRpm * 2.0f * JPH_PI / 60.0f; // rad/s
 static float s_grip[kNumWheels] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -125,99 +129,138 @@ static float smoothstep(float e0, float e1, float x)
 	return t * t * (3.0f - 2.0f * t);
 }
 
-static float gaussian(float x, float z, float cx, float cz, float height, float sigma)
+// Streamed ground: 64 m HeightFieldShape tiles at 1 m, built on the worker pool, bodies added here
+// between steps. Neighbours share their edge samples, so seams are exact.
+constexpr int kTileSamples = int(kLeafSize) + 1;
+struct Tile
 {
-	const float dx = x - cx, dz = z - cz;
-	return height * std::exp(-(dx * dx + dz * dz) / (2.0f * sigma * sigma));
+	int tx, tz;             // tile coordinates: covers [tx * 64, tx * 64 + 64) in x
+	std::atomic<int> state; // 0 queued, 1 building, 2 ready
+	std::atomic<bool> jobDone; // the pool job has run (or found it built); only then may it be freed
+	std::vector<float> heights; // kTileSamples^2, row z
+	RefConst<Shape> shape;
+	BodyID body; // invalid until added
+};
+static std::unordered_map<uint64_t, std::unique_ptr<Tile>> s_tiles;
+static int s_lookTx = INT_MIN, s_lookTz; // tile under the look-ahead point at the last ring update
+static int s_tileStalls; // times the main thread had to build a tile itself
+
+static uint64_t tileKey(int tx, int tz)
+{
+	return uint64_t(uint32_t(tx)) << 32 | uint32_t(tz);
 }
 
-// Off-course patches of soft and loose ground, and how far each reaches (wavy edges added below).
-struct Patch
+static int tileIndex(float v)
 {
-	float x, z, radius;
-	Surface surface;
-	float depth; // m the ground dips (mud bog) or, if negative, rises into dunes
-};
-static constexpr Patch kPatches[] = {
-	{-60.0f, -60.0f, 20.0f, kMud, 0.8f},
-	{170.0f, 110.0f, 40.0f, kSand, -1.0f},
-	{60.0f, -110.0f, 20.0f, kGravel, 0.0f},
-};
-
-// 0..1: how far inside a patch (x, z) is, with a wobbly edge so they don't look like circles.
-static float patchWeight(const Patch& patch, float x, float z)
-{
-	const float dx = x - patch.x, dz = z - patch.z;
-	const float angle = std::atan2(dz, dx);
-	const float radius = patch.radius * (1.0f + 0.15f * std::sin(3.0f * angle) + 0.08f * std::sin(7.0f * angle + 1.0f));
-	return 1.0f - smoothstep(0.7f * radius, radius, std::sqrt(dx * dx + dz * dz));
+	return int(std::floor(v / kLeafSize));
 }
 
-// ponytail: procedural test ground; heightmap PNGs when we need real places.
-static float generateHeight(float x, float z)
+static bool tileInMap(int tx, int tz)
 {
-	const float spawnFlat = smoothstep(15.0f, 35.0f, std::sqrt(x * x + z * z));
-	const float rolling = 1.5f * std::sin(x * 0.045f) * std::cos(z * 0.06f)
-		+ 0.8f * std::sin(x * 0.11f + 1.3f) * std::sin(z * 0.09f);
+	const int half = (1 << worldLevels()) / 2;
+	return tx >= -half && tx < half && tz >= -half && tz < half;
+}
 
-	// Alternating humps ~2.8 m apart, roughly wheelbase/track scale, to twist the axles.
-	const float edge = std::min({x + 90.0f, -35.0f - x, z + 25.0f, 25.0f - z});
-	const float moguls = 0.45f * std::sin(x * 1.12f) * std::sin(z * 1.12f) * smoothstep(0.0f, 5.0f, edge);
+static void buildTile(Tile& t)
+{
+	t.heights.resize(size_t(kTileSamples) * kTileSamples);
+	const float x0 = float(t.tx) * kLeafSize, z0 = float(t.tz) * kLeafSize;
+	for (int j = 0; j < kTileSamples; ++j)
+		for (int i = 0; i < kTileSamples; ++i)
+			t.heights[size_t(j) * kTileSamples + i] = worldHeight(x0 + float(i), z0 + float(j));
+	// Jolt rounds 65 samples up to its block size and pads with no-collision samples.
+	HeightFieldShapeSettings settings(t.heights.data(), Vec3(x0, 0.0f, z0), Vec3::sOne(), uint32(kTileSamples));
+	t.shape = settings.Create().Get();
+	t.state.store(2, std::memory_order_release);
+}
 
-	// Big hill with ~31 degree flanks, and a steep one (~42 degrees) that should beat mu = 0.75.
-	const float hills = gaussian(x, z, 55.0f, 45.0f, 22.0f, 22.0f) + gaussian(x, z, -40.0f, 70.0f, 12.0f, 8.0f);
-
-	// A bog sits in a dip; dunes ripple up out of the sand.
-	float patches = 0.0f;
-	for (const Patch& patch : kPatches) {
-		const float weight = patchWeight(patch, x, z);
-		patches += patch.depth > 0.0f ? -patch.depth * weight
-			: -patch.depth * weight * (0.6f + 0.4f * std::sin(x * 0.21f) * std::sin(z * 0.17f + 0.5f));
+static Tile& tileRequest(int tx, int tz)
+{
+	std::unique_ptr<Tile>& slot = s_tiles[tileKey(tx, tz)];
+	if (!slot) {
+		slot = std::make_unique<Tile>();
+		Tile* t = slot.get();
+		t->tx = tx;
+		t->tz = tz;
+		worldPoolPush(0, [t] { // top priority: physics never waits on render nodes
+			int queued = 0;
+			if (t->state.compare_exchange_strong(queued, 1))
+				buildTile(*t);
+			t->jobDone.store(true, std::memory_order_release);
+		});
 	}
-	return spawnFlat * (rolling + moguls + hills + patches);
+	return *slot;
 }
 
-// Rock where it's too steep to hold soil (outside the mogul field), the patches, dirt elsewhere.
-static Surface generateSurface(float x, float z, float slopeDeg)
+// Keeps a 5 x 5 ring of tiles around where the truck will be in 1.5 s, and makes sure the 3 x 3 under
+// it exist right now. Called every step; cheap unless the truck crossed into another tile.
+static void updateTiles()
 {
-	for (const Patch& patch : kPatches)
-		if (patchWeight(patch, x, z) > 0.5f)
-			return patch.surface;
-	const bool moguls = x > -90.0f && x < -35.0f && z > -25.0f && z < 25.0f;
-	return slopeDeg > 28.0f && !moguls ? kRock : kDirt;
-}
-
-static void createTerrain()
-{
-	s_terrain.samples = 512; // 511 m across: room to reach speed and stop again
-	s_terrain.spacing = 1.0f;
-	s_terrain.originX = s_terrain.originZ = -0.5f * float(s_terrain.samples - 1) * s_terrain.spacing;
-	s_terrain.heights.resize(size_t(s_terrain.samples) * s_terrain.samples);
-	for (int z = 0; z < s_terrain.samples; ++z)
-		for (int x = 0; x < s_terrain.samples; ++x)
-			s_terrain.heights[size_t(z) * s_terrain.samples + x] = generateHeight(
-				s_terrain.originX + float(x) * s_terrain.spacing, s_terrain.originZ + float(z) * s_terrain.spacing);
-
-	const int n = s_terrain.samples;
-	auto h = [&](int x, int z) { return s_terrain.heights[size_t(std::clamp(z, 0, n - 1)) * n + std::clamp(x, 0, n - 1)]; };
-	s_terrain.surfaces.resize(s_terrain.heights.size());
-	for (int z = 0; z < n; ++z) {
-		for (int x = 0; x < n; ++x) {
-			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * s_terrain.spacing);
-			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * s_terrain.spacing);
-			const float slopeDeg = RadiansToDegrees(std::atan(std::sqrt(dx * dx + dz * dz)));
-			s_terrain.surfaces[size_t(z) * n + x] = generateSurface(s_terrain.originX + float(x) * s_terrain.spacing,
-				s_terrain.originZ + float(z) * s_terrain.spacing, slopeDeg);
+	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
+	const RVec3 pos = s_chassis->GetPosition();
+	const Vec3 vel = s_chassis->GetLinearVelocity();
+	const int tx = tileIndex(float(pos.GetX())), tz = tileIndex(float(pos.GetZ()));
+	const int lx = tileIndex(float(pos.GetX()) + 1.5f * vel.GetX()), lz = tileIndex(float(pos.GetZ()) + 1.5f * vel.GetZ());
+	if (lx != s_lookTx || lz != s_lookTz) {
+		s_lookTx = lx;
+		s_lookTz = lz;
+		for (int j = -2; j <= 2; ++j)
+			for (int i = -2; i <= 2; ++i)
+				if (tileInMap(lx + i, lz + j))
+					tileRequest(lx + i, lz + j);
+		// Drop what's more than 3 tiles from the truck, once nothing on the pool still refers to it.
+		for (auto it = s_tiles.begin(); it != s_tiles.end();) {
+			Tile& t = *it->second;
+			if ((std::abs(t.tx - tx) > 3 || std::abs(t.tz - tz) > 3) && t.jobDone.load(std::memory_order_acquire)) {
+				if (!t.body.IsInvalid()) {
+					bodies.RemoveBody(t.body);
+					bodies.DestroyBody(t.body);
+				}
+				it = s_tiles.erase(it);
+			} else {
+				++it;
+			}
 		}
 	}
-
-	HeightFieldShapeSettings settings(s_terrain.heights.data(), Vec3(s_terrain.originX, 0.0f, s_terrain.originZ),
-		Vec3(s_terrain.spacing, 1.0f, s_terrain.spacing), uint32(s_terrain.samples));
-	BodyCreationSettings bodySettings(settings.Create().Get(), RVec3::sZero(), Quat::sIdentity(), EMotionType::Static,
-		Layers::kStatic);
-	bodySettings.mFriction = s_params.surfaceMu;
-	s_terrainId = s_physics->GetBodyInterface().CreateAndAddBody(bodySettings, EActivation::DontActivate);
+	// Under and around the truck: build it here if the pool hasn't got to it (correctness beats a hitch).
+	for (int j = -1; j <= 1; ++j)
+		for (int i = -1; i <= 1; ++i) {
+			if (!tileInMap(tx + i, tz + j))
+				continue;
+			Tile& t = tileRequest(tx + i, tz + j);
+			int queued = 0;
+			if (t.state.compare_exchange_strong(queued, 1)) {
+				buildTile(t);
+				++s_tileStalls;
+			}
+			while (t.state.load(std::memory_order_acquire) != 2)
+				std::this_thread::yield();
+		}
+	for (auto& [key, t] : s_tiles) {
+		if (!t->body.IsInvalid() || t->state.load(std::memory_order_acquire) != 2)
+			continue;
+		BodyCreationSettings body(t->shape, RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, Layers::kStatic);
+		body.mFriction = s_params.surfaceMu;
+		t->body = bodies.CreateAndAddBody(body, EActivation::DontActivate);
+	}
 }
+
+// Body box or axle housing against anything static: grounding on a crest, a diff on a rock.
+static bool s_chassisTouch, s_axleTouch;
+static int s_chassisContacts, s_axleContacts;
+class Touches : public ContactListener
+{
+	void note(const Body& a, const Body& b)
+	{
+		const Body& mine = a.IsStatic() ? b : a;
+		if (!(a.IsStatic() || b.IsStatic()))
+			return;
+		(&mine == s_chassis ? s_chassisTouch : s_axleTouch) = true;
+	}
+	void OnContactAdded(const Body& a, const Body& b, const ContactManifold&, ContactSettings&) override { note(a, b); }
+	void OnContactPersisted(const Body& a, const Body& b, const ContactManifold&, ContactSettings&) override { note(a, b); }
+};
+static Touches s_touches;
 
 static void createVehicle()
 {
@@ -338,7 +381,7 @@ static void suspension(int a)
 		// Coils sit in seats: they push, never pull.
 		push(point, std::max(0.0f, axle.coilPreload + axle.coilRate * d + axle.coilDamping * rate));
 
-		point = travel(axle, sign * 0.5f * defender::kTrack, d, rate);
+		point = travel(axle, sign * 0.5f * kTrack, d, rate);
 		s_wheels[2 * a + side].travel = d;
 		// A stop only pushes and a strap only pulls, damping included.
 		if (d > axle.bump) {
@@ -354,7 +397,7 @@ static void suspension(int a)
 // Wheel centre frame, steered, not spinning.
 static RMat44 wheelFrame(int i)
 {
-	const float x = (i % 2 == 0 ? 0.5f : -0.5f) * defender::kTrack;
+	const float x = (i % 2 == 0 ? 0.5f : -0.5f) * kTrack;
 	return s_axles[i / 2].body->GetWorldTransform() * Mat44::sTranslation(Vec3(x, 0.0f, 0.0f))
 		* Mat44::sRotationY(s_wheels[i].steer);
 }
@@ -366,10 +409,7 @@ Surface simSurfaceAt(float x, float z)
 {
 	if (s_surfaceOverride >= 0)
 		return Surface(s_surfaceOverride);
-	const Terrain& t = s_terrain;
-	const int ix = std::clamp(int(std::lround((x - t.originX) / t.spacing)), 0, t.samples - 1);
-	const int iz = std::clamp(int(std::lround((z - t.originZ) / t.spacing)), 0, t.samples - 1);
-	return Surface(t.surfaces[size_t(iz) * t.samples + ix]);
+	return worldSurface(x, z);
 }
 
 static float magicFormula(float slip, float b, float c)
@@ -411,7 +451,9 @@ static float tyreForces(int i)
 	const float fz = std::max(0.0f, stiffness * depth - kDamping * vel.Dot(n));
 	const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * kWheelRadius * std::min(depth, kWheelRadius)));
 	const RVec3 contact(hit.mHit.mContactPointOn2);
-	w.surface = simSurfaceAt(float(contact.GetX()), float(contact.GetZ()));
+	// Static scenery carries its surface in the user data (see addStatic); ground tiles have none.
+	const uint64 tag = s_physics->GetBodyInterfaceNoLock().GetUserData(hit.mHit.mBodyID2);
+	w.surface = tag && s_surfaceOverride < 0 ? int(tag - 1) : simSurfaceAt(float(contact.GetX()), float(contact.GetZ()));
 	const SurfaceInfo& ground = kSurfaces[w.surface];
 	const float vsx = w.omega * kWheelRadius - vx;
 
@@ -724,8 +766,10 @@ void simInit()
 
 	s_physics = std::make_unique<PhysicsSystem>();
 	s_physics->Init(1024, 0, 1024, 1024, *s_broadPhaseLayers, *s_objectVsBroadPhaseFilter, *s_objectLayerFilter);
+	s_physics->SetContactListener(&s_touches);
+	s_chassisContacts = s_axleContacts = 0;
 
-	createTerrain();
+	// The ground tiles arrive on the first step, around wherever simPlace put the truck.
 	createVehicle();
 	simPlace(0.0f, 0.0f, 0.0f);
 	s_physics->OptimizeBroadPhase();
@@ -734,6 +778,9 @@ void simInit()
 void simShutdown()
 {
 	destroyVehicle();
+	worldPoolDrain(); // tiles still being built would be freed under the pool's feet
+	s_tiles.clear();
+	s_lookTx = INT_MIN;
 	s_physics.reset();
 	s_objectVsBroadPhaseFilter.reset();
 	s_objectLayerFilter.reset();
@@ -772,6 +819,7 @@ void simStep(const DriverInput& input)
 		}
 	}
 
+	updateTiles();
 	steer(input.steer);
 	suspension(0);
 	suspension(1);
@@ -787,7 +835,10 @@ void simStep(const DriverInput& input)
 	const Vec3 v = s_chassis->GetLinearVelocity();
 	s_chassis->AddForce(-0.5f * kAirDensity * s_params.dragArea * v.Length() * v, s_chassis->GetCenterOfMassPosition());
 
+	s_chassisTouch = s_axleTouch = false;
 	s_physics->Update(kSimStep, 1, s_tempAllocator.get(), s_jobSystem.get());
+	s_chassisContacts += s_chassisTouch;
+	s_axleContacts += s_axleTouch;
 }
 
 void simToggleLowRange()
@@ -835,30 +886,54 @@ void simOverrideSurface(int surface)
 	s_surfaceOverride = surface;
 }
 
-static void addStatic(const ShapeSettings& settings, RVec3Arg position, QuatArg rotation)
+static uint32_t addStatic(const ShapeSettings& settings, RVec3Arg position, QuatArg rotation, Surface surface = kRock)
 {
 	const ShapeSettings::ShapeResult shape = settings.Create();
 	if (shape.HasError())
-		return;
+		return BodyID().GetIndexAndSequenceNumber();
 	BodyCreationSettings body(shape.Get(), position, rotation, EMotionType::Static, Layers::kStatic);
-	body.mFriction = kSurfaces[kRock].mu;
-	s_physics->GetBodyInterface().CreateAndAddBody(body, EActivation::DontActivate);
+	body.mFriction = kSurfaces[surface].mu;
+	body.mUserData = uint64(surface) + 1; // the tyre model's surface (tyreForces)
+	return s_physics->GetBodyInterface().CreateAndAddBody(body, EActivation::DontActivate).GetIndexAndSequenceNumber();
 }
 
-void simAddTrunk(float x, float z, float radius, float height)
+uint32_t simAddTrunk(float x, float z, float radius, float height)
 {
-	addStatic(CylinderShapeSettings(0.5f * height, radius), RVec3(x, simTerrainHeight(x, z) + 0.5f * height, z),
+	return addStatic(CylinderShapeSettings(0.5f * height, radius), RVec3(x, simTerrainHeight(x, z) + 0.5f * height, z),
 		Quat::sIdentity());
 }
 
-void simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count)
+uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count)
 {
 	Array<Vec3> hull;
 	hull.reserve(size_t(count));
 	for (int i = 0; i < count; ++i)
 		hull.push_back(scale * Vec3(points[3 * i], points[3 * i + 1], points[3 * i + 2]));
-	addStatic(ConvexHullShapeSettings(hull), RVec3(x, simTerrainHeight(x, z) - sink, z),
+	return addStatic(ConvexHullShapeSettings(hull), RVec3(x, simTerrainHeight(x, z) - sink, z),
 		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
+}
+
+uint32_t simAddMesh(const float* xyz, int vertices, const uint32_t* indices, int triangles, Surface surface)
+{
+	VertexList verts;
+	verts.reserve(size_t(vertices));
+	for (int i = 0; i < vertices; ++i)
+		verts.push_back(Float3(xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]));
+	IndexedTriangleList tris;
+	tris.reserve(size_t(triangles));
+	for (int i = 0; i < triangles; ++i)
+		tris.push_back(IndexedTriangle(indices[3 * i], indices[3 * i + 1], indices[3 * i + 2]));
+	return addStatic(MeshShapeSettings(verts, tris), RVec3::sZero(), Quat::sIdentity(), surface);
+}
+
+void simRemoveStatic(uint32_t handle)
+{
+	const BodyID id(handle);
+	if (id.IsInvalid())
+		return;
+	BodyInterface& bodies = s_physics->GetBodyInterface();
+	bodies.RemoveBody(id);
+	bodies.DestroyBody(id);
 }
 
 void simPlace(float x, float z, float yawDeg)
@@ -923,7 +998,9 @@ void simApplyParams()
 	const RVec3 pos = chassis.GetTranslation();
 	destroyVehicle();
 	createVehicle();
-	s_physics->GetBodyInterfaceNoLock().SetFriction(s_terrainId, s_params.surfaceMu);
+	for (auto& [key, t] : s_tiles)
+		if (!t->body.IsInvalid())
+			s_physics->GetBodyInterfaceNoLock().SetFriction(t->body, s_params.surfaceMu);
 	simPlace(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())));
 }
 
@@ -975,19 +1052,19 @@ bool simSaveParams(const char* path)
 	return std::fclose(f) == 0;
 }
 
-const Terrain& simTerrain()
-{
-	return s_terrain;
-}
-
 float simTerrainHeight(float x, float z)
 {
-	const Terrain& t = s_terrain;
-	const float fx = std::clamp((x - t.originX) / t.spacing, 0.0f, float(t.samples - 1) - 0.001f);
-	const float fz = std::clamp((z - t.originZ) / t.spacing, 0.0f, float(t.samples - 1) - 0.001f);
+	// Bilinear on the tile's 1 m grid, so it agrees with the collision mesh; the function itself
+	// where nothing is resident (camera, scenery placement far from the truck).
+	const auto it = s_tiles.find(tileKey(tileIndex(x), tileIndex(z)));
+	if (it == s_tiles.end() || it->second->state.load(std::memory_order_acquire) != 2)
+		return worldHeight(x, z);
+	const Tile& t = *it->second;
+	const float fx = std::min(x - float(t.tx) * kLeafSize, kLeafSize - 0.001f);
+	const float fz = std::min(z - float(t.tz) * kLeafSize, kLeafSize - 0.001f);
 	const int ix = int(fx), iz = int(fz);
 	const float tx = fx - float(ix), tz = fz - float(iz);
-	auto h = [&](int px, int pz) { return t.heights[size_t(pz) * t.samples + px]; };
+	auto h = [&](int px, int pz) { return t.heights[size_t(pz) * kTileSamples + px]; };
 	return (h(ix, iz) * (1 - tx) + h(ix + 1, iz) * tx) * (1 - tz)
 		+ (h(ix, iz + 1) * (1 - tx) + h(ix + 1, iz + 1) * tx) * tz;
 }
@@ -1003,7 +1080,7 @@ SimStatus simStatus()
 {
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs, s_tractionControl, s_absActive,
-		s_tcActive, s_handBrake, s_tyrePressure, s_throttle};
+		s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts, s_axleContacts};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)

@@ -1,0 +1,31 @@
+#pragma once
+
+// Player-facing graphics options, edited in the pause menu and kept in a small JSON file.
+struct GraphicsSettings
+{
+	int resolution = 2;    // render size cap: 0 1280x720, 1 1600x900, 2 1920x1080
+	int antiAliasing = 2;  // 0 off, 1 MSAA 2x, 2 MSAA 4x, 3 MSAA 8x
+	bool vsync = true;
+	int frameCap = 1;      // 0 30 fps, 1 60 fps, 2 none
+	bool shadows = true;
+	int terrainDetail = 1; // 0 low, 1 medium, 2 high (high is for the 30 fps target)
+	int foliageDetail = 1; // 0 low, 1 medium, 2 high
+	int viewDistance = 1;  // 0 near, 1 normal, 2 far
+	bool showStats = true; // the debug text lines at the top of the screen
+
+	bool operator==(const GraphicsSettings&) const = default;
+};
+
+GraphicsSettings& settings();
+// 0 low, 1 medium (both 60 fps at 1080p on this Mac), 2 high (30 fps, capped there); keeps showStats.
+void settingsPreset(int level);
+bool settingsLoad(const char* path);
+bool settingsSave(const char* path);
+
+// What the levels mean to the systems that use them.
+void settingsRenderSize(int& maxWidth, int& maxHeight);
+float settingsTerrainRange();   // LOD range in node sizes
+float settingsFoliageScale();   // > 1 makes every foliage LOD threshold stricter
+float settingsFogDensity();     // per metre
+void settingsGrass(float& range, float& density); // grass field reach (m) and density (0..1)
+double settingsFramePeriod();   // s, 0 when uncapped

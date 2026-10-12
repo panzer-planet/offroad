@@ -9,7 +9,7 @@
 
 ## Textures
 
-Ground textures from [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/)
+Ground and obstacle textures from [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/)
 (no attribution required; credited anyway), 1k diffuse maps in `assets/textures/`:
 
 | File | Poly Haven asset | Author |
@@ -20,6 +20,8 @@ Ground textures from [Poly Haven](https://polyhaven.com), [CC0](https://creative
 | sand.jpg | [Sand 01](https://polyhaven.com/a/sand_01) | Rob Tuytel |
 | mud.jpg | [Brown Mud 03](https://polyhaven.com/a/brown_mud_03) | Rob Tuytel |
 | gravel.jpg | [Gravel Floor](https://polyhaven.com/a/gravel_floor) | Jenelle van Heerden, Matterfield |
+| concrete.jpg | [Concrete Floor 01](https://polyhaven.com/a/concrete_floor_01) (proving ground obstacles) | Rob Tuytel |
+| bark.jpg | [Bark Brown 02](https://polyhaven.com/a/bark_brown_02) (proving ground logs) | Rob Tuytel |
 
 ## Scenery models
 
@@ -31,3 +33,16 @@ and exported to `assets/models/foliage/`:
 | tree_syringa.glb | [Tree Small 02](https://polyhaven.com/a/tree_small_02) (*Burkea africana*, wild syringa) | Rico Cilliers |
 | boulder_karoo.glb | [Namaqualand Boulder 03](https://polyhaven.com/a/namaqualand_boulder_03) | Dario Barresi, Jenelle van Heerden |
 | grass_tuft.glb | [Grass Medium 02](https://polyhaven.com/a/grass_medium_02) (one tuft) | Rico Cilliers |
+| tussock.glb | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (three tall tufts, mixed with its dry map) | Rico Cilliers, Rob Tuytel |
+| shrub_rooibos.glb | [Wild Rooibos Bush](https://polyhaven.com/a/wild_rooibos_bush) (variant c, plus a decimated far version) | James Ray Cock, Jenelle van Heerden |
+| rock_namaqua.glb | [Namaqualand Boulder 02](https://polyhaven.com/a/namaqualand_boulder_02) (decimated to 1.5k faces) | Greg Zaal, Rico Cilliers |
+| aloe_quiver.glb | [Quiver Tree 02](https://polyhaven.com/a/quiver_tree_02) (decimated to 2.5k triangles, stands in for the pass's aloes) | Dario Barresi, Rico Cilliers |
+
+Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb and shrub_rooibos.glb.
+
+## Elevation data
+
+- **Sani Pass** (`assets/maps/sani/`): Copernicus DEM GLO-30, resampled by `tools/import_dem.py`.
+  Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH
+  2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved. Fetched from
+  the public [AWS Open Data bucket](https://registry.opendata.aws/copernicus-dem/).

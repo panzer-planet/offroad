@@ -20,7 +20,7 @@ namespace
 
 	// Targets from the game thread; the audio thread eases towards them.
 	std::atomic<float> g_rpm{750.0f}, g_throttle{0.0f}, g_speed{0.0f}, g_scrub{0.0f}, g_gravel{0.0f};
-	std::atomic<bool> g_muted{false};
+	std::atomic<bool> g_muted{false}, g_paused{false};
 
 	// Two-pole resonator: rings at frequency f with bandwidth bw (Hz) when struck.
 	struct Resonator
@@ -72,7 +72,8 @@ namespace
 			speed += (g_speed.load(std::memory_order_relaxed) - speed) * ease;
 			scrub += (g_scrub.load(std::memory_order_relaxed) - scrub) * ease;
 			gravel += (g_gravel.load(std::memory_order_relaxed) - gravel) * ease;
-			volume += ((g_muted.load(std::memory_order_relaxed) ? 0.0f : 1.0f) - volume) * ease;
+			const bool silent = g_muted.load(std::memory_order_relaxed) || g_paused.load(std::memory_order_relaxed);
+			volume += ((silent ? 0.0f : 1.0f) - volume) * ease;
 
 			// Engine, built like a diesel sounds: each firing stroke is a hard knock (compression ignition)
 			// that rings the block and exhaust, a little different per cylinder and not quite on time.
@@ -214,4 +215,9 @@ void audioUpdate(float rpm, float throttle, float speed, float scrub, float grav
 void audioToggleMute()
 {
 	g_muted.store(!g_muted.load());
+}
+
+void audioSetPaused(bool paused)
+{
+	g_paused.store(paused);
 }

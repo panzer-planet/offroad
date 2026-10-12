@@ -1,0 +1,68 @@
+#pragma once
+
+#include "sim.h"
+
+#include <functional>
+#include <vector>
+
+// The ground as a function of position, for every consumer (physics tiles, render nodes, scenery).
+// A map is the procedural "testground" or assets/maps/<name>/ from tools/import_dem.py: a 32 m DEM
+// crop plus deterministic detail noise. See PLAN.md, M7.
+struct MapInfo
+{
+	const char* name = nullptr; // null until worldLoad
+	float size;                 // m across, kLeafSize << levels; the map spans -size/2 .. size/2
+	float spawnX, spawnZ, spawnHeading; // heading in degrees from +Z towards +X
+	bool real;                  // DEM map: no course, markers or scenery yet (stage 4/6)
+};
+// mapDir holds <name>/map.json + height.r16; ignored for "testground". False if the files are missing.
+bool worldLoad(const char* name, const char* mapDir);
+void worldUnload(); // also stops the worker pool
+const MapInfo& worldMap();
+
+constexpr float kLeafSize = 64.0f; // m: a physics tile, and the finest render node
+
+// Ground height. spacing is the caller's sample spacing: detail noise with wavelengths under
+// 2 x spacing is left out, so a coarse LOD mesh doesn't alias the 1 m bumps and the geomorph fades
+// them in. Physics samples at 1 m. Pure and thread-safe.
+float worldHeight(float x, float z, float spacing = 1.0f);
+// Rise over run of the DEM (no detail noise): what surface and texture choice are based on, so
+// every LOD level agrees and the ground under the tyre is what's drawn.
+float worldSlope(float x, float z);
+Surface worldSurface(float x, float z);
+// Metres above sea level (the testground sits at 0) and 0..1 how much water drains past (x, z):
+// 0 on ridges, ~0.5 at a small stream, 1 at a river; from the DEM flow accumulation.
+float worldAltitude(float x, float z);
+float worldWetness(float x, float z);
+// Quadtree over the map: level 0 nodes are kLeafSize m, each level doubles; the root is the map.
+int worldLevels();
+// Height bounds (with margin) of node (level, ix, iz), for culling and LOD distance.
+void worldNodeBounds(int level, int ix, int iz, float& lo, float& hi);
+
+// Render LOD selection (CDLOD-style), pure so it can be tested headless.
+struct WorldNode
+{
+	int level, ix, iz;
+};
+// A level's range is a few node sizes (2 by default, the graphics setting picks 1.5-3); a node draws
+// morphed into its parent's shape over the last part of it. Crack-free needs morph start
+// >= 0.5 + size / (2 x range) (see PLAN.md); worldMorphStart() keeps 0.05 above that.
+void worldSetRangeFactor(float factor);
+float worldMorphStart(); // fraction of a node's range
+float worldNodeRange(int level);
+void worldNodeBox(const WorldNode& node, float min[3], float max[3]);
+float worldBoxDistance(const float p[3], const float min[3], const float max[3]);
+// Frustum planes (ax + by + cz + d >= 0 inside) from a column-major view-projection, and a box test.
+void worldFrustumPlanes(const float* viewProj, float planes[6][4]);
+bool worldBoxInFrustum(const float planes[6][4], const float min[3], const float max[3]);
+// The nodes to draw from eye: a node splits when it is within its children's range and resident()
+// says all four are there (it is called for each child, so the caller can touch and request them).
+// viewProj (column-major) culls against the frustum; null means draw everything.
+void worldSelect(const float eye[3], const float* viewProj,
+	const std::function<bool(const WorldNode&, float distance)>& resident, std::vector<WorldNode>& out);
+
+// Worker pool shared by physics tiles and render nodes; lower priority runs first. Threads start
+// on first use. Jobs must not touch Jolt bodies or bgfx: hand results back to the main thread.
+void worldPoolPush(int priority, std::function<void()> job);
+// Blocks until every queued job has run; call before freeing anything a job may write to.
+void worldPoolDrain();

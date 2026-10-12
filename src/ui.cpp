@@ -1,24 +1,29 @@
 #include "ui.h"
 #include "course.h"
 #include "render.h"
+#include "settings.h"
 #include "sim.h"
 
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <implot.h>
 
+#include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 static std::string s_paramsPath;
 static std::filesystem::file_time_type s_paramsTime;
 static std::string s_paramsMessage;
 // Sliders edit this; Apply/Save copy it into the live params so the truck never runs half-applied.
 static VehicleParams s_draft;
-static bool s_visible = true;
+static bool s_visible = !std::getenv("OFFROAD_SHOTS"); // F1; measuring screenshots want the view clear
 
 // Rolling telemetry history for the plots, one sample per frame.
 constexpr int kHistory = 1200;
@@ -445,7 +450,189 @@ static void dashboard(float t, bool autopilot)
 	lamp(dl, ImVec2(rx, y), lampSize, "ABS ACTIVE", st.absActive, amber);
 }
 
-void uiFrame(double simTime, const FrameStats& stats, bool autopilot)
+// Pause menu: a main page plus graphics and controls pages.
+static int s_page; // 0 main, 1 graphics, 2 controls
+static int s_renderWidth = 1920, s_renderHeight = 1080;
+
+void uiSetRenderSize(int width, int height)
+{
+	s_renderWidth = width;
+	s_renderHeight = height;
+}
+
+static bool menuButton(const char* label)
+{
+	return ImGui::Button(label, ImVec2(-FLT_MIN, 0.0f));
+}
+
+static UiAction pauseMenu()
+{
+	const ImGuiIO& io = ImGui::GetIO();
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 110));
+	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.45f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(ImVec2(s_page == 0 ? 300.0f : 460.0f, 0.0f));
+	ImGui::Begin("##pause", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::SetWindowFontScale(1.3f);
+	UiAction action = UiAction::None;
+	if (s_page == 0) {
+		ImGui::TextUnformatted("PAUSED");
+		ImGui::Separator();
+		if (menuButton("Resume"))
+			action = UiAction::Resume;
+		if (menuButton("Restart at the start"))
+			action = UiAction::Restart;
+		if (menuButton("Graphics"))
+			s_page = 1;
+		if (menuButton("Controls"))
+			s_page = 2;
+		ImGui::Separator();
+		if (menuButton("Quit"))
+			action = UiAction::Quit;
+	} else if (s_page == 1) {
+		static const char* const kLevels[] = {"Low", "Medium", "High"};
+		static const char* const kResolutions[] = {"1280 x 720", "1600 x 900", "1920 x 1080"};
+		static const char* const kAa[] = {"Off", "MSAA 2x", "MSAA 4x", "MSAA 8x"};
+		static const char* const kDistances[] = {"Near", "Normal", "Far"};
+		GraphicsSettings& s = settings();
+		ImGui::TextUnformatted("GRAPHICS");
+		ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90.0f);
+		ImGui::Text("%3.0f fps", io.Framerate);
+		ImGui::Separator();
+		ImGui::TextUnformatted("Preset");
+		for (int level = 0; level < 3; ++level) {
+			ImGui::SameLine();
+			if (ImGui::Button(kLevels[level]))
+				settingsPreset(level);
+		}
+		ImGui::PushItemWidth(200.0f);
+		ImGui::Combo("Resolution", &s.resolution, kResolutions, 3);
+		ImGui::Combo("Anti-aliasing", &s.antiAliasing, kAa, 4);
+		ImGui::Combo("Terrain detail", &s.terrainDetail, kLevels, 3);
+		ImGui::Combo("Foliage detail", &s.foliageDetail, kLevels, 3);
+		ImGui::Combo("View distance", &s.viewDistance, kDistances, 3);
+		ImGui::PopItemWidth();
+		ImGui::Checkbox("Shadows", &s.shadows);
+		ImGui::Checkbox("VSync", &s.vsync);
+		static const char* const kCaps[] = {"30 fps", "60 fps", "Off"};
+		ImGui::PushItemWidth(200.0f);
+		ImGui::Combo("Frame rate cap", &s.frameCap, kCaps, 3);
+		ImGui::PopItemWidth();
+		ImGui::Checkbox("Performance stats", &s.showStats);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+		ImGui::TextWrapped("Changes apply now and are saved when you leave the menu.");
+		ImGui::PopStyleColor();
+		ImGui::Separator();
+		if (menuButton("Back"))
+			s_page = 0;
+	} else {
+		static const char* const kControls[][2] = {
+			{"W / S", "throttle / brake, reverse when stopped"}, {"A / D", "steer"}, {"Space", "handbrake"},
+			{"L", "low range"}, {"C", "centre diff lock"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
+			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},
+			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "mute"},
+			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
+			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"Esc", "pause"},
+		};
+		ImGui::TextUnformatted("CONTROLS");
+		ImGui::Separator();
+		if (ImGui::BeginTable("##controls", 2)) {
+			for (const auto& row : kControls) {
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(row[0]);
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(row[1]);
+			}
+			ImGui::EndTable();
+		}
+		ImGui::Separator();
+		if (menuButton("Back"))
+			s_page = 0;
+	}
+	ImGui::End();
+	return action;
+}
+
+struct Label
+{
+	float pos[3];
+	std::string text;
+	bool big;
+};
+static std::vector<Label> s_labels;
+static std::string s_panel, s_warning;
+
+void uiLabel(const float pos[3], const char* text, bool big)
+{
+	s_labels.push_back({{pos[0], pos[1], pos[2]}, text, big});
+}
+
+void uiPanel(const char* text, const char* warning)
+{
+	s_panel = text;
+	s_warning = warning;
+}
+
+// Labels projected onto the screen, faded out with distance; the panel top centre, the warning under it.
+static void provingOverlay()
+{
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	const ImVec2 display = ImGui::GetIO().DisplaySize;
+	ImFont* font = ImGui::GetFont();
+	float vp[16];
+	renderViewProj(vp);
+	for (const Label& l : s_labels) {
+		const float* p = l.pos;
+		const float cx = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
+		const float cy = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+		const float cw = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15]; // distance in front of the eye
+		if (cw < 2.0f || cw > 120.0f)
+			continue;
+		const int alpha = int(255.0f * std::clamp((120.0f - cw) / 40.0f, 0.0f, 1.0f));
+		float size = ImGui::GetFontSize() * (l.big ? 1.7f : 1.15f) * std::clamp(30.0f / cw, 0.7f, 1.4f);
+		ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.text.c_str());
+		if (l.big) { // fit the 2.6 m board, less a margin: metres x focal length / distance
+			const float board = 2.4f * 0.5f * display.y * 1.732f / cw; // 60 deg fov
+			if (extent.x > board) {
+				size *= board / extent.x;
+				extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.text.c_str());
+			}
+			if (size < 6.0f)
+				continue;
+		}
+		const ImVec2 at((cx / cw * 0.5f + 0.5f) * display.x - 0.5f * extent.x, (0.5f - cy / cw * 0.5f) * display.y - 0.5f * extent.y);
+		if (l.big) // on the yellow sign board
+			dl->AddText(font, size, at, IM_COL32(20, 20, 20, alpha), l.text.c_str());
+		else {
+			dl->AddRectFilled(ImVec2(at.x - 5.0f, at.y - 2.0f), ImVec2(at.x + extent.x + 5.0f, at.y + extent.y + 2.0f),
+				IM_COL32(10, 11, 14, alpha * 3 / 4), 4.0f);
+			dl->AddText(font, size, at, IM_COL32(255, 220, 40, alpha), l.text.c_str());
+		}
+	}
+	s_labels.clear();
+	float y = 100.0f; // under the HUD text lines
+	if (!s_panel.empty()) {
+		const float size = ImGui::GetFontSize() * 1.1f;
+		const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s_panel.c_str());
+		const ImVec2 at(0.5f * (display.x - extent.x), y);
+		dl->AddRectFilled(ImVec2(at.x - 12.0f, at.y - 8.0f), ImVec2(at.x + extent.x + 12.0f, at.y + extent.y + 8.0f),
+			IM_COL32(10, 11, 14, 215), 10.0f);
+		dl->AddText(font, size, at, IM_COL32(235, 235, 235, 255), s_panel.c_str());
+		y += extent.y + 24.0f;
+	}
+	if (!s_warning.empty()) {
+		const float size = ImGui::GetFontSize() * 2.2f;
+		const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s_warning.c_str());
+		const ImVec2 at(0.5f * (display.x - extent.x), y);
+		dl->AddRectFilled(ImVec2(at.x - 14.0f, at.y - 6.0f), ImVec2(at.x + extent.x + 14.0f, at.y + extent.y + 6.0f),
+			IM_COL32(150, 20, 20, 230), 8.0f);
+		dl->AddText(font, size, at, IM_COL32(255, 255, 255, 255), s_warning.c_str());
+	}
+	s_panel.clear();
+	s_warning.clear();
+}
+
+UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
 	// ponytail: polls mtime every frame; one stat() is cheap next to 16 ms.
@@ -456,16 +643,42 @@ void uiFrame(double simTime, const FrameStats& stats, bool autopilot)
 	record(t, stats);
 
 	ImGui_ImplGlfw_NewFrame();
+	// The backbuffer is the window's size in points, capped (main.cpp, graphics setting), not Retina
+	// pixels: scale ImGui's point coordinates onto it.
+	ImGuiIO& io = ImGui::GetIO();
+	if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+		io.DisplayFramebufferScale = ImVec2(float(s_renderWidth) / io.DisplaySize.x, float(s_renderHeight) / io.DisplaySize.y);
 	ImGui::NewFrame();
+	UiAction action = UiAction::None;
+	// Esc pauses; in the menu it steps back a page, then resumes.
+	if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+		if (!paused)
+			action = UiAction::Pause;
+		else if (s_page != 0)
+			s_page = 0;
+		else
+			action = UiAction::Resume;
+	}
 	if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
 		s_visible = !s_visible;
 	if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
 		saveRecording();
-	if (s_visible) {
+	if (s_visible && !paused) {
 		telemetryWindow(t);
 		paramsWindow();
 	}
+	if (!paused)
+		provingOverlay(); // first, so the dashboard covers labels behind it
+	s_labels.clear();
 	dashboard(t, autopilot);
+	if (paused) {
+		const UiAction chosen = pauseMenu();
+		if (chosen != UiAction::None)
+			action = chosen;
+	} else {
+		s_page = 0;
+	}
 	ImGui::Render();
 	renderImgui(ImGui::GetDrawData());
+	return action;
 }

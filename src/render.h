@@ -27,10 +27,42 @@ struct Mesh
 bool renderInit(void* nwh, void* ndt, int width, int height);
 void renderShutdown();
 void renderResize(int width, int height);
+// Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x.
+void renderSetOptions(bool vsync, int msaa, int cascades);
+// Everything the lit shaders know about the light, set once a frame (before renderBeginFrame) and
+// read by every lit shader through u_light (lighting.sh). The defaults are the fixed midday look;
+// time of day will fill it from the sun's position. Nothing else may hard-code a light colour.
+struct Lighting
+{
+	float sunDir[3] = {0.4f, 0.8f, 0.3f};          // towards the sun, normalised on use
+	float sunColor[3] = {1.0f, 0.95f, 0.85f};
+	float sunGlow[3] = {0.35f, 0.315f, 0.245f};    // sky brightening round the sun
+	float skyZenith[3] = {0.30f, 0.50f, 0.80f};
+	float skyHorizon[3] = {0.604f, 0.722f, 0.831f};
+	float ambientSky[3] = {0.42f, 0.5f, 0.6f};     // hemisphere ambient from above
+	float ambientGround[3] = {0.22f, 0.2f, 0.17f}; // and from below
+	float fogColor[3] = {0.604f, 0.722f, 0.831f};
+	float fogDensity = 0.00025f;                    // per metre (graphics setting)
+	float clearColor[3] = {0.604f, 0.722f, 0.831f};
+};
+void renderSetLighting(const Lighting& lighting);
 // Right-handed, y-up, matching Jolt.
 // focus: where the sun's shadow map is centred (the truck); it covers 40 m either side.
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);
+// Sun shadows: up to 3 cascades fitted to slices of the view frustum (see renderSetOptions).
+// Casters say which cascades they cast into with a bit mask; kShadowNear = the first two (things
+// near the truck), kShadowAll = every cascade. The cascade's bounding sphere, for picking casters.
+constexpr int kMaxCascades = 3;
+constexpr int kShadowNear = 0x3, kShadowAll = 0x7;
+int renderShadowCascades();
+// The cascades a caster within radius of centre can shadow anything in. Receivers pick their cascade
+// by distance from the eye, so a caster only goes into those whose distance band its reach overlaps:
+// the truck seen from the chase camera needs only the first.
+int renderShadowMask(const float centre[3], float radius);
+void renderShadowSphere(int cascade, float centre[3], float& radius);
 void renderEndFrame();
+// Writes the next frame to path as a TGA (for measuring scripts).
+void renderScreenshot(const char* path);
 
 struct ImDrawData;
 // Call after ImGui::CreateContext / before DestroyContext.
@@ -39,20 +71,48 @@ void renderImguiShutdown();
 // Draws over the 3D view. Call between renderBeginFrame and renderEndFrame.
 void renderImgui(ImDrawData* data);
 
-// Terrain vertices carry blend weights for the ground textures, in the order
-// grass, earth, rock, sand (weights, 0-255) then mud, gravel (mudGravel, 0-1).
+// Terrain vertices carry blend weights for the ground textures (0-255) in the order grass, earth,
+// rock, sand (weights) then mud, gravel, plus the grass field's density and colour bias there
+// (weights2, grassAt), and the height the parent LOD level gives at this vertex, for the geomorph
+// (terrain.cpp).
 constexpr int kGroundTextures = 6;
 struct TerrainVertex
 {
 	float x, y, z;
 	float nx, ny, nz;
-	uint32_t weights;
-	float mud, gravel;
+	uint32_t weights, weights2;
+	float parentY, pad;
 };
-Mesh meshCreateTerrain(const std::vector<TerrainVertex>& verts, const std::vector<uint32_t>& indices);
+const bgfx::VertexLayout& terrainVertexLayout();
 // JPEG/PNG from disk, mipmapped. Invalid handle if it can't be read.
 bgfx::TextureHandle textureLoadFile(const char* path);
-void meshDrawTerrain(const Mesh& mesh, const bgfx::TextureHandle textures[kGroundTextures], const float model[16]);
+// One terrain node, in world space. lod: eye xyz, then morph start and 1 / morph length (m).
+void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib,
+	const bgfx::TextureHandle textures[kGroundTextures], const float lod[8], int shadowMask);
+// This frame's view-projection (column-major), for culling.
+void renderViewProj(float out[16]);
+
+// Instanced scenery: one TexturedVertex mesh drawn count times. An instance is the model matrix's
+// four columns (xyz of the first three; the fourth is the translation) with the fade in col0.w:
+// (0, 1] keeps the pixels whose screen noise is under it, [-1, 0) the others, 1 = solid.
+struct Instance
+{
+	float col0[4], col1[4], col2[4], col3[4];
+};
+void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
+	int count, int shadowMask);
+// Impostor cards from an atlas of 8 azimuth views: instance col0 = (x, y, z, fade),
+// col1 = (yaw radians, card size m, card centre height m, 0). Face the eye, no shadows.
+void meshDrawImpostors(bgfx::TextureHandle atlas, const Instance* instances, int count, const float eye[3]);
+
+// Grass (grass.cpp): a clump mesh (TexturedVertex, unit height; u = per-blade random) drawn for
+// count instances from a static buffer of grassInstanceLayout: (x, y, z, yaw, height m, scale,
+// colour bias, rnd). renderSetGrass, once a frame before the grass and the terrain: the season's
+// greenness (0 straw .. 1 green), full density out to fadeStart m and none past fadeEnd, the preset
+// density, and up to 8 spheres (x, y, z, radius) the blades lean away from.
+const bgfx::VertexLayout& grassInstanceLayout();
+void renderSetGrass(float season, float fadeStart, float fadeEnd, float density, const float push[8][4]);
+void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count);
 
 struct Billboard
 {
@@ -74,6 +134,6 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 // material: rgb tints the texture, a is the alpha cut-off (0 for opaque). metalRough is the glTF
 // texture (green roughness, blue metalness), scaled by pbr.x (roughness) and pbr.y (metallic).
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
-	const float material[4], const float pbr[4], const float model[16], bool castShadow = true);
+	const float material[4], const float pbr[4], const float model[16], int shadowMask = kShadowAll);
 // opacity < 1 blends; draw those last.
 void meshDraw(const Mesh& mesh, const float model[16], float opacity = 1.0f);
