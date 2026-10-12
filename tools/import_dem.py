@@ -9,7 +9,7 @@
 # uint16 heights above the crop's minimum. Spawn defaults to the map centre, heading 0 = north.
 # --sea: GLO-30 has the sea flat at 0 m; it gets a seabed from the distance to land (a ~1:30 beach shelf,
 # then steeper, down to a cap) and map.json says "seaLevel": 0.
-#   tools/.venv/bin/python -I tools/import_dem.py cape -34.07 18.65 64 --sea --spawn -34.30 18.45 180
+#   tools/.venv/bin/python -I tools/import_dem.py cape -34.07 18.65 64 --sea --rainfall winter --spawn -34.30 18.45 180
 # Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH
 # 2014-2018, provided under COPERNICUS by the European Union and ESA; see CREDITS.md.
 import argparse
@@ -34,6 +34,7 @@ parser.add_argument("lon", type=float)
 parser.add_argument("size_km", type=float)
 parser.add_argument("--spawn", nargs=3, type=float, metavar=("LAT", "LON", "HEADING"))
 parser.add_argument("--sea", action="store_true")
+parser.add_argument("--rainfall", choices=["summer", "winter"], help="map.json \"rainfall\": the grass's season curve")
 args = parser.parse_args()
 
 size = 64 * 2 ** math.ceil(math.log2(args.size_km * 1000.0 / 64.0))  # 16 km -> 16384 m
@@ -123,6 +124,7 @@ with open(os.path.join(out, "map.json"), "w") as f:
 		"heightOffset": offset, "heightScale": scale,
 		"spawn": [round(spawn_x, 1) or 0.0, round(spawn_z, 1) or 0.0], "heading": spawn[2],
 		**({"seaLevel": 0.0} if args.sea else {}),
+		**({"rainfall": args.rainfall} if args.rainfall else {}),
 		"attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
 	}, f, indent=1)
 print(f"{out}: {n} x {n} samples at {SPACING:g} m ({size} m), heights {offset:.0f} .. {heights.max():.0f} m, "

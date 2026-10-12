@@ -50,7 +50,7 @@ void main()
 	vec3 h = normalize(u_sun.xyz + v);
 	float glint = pow(max(dot(n, h), 0.0), 400.0) * 60.0 * step(0.0, u_sun.y);
 	vec3 color = mix(deep, sky, fresnel) + u_sunColor * glint * fresnel + headlights(n, v_worldPos) * 0.02;
-	// See-through near the shore (the seabed under it is tinted by depth in fs_terrain), solid where
+	// See-through near the shore (alpha to coverage; the seabed is tinted by depth in fs_terrain), solid where
 	// the glance makes it a mirror, and past the map's edge, where there's no seabed.
 	float alpha = mix(0.6, 1.0, fresnel);
 	if (max(abs(mapPos.x), abs(mapPos.z)) > u_sea.z)

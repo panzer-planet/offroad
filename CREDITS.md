@@ -50,3 +50,5 @@ Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb 
   Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH
   2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved. Fetched from
   the public [AWS Open Data bucket](https://registry.opendata.aws/copernicus-dem/).
+- **Cape Peninsula** (`assets/maps/cape/`): the same source and terms, four GLO-30 tiles (S34/S35,
+  E018/E019); the seabed is made up from the distance to the shore by `tools/import_dem.py --sea`.

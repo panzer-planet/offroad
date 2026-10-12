@@ -65,10 +65,10 @@ void main()
 	// partly see-through, fs_water).
 	if (u_sea.y > 0.0) {
 		float depth = u_sea.x - mapPos.y;
-		float swash = 0.12 * sin(u_sea.w * 0.7 + dot(xz, vec2(0.031, 0.047))) + 0.05 * sin(u_sea.w * 1.9 + xz.x * 0.11);
+		float swash = 0.04 * sin(u_sea.w * 0.7 + dot(xz, vec2(0.031, 0.047))) + 0.02 * sin(u_sea.w * 1.9 + xz.x * 0.11);
 		albedo *= mix(0.55, 1.0, smoothstep(-0.1, -1.0, depth - swash));
 		float foam = smoothstep(0.07, 0.0, abs(depth - swash)) * smoothstep(0.3, 0.8, valueNoise(xz * vec2(0.6, 2.3) + u_sea.w * 0.3));
-		albedo = mix(albedo, vec3(0.85, 0.88, 0.88), foam * step(-0.3, depth));
+		albedo = mix(albedo, vec3(0.85, 0.88, 0.88), foam * step(-0.06, depth)); // at the water's edge, not up the dry sand
 		if (depth > 0.0)
 			albedo = mix(albedo * vec3(0.6, 0.85, 0.8), vec3(0.01, 0.05, 0.06), 1.0 - exp(-depth * 0.3));
 	}

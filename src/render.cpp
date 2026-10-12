@@ -1279,8 +1279,10 @@ void renderSea()
 	bgfx::setVertexBuffer(0, s_waterGrid.vb);
 	bgfx::setIndexBuffer(s_waterGrid.ib);
 	bindLighting();
-	// Blended over the seabed, depth-tested against it but not written. ponytail: 24-bit depth, so a few
-	// km out a low shore and the sea can fight (~0.1 m of error at 1 km, see renderBeginFrame).
-	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
+	// Over the seabed by alpha to coverage, depth-tested, not written: real blending of a screenful of water
+	// into the multisampled float target cost 50-70 ms a frame on the Vega 20 at 4x (High), coverage costs
+	// nothing; it dithers over the MSAA samples, so no MSAA (Low) makes it opaque. ponytail: 24-bit depth,
+	// so a few km out a low shore and the sea can fight (~0.1 m of error at 1 km, see renderBeginFrame).
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
 	bgfx::submit(0, s_waterProgram);
 }

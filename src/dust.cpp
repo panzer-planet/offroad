@@ -60,8 +60,8 @@ void dustUpdate(float dt)
 		s_debt[i] += dt * look.rate * (spin + 0.6f * std::max(0.0f, speed - 2.0f));
 		float m[16];
 		simWheelTransform(i, m);
-		if (worldMap().sea && m[13] - simParams().wheelRadius < worldMap().seaLevel) {
-			s_debt[i] = 0.0f; // the tread is under water: nothing to throw up
+		if (worldMap().sea && m[13] - simParams().wheelRadius < worldMap().seaLevel + 0.5f) {
+			s_debt[i] = 0.0f; // in the water or on the wet sand by it: nothing to throw up
 			continue;
 		}
 		const float heading[3] = {m[8], m[9], m[10]};
