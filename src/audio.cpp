@@ -20,7 +20,7 @@ namespace
 	constexpr float kPi = 3.14159265f;
 
 	// Targets from the game thread; the audio thread eases towards them.
-	std::atomic<float> g_rpm{750.0f}, g_throttle{0.0f}, g_speed{0.0f}, g_scrub{0.0f}, g_gravel{0.0f};
+	std::atomic<float> g_rpm{750.0f}, g_throttle{0.0f}, g_firing{1.0f}, g_speed{0.0f}, g_scrub{0.0f}, g_gravel{0.0f};
 	std::atomic<bool> g_muted{false}, g_paused{false};
 	// The engine's voice: an immutable copy, swapped whole by audioSetEngine.
 	const EngineSound kDefaultEngine;
@@ -44,7 +44,7 @@ namespace
 	{
 		float sampleRate = 48000.0f;
 		const EngineSound* engine = &kDefaultEngine; // set once per callback
-		float rpm = 750.0f, throttle = 0.0f, speed = 0.0f, scrub = 0.0f, gravel = 0.0f, volume = 0.0f;
+		float rpm = 750.0f, throttle = 0.0f, firing = 1.0f, speed = 0.0f, scrub = 0.0f, gravel = 0.0f, volume = 0.0f;
 		float firePhase = 0.0f;   // 0..1 per firing (cylinders / 2 per revolution, four-stroke)
 		float halfPhase = 0.0f;   // once per revolution, for the uneven-firing rumble
 		float knock = 0.0f;       // decaying clatter burst after each firing
@@ -75,6 +75,7 @@ namespace
 			const float ease = 1.0f - std::exp(-1.0f / (0.02f * sampleRate));
 			rpm += (g_rpm.load(std::memory_order_relaxed) - rpm) * ease;
 			throttle += (g_throttle.load(std::memory_order_relaxed) - throttle) * ease;
+			firing += (g_firing.load(std::memory_order_relaxed) - firing) * ease;
 			speed += (g_speed.load(std::memory_order_relaxed) - speed) * ease;
 			scrub += (g_scrub.load(std::memory_order_relaxed) - scrub) * ease;
 			gravel += (g_gravel.load(std::memory_order_relaxed) - gravel) * ease;
@@ -86,7 +87,7 @@ namespace
 			// A faint harmonic stack underneath keeps the pitch readable.
 			const float perRev = 0.5f * float(e.cylinders); // four-stroke: every cylinder fires every other turn
 			const float fire = std::max(rpm, e.minRpm) / 60.0f * perRev;
-			const float load = e.loadIdle + e.loadThrottle * throttle;
+			const float load = (e.loadIdle + e.loadThrottle * throttle) * firing; // cranking: compression thumps only
 			const float rev = std::clamp((rpm - e.revFrom) / e.revSpan, 0.0f, 1.0f);
 			firePhase += fire / sampleRate;
 			halfPhase += fire / perRev / sampleRate;
@@ -95,14 +96,14 @@ namespace
 			// Common rail: a small pilot injection ~1 ms ahead of each main one softens the knock into a tick.
 			if (firePhase >= pilot && pilot > 0.0f) {
 				pilot = 0.0f;
-				knock = std::max(knock, e.pilotKnock);
+				knock = std::max(knock, e.pilotKnock * firing);
 			}
 			if (firePhase >= fireLength) {
 				firePhase -= fireLength;
 				fireLength = 1.0f + e.fireJitter * noise();
 				cylinder = (cylinder + 1) % e.cylinders;
 				strike = e.cylinderLevels[cylinder] * (1.0f + e.strikeJitter * noise()) * load;
-				knock = 1.0f;
+				knock = firing;
 				pilot = fireLength - e.pilotLead * fire;
 				blow += strike;
 			}
@@ -210,9 +211,10 @@ void audioShutdown()
 	g_running = false;
 }
 
-void audioUpdate(float rpm, float throttle, float speed, float scrub, float gravel)
+void audioUpdate(float rpm, float throttle, float firing, float speed, float scrub, float gravel)
 {
 	g_rpm.store(rpm, std::memory_order_relaxed);
+	g_firing.store(firing, std::memory_order_relaxed);
 	g_throttle.store(std::clamp(throttle, 0.0f, 1.0f), std::memory_order_relaxed);
 	g_speed.store(std::abs(speed), std::memory_order_relaxed);
 	g_scrub.store(scrub, std::memory_order_relaxed);

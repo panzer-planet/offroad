@@ -678,7 +678,7 @@ static UiAction pauseMenu()
 			s_page = 0;
 	} else {
 		static const char* const kControls[][2] = {
-			{"W / S", "throttle / brake, reverse when stopped"}, {"A / D", "steer"}, {"Space", "handbrake"},
+			{"W / S", "throttle / brake, reverse when stopped"}, {"A / D", "steer"}, {"Space", "handbrake on / off"}, {"I", "engine on / off"},
 			{"L", "low range (part-time 4WD: stop first)"}, {"C", "centre diff lock; 2H / 4H on a part-time 4WD"},
 			{"X / Z", "rear / front diff lock, where fitted: in low range, rear first"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
 			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},

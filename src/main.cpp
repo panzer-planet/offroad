@@ -408,7 +408,8 @@ int main(int argc, char** argv)
 	float keySteer = 0.0f;
 	bool prevLow = false, prevLock = false, prevRearLocker = false, prevFrontLocker = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
 		prevAbs = false, prevTc = false, prevAuto = false,
-		prevAirDown = false, prevAirUp = false, prevMute = false, prevLights = false;
+		prevAirDown = false, prevAirUp = false, prevMute = false, prevLights = false, prevHandBrake = false, prevEngine = false;
+	bool handBrakeOn = false; // the lever stays where it's put
 	bool prevStation[9] = {};
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
@@ -492,7 +493,8 @@ int main(int argc, char** argv)
 		const bool keys = !uiWantsKeyboard() && !frozen;
 		float throttle = axis(window, GLFW_KEY_W, GLFW_KEY_S) + axis(window, GLFW_KEY_UP, GLFW_KEY_DOWN);
 		float steer = axis(window, GLFW_KEY_D, GLFW_KEY_A) + axis(window, GLFW_KEY_RIGHT, GLFW_KEY_LEFT);
-		float handBrake = float(glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
+		bool handBrakeKey = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+		bool engineKey = glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS;
 		bool lowKey = glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS;
 		bool lockKey = glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
 		bool rearLockerKey = glfwGetKey(window, GLFW_KEY_X) == GLFW_PRESS;
@@ -509,7 +511,8 @@ int main(int argc, char** argv)
 		bool muteKey = glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS;
 		bool lightsKey = glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
 		if (!keys) {
-			throttle = steer = handBrake = 0.0f;
+			throttle = steer = 0.0f;
+			handBrakeKey = engineKey = false;
 			lowKey = lockKey = rearLockerKey = frontLockerKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = muteKey = false;
 			lightsKey = false;
 		}
@@ -523,7 +526,8 @@ int main(int argc, char** argv)
 			const float stick = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
 			if (std::abs(stick) > 0.1f)
 				padSteer = stick;
-			handBrake = std::max(handBrake, float(pad.buttons[GLFW_GAMEPAD_BUTTON_A]));
+			handBrakeKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_A] != 0;
+			engineKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_B] != 0;
 			lowKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_Y] != 0;
 			lockKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_X] != 0;
 			rearLockerKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] != 0;
@@ -542,7 +546,13 @@ int main(int argc, char** argv)
 		// Keyboard steering ramps like a real wheel instead of snapping; the stick is already analog.
 		keySteer = approach(keySteer, std::clamp(steer, -1.0f, 1.0f), 2.5f * frameDt);
 		input.steer = std::clamp(keySteer + padSteer, -1.0f, 1.0f);
-		input.handBrake = handBrake;
+		if (handBrakeKey && !prevHandBrake)
+			handBrakeOn = !handBrakeOn;
+		prevHandBrake = handBrakeKey;
+		input.handBrake = handBrakeOn ? 1.0f : 0.0f;
+		if (engineKey && !prevEngine)
+			simToggleEngine();
+		prevEngine = engineKey;
 		if (lowKey && !prevLow)
 			simToggleLowRange();
 		if (lockKey && !prevLock)
@@ -856,7 +866,8 @@ int main(int argc, char** argv)
 				scrub += std::abs(w.wheelSpeed - w.groundSpeed) + 0.2f * std::abs(w.slipAngleDeg) * std::abs(w.groundSpeed) / 57.3f;
 				gravel += w.surface == kGravel ? 0.25f : 0.0f;
 			}
-			audioUpdate(st.rpm, st.throttle, st.speedKmh / 3.6f, scrub, gravel);
+			const float firing = st.engineRunning ? 1.0f : st.engineOn ? 0.3f : 0.0f; // cranking: compression only
+			audioUpdate(st.rpm, st.throttle * firing, firing, st.speedKmh / 3.6f, scrub, gravel);
 		}
 		dustUpdate(frameDt);
 		dustDraw();
@@ -883,7 +894,7 @@ int main(int argc, char** argv)
 				simParams().absAid == VehicleParams::kAidNone ? "none" : !s.abs ? "off" : s.absActive ? "ACTIVE" : "on",
 				simParams().tcAid == VehicleParams::kAidNone ? "none" : !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 			bgfx::dbgTextPrintf(1, 2, 0x08,
-				"W/S drive  A/D steer  Space handbrake  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
+				"W/S drive  A/D steer  Space handbrake  I engine  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
 		}
 		const bgfx::Stats* gpu = bgfx::getStats();
 		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));

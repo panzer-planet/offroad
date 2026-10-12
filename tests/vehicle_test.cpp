@@ -444,6 +444,26 @@ int main()
 	check(def.kmh > 45.0f && def.yawDeg < 5.0f, "launch on dirt, TC off: km/h after 6 s", def.kmh);
 	check(def.lifted < 0.05f, "  ...rear slip after lifting off", def.lifted);
 	simToggleTractionControl();
+	// Ignition: off, the engine stops and the throttle does nothing; on, it cranks, fires and drives.
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	simToggleEngine();
+	run(2.0f, floor);
+	simBodyTransform(m);
+	const float offZ = m[14];
+	check(!simStatus().engineRunning && simStatus().rpm < 60.0f && simStatus().speedKmh < 1.0f, // in gear, held on a slope
+		"engine off: rpm after 2 s, throttle down", simStatus().rpm);
+	simToggleEngine();
+	run(0.5f, {});
+	const float cranking = simStatus().rpm;
+	check(simStatus().engineOn && !simStatus().engineRunning && cranking > 150.0f && cranking < 400.0f,
+		"engine on: cranking rpm at 0.5 s", cranking);
+	run(1.5f, {});
+	check(simStatus().engineRunning && std::abs(simStatus().rpm - simParams().idleRpm) < 100.0f,
+		"  ...idle rpm at 2 s", simStatus().rpm);
+	run(3.0f, floor);
+	simBodyTransform(m);
+	check(m[14] - offZ > 10.0f, "  ...drives off (m)", m[14] - offZ);
 
 	simShutdown();
 

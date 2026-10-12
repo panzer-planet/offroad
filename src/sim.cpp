@@ -91,6 +91,8 @@ static int s_gear; // -1 reverse, 0 neutral, 1..6
 static float s_engineOmega = VehicleParams{}.idleRpm * 2.0f * JPH_PI / 60.0f; // rad/s
 static float s_boost = 0.0f; // turbo, 0..1 of full boost
 static float s_clutchTorque;  // through the clutch last step, Nm
+static bool s_engineOn = true, s_engineRunning = true;
+static float s_crankTime;     // s on the starter
 static float s_grip[kNumWheels] = {1.0f, 1.0f, 1.0f, 1.0f};
 static bool s_lowRange;
 static bool s_centreDiffLocked; // part-time: 4H/4L, the front prop tied to the rear; open = 2H
@@ -594,10 +596,19 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 
 	// Engine: torque curve, the driver lifts during a shift, and an idle governor keeps it running.
 	const float rpm = s_engineOmega * kRpm;
-	const float governor = std::clamp((p.idleRpm - rpm) / 100.0f, 0.0f, 1.0f);
+	// Ignition: the starter cranks a stopped engine to ~250 rpm, and after a moment it fires. Without
+	// fuel it stops against its own compression and friction. ponytail: no glow plug wait, no flat battery.
+	if (s_engineOn && !s_engineRunning) {
+		s_crankTime += kSimStep;
+		if (s_crankTime > 0.7f && rpm > 150.0f)
+			s_engineRunning = true;
+	} else if (s_engineRunning && rpm < 100.0f) {
+		s_engineRunning = s_engineOn = false; // stalled
+	}
+	const float governor = s_engineRunning ? std::clamp((p.idleRpm - rpm) / 100.0f, 0.0f, 1.0f) : 0.0f;
 	// The road-speed limiter eases the throttle off over the last 2 km/h.
 	const float limited = std::min(throttle, std::clamp((p.speedLimitKmh - 3.6f * forwardSpeed()) / 2.0f, 0.0f, 1.0f));
-	const float pedal = std::max(shifting ? 0.0f : limited, governor);
+	const float pedal = s_engineRunning ? std::max(shifting ? 0.0f : limited, governor) : 0.0f;
 	// Turbo lag: boost eases towards what this rpm and throttle hold steady; until it's there, the
 	// boost's share of the torque is missing.
 	const float steadyBoost = pedal * std::clamp(rpm / p.fullBoostRpm, 0.0f, 1.0f);
@@ -606,6 +617,11 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	float te = engineTorque(rpm, pedal);
 	if (te > 0.0f)
 		te *= 1.0f - p.boostTorque * std::max(steadyBoost - s_boost, 0.0f);
+	if (!s_engineRunning) {
+		te -= 0.1f * p.maxTorque * std::clamp(rpm / 50.0f, -1.0f, 1.0f);
+		if (s_engineOn)
+			te += 0.17f * p.maxTorque * std::clamp((300.0f - rpm) / 100.0f, 0.0f, 1.0f); // starter
+	}
 	// Gear and bearing friction behind the clutch, as a share of the torque through it: it costs the
 	// engine both ways, pulling or being dragged. Last step's torque, 1 ms late.
 	te -= (1.0f - p.efficiency) * s_clutchTorque * (s_engineOmega >= 0.0f ? 1.0f : -1.0f);
@@ -631,7 +647,11 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// stopped truck doesn't creep. It also stays in while the wheels turn the engine at idle or
 	// faster, for engine braking downhill; like a real manual left in gear, that idles along at
 	// idle speed once rolling. Out while shifting, in neutral, and near a stop.
+	// Switched off it's left in gear with the clutch in, so a parked truck holds on the engine; cranking,
+	// the clutch is pressed.
 	s_clutch = ratio == 0.0f || shifting ? 0.0f
+		: !s_engineOn ? 1.0f
+		: !s_engineRunning ? 0.0f
 		: std::max(smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
 			smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm)));
 	if (s_clutch > 0.0f) {
@@ -757,6 +777,7 @@ void simInit()
 	// A fresh world: default params and controls, whatever the last run left behind.
 	s_params = {};
 	s_manual = false;
+	s_engineOn = s_engineRunning = true;
 	resetControls();
 	s_tyrePressure = s_params.nominalPressure;
 	s_surfaceOverride = -1;
@@ -906,6 +927,13 @@ void simToggleTractionControl()
 	s_tractionControl = !s_tractionControl && s_params.tcAid != VehicleParams::kAidNone;
 }
 
+void simToggleEngine()
+{
+	s_engineOn = !s_engineOn;
+	s_engineRunning = false;
+	s_crankTime = 0.0f;
+}
+
 void simToggleManual()
 {
 	s_manual = !s_manual;
@@ -1020,6 +1048,7 @@ void simPlace(float x, float z, float yawDeg)
 	s_engineOmega = p.idleRpm * 2.0f * JPH_PI / 60.0f;
 	s_boost = 0.0f;
 	s_clutchTorque = 0.0f;
+	s_engineOn = s_engineRunning = true;
 	s_gear = 0; // neutral, so it lands without driving off
 	s_shiftTimer = 0.0f;
 }
@@ -1412,7 +1441,7 @@ SimStatus simStatus()
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
 		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
-		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked};
+		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)

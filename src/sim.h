@@ -36,6 +36,7 @@ struct SimStatus
 	int chassisContacts, axleContacts;
 	bool partTime;                 // the vehicle's transfer: centreDiffLocked then means 4H/4L, else 2H
 	bool frontLocked, rearLocked;  // axle diff locks
+	bool engineOn, engineRunning;  // switched on (cranking until it runs), and firing
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
@@ -363,6 +364,8 @@ void simToggleFrontLocker();
 void simToggleAbs();
 void simToggleTractionControl();
 void simToggleManual();
+// Ignition: a stopped engine cranks on the starter and fires; a running (or cranking) one is switched off.
+void simToggleEngine();
 void simShift(int direction); // +1 up, -1 down
 // Scales one tyre's grip, e.g. 0 to put a wheel on ice. Stand-in until M5 surface materials.
 void simSetWheelGrip(int wheel, float scale);
