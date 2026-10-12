@@ -760,6 +760,24 @@ and HUD title stay Defender-only for now (steps 3 and the model part of the sche
 - Not now: multiple engines/variants per vehicle (a second file covers it); sample-based engine
   sound (`sound.engine.type = "samples"` slot reserved, implemented with the recorded-loops item).
 
+## Land Cruiser 79 single cab, 4.5 V8 (planned 2026-10-12)
+User: "let's turn it into a real cruiser", engine choice the 4.5 V8 turbo diesel (1VD-FTV).
+- Model done (`assets/models/landcruiser70.glb`, `tools/prepare_landcruiser_model.py`); geometry in
+  `vehicles/landcruiser70/vehicle.json` follows the model (3.027 m wheelbase, 1.482 m track, 0.445 m
+  tyres: a bit short, narrow and big-tyred against a real 79's 3.18 / ~1.55 / ~0.40) and stays.
+- Everything else from published LC79 figures, each with a source or a "(verify)" note like the
+  Defender's: mass and weight split (single cab, empty bin: front-heavy), CoG, drag area; 1VD-FTV
+  torque curve in absolute rpm (~430 Nm plateau, ~151 kW peak), idle/cut rpm, inertia; R151F 5-speed
+  ratios, reverse, transfer high/low, diff ratio; brakes; suspension (front coils, rear leaf springs:
+  stiffer rear rate, more rear damping; the model has coils only, so tune rate/damping to match);
+  tyres (7.50R16 or 265/70R16 class: stiffness, pressure); top speed (no electronic limiter, check
+  what gearing gives). ABS/TC slip targets like the Defender's.
+- Sound: 8 cylinders (V8 firing, cross-plane spacing as far as the synth allows), bigger displacement
+  feel, single turbo; keep the synth, just its numbers.
+- Checks: headless 0-100 km/h, 80-120, top speed, braking 100-0 against published figures (or
+  plausible ranges if none); climbs and crawl at low range on the proving ground; vehicle_test has a
+  Land Cruiser block like the Defender's benchmarks; the Defender's numbers unchanged.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
