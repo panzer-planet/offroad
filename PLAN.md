@@ -351,6 +351,52 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   synchronous part of loading.
 - **Maps:** Cape Point.
 
+## Cape Peninsula map, 64 km (plan, 2026-10-13)
+
+Requested: "a larger map", at Cape Point. A 32 km square from Cape Point north is 73 % sea (~290 km2
+of land, Sani's size), so the user chose 64 x 64 km: Cape Point to Table Mountain, the Cape Flats and
+the Hottentots Holland. Sea: wading, then the engine floods and stalls. Name `cape`.
+
+Centre about (-34.07, 18.65): south edge just below Cape Point (-34.357, 18.497), west edge in the
+Atlantic off the peninsula, north to about Bloubergstrand, east to Sir Lowry's Pass. 4 GLO-30 tiles
+(~160 MB in .cache/, gitignored; disk is tight, ~7 GB free). The city is bare terrain: no OSM, buildings
+or roads yet (stage 7).
+
+### Steps (engine side, one agent, in order)
+1. **Floating origin.** Floats resolve ~4 mm at 32 km from the centre. Physics and rendering work in
+   a local frame whose origin jumps (in whole tiles, e.g. 1024 m) to stay near the truck; world
+   functions (`worldHeight/Surface`, scenery hashes, grass cells, quadtree) keep absolute map
+   coordinates (doubles or integer cell + float offset where it matters). Camera-relative rendering
+   for terrain, scenery, grass, shadows, dust, truck. Alternative to weigh: Jolt's
+   JPH_DOUBLE_PRECISION for physics + camera-relative rendering. Check: a test drive at x = z = 30 km
+   behaves as at the origin (chassis jitter, tyre forces, determinism); no shadow crawl or vertex
+   wobble in a screenshot there.
+2. **Import with a seabed.** GLO-30 has the sea at a flat ~0 m. `import_dem.py` makes depth from the
+   distance to land: a beach shelf (~1:30) then steeper, capped at a few tens of m; heights may go
+   negative (the offset handles it). `map.json` gains `"seaLevel": 0` (no sea = absent). Quadtree
+   root and levels from the map size (check 65536 m works: levels, node cache, far plane, fog).
+3. **Sea and shore.** A water plane at sea level to the horizon (beyond the map edge too): sky
+   reflection with fresnel, small normal-mapped waves, depth tint/foam line where shallow, fog. Sand
+   below a few m above sea level near the shore; no grass or scenery under water.
+4. **Wading.** Buoyancy and drag on the chassis boxes and axles below the water line, drag on the
+   tyres; per-vehicle `engine.intakeHeight` (m above ground: stock Puma ~0.5 m wading depth; the SA
+   LC79 V8 has a snorkel - look up both). Intake under water: the engine floods and stalls (ignition
+   off) and won't restart while the intake is under. R recovers. Splash optional.
+5. **Map edge** (stage 6): a soft wall or turn-back at the map edge, so the land cut at the north and
+   east edges isn't a cliff to fall off.
+6. **In the game:** `cape` in the title screen's map list (ui.cpp kMaps), spawn somewhere drivable
+   in the Cape Point reserve, CREDITS.md. Tests: map loads, seams, spawn lands, wading stalls the
+   engine at depth and not in a shallow ford.
+
+### Fynbos (content, a second agent in parallel)
+- Per-map biome: `assets/maps/<name>/biome.json` overriding `assets/scenery/biome.json` (Sani keeps
+  the current one).
+- Fynbos look from what's here or free (Poly Haven, CC0): low shrubs, restio-like tufts, sandstone
+  boulders, milkwood-ish trees in the ravines; no paid generation. List CC-BY Sketchfab candidates
+  (proteas, restios, ericas) for the user to approve; don't import them unasked.
+- Winter rainfall: grass/terrain greenness by a per-map season curve (`map.json "rainfall":
+  "winter"`): green May-September, dry and golden in late summer.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
