@@ -80,6 +80,13 @@ float settingsFoliageScale()
 	return kScales[s_settings.foliageDetail];
 }
 
+void settingsGrass(float& range, float& density)
+{
+	static constexpr float kRanges[] = {25.0f, 40.0f, 65.0f}, kDensities[] = {0.5f, 0.7f, 1.0f};
+	range = kRanges[s_settings.foliageDetail];
+	density = kDensities[s_settings.foliageDetail];
+}
+
 float settingsFogDensity()
 {
 	// exp(-d x density): half the colour gone at 1.5 / 2.8 / 7 km.

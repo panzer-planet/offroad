@@ -1,5 +1,7 @@
 // Headless scenery checks (no bgfx): placement is deterministic, LOD choice is monotonic in
-// distance and doesn't flap at a threshold.
+// distance and doesn't flap at a threshold; grass clumps are deterministic per cell and only grow
+// on gentle dirt.
+#include "../src/grass.h"
 #include "../src/scenery.h"
 #include "../src/world.h"
 
@@ -18,13 +20,43 @@ static void check(bool ok, const char* what, float value)
 
 int main()
 {
-	for (const char* map : {"sani", "testground"}) {
+	for (const char* map : {"sani", "testground", "proving"}) {
 		if (!worldLoad(map, OFFROAD_MAP_DIR)) {
 			check(false, "map loads", 0.0f);
 			continue;
 		}
 		sceneryInit(nullptr, OFFROAD_BIOME_FILE);
-		check(sceneryKinds() >= 3, "biome kinds loaded", float(sceneryKinds()));
+		check(sceneryKinds() >= 1, "biome kinds loaded", float(sceneryKinds()));
+
+		// Grass: the same clumps for a cell every time and after a reload, and only where it may
+		// grow. Cells: the Sani tree valley, near the testground's centre, the proving ground's
+		// gravel (none) and the dirt beside it.
+		{
+			const bool proving = std::strcmp(map, "proving") == 0;
+			const int cells[2][2] = {{std::strcmp(map, "sani") == 0 ? -968 : 3, std::strcmp(map, "sani") == 0 ? 896 : -2},
+				{proving ? 14 : 5, proving ? 0 : 7}};
+			std::vector<float> ga(8 * 2000), gb(8 * 2000);
+			int clumps = 0, repeat = 1, misplaced = 0, onGravel = 0;
+			for (int c = 0; c < 2; ++c) {
+				const int na = grassCellInstances(cells[c][0], cells[c][1], ga.data(), int(ga.size()));
+				const int nb = grassCellInstances(cells[c][0], cells[c][1], gb.data(), int(gb.size()));
+				repeat &= na == nb && std::memcmp(ga.data(), gb.data(), size_t(na) * 8 * sizeof(float)) == 0;
+				worldLoad(map, OFFROAD_MAP_DIR);
+				const int nr = grassCellInstances(cells[c][0], cells[c][1], gb.data(), int(gb.size()));
+				repeat &= na == nr && std::memcmp(ga.data(), gb.data(), size_t(na) * 8 * sizeof(float)) == 0;
+				for (int i = 0; i < na; ++i) {
+					const float x = ga[size_t(i) * 8], z = ga[size_t(i) * 8 + 2];
+					misplaced += worldSurface(x, z) != kDirt || worldSlope(x, z) > 0.55f;
+				}
+				if (proving && c == 0)
+					onGravel = na;
+				clumps += na;
+			}
+			check(repeat && clumps > 0, "grass clumps deterministic per cell (clumps)", float(clumps));
+			check(misplaced == 0, "grass only on gentle dirt (misplaced)", float(misplaced));
+			if (proving)
+				check(onGravel == 0, "no grass on the proving ground's gravel", float(onGravel));
+		}
 
 		// Same cell, same instances, every time and after a reload.
 		std::vector<float> a(4000), b(4000);

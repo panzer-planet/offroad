@@ -340,7 +340,7 @@ float worldBoxDistance(const float p[3], const float min[3], const float max[3])
 }
 
 // Frustum planes (a, b, c, d with ax + by + cz + d >= 0 inside) from a column-major view-projection.
-static void frustumPlanes(const float* m, float planes[6][4])
+void worldFrustumPlanes(const float* m, float planes[6][4])
 {
 	auto row = [&](int i, float out[4]) {
 		for (int c = 0; c < 4; ++c)
@@ -361,7 +361,7 @@ static void frustumPlanes(const float* m, float planes[6][4])
 	}
 }
 
-static bool boxInFrustum(const float planes[6][4], const float min[3], const float max[3])
+bool worldBoxInFrustum(const float planes[6][4], const float min[3], const float max[3])
 {
 	for (int p = 0; p < 6; ++p) {
 		// The box corner furthest along the plane normal; if even that is outside, the box is.
@@ -379,7 +379,7 @@ static void select(const WorldNode& node, const float eye[3], const float (*plan
 {
 	float min[3], max[3];
 	worldNodeBox(node, min, max);
-	if (planes && !boxInFrustum(planes, min, max))
+	if (planes && !worldBoxInFrustum(planes, min, max))
 		return;
 	if (node.level > 0 && worldBoxDistance(eye, min, max) < worldNodeRange(node.level - 1)) {
 		// All four children are asked for even if culled, so a culled one stays resident while its
@@ -406,7 +406,7 @@ void worldSelect(const float eye[3], const float* viewProj,
 {
 	float planes[6][4];
 	if (viewProj)
-		frustumPlanes(viewProj, planes);
+		worldFrustumPlanes(viewProj, planes);
 	select({s_levels, 0, 0}, eye, viewProj ? planes : nullptr, resident, out);
 }
 

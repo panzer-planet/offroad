@@ -26,6 +26,8 @@
 #include <generated/shaders/spirv/vs_shadow_inst.sc.bin.h>
 #include <generated/shaders/spirv/vs_impostor.sc.bin.h>
 #include <generated/shaders/spirv/fs_impostor.sc.bin.h>
+#include <generated/shaders/spirv/vs_grass.sc.bin.h>
+#include <generated/shaders/spirv/fs_grass.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -43,6 +45,8 @@
 #include <generated/shaders/glsl/vs_shadow_inst.sc.bin.h>
 #include <generated/shaders/glsl/vs_impostor.sc.bin.h>
 #include <generated/shaders/glsl/fs_impostor.sc.bin.h>
+#include <generated/shaders/glsl/vs_grass.sc.bin.h>
+#include <generated/shaders/glsl/fs_grass.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -60,6 +64,8 @@
 #include <generated/shaders/essl/vs_shadow_inst.sc.bin.h>
 #include <generated/shaders/essl/vs_impostor.sc.bin.h>
 #include <generated/shaders/essl/fs_impostor.sc.bin.h>
+#include <generated/shaders/essl/vs_grass.sc.bin.h>
+#include <generated/shaders/essl/fs_grass.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -78,6 +84,8 @@
 #	include <generated/shaders/metal/vs_shadow_inst.sc.bin.h>
 #	include <generated/shaders/metal/vs_impostor.sc.bin.h>
 #	include <generated/shaders/metal/fs_impostor.sc.bin.h>
+#	include <generated/shaders/metal/vs_grass.sc.bin.h>
+#	include <generated/shaders/metal/fs_grass.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -96,6 +104,8 @@
 #	include <generated/shaders/dxbc/vs_shadow_inst.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_impostor.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_impostor.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_grass.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_grass.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -113,6 +123,8 @@
 #	include <generated/shaders/dxil/vs_shadow_inst.sc.bin.h>
 #	include <generated/shaders/dxil/vs_impostor.sc.bin.h>
 #	include <generated/shaders/dxil/fs_impostor.sc.bin.h>
+#	include <generated/shaders/dxil/vs_grass.sc.bin.h>
+#	include <generated/shaders/dxil/fs_grass.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -144,6 +156,8 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(vs_shadow_inst),
 	BGFX_EMBEDDED_SHADER(vs_impostor),
 	BGFX_EMBEDDED_SHADER(fs_impostor),
+	BGFX_EMBEDDED_SHADER(vs_grass),
+	BGFX_EMBEDDED_SHADER(fs_grass),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -188,6 +202,10 @@ static float s_time;
 static bgfx::UniformHandle s_impostorUniform;
 static Mesh s_card; // unit quad for impostors: x -0.5..0.5, y 0..1
 static bgfx::VertexLayout s_instanceLayout;
+static bgfx::VertexLayout s_grassLayout;
+static bgfx::ProgramHandle s_grassProgram;
+static bgfx::UniformHandle s_grassUniform, s_pushUniform;
+static float s_grass[4], s_push[8][4];
 static float s_viewProj[16];
 static void bindLighting();
 static bgfx::VertexLayout s_imguiLayout;
@@ -365,9 +383,19 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
 		.add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
 		.add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
-		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Color1, 4, bgfx::AttribType::Uint8, true)
 		.add(bgfx::Attrib::TexCoord1, 2, bgfx::AttribType::Float)
 		.end();
+	s_grassLayout.begin()
+		.add(bgfx::Attrib::TexCoord7, 4, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::TexCoord6, 4, bgfx::AttribType::Float)
+		.end();
+	s_grassProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_grass"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_grass"),
+		true);
+	s_grassUniform = bgfx::createUniform("u_grass", bgfx::UniformType::Vec4);
+	s_pushUniform = bgfx::createUniform("u_push", bgfx::UniformType::Vec4, 8);
 	s_lodUniform = bgfx::createUniform("u_lod", bgfx::UniformType::Vec4, 2);
 	s_terrainProgram = bgfx::createProgram(
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_terrain"),
@@ -409,6 +437,9 @@ void renderShutdown()
 	for (bgfx::UniformHandle u : s_groundSamplers)
 		bgfx::destroy(u);
 	bgfx::destroy(s_terrainProgram);
+	bgfx::destroy(s_grassProgram);
+	bgfx::destroy(s_grassUniform);
+	bgfx::destroy(s_pushUniform);
 	bgfx::destroy(s_lodUniform);
 	bgfx::destroy(s_foliageProgram);
 	bgfx::destroy(s_shadowInstProgram);
@@ -989,10 +1020,39 @@ void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib
 		bgfx::setIndexBuffer(ib);
 	}
 	bindLighting();
+	bgfx::setUniform(s_grassUniform, s_grass);
 	bgfx::setUniform(s_lodUniform, lod, 2);
 	for (int i = 0; i < kGroundTextures; ++i)
 		bgfx::setTexture(uint8_t(i), s_groundSamplers[i], textures[i]);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
 		| BGFX_STATE_CULL_CW | BGFX_STATE_MSAA);
 	bgfx::submit(0, s_terrainProgram);
+}
+
+const bgfx::VertexLayout& grassInstanceLayout()
+{
+	return s_grassLayout;
+}
+
+void renderSetGrass(float season, float fadeStart, float fadeEnd, float density, const float push[8][4])
+{
+	const float grass[4] = {season, fadeStart, 1.0f / std::max(fadeEnd - fadeStart, 0.1f), density};
+	std::copy(std::begin(grass), std::end(grass), s_grass);
+	std::copy(&push[0][0], &push[0][0] + 32, &s_push[0][0]);
+}
+
+void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count)
+{
+	bgfx::setVertexBuffer(0, clump.vb);
+	bgfx::setIndexBuffer(clump.ib);
+	bgfx::setInstanceDataBuffer(instances, 0, count);
+	bindLighting();
+	bgfx::setUniform(s_grassUniform, s_grass);
+	bgfx::setUniform(s_pushUniform, s_push, 8);
+	const float wind[4] = {s_time, 0.04f, 0.0f, 0.0f}; // the same field as the foliage
+	bgfx::setUniform(s_windUniform, wind);
+	// Solid blades, no alpha test, so early depth still culls what's behind them; two-sided.
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+		| BGFX_STATE_MSAA);
+	bgfx::submit(0, s_grassProgram);
 }

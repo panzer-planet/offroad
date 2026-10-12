@@ -1,7 +1,8 @@
-$input v_normal, v_worldPos, v_color0, v_texcoord0
+$input v_normal, v_worldPos, v_color0, v_color1
 
 #include <bgfx_shader.sh>
 #include "lighting.sh"
+#include "grass.sh"
 
 // Poly Haven ground textures (CC0), one per surface; see CREDITS.md. Stage 7 is the shadow map.
 SAMPLER2D(s_grass, 0);
@@ -42,7 +43,11 @@ void main()
 		+ texture2D(s_rock, p.xy).rgb * axis.z;
 
 	vec4 w0 = v_color0;
-	vec2 w1 = v_texcoord0;
+	vec4 w1 = v_color1;
+	// Where the grass field grows, the grass texture takes the field's colour (its root mat, darker
+	// than the lit blades), keeping the texture's detail: the far field reads as the same grass.
+	float detail = dot(grass, vec3(0.3, 0.59, 0.11)) * 2.2;
+	grass = mix(grass, grassColor(grassGreen(w1.w)) * 0.6 * detail, w1.z * 0.85);
 	float total = max(w0.x + w0.y + w0.z + w0.w + w1.x + w1.y, 1e-3);
 	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + gravel * w1.y) / total;
 

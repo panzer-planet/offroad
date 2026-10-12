@@ -71,16 +71,16 @@ void renderImguiShutdown();
 // Draws over the 3D view. Call between renderBeginFrame and renderEndFrame.
 void renderImgui(ImDrawData* data);
 
-// Terrain vertices carry blend weights for the ground textures, in the order
-// grass, earth, rock, sand (weights, 0-255) then mud, gravel (mudGravel, 0-1), and the height the
-// parent LOD level gives at this vertex, for the geomorph (terrain.cpp).
+// Terrain vertices carry blend weights for the ground textures (0-255) in the order grass, earth,
+// rock, sand (weights) then mud, gravel, plus the grass field's density and colour bias there
+// (weights2, grassAt), and the height the parent LOD level gives at this vertex, for the geomorph
+// (terrain.cpp).
 constexpr int kGroundTextures = 6;
 struct TerrainVertex
 {
 	float x, y, z;
 	float nx, ny, nz;
-	uint32_t weights;
-	float mud, gravel;
+	uint32_t weights, weights2;
 	float parentY, pad;
 };
 const bgfx::VertexLayout& terrainVertexLayout();
@@ -104,6 +104,15 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 // Impostor cards from an atlas of 8 azimuth views: instance col0 = (x, y, z, fade),
 // col1 = (yaw radians, card size m, card centre height m, 0). Face the eye, no shadows.
 void meshDrawImpostors(bgfx::TextureHandle atlas, const Instance* instances, int count, const float eye[3]);
+
+// Grass (grass.cpp): a clump mesh (TexturedVertex, unit height; u = per-blade random) drawn for
+// count instances from a static buffer of grassInstanceLayout: (x, y, z, yaw, height m, scale,
+// colour bias, rnd). renderSetGrass, once a frame before the grass and the terrain: the season's
+// greenness (0 straw .. 1 green), full density out to fadeStart m and none past fadeEnd, the preset
+// density, and up to 8 spheres (x, y, z, radius) the blades lean away from.
+const bgfx::VertexLayout& grassInstanceLayout();
+void renderSetGrass(float season, float fadeStart, float fadeEnd, float density, const float push[8][4]);
+void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count);
 
 struct Billboard
 {

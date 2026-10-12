@@ -1,4 +1,5 @@
 #include "terrain.h"
+#include "grass.h"
 #include "world.h"
 
 #include <algorithm>
@@ -99,9 +100,16 @@ static void buildNode(Node& n)
 					for (int k = 0; k < kGroundTextures; ++k)
 						w[k] += b[k] / 9.0f;
 				}
-			uint32_t packed = 0;
-			for (int k = 0; k < 4; ++k)
+			// The grass field at this vertex (grass.cpp), so the ground under and past the blades
+			// takes their colour; at this level's spacing, so far nodes get its mean, not noise.
+			const float x = x0 + float(i) * spacing, z = z0 + float(j) * spacing;
+			const GrassSample g = grassAt(x, z, spacing);
+			const float w2[4] = {w[4], w[5], g.density, g.green};
+			uint32_t packed = 0, packed2 = 0;
+			for (int k = 0; k < 4; ++k) {
 				packed |= uint32_t(std::lround(w[k] * 255.0f)) << (8 * k);
+				packed2 |= uint32_t(std::lround(std::clamp(w2[k], 0.0f, 1.0f) * 255.0f)) << (8 * k);
+			}
 			// Parent height: its own sample on even vertices, the midpoint of the parent's edge on odd
 			// ones, and on the cell centre the midpoint of the parent's diagonal, which runs
 			// (x, z)-(x+1, z+1) like Jolt's and this mesh's.
@@ -111,8 +119,7 @@ static void buildNode(Node& n)
 				: (i & 1) ? 0.5f * (p(pi, pj) + p(pi + 1, pj))
 				: (j & 1) ? 0.5f * (p(pi, pj) + p(pi, pj + 1))
 				: p(pi, pj);
-			verts->push_back({x0 + float(i) * spacing, hb(i, j), z0 + float(j) * spacing, -dx / len, 1.0f / len, -dz / len,
-				packed, w[4], w[5], parentY, 0.0f});
+			verts->push_back({x, hb(i, j), z, -dx / len, 1.0f / len, -dz / len, packed, packed2, parentY, 0.0f});
 		}
 	}
 	// Skirt: the edge vertices again, dropped by a couple of cells, hiding cracks while a neighbour

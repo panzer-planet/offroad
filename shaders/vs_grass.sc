@@ -1,0 +1,50 @@
+$input a_position, a_normal, a_texcoord0, i_data0, i_data1
+$output v_normal, v_worldPos, v_color0
+
+#include <bgfx_shader.sh>
+#include "wind.sh"
+#include "grass.sh"
+
+uniform vec4 u_push[8]; // spheres (xyz, radius) the blades lean away from: wheels, body, its trail
+
+// A clump of crossed blades (grass.cpp: unit height, a_position.y 0 at the root .. 1 at the tips,
+// a_texcoord0.x a random per blade). Instance: i_data0 = (x, y, z, yaw), i_data1 = (height m,
+// scale, colour bias, rnd).
+void main()
+{
+	vec3 base = i_data0.xyz;
+	float h = i_data1.x, rnd = i_data1.w, t = a_position.y;
+	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	// Distance thinning: past the full-density range the clumps whose rnd is over the density there
+	// shrink into the ground (the draw already stops at the cell's densest), over a short band so
+	// none pops. The terrain under them has the same colour, so the field just gets shorter.
+	float density = clamp((u_grass.y - length(base.xz - eye.xz)) * u_grass.z + 1.0, 0.0, 1.0) * u_grass.w;
+	float grow = clamp((density - rnd) * 12.0, 0.0, 1.0);
+	h *= grow;
+	float c = cos(i_data0.w), s = sin(i_data0.w);
+	vec2 local = a_position.xz * i_data1.y;
+	vec2 offset = vec2(local.x * c + local.y * s, -local.x * s + local.y * c);
+	vec3 n = vec3(a_normal.x * c + a_normal.z * s, a_normal.y, -a_normal.x * s + a_normal.z * c);
+	// Per-clump lean, then the wind (bends with height squared), then the truck: every sphere pushes
+	// the clump away by how far into it the clump's middle is; the trail spheres shrink behind the
+	// truck, so the blades spring back.
+	float rise = t * t * h;
+	offset += vec2(cos(rnd * 37.0), sin(rnd * 37.0)) * (0.35 * fract(rnd * 13.7)) * rise;
+	offset += windSway(base.xz, rnd * 6.28) * 6.0 * rise * h;
+	vec2 push = vec2(0.0, 0.0);
+	for (int i = 0; i < 8; ++i) {
+		vec3 d = vec3(base.x, base.y + 0.5 * h, base.z) - u_push[i].xyz;
+		float reach = sqrt(max(u_push[i].w * u_push[i].w - d.y * d.y, 0.0));
+		float dist = length(d.xz);
+		push += d.xz / max(dist, 0.01) * max(reach - dist, 0.0);
+	}
+	float bent = min(length(push) * 1.5, 0.95 * h);
+	offset += (bent > 0.0 ? normalize(push) * bent : vec2(0.0, 0.0)) * t;
+	// Keep the blades' length: the further the tips go sideways, the lower they get.
+	float k = min(bent / max(h, 0.02), 0.95);
+	vec3 pos = base + vec3(offset.x, t * h * sqrt(1.0 - k * k), offset.y);
+	gl_Position = mul(u_viewProj, vec4(pos, 1.0));
+	v_worldPos = pos;
+	v_normal = n;
+	v_color0 = vec4(i_data1.z, t, a_texcoord0.x, 0.0);
+}

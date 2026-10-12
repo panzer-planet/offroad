@@ -1,6 +1,7 @@
 #include "audio.h"
 #include "course.h"
 #include "dust.h"
+#include "grass.h"
 #include "model.h"
 #include "proving.h"
 #include "render.h"
@@ -170,6 +171,7 @@ int main(int argc, char** argv)
 		}
 	}
 	terrainInit();
+	grassInit();
 	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
@@ -344,6 +346,9 @@ int main(int argc, char** argv)
 		renderSetOptions(gs.vsync, gs.antiAliasing, cascades);
 		worldSetRangeFactor(settingsTerrainRange());
 		scenerySetDetail(settingsFoliageScale());
+		float grassRange, grassDensity;
+		settingsGrass(grassRange, grassDensity);
+		grassSetDetail(grassRange, grassDensity);
 		applied = gs;
 	};
 	applySettings();
@@ -592,6 +597,22 @@ int main(int argc, char** argv)
 		renderBeginFrame(width, height, eye, at, pos);
 		const float beginMs = float(1000.0 * (glfwGetTime() - tick));
 		(void)beginMs;
+		// Grass before the terrain, so early depth spares the terrain's texturing under the blades.
+		// It leans away from the wheels and the body.
+		tick = glfwGetTime();
+		{
+			float pushers[kNumWheels + 1][4];
+			for (int i = 0; i < kNumWheels; ++i) {
+				float wheelMtx[16];
+				simWheelTransform(i, wheelMtx);
+				const float p[4] = {wheelMtx[12], wheelMtx[13] - drawnSink, wheelMtx[14], kWheelRadius + 0.25f};
+				std::copy(p, p + 4, pushers[i]);
+			}
+			const float b[4] = {bodyMtx[12], bodyMtx[13], bodyMtx[14], 1.9f};
+			std::copy(b, b + 4, pushers[kNumWheels]);
+			grassDraw(eye, pushers, kNumWheels + 1, now);
+		}
+		const float grassMs = float(1000.0 * (glfwGetTime() - tick));
 		tick = glfwGetTime();
 		const TerrainStats terrain = terrainDraw(eye, pos, ground);
 		const float terrainMs = float(1000.0 * (glfwGetTime() - tick));
@@ -695,7 +716,7 @@ int main(int argc, char** argv)
 			terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls);
 		if (showStats) {
 			bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
-			bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s", sceneryStats());
+			bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s  %s", sceneryStats(), grassStats());
 		}
 		// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal, and
 		// every spike with what the main thread was doing that frame.
@@ -703,7 +724,8 @@ int main(int argc, char** argv)
 		static double nextLog = 0.0;
 		if (logStats && now >= nextLog) {
 			nextLog = now + 1.0;
-			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats());
+			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s  %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats(),
+				grassStats());
 		}
 		if (proving) {
 			for (const ProvingLabel& l : provingLabels())
@@ -739,8 +761,8 @@ int main(int argc, char** argv)
 		if (logStats && thisFrameMs > spikeMs && wall > 2.0) {
 			const SceneryFrame sf = sceneryFrame();
 			std::fprintf(stderr, "SPIKE t=%.1f frame %.1f ms (wall since last %.1f): input %.1f  physics %.1f (%d steps, %d stalls)  "
-				"terrain %.1f (uploads %d evicted %d)  scenery %.1f (cells +%d -%d colliders +%d -%d)  truck %.1f  ui %.1f  bgfx %.1f  dropped %.0f  gpu %.1f\n",
-				wall, thisFrameMs, stats.frameMs, inputMs, stats.physicsMs, stats.steps, s.tileStalls - lastStalls, terrainMs, terrain.uploads,
+				"grass %.1f  terrain %.1f (uploads %d evicted %d)  scenery %.1f (cells +%d -%d colliders +%d -%d)  truck %.1f  ui %.1f  bgfx %.1f  dropped %.0f  gpu %.1f\n",
+				wall, thisFrameMs, stats.frameMs, inputMs, stats.physicsMs, stats.steps, s.tileStalls - lastStalls, grassMs, terrainMs, terrain.uploads,
 				terrain.evicted, sceneryMs, sf.cellsAdded, sf.cellsRemoved, sf.collidersAdded, sf.collidersRemoved, truckMs, lastUiMs, lastFrameMs,
 				stats.droppedMs, gpuMs);
 		}
@@ -757,6 +779,7 @@ int main(int argc, char** argv)
 	}
 
 	sceneryShutdown();
+	grassShutdown();
 	for (const Rock& r : rocks)
 		simRemoveStatic(r.body);
 	modelDestroy(boulder);

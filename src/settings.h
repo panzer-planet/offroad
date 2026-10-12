@@ -27,4 +27,5 @@ void settingsRenderSize(int& maxWidth, int& maxHeight);
 float settingsTerrainRange();   // LOD range in node sizes
 float settingsFoliageScale();   // > 1 makes every foliage LOD threshold stricter
 float settingsFogDensity();     // per metre
+void settingsGrass(float& range, float& density); // grass field reach (m) and density (0..1)
 double settingsFramePeriod();   // s, 0 when uncapped

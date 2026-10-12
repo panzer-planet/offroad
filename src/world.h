@@ -52,6 +52,9 @@ float worldMorphStart(); // fraction of a node's range
 float worldNodeRange(int level);
 void worldNodeBox(const WorldNode& node, float min[3], float max[3]);
 float worldBoxDistance(const float p[3], const float min[3], const float max[3]);
+// Frustum planes (ax + by + cz + d >= 0 inside) from a column-major view-projection, and a box test.
+void worldFrustumPlanes(const float* viewProj, float planes[6][4]);
+bool worldBoxInFrustum(const float planes[6][4], const float min[3], const float max[3]);
 // The nodes to draw from eye: a node splits when it is within its children's range and resident()
 // says all four are there (it is called for each child, so the caller can touch and request them).
 // viewProj (column-major) culls against the frustum; null means draw everything.
