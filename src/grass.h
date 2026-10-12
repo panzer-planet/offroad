@@ -16,7 +16,7 @@ struct GrassSample
 };
 GrassSample grassAt(float x, float z, float spacing = 1.0f);
 // 0 straw .. 1 green for the real date (southern-hemisphere summer rain: green Dec-Mar, straw in
-// July); OFFROAD_MONTH=7.5 overrides, for screenshots.
+// July; a winter-rain map the other way round); OFFROAD_MONTH=7.5 overrides, for screenshots.
 float grassSeason();
 
 void grassInit();

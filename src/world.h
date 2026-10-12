@@ -15,6 +15,7 @@ struct MapInfo
 	float spawnX, spawnZ, spawnHeading; // heading in degrees from +Z towards +X
 	bool real;                  // DEM map: no course, markers or scenery yet (stage 4/6)
 	float lat = -29.5856f, lon = 29.2871f; // centre, degrees (map.json), for the sun; the procedural maps borrow Sani's
+	bool winterRain = false;    // map.json "rainfall": "winter" (the Cape) greens in winter; else summer rain
 };
 // mapDir holds <name>/map.json + height.r16; ignored for "testground". False if the files are missing.
 bool worldLoad(const char* name, const char* mapDir);
