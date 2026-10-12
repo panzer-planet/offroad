@@ -208,6 +208,13 @@ int main(int argc, char** argv)
 		if (vehicle != startVehicle)
 			uiLoadVehicle((OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
 	}
+	// The loading screen at once: the synchronous part below (map, textures, models) blocks for a while.
+	for (int i = 0; i < 2; ++i) { // the second frame makes sure the first reached the screen
+		const float origin[3] = {0.0f, 0.0f, 0.0f}, ahead[3] = {1.0f, 0.0f, 0.0f};
+		renderBeginFrame(width, height, origin, ahead, origin);
+		uiLoading(mapName, 0.0f);
+		renderEndFrame();
+	}
 	if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
 		return 1;
 	MapInfo map = worldMap();
@@ -235,6 +242,7 @@ int main(int argc, char** argv)
 	grassInit();
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
+	audioSetPaused(true); // until the loading screen is done
 	// The course, its markers and the scenery are built for the testground; a real map just spawns
 	// the truck where map.json says (scenery streams in stage 4, a course needs real tracks, stage 7).
 	auto respawn = [&] {
@@ -413,6 +421,11 @@ int main(int argc, char** argv)
 	// the physics catch-up don't see the pause.
 	double nextFrame = glfwGetTime(); // frame cap deadline
 	bool paused = false, backToTitle = false;
+	// Loading: the scene streams in behind the loading screen with the sim and sound held, as if
+	// paused, until the terrain, scenery and grass around the truck are all there.
+	bool loading = true;
+	int loadingFrames = 0, loadingMost = 1;
+	const double loadingStart = glfwGetTime();
 	double pausedTime = 0.0;
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
@@ -464,12 +477,13 @@ int main(int argc, char** argv)
 		const double wall = glfwGetTime();
 		const float frameDt = float(wall - lastFrame);
 		lastFrame = wall;
-		if (paused)
+		const bool frozen = paused || loading;
+		if (frozen)
 			pausedTime += frameDt;
 		const double now = wall - pausedTime;
 
 		// Typing in a UI field, or the pause menu, shouldn't drive the truck.
-		const bool keys = !uiWantsKeyboard() && !paused;
+		const bool keys = !uiWantsKeyboard() && !frozen;
 		float throttle = axis(window, GLFW_KEY_W, GLFW_KEY_S) + axis(window, GLFW_KEY_UP, GLFW_KEY_DOWN);
 		float steer = axis(window, GLFW_KEY_D, GLFW_KEY_A) + axis(window, GLFW_KEY_RIGHT, GLFW_KEY_LEFT);
 		float handBrake = float(glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
@@ -494,7 +508,7 @@ int main(int argc, char** argv)
 
 		float padSteer = 0.0f;
 		GLFWgamepadstate pad;
-		if (!paused && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
+		if (!frozen && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
 			// Triggers rest at -1.
 			throttle += 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
 				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
@@ -510,7 +524,7 @@ int main(int argc, char** argv)
 			downKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_LEFT_BUMPER] != 0;
 		}
 
-		if (drive && !paused) {
+		if (drive && !frozen) {
 			throttle += driveThrottle;
 			steer += driveSteer;
 		}
@@ -760,6 +774,15 @@ int main(int argc, char** argv)
 		tick = glfwGetTime();
 		sceneryDraw(eye, pos, now);
 		const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
+		int pending = 0;
+		if (loading) {
+			pending = terrain.pending + sceneryPending() + grassPending();
+			loadingMost = std::max(loadingMost, pending);
+			// ponytail: a 20 s timeout in case something never settles (a cell that keeps re-queuing).
+			loading = ++loadingFrames < 5 || (pending > 0 && glfwGetTime() - loadingStart < 20.0);
+			if (!loading)
+				std::fprintf(stderr, "loaded in %.1f s (%d frames, %d still pending)\n", glfwGetTime() - loadingStart, loadingFrames, pending);
+		}
 		tick = glfwGetTime();
 		if (!(simParams() == meshParams))
 			buildTruckMeshes();
@@ -818,7 +841,7 @@ int main(int argc, char** argv)
 		std::snprintf(gear, sizeof(gear), "%s", s.gear < 0 ? "R" : s.gear == 0 ? "N" : "");
 		if (s.gear > 0)
 			std::snprintf(gear, sizeof(gear), "%d", s.gear);
-		const bool showStats = settings().showStats; // graphics setting: the debug text lines
+		const bool showStats = settings().showStats && !loading; // graphics setting: the debug text lines
 		if (showStats) {
 			bgfx::dbgTextPrintf(1, 1, 0x0f,
 				"%s  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
@@ -869,7 +892,9 @@ int main(int argc, char** argv)
 			uiPanel(provingPanel().c_str(), provingWarning().c_str());
 		}
 		tick = glfwGetTime();
-		switch (uiFrame(simTime, stats, autopilot, paused, headlights)) {
+		if (loading)
+			uiLoading(mapName, 1.0f - float(pending) / float(loadingMost));
+		else switch (uiFrame(simTime, stats, autopilot, paused, headlights)) {
 		case UiAction::Pause: paused = true; break;
 		case UiAction::Resume: paused = false; break;
 		case UiAction::Restart: respawn(); paused = false; break;
@@ -877,7 +902,7 @@ int main(int argc, char** argv)
 		case UiAction::Quit: glfwSetWindowShouldClose(window, GLFW_TRUE); break;
 		default: break;
 		}
-		audioSetPaused(paused);
+		audioSetPaused(paused || loading);
 		if (!paused && !(settings() == saved) && !std::getenv("OFFROAD_PRESET")) { // measuring runs leave the file alone
 			settingsSave(OFFROAD_SETTINGS_FILE);
 			saved = settings();

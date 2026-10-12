@@ -26,7 +26,9 @@ void grassShutdown();
 void grassDraw(const float eye[3], const float pushers[][4], int pusherCount, double now);
 // Graphics setting: how far the grass reaches (m) and how dense it is (0..1).
 void grassSetDetail(float range, float density);
-const char* grassStats(); // clumps and triangles drawn, for the HUD
+const char* grassStats();
+// Cells not on the GPU yet (the loading screen waits for 0).
+int grassPending(); // clumps and triangles drawn, for the HUD
 
 // Test hook: the clumps a cell holds (x, y, z, yaw, height, scale, green, rnd per clump, flattened),
 // in draw order (by rnd).

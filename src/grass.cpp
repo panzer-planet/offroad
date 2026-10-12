@@ -397,3 +397,11 @@ void grassDraw(const float eye[3], const float pushers[][4], int pusherCount, do
 	}
 	std::snprintf(s_stats, sizeof(s_stats), "grass %d clumps %dk tris", clumps, triangles / 1000);
 }
+
+int grassPending()
+{
+	int n = 0;
+	for (const auto& [key, c] : s_cells)
+		n += c->state.load(std::memory_order_acquire) != 3;
+	return n;
+}
