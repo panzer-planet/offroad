@@ -366,7 +366,7 @@ placement and assets are. The valley reads as scattered trees and thin tufts on 
   (the tussock/tuft assets are still thin), everlastings/proteas (none on Poly Haven), impostor
   top view, foliage casting on Medium (High casts from the shadow kinds' finest LOD).
 
-### Stage 5c: lighting state, dense clumped grass
+### Stage 5c: lighting state, dense clumped grass ✅ (first pass)
 Requested: "dense, clumped grass", keeping the coming time of day in mind (real-time cycle, night
 driving with headlights). Today the ground cover is thin tufts sprinkled evenly on bare ground, and
 the lighting is constants: `kSun` (render.cpp), sun colour / ambient / sky / fog colours in
@@ -403,6 +403,46 @@ the lighting is constants: `kSun` (render.cpp), sun colour / ambient / sky / fog
 - Checks: before/after screenshots (spawn, valley, plateau) per preset, close-up of the truck
   pushing through grass, a far shot showing no grass line; a headless test that clump placement is
   deterministic per cell.
+- Done 2026-10-12 (first pass, not yet looked at by the user):
+  - Lighting state (`render.h Lighting`, `u_light[8]`): sun dir/colour/glow, sky zenith/horizon,
+    ambient sky/ground, fog colour + density, clear colour; every lit shader incl. dust and sky.
+    Before/after screenshots identical but for wind sway and HUD digits.
+  - Medium valley: bisected (GPU ms, Medium valley): no cascades 5.3, one 7.1, two 8.8; the truck
+    (174k triangles) cast into every cascade for 2.1 of that. `renderShadowMask` now sends a caster
+    only into cascades whose receiver band its reach overlaps (chase cam: the first). 8.8 -> 7.6.
+  - Found on the way: shadows were black (whole range in shadow, sharp edge at its end) after any
+    `bgfx::reset` (MSAA, vsync or window size change) on Metal: render targets made before a reset
+    are never written again. Medium/Low pick MSAA 2x/off while bgfx starts at 4x, so Medium never
+    had shadows, and changing a setting or resizing broke them on any preset until a restart; the
+    stage-5 "MSAA 8x blackout" was this. Fixed by recreating the cascade maps after each reset; 8x
+    shadows work now (the 4x cap stays until its cost is measured).
+  - Grass (`src/grass.*`, `vs/fs_grass`, `grass.sh`, `wind.sh`): 8 m cells in a ring around the eye,
+    32 x 32 jittered slots, built on the pool; clumps sorted by a random key into one static
+    instance buffer per cell, drawn as a prefix (preset density x distance fade), nothing copied
+    per frame. Procedural crossed-blade clumps 70/21/4 triangles by cell distance (12/26 m), solid
+    blades (no alpha test), drawn before the terrain. `grassAt()` (dirt only, the terrain's slope
+    weight, ~30 m patches x ~2 m tufts, wetter = denser/greener/tussocks) feeds both the placement
+    and the terrain vertices (Color1: mud, gravel, grass density, colour bias; vertex 48 -> 40 B),
+    so the ground beyond the blades is the same grass. Season from the date (October: green through
+    straw, July: straw-gold; `OFFROAD_MONTH` overrides). Wind shared with foliage; the wheels, body
+    and a shrinking trail of the body push blades aside and let them spring back. Lit only through
+    the lighting state, receives cascades, backlit translucency, dark roots; casts nothing.
+    Presets: Low 25 m x 0.5, Medium 40 m x 0.7, High 65 m x 1.0. The old tuft kinds are gone.
+  - Measured 1920x1080 (Low 1280x720), 30 s parked + a 48 s drive with respawn, teleport and
+    preset changes, old build vs new back to back. GPU ms before -> after: Low valley 3.4 -> 3.6,
+    plateau 3.1 -> 3.2; Medium valley 8.3 -> 7.7 (now with working shadows and 14.6k clumps / 466k
+    tris), plateau 8.0 -> 7.2; High valley 17.1 -> 17.6 (39k clumps / 653k tris), plateau 15.8 ->
+    14.2. All at their cap. Spikes (frames > 1.5 periods after warm-up, screenshots excluded):
+    before 0-3 per run, after 0-4, every one of them time in bgfx::frame (vsync misses) with
+    grass/terrain/scenery under 0.6 ms; none at respawn, teleport or preset change. Caveat: the
+    user's own game shared the GPU throughout, so frame time ~ both games' GPU time.
+  - Measuring hooks (main.cpp): `OFFROAD_PRESET`, `OFFROAD_DRIVE`, `OFFROAD_CAMERA`, `OFFROAD_EVENTS`
+    (respawn/preset/teleport at times), `OFFROAD_SHOTS` (in-game screenshots, work on a locked
+    screen), `OFFROAD_WINDOW`; measuring runs never save settings.
+  - Not done: grass casting shadows (cascade 0 on High); LOD changes per whole cell, no cross-fade
+    (blade pop at 12/26 m, small at that size); flattened tracks (deferred with ruts); headlight
+    terms (time of day); dust puffs are still unlit colours; the season curve is southern
+    hemisphere for every map; no per-map grass tuning (biome.json); the user's eyes on it.
 
 ### Stage 6: the map in play
 - Default map becomes `sani`; map select in the ImGui panel; minimap/map overlay with the truck
