@@ -113,9 +113,16 @@ int main(int argc, char** argv)
 	if (GLFWmonitor* monitor = glfwGetPrimaryMonitor())
 		glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
 	const int windowW = std::clamp(areaW * 85 / 100, 1280, 1920), windowH = std::clamp(areaH * 85 / 100, 720, 1080);
-	glfwWindowHint(GLFW_POSITION_X, areaX + (areaW - windowW) / 2);
-	glfwWindowHint(GLFW_POSITION_Y, areaY + (areaH - windowH) / 2);
-	GLFWwindow* window = glfwCreateWindow(windowW, windowH, "Offroad", nullptr, nullptr);
+	int windowX = areaX + (areaW - windowW) / 2, windowY = areaY + (areaH - windowH) / 2;
+	int windowSize[2] = {windowW, windowH};
+	// OFFROAD_WINDOW="x y w h": for measuring on another screen without taking the focus.
+	if (const char* place = std::getenv("OFFROAD_WINDOW"); place && std::sscanf(place, "%d %d %d %d", &windowX, &windowY, &windowSize[0], &windowSize[1]) == 4) {
+		glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+		glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+	}
+	glfwWindowHint(GLFW_POSITION_X, windowX);
+	glfwWindowHint(GLFW_POSITION_Y, windowY);
+	GLFWwindow* window = glfwCreateWindow(windowSize[0], windowSize[1], "Offroad", nullptr, nullptr);
 	if (!window) {
 		std::fprintf(stderr, "glfwCreateWindow failed\n");
 		glfwTerminate();
@@ -297,6 +304,8 @@ int main(int argc, char** argv)
 	// Orbit camera, relative to the truck's heading: yaw 0 is straight behind. Defaults are the chase view.
 	constexpr float kChaseYaw = 0.0f, kChasePitch = 0.29f, kChaseDistance = 9.4f; // ~9 m behind, 3.5 m up
 	float camYaw = kChaseYaw, camPitch = kChasePitch, camDistance = kChaseDistance;
+	if (const char* cam = std::getenv("OFFROAD_CAMERA"))
+		std::sscanf(cam, "%f %f %f", &camYaw, &camPitch, &camDistance);
 	double prevCursorX = 0.0, prevCursorY = 0.0;
 	bool prevView = false;
 	double simTime = glfwGetTime();
@@ -306,6 +315,13 @@ int main(int argc, char** argv)
 	double nextFrame = glfwGetTime(); // frame cap deadline
 	bool paused = false;
 	double pausedTime = 0.0;
+	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
+	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
+	// pitch distance" sets the orbit (radians, m).
+	if (const char* preset = std::getenv("OFFROAD_PRESET"))
+		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
+	float driveThrottle = 0.0f, driveSteer = 0.0f;
+	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
 	GraphicsSettings applied, saved = settings();
 	auto applySettings = [&] {
 		const GraphicsSettings& gs = settings();
@@ -377,6 +393,10 @@ int main(int argc, char** argv)
 			downKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_LEFT_BUMPER] != 0;
 		}
 
+		if (drive && !paused) {
+			throttle += driveThrottle;
+			steer += driveSteer;
+		}
 		input.forward = std::clamp(throttle, -1.0f, 1.0f);
 		// Keyboard steering ramps like a real wheel instead of snapping; the stick is already analog.
 		keySteer = approach(keySteer, std::clamp(steer, -1.0f, 1.0f), 2.5f * frameDt);
