@@ -146,8 +146,8 @@ struct VehicleParams
 	// Turbo lag: the share of the curve's torque that comes from boost, missing until the turbo has
 	// spooled (sound.engine.turbo spoolUp/spoolDown), and the rpm from which full throttle holds full
 	// boost (below it, proportionally less). The curve is the steady state, so only sudden throttle feels it.
-	float boostTorque = 0.0f;       // 0 = no lag
-	float fullBoostRpm = 1500.0f;
+	float boostTorque = 0.45f;      // 0 = no lag (verify: a guess, like the Land Cruiser's)
+	float fullBoostRpm = 1750.0f;   // Puma: torque builds to its 2000 rpm peak
 	float speedLimitKmh = 132.0f;   // ECU road-speed limiter
 	// rpm, fraction of peak. Land Rover figures: 360 Nm at 2000 rpm, 90 kW (122 PS) at 3500, >= 85 % torque
 	// from 1500 and >= 90 % power from 2200 to 4350 rpm. 90 kW caps torque past 2000: it can't hold 360 Nm
