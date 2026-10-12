@@ -873,6 +873,25 @@ static void wadeBox(Body& body, RMat44Arg frame, Vec3Arg half, float displacemen
 	body.AddForce(force, at);
 }
 
+// The map's edge (M7 stage 6): an invisible soft wall 100 m inside it on a real map, so the land cut at
+// the edge isn't a cliff to fall off. A spring that stops 140 km/h in ~10 m, critically damped.
+static void edgeWall()
+{
+	const MapInfo& map = worldMap();
+	if (!map.real)
+		return;
+	const float wall = 0.5f * map.size - 100.0f, k = 20000.0f, c = 2.0f * std::sqrt(k * s_params.mass);
+	const RVec3 pos = s_chassis->GetCenterOfMassPosition();
+	const Vec3 vel = s_chassis->GetLinearVelocity();
+	Vec3 force = Vec3::sZero();
+	for (int axis : {0, 2}) {
+		const float p = float(pos[axis]), over = std::abs(p) - wall;
+		if (over > 0.0f)
+			force.SetComponent(axis, -std::copysign(k * over + c * std::copysign(1.0f, p) * vel[axis], p));
+	}
+	s_chassis->AddForce(force);
+}
+
 static void wade()
 {
 	const MapInfo& map = worldMap();
@@ -925,6 +944,7 @@ void simStep(const DriverInput& input)
 	}
 
 	updateTiles();
+	edgeWall();
 	wade();
 	steer(input.steer);
 	suspension(0);

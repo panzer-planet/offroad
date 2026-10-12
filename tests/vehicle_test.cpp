@@ -763,6 +763,23 @@ int main()
 		check(lcRunning > defStall, "cape: LC79 on its snorkel wades deeper than the Defender (m)", lcRunning);
 		std::printf("     LC79 stall depth %.2f m (negative: never stalled)\n", lcStall);
 		simShutdown();
+
+		// The north edge (the land is cut there): flat out at it, the soft wall holds the truck off the
+		// last ground tile (it slides along it).
+		simInit();
+		simPlace(-10000.0f, 31900.0f, 0.0f);
+		in = {};
+		in.forward = 1.0f;
+		float furthest = 0.0f;
+		for (int i = 0; i < 40000; ++i) {
+			simStep(in);
+			simBodyTransform(m);
+			furthest = std::max(furthest, m[14]);
+		}
+		check(furthest > 32600.0f && furthest < 32768.0f - 32.0f && m[5] > 0.8f, "cape: flat out at the north edge, furthest (z)",
+			furthest);
+		simShutdown();
+
 		int bad = 0;
 		uint32_t seed = 777u;
 		auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24); };
