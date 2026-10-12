@@ -82,6 +82,7 @@ struct BodyShape
 struct VehicleParams
 {
 	char name[64] = "Land Rover Defender 110 Puma 2.4 TDCi";
+	char model[64] = "defender110.glb"; // in assets/models: Body, Wheel_FL/FR/RL/RR, a Main_Headlights material
 	// body
 	float mass = 2040.0f;           // kg, 110 2.4 kerb; spec databases give 2040-2041 (no official source found)
 	float frontWeightShare = 0.53f; // (verify)

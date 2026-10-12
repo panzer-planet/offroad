@@ -354,22 +354,34 @@ int main(int argc, char** argv)
 	}
 
 	// The Defender (see CREDITS.md). Without it, or with F3, the physics shapes are drawn instead.
-	Model defender;
-	if (!modelLoad(OFFROAD_MODEL_FILE, defender))
-		std::fprintf(stderr, "can't load %s, drawing the physics shapes\n", OFFROAD_MODEL_FILE);
-	bool physicsView = defender.names.empty(), prevPhysicsView = false;
-	// Headlamps, in the body's frame: the round main lamps (material Main_Headlights, both in one
-	// primitive) are as tall as they are wide, so each centre is a half-height in from the outer edge.
-	float lampLocal[2][3] = {{0.58f, -0.45f, 2.14f}, {-0.58f, -0.45f, 2.14f}};
-	if (const int body = modelNode(defender, "Body"); body >= 0)
-		for (const ModelPart& part : defender.nodes[size_t(body)])
-			if (part.materialName == "Main_Headlights")
-				for (int side = 0; side < 2; ++side) {
-					const float half = 0.5f * (part.max[1] - part.min[1]);
-					lampLocal[side][0] = side == 0 ? part.max[0] - half : part.min[0] + half;
-					lampLocal[side][1] = 0.5f * (part.min[1] + part.max[1]);
-					lampLocal[side][2] = part.max[2];
-				}
+	// The vehicle's model (vehicle.json "model", see CREDITS.md), loaded again when another vehicle
+	// is picked. Without one, or with F3, the physics shapes are drawn instead.
+	Model truck;
+	std::string truckFile;
+	float lampLocal[2][3]; // headlamps in the body's frame
+	auto loadTruckModel = [&] {
+		modelDestroy(truck);
+		truck = {};
+		truckFile = simParams().model;
+		const std::string path = OFFROAD_MODEL_DIR + truckFile;
+		if (!modelLoad(path.c_str(), truck))
+			std::fprintf(stderr, "can't load %s, drawing the physics shapes\n", path.c_str());
+		// The round main lamps (material Main_Headlights, both in one primitive) are as tall as they
+		// are wide, so each centre is a half-height in from the outer edge.
+		const float fallback[2][3] = {{0.58f, -0.45f, 2.14f}, {-0.58f, -0.45f, 2.14f}};
+		std::copy(&fallback[0][0], &fallback[0][0] + 6, &lampLocal[0][0]);
+		if (const int body = modelNode(truck, "Body"); body >= 0)
+			for (const ModelPart& part : truck.nodes[size_t(body)])
+				if (part.materialName == "Main_Headlights")
+					for (int side = 0; side < 2; ++side) {
+						const float half = 0.5f * (part.max[1] - part.min[1]);
+						lampLocal[side][0] = side == 0 ? part.max[0] - half : part.min[0] + half;
+						lampLocal[side][1] = 0.5f * (part.min[1] + part.max[1]);
+						lampLocal[side][2] = part.max[2];
+					}
+	};
+	loadTruckModel();
+	bool physicsView = truck.names.empty(), prevPhysicsView = false;
 	int headlights = 0; // 0 off, 1 low beam, 2 high beam (H cycles)
 	static const char* const kWheelNodes[kNumWheels] = {"Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"};
 
@@ -786,8 +798,14 @@ int main(int argc, char** argv)
 		tick = glfwGetTime();
 		if (!(simParams() == meshParams))
 			buildTruckMeshes();
+		// ponytail: loads on the main thread (a few hundred ms); only the params panel's switcher gets
+		// here mid-drive, the title screen picks the vehicle before the loading screen.
+		if (truckFile != simParams().model) {
+			loadTruckModel();
+			physicsView = truck.names.empty();
+		}
 		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
-		if (physicsKey && !prevPhysicsView && !defender.names.empty())
+		if (physicsKey && !prevPhysicsView && !truck.names.empty())
 			physicsView = !physicsView;
 		prevPhysicsView = physicsKey;
 		if (physicsView) {
@@ -807,7 +825,7 @@ int main(int argc, char** argv)
 			if (physicsView)
 				meshDraw(wheel, wheelMtx);
 			else
-				modelDraw(defender, kWheelNodes[i], wheelMtx, truckShadow);
+				modelDraw(truck, kWheelNodes[i], wheelMtx, truckShadow);
 		}
 		if (physicsView) {
 			for (int i = 0; i < meshParams.shapeCount; ++i) {
@@ -817,7 +835,7 @@ int main(int argc, char** argv)
 			}
 		}
 		else
-			modelDraw(defender, "Body", bodyMtx, truckShadow);
+			modelDraw(truck, "Body", bodyMtx, truckShadow);
 
 		{
 			// Sound follows the sim: engine rpm and pedal, speed, and how much the tyres are scrubbing.
@@ -955,7 +973,7 @@ int main(int argc, char** argv)
 	uiShutdown();
 	for (const Mesh* m : {&poleOrange, &poleWhite, &gatePole, &gateBar})
 		meshDestroy(*m);
-	modelDestroy(defender);
+	modelDestroy(truck);
 	meshDestroy(wheel);
 	meshDestroy(axle);
 	for (int i = 0; i < meshParams.shapeCount; ++i)

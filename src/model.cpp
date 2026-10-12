@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <unordered_map>
+#include <vector>
 
 static bgfx::TextureHandle loadTexture(const cgltf_image* image)
 {
@@ -15,10 +16,28 @@ static bgfx::TextureHandle loadTexture(const cgltf_image* image)
 	if (!image->buffer_view)
 		return BGFX_INVALID_HANDLE; // ponytail: only images embedded in a GLB, not external files
 	const void* bytes = cgltf_buffer_view_data(image->buffer_view);
-	bimg::ImageContainer* decoded = bimg::imageParse(&allocator, bytes, uint32_t(image->buffer_view->size),
-		bimg::TextureFormat::RGBA8);
+	bimg::ImageContainer* decoded = bimg::imageParse(&allocator, bytes, uint32_t(image->buffer_view->size));
 	if (!decoded)
 		return BGFX_INVALID_HANDLE;
+	// Greyscale images decode as R8 (grey) or RG8 (grey + alpha), which convert to red or red/green:
+	// spread the grey over RGB instead.
+	if (decoded->m_format == bimg::TextureFormat::R8 || decoded->m_format == bimg::TextureFormat::RG8) {
+		const uint8_t* grey = static_cast<const uint8_t*>(decoded->m_data);
+		const int channels = decoded->m_format == bimg::TextureFormat::RG8 ? 2 : 1;
+		const int width = int(decoded->m_width), height = int(decoded->m_height);
+		std::vector<uint32_t> rgba(size_t(width) * size_t(height));
+		for (size_t i = 0; i < rgba.size(); ++i)
+			rgba[i] = uint32_t(channels == 2 ? grey[2 * i + 1] : 255) << 24 | uint32_t(grey[channels * i]) * 0x010101u;
+		bimg::imageFree(decoded);
+		return textureCreateRgba8(width, height, rgba.data());
+	}
+	if (decoded->m_format != bimg::TextureFormat::RGBA8) {
+		bimg::ImageContainer* converted = bimg::imageConvert(&allocator, bimg::TextureFormat::RGBA8, *decoded);
+		bimg::imageFree(decoded);
+		decoded = converted;
+		if (!decoded)
+			return BGFX_INVALID_HANDLE;
+	}
 	const bgfx::TextureHandle texture = textureCreateRgba8(int(decoded->m_width), int(decoded->m_height), decoded->m_data);
 	bimg::imageFree(decoded);
 	return texture;

@@ -985,7 +985,7 @@ static void warnUnknown(const Json& object, const std::string& prefix, const cha
 {
 	for (const Json& item : object.items) {
 		const std::string at = prefix + item.key;
-		bool known = at == "name";
+		bool known = at == "name" || at == "model";
 		for (const ParamInfo& info : kParams)
 			known |= at == info.path || (prefix.empty() && info.legacy && at == info.legacy);
 		for (const char* array : kArrays)
@@ -1036,6 +1036,8 @@ bool simLoadParams(const char* path)
 	VehicleParams& p = s_params;
 	if (root["name"].type == Json::kString)
 		std::strncpy(p.name, root["name"].str(), sizeof(p.name) - 1);
+	if (root["model"].type == Json::kString)
+		std::strncpy(p.model, root["model"].str(), sizeof(p.model) - 1);
 	bool legacy = false;
 	for (const ParamInfo& info : kParams) {
 		const Json* j = &lookup(root, info.path);
@@ -1217,6 +1219,8 @@ bool simSaveParams(const char* path)
 	Json root;
 	member(root, "name").type = Json::kString;
 	member(root, "name").string = p.name;
+	member(root, "model").type = Json::kString;
+	member(root, "model").string = p.model;
 	for (const ParamInfo& info : kParams) {
 		Json& j = member(root, info.path);
 		j.type = Json::kNumber;

@@ -91,7 +91,7 @@ target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SO
 target_compile_definitions(offroad PRIVATE OFFROAD_VEHICLE_DIR="${CMAKE_SOURCE_DIR}/vehicles/"
   OFFROAD_OLD_PARAMS_FILE="${CMAKE_SOURCE_DIR}/params/defender.json"
   OFFROAD_SETTINGS_FILE="${CMAKE_SOURCE_DIR}/params/settings.json"
-  OFFROAD_MODEL_FILE="${CMAKE_SOURCE_DIR}/assets/models/defender110.glb"
+  OFFROAD_MODEL_DIR="${CMAKE_SOURCE_DIR}/assets/models/"
   OFFROAD_TEXTURE_DIR="${CMAKE_SOURCE_DIR}/assets/textures/"
   OFFROAD_SCENERY_DIR="${CMAKE_SOURCE_DIR}/assets/models/foliage/"
   OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"

@@ -1,5 +1,6 @@
 {
   "name": "Land Rover Defender 110 Puma 2.4 TDCi",
+  "model": "defender110.glb",
   "body": {
     "mass": 2040,
     "frontWeightShare": 0.53,

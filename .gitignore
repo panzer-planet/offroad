@@ -8,3 +8,4 @@ tools/.venv/
 # Graphics settings from the pause menu: per machine
 params/settings.json
 params/defender.json.old
+assets/models/landcruiser79_source.glb
