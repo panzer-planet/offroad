@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "audio.h"
 #include "course.h"
 #include "render.h"
 #include "settings.h"
@@ -61,6 +62,7 @@ static void loadParams(const char* verb)
 {
 	if (simLoadParams(s_paramsPath.c_str())) {
 		simApplyParams();
+		audioSetEngine(simParams().sound);
 		s_paramsMessage = std::string(verb) + " " + s_paramsPath;
 	} else {
 		s_paramsMessage = "can't read " + s_paramsPath;
@@ -73,6 +75,7 @@ static void applyDraft()
 {
 	simParams() = s_draft;
 	simApplyParams();
+	audioSetEngine(simParams().sound);
 }
 
 void uiInit(GLFWwindow* window, const char* paramsPath)

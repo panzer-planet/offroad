@@ -956,7 +956,7 @@ void simApplyParams()
 
 // The vehicle file: kParams' scalars at their dotted paths, plus the arrays below.
 static constexpr const char* kArrays[] = {"body.halfExtents", "suspension.axleHalfExtents", "engine.torqueCurve",
-	"transmission.gears"};
+	"transmission.gears", "sound.engine.cylinders", "sound.engine.type"};
 
 static const Json& lookup(const Json& root, const char* path)
 {
@@ -1076,6 +1076,21 @@ bool simLoadParams(const char* path)
 				VehicleParams::kMaxGears);
 		}
 	}
+	// Engine sound: "cylinders" holds each one's strike level, so its length is the cylinder count.
+	if (!lookup(root, "sound.engine.type").is("synth") && lookup(root, "sound.engine.type").type != Json::kNull)
+		std::fprintf(stderr, "%s: sound.engine.type: only \"synth\" so far\n", path);
+	if (const Json& cylinders = lookup(root, "sound.engine.cylinders"); cylinders.type != Json::kNull) {
+		float levels[EngineSound::kMaxCylinders] = {};
+		const int n = int(cylinders.items.size());
+		if (n >= 1 && n <= EngineSound::kMaxCylinders && readNumbers(cylinders, levels, size_t(n), path, "sound.engine.cylinders")) {
+			for (float& level : levels)
+				level = std::clamp(level, 0.0f, 3.0f);
+			std::copy(std::begin(levels), std::end(levels), p.sound.cylinderLevels);
+			p.sound.cylinders = n;
+		} else {
+			std::fprintf(stderr, "%s: sound.engine.cylinders wants 1-%d strike levels; ignored\n", path, EngineSound::kMaxCylinders);
+		}
+	}
 	if (p.cutRpm < p.idleRpm + 500.0f) {
 		std::fprintf(stderr, "%s: engine.cutRpm %g too close to idleRpm %g, raised\n", path, p.cutRpm, p.idleRpm);
 		p.cutRpm = p.idleRpm + 500.0f;
@@ -1163,6 +1178,11 @@ bool simSaveParams(const char* path)
 	for (int i = 0; i < p.curvePoints; ++i)
 		setNumbers(curve.items[size_t(i)], p.torqueCurve[i], 2);
 	setNumbers(member(root, "transmission.gears"), p.gears, p.gearCount);
+	setNumbers(member(root, "sound.engine.cylinders"), p.sound.cylinderLevels, p.sound.cylinders);
+	Json& engine = member(root, "sound.engine");
+	member(engine, "type").type = Json::kString;
+	member(engine, "type").string = "synth"; // the only kind so far
+	std::rotate(engine.items.begin(), engine.items.end() - 1, engine.items.end()); // type first
 
 	FILE* f = std::fopen(path, "w");
 	if (!f)

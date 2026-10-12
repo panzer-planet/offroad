@@ -1,5 +1,7 @@
 #pragma once
 
+#include "audio.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -145,6 +147,7 @@ struct VehicleParams
 	float absMinSpeed = 2.0f;       // m/s; below this ABS lets the wheels lock to stop
 	float tcSlip = 0.15f;           // allowed spin over ground speed
 	float tcMinSlip = 0.5f;         // m/s of tread speed always allowed, so it can dig in
+	EngineSound sound;
 
 	bool operator==(const VehicleParams&) const = default;
 };
@@ -224,6 +227,58 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("aids.absMinSpeed", absMinSpeed, 0.0f, 10.0f),
 	VEHICLE_PARAM("aids.tcSlip", tcSlip, 0.0f, 1.0f),
 	VEHICLE_PARAM("aids.tcMinSlip", tcMinSlip, 0.0f, 3.0f),
+	VEHICLE_PARAM("sound.engine.firing.minRpm", sound.minRpm, 0.0f, 1000.0f),
+	VEHICLE_PARAM("sound.engine.firing.jitter", sound.fireJitter, 0.0f, 0.1f),
+	VEHICLE_PARAM("sound.engine.firing.strikeJitter", sound.strikeJitter, 0.0f, 0.5f),
+	VEHICLE_PARAM("sound.engine.firing.loadIdle", sound.loadIdle, 0.0f, 1.0f),
+	VEHICLE_PARAM("sound.engine.firing.loadThrottle", sound.loadThrottle, 0.0f, 2.0f),
+	VEHICLE_PARAM("sound.engine.firing.revFrom", sound.revFrom, 0.0f, 3000.0f),
+	VEHICLE_PARAM("sound.engine.firing.revSpan", sound.revSpan, 100.0f, 8000.0f),
+	VEHICLE_PARAM("sound.engine.firing.pilotKnock", sound.pilotKnock, 0.0f, 1.0f),
+	VEHICLE_PARAM("sound.engine.firing.pilotLead", sound.pilotLead, 0.0f, 0.005f),
+	VEHICLE_PARAM("sound.engine.block.hz", sound.blockHz, 10.0f, 500.0f),
+	VEHICLE_PARAM("sound.engine.block.hzPerRpm", sound.blockHzPerRpm, 0.0f, 0.1f),
+	VEHICLE_PARAM("sound.engine.block.bandwidth", sound.blockBandwidth, 1.0f, 500.0f),
+	VEHICLE_PARAM("sound.engine.block.thump", sound.thump, 0.0f, 5.0f),
+	VEHICLE_PARAM("sound.engine.block.harmonics", sound.harmonics, 0.0f, 0.5f),
+	VEHICLE_PARAM("sound.engine.block.rumble", sound.rumble, 0.0f, 2.0f),
+	VEHICLE_PARAM("sound.engine.block.toneHz", sound.toneHz, 20.0f, 2000.0f),
+	VEHICLE_PARAM("sound.engine.block.toneHzPerRpm", sound.toneHzPerRpm, 0.0f, 2.0f),
+	VEHICLE_PARAM("sound.engine.block.toneHzThrottle", sound.toneHzThrottle, 0.0f, 2000.0f),
+	VEHICLE_PARAM("sound.engine.clatter.knockDecay", sound.knockDecay, 0.0001f, 0.02f),
+	VEHICLE_PARAM("sound.engine.clatter.lowHz", sound.clatterLowHz, 100.0f, 8000.0f),
+	VEHICLE_PARAM("sound.engine.clatter.lowBandwidth", sound.clatterLowBandwidth, 10.0f, 4000.0f),
+	VEHICLE_PARAM("sound.engine.clatter.highHz", sound.clatterHighHz, 100.0f, 12000.0f),
+	VEHICLE_PARAM("sound.engine.clatter.highBandwidth", sound.clatterHighBandwidth, 10.0f, 6000.0f),
+	VEHICLE_PARAM("sound.engine.clatter.highLevel", sound.clatterHighLevel, 0.0f, 2.0f),
+	VEHICLE_PARAM("sound.engine.clatter.level", sound.clatter, 0.0f, 3.0f),
+	VEHICLE_PARAM("sound.engine.clatter.revFade", sound.clatterRevFade, 0.0f, 1.0f),
+	VEHICLE_PARAM("sound.engine.clatter.idle", sound.clatterIdle, 0.0f, 2.0f),
+	VEHICLE_PARAM("sound.engine.clatter.throttle", sound.clatterThrottle, 0.0f, 2.0f),
+	VEHICLE_PARAM("sound.engine.turbo.fromRpm", sound.turboFromRpm, 0.0f, 6000.0f),
+	VEHICLE_PARAM("sound.engine.turbo.spanRpm", sound.turboSpanRpm, 100.0f, 6000.0f),
+	VEHICLE_PARAM("sound.engine.turbo.spoolUp", sound.spoolUp, 0.05f, 5.0f),
+	VEHICLE_PARAM("sound.engine.turbo.spoolDown", sound.spoolDown, 0.05f, 5.0f),
+	VEHICLE_PARAM("sound.engine.turbo.whistleHz", sound.whistleHz, 100.0f, 10000.0f),
+	VEHICLE_PARAM("sound.engine.turbo.whistleHzBoost", sound.whistleHzBoost, 0.0f, 10000.0f),
+	VEHICLE_PARAM("sound.engine.turbo.whistle", sound.whistle, 0.0f, 0.1f),
+	VEHICLE_PARAM("sound.engine.turbo.whooshHz", sound.whooshHz, 100.0f, 8000.0f),
+	VEHICLE_PARAM("sound.engine.turbo.whoosh", sound.whoosh, 0.0f, 0.5f),
+	VEHICLE_PARAM("sound.engine.exhaust.blowDecay", sound.blowDecay, 0.0001f, 0.02f),
+	VEHICLE_PARAM("sound.engine.exhaust.blowLevel", sound.blowLevel, 0.0f, 2.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.blowNoise", sound.blowNoise, 0.0f, 1.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.pipeHz", sound.pipeHz, 30.0f, 1000.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.pipeLossHz", sound.pipeLossHz, 100.0f, 8000.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.pipeReflection", sound.pipeReflection, 0.0f, 0.95f),
+	VEHICLE_PARAM("sound.engine.exhaust.silencerHz", sound.silencerHz, 20.0f, 2000.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.silencerHzPerRpm", sound.silencerHzPerRpm, 0.0f, 0.5f),
+	VEHICLE_PARAM("sound.engine.exhaust.silencerHzThrottle", sound.silencerHzThrottle, 0.0f, 2000.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.tailDirect", sound.tailDirect, 0.0f, 2.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.chamber", sound.chamber, 0.0f, 0.2f),
+	VEHICLE_PARAM("sound.engine.exhaust.chamberHz", sound.chamberHz, 20.0f, 500.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.chamberBandwidth", sound.chamberBandwidth, 1.0f, 500.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.tailHighPassHz", sound.tailHighPassHz, 1.0f, 200.0f),
+	VEHICLE_PARAM("sound.engine.exhaust.level", sound.exhaust, 0.0f, 2.0f),
 };
 #undef VEHICLE_PARAM
 
