@@ -41,6 +41,7 @@ static std::unordered_map<uint64_t, std::unique_ptr<Cell>> s_cells;
 static Mesh s_lods[3];
 static int s_lodTriangles[3];
 static float s_range = 40.0f, s_density = 0.7f;
+static float s_cover = 1.0f; // the biome's share of open grass (grassSetCover)
 static char s_stats[96];
 struct TrailPoint
 {
@@ -98,7 +99,7 @@ GrassSample grassAt(float x, float z, float spacing)
 	const float patch = spacing < 16.0f ? valueNoise(x / 29.0f, z / 29.0f, 1) : 0.5f;
 	const float tuft = spacing < 2.0f ? valueNoise(x / 2.1f, z / 2.1f, 2) : 0.5f;
 	GrassSample g;
-	g.density = flat * smoothstep(0.15f, 0.5f, patch + 0.35f * wet) * (0.45f + 0.55f * tuft);
+	g.density = s_cover * flat * smoothstep(0.15f, 0.5f, patch + 0.35f * wet) * (0.45f + 0.55f * tuft);
 	// Grazed sward everywhere, knee-high tussocks where it's wetter (and the odd one anywhere).
 	g.tall = 0.03f + 0.6f * std::clamp((wet - 0.2f) * 2.5f, 0.0f, 1.0f) * (0.3f + 0.7f * tuft);
 	g.green = std::clamp(0.45f + 0.5f * wet + 0.3f * (patch - 0.5f) + 0.2f * (tuft - 0.5f), 0.0f, 1.0f);
@@ -263,6 +264,11 @@ void grassShutdown()
 	for (Mesh& m : s_lods)
 		if (bgfx::isValid(m.vb))
 			meshDestroy(m);
+}
+
+void grassSetCover(float cover)
+{
+	s_cover = cover;
 }
 
 void grassSetDetail(float range, float density)

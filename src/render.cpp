@@ -1021,7 +1021,7 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 	bgfx::submit(0, s_foliageProgram);
 }
 
-void meshDrawImpostors(bgfx::TextureHandle atlas, const Instance* instances, int count, const float eye[3])
+void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Instance* instances, int count, const float eye[3])
 {
 	count = std::min(count, int(bgfx::getAvailInstanceDataBuffer(uint32_t(count), sizeof(Instance))));
 	if (count <= 0)
@@ -1036,6 +1036,8 @@ void meshDrawImpostors(bgfx::TextureHandle atlas, const Instance* instances, int
 	bgfx::setTexture(0, s_albedo, atlas);
 	const float uniform[4] = {eye[0], eye[2], 0.125f, 0.0f};
 	bgfx::setUniform(s_impostorUniform, uniform);
+	const float material[4] = {tint[0], tint[1], tint[2], 0.0f};
+	bgfx::setUniform(s_material, material);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
 		| BGFX_STATE_MSAA);
 	bgfx::submit(0, s_impostorProgram);
