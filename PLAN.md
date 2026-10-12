@@ -417,7 +417,7 @@ the lighting is constants: `kSun` (render.cpp), sun colour / ambient / sky / fog
   streaming < 1 ms main thread per frame; physics never waits more than one step for a tile.
 - Memory: render node cache <= ~150 MB, physics tiles trivial.
 
-## Proving ground map (planned)
+## Proving ground map (stations 1-9 built)
 
 Requested: "a new map which will be more like a contrived obstacle course. Think of the classic axle
 twister tests etc." A manufacturer-style test track (`--map proving`), the showcase for the solid
@@ -457,6 +457,23 @@ axles, diffs, lockers/TC and surfaces.
 - vehicle_test gets a station test or two (RTI on the ramp gives a stable number; the truck lifts a
   wheel on the twister with the centre diff open and crosses it with lockers/TC), screenshots per
   station, Medium 60 fps.
+
+### As built (stations 1-9; 10 not started)
+- `--map proving`, keys 1-9 drop the truck at a station, R back to the start. Concrete decks are
+  one generic type (profile of [angle, run] segments, bank, twister pattern, painted stripes);
+  boxes (steps, kerbs), logs, hand-placed boulders; troughs and V ditches are carved terrain.
+- Measured (vehicle_test and scripted drives): RTI ~516 at 1.5 and 3 km/h (published 110 figures
+  are high 400s). Severe twister: stuck without traction control (centre locked or not), across
+  with it; gentle crossed with open diffs. Side slope 25 deg tilts the body ~30. Climbs: 20-40 deg
+  go, the tail scrapes from 30; 45 deg stops on the bumper. Crests ground at 50 deg breakover, not
+  40; ditches: 30 deg passes with scrapes, 40 and 50 bury the bumper. Steps: 500 mm stops on the
+  bumper. Long descent: manual low first, centre locked holds ~11 km/h; the auto box upshifts and
+  runs away.
+- Known gaps: the body is one box with 0.5 m clearance, so breakover is ~40-50 deg instead of the
+  real ~25 and departure ~30 (real ~35); a sill/bumper shape would fix both. The axle housing box is
+  fatter than a real tube, so it touches the RTI ramp edge just after the score is taken. The
+  handbrake (4 x 700 Nm) can't hold the truck on 30 deg, so the hill start is on the 20 deg ramp.
+  No water in the troughs.
 
 ## Time of day (planned, after M7)
 
