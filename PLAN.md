@@ -961,6 +961,40 @@ still pushes forward and settles when the driver eases off; here it doesn't.
   which numbers moved and why. The 0-100 and braking tests can go back to dirt for the LC79 if it now
   launches there.
 
+### Diagnosis (headless, per wheel per ms: load, slip, Fx/Fy, wheel speed, u/v, aids)
+A scratch main that includes sim.cpp, LC79 in 2H, flat out from rest on dirt (mu 0.75), at the
+0-100 spot (0, -240) and at the top-speed strip's start (0, -246, heading 180), plus 24 launches (3
+spots x 8 headings, 6 s each) for statistics.
+- **The wheelspin is mostly real.** Rear loads under power ~4.8-5.0 kN a wheel, so ~3.7 kN of grip
+  each. Engine at the wheels: 1st 17.1 kN (boosted; ~9.4 kN on the way up the turbo), 2nd 9.3 kN,
+  3rd 5.6 kN for the axle. 1st and 2nd out-pull the rear tyres, 3rd doesn't. The open diff gives both
+  rears the same torque, so once one spins the other gets only what the spinner resists (RR at
+  kappa 0.04 pushing the same ~2.3 kN as RL at kappa 1). The spinner sits on the limiter until the
+  box upshifts on road speed (32 and 59 km/h): spinning 4.75 s of the first 6 s on average. Lifting
+  off hooks it up again in under 0.5 s (kappa 1.0 -> 0.01). No TC on the V8; ABS idle (both flags 0
+  throughout).
+- **The slew is real physics with a weak tyre.** At the strip both rears spin together in 1st (0.8-2.9
+  s, true slip 2-3); their lateral force falls to 60-120 N at 1-2 deg slip angle (~2% of load) while
+  the fronts hold 200-500 N at 0.3 deg. The truck stands on a ~2 deg cross-slope there (the four Fy
+  sum to ~700 N = m g sin 1.9 deg), so the rear slides downhill: yaw rate 0.2 -> 8 deg/s until one rear
+  hooks up at 2.9 s with a 4 kN lateral kick. Heading ends 8 deg off; off the 20 m strip by 85 m.
+  Lateral grip that small is right for a sliding tyre: the relaxation clamp keeps (u, v) along the
+  slip velocity (vsx, -vy), so force opposes the sliding direction, and published combined-slip MF
+  (Gyk ~ 0.04 at kappa 1) agrees. Not a relaxation-length feedback loop either: u just parks at
+  sigma x maxSlip.
+- **What is wrong with the tyre:**
+  1. *Longitudinal curve too steep and peaking late*: bx 10, cx 1.65 peaks at 14% slip and gives 65.5%
+     of peak at the maxSlip clamp (52% asymptote), against ~8-12% and ~70-80% for published tyres. A
+     spinning rear pushes 2.3-2.5 kN instead of ~2.8, so the spin phase drags on and pushes less.
+  2. *Low-speed damping on the wrong speed*: the crawl damper acted on the slip speed vsx, not on the
+     carcass deflection rate. Below 2 m/s a tyre sliding at 3 m/s got ~+7 kN of "damping", clipped to
+     the friction circle: 100% of peak along x instead of the curve (1.0 s: RL 4.2 kN at 5.6 kN load =
+     the full 0.75 while at kappa 1), and the clip squeezed its lateral force with it. The same free
+     grip helped every crawl that slips (rock and sand climbs).
+  3. *One drop for every surface*: mud and sand lose as much past the peak as rock.
+- Defender (permanent 4WD, 2.4 diesel): torque split four ways never beats the grip on dirt; peak rear
+  slip 0.42 with TC off, heading within 2.6 deg in all 24 launches.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
