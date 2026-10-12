@@ -741,6 +741,29 @@ void renderShadowSphere(int cascade, float centre[3], float& radius)
 	radius = s_cascadeRadius[cascade];
 }
 
+int renderTerrainShadowMask(const float min[3], const float max[3])
+{
+	const float len = std::sqrt(s_light.sunDir[0] * s_light.sunDir[0] + s_light.sunDir[1] * s_light.sunDir[1]
+		+ s_light.sunDir[2] * s_light.sunDir[2]);
+	const float sun[3] = {s_light.sunDir[0] / len, s_light.sunDir[1] / len, s_light.sunDir[2] / len};
+	int mask = 0;
+	for (int i = sun[1] < 0.35f ? 0 : 1; i < s_cascades; ++i) {
+		// Spheres along the sweep, a radius apart, against the box.
+		const float r = s_cascadeRadius[i];
+		for (float t = 0.0f; t <= kCasterReach + r && !(mask >> i & 1); t += r) {
+			float d2 = 0.0f;
+			for (int k = 0; k < 3; ++k) {
+				const float p = s_cascadeCentre[i][k] + sun[k] * std::min(t, kCasterReach);
+				const float out = std::max({min[k] - p, 0.0f, p - max[k]});
+				d2 += out * out;
+			}
+			if (d2 < r * r)
+				mask |= 1 << i;
+		}
+	}
+	return mask;
+}
+
 // Casts into the sun's shadow cascades in the mask, then leaves the buffers bound for the main
 // draw that follows.
 static void castShadow(const Mesh& mesh, const float model[16], int mask)

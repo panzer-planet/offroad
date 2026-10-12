@@ -70,6 +70,12 @@ int renderShadowCascades();
 // the truck seen from the chase camera needs only the first.
 int renderShadowMask(const float centre[3], float radius);
 void renderShadowSphere(int cascade, float centre[3], float& radius);
+// The cascades a terrain node (world box) casts into: those whose sphere, swept up-sun as far as
+// casters reach, touches it, so a hill outside the view still shadows the valley. Not the first
+// cascade while the sun is high (terrain shadows itself through hills, not its own bumps, and the
+// first cascade's texel is finer than the grid), but at a low sun the hills' shadows reach the
+// truck and the first cascade must have them too, or a ring of light follows the camera.
+int renderTerrainShadowMask(const float min[3], const float max[3]);
 void renderEndFrame();
 // Writes the next frame to path as a TGA (for measuring scripts).
 void renderScreenshot(const char* path);
