@@ -169,8 +169,20 @@ int main(int argc, char** argv)
 	if (title) {
 		const std::string startVehicle = vehicle;
 		UiAction chosen = UiAction::None;
+		GraphicsSettings saved = settings();
 		while (chosen == UiAction::None && !glfwWindowShouldClose(window)) {
+			const double frameStart = glfwGetTime();
 			glfwPollEvents();
+			// The Graphics page works here too: resolution, MSAA and vsync apply live, and are saved.
+			int w, h;
+			renderSize(w, h);
+			if (w > 0 && h > 0 && (w != width || h != height)) {
+				width = w;
+				height = h;
+				renderResize(width, height);
+				uiSetRenderSize(width, height);
+			}
+			renderSetOptions(settings().vsync, settings().antiAliasing, 0);
 			Lighting lighting;
 			skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), lighting);
 			renderSetLighting(lighting);
@@ -178,6 +190,13 @@ int main(int argc, char** argv)
 			renderBeginFrame(width, height, eye, at, eye);
 			chosen = uiTitle(mapName, vehicle);
 			renderEndFrame();
+			if (!(settings() == saved) && !std::getenv("OFFROAD_PRESET")) {
+				settingsSave(OFFROAD_SETTINGS_FILE);
+				saved = settings();
+			}
+			// ponytail: a plain 60 fps sleep, so the menu doesn't spin the GPU with vsync off.
+			while (glfwGetTime() < frameStart + 1.0 / 60.0)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		if (chosen != UiAction::Drive) {
 			uiShutdown();

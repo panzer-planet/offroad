@@ -802,6 +802,15 @@ UiAction uiTitle(std::string& map, std::string& vehicle)
 		{"testground", "Test ground", "The original 512 m test map, with the lap course and autopilot (P)."},
 	};
 	newFrame();
+	// Graphics and Controls are the pause menu's pages; Esc or Back returns here.
+	if (s_page != 0) {
+		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			s_page = 0;
+		pauseMenu();
+		ImGui::Render();
+		renderImgui(ImGui::GetDrawData());
+		return UiAction::None;
+	}
 	const ImGuiIO& io = ImGui::GetIO();
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 60));
 	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -828,6 +837,10 @@ UiAction uiTitle(std::string& map, std::string& vehicle)
 	UiAction action = UiAction::None;
 	if (menuButton("Drive") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
 		action = UiAction::Drive;
+	if (menuButton("Graphics"))
+		s_page = 1;
+	if (menuButton("Controls"))
+		s_page = 2;
 	if (menuButton("Quit"))
 		action = UiAction::Quit;
 	ImGui::End();
