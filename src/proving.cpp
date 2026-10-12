@@ -79,7 +79,7 @@ static int s_station = -1, s_shown = -1; // the one the truck is in; the one on 
 static double s_enterTime, s_leaveTime, s_now, s_warnUntil;
 static Readout s_r;
 static int s_lastChassis, s_lastAxle;
-static bool s_chassisWas, s_axleWas;
+static double s_chassisAt = -1e9, s_axleAt = -1e9; // last step each was touching
 static std::string s_panel, s_warning, s_warnText;
 
 static uint32_t vertex(ProvingGeometry& g, const float p[3], const float n[3], float s, float t, uint32_t abgr)
@@ -419,6 +419,7 @@ bool provingInit(const char* file)
 		st.name = j["name"].str();
 		st.readout = j["readout"].str();
 		st.hint = j["hint"].str();
+		std::replace(st.hint.begin(), st.hint.end(), '|', '\n'); // json.h has no escapes
 		st.x = j["from"][0].num();
 		st.z = j["from"][1].num();
 		const float dx = j["to"][0].num() - st.x, dz = j["to"][1].num() - st.z;
@@ -551,15 +552,15 @@ void provingUpdate(double simTime)
 		s_warnUntil = simTime + 0.8;
 		s_warnText = chassis ? "CHASSIS GROUNDED" : "AXLE / DIFF TOUCHING";
 	}
-	if (s_station < 0) {
-		s_chassisWas = chassis;
-		s_axleWas = axle;
-		return;
+	// A touch counts once until it has been clear for 0.3 s, so a scrape that chatters is one.
+	if (s_station >= 0) {
+		s_r.chassisTouches += chassis && simTime - s_chassisAt > 0.3;
+		s_r.axleTouches += axle && simTime - s_axleAt > 0.3;
 	}
-	s_r.chassisTouches += chassis && !s_chassisWas;
-	s_r.axleTouches += axle && !s_axleWas;
-	s_chassisWas = chassis;
-	s_axleWas = axle;
+	s_chassisAt = chassis ? simTime : s_chassisAt;
+	s_axleAt = axle ? simTime : s_axleAt;
+	if (s_station < 0)
+		return;
 
 	const float roll = std::asin(std::clamp(m[1], -1.0f, 1.0f)) * 180.0f / kPi;
 	const float pitch = std::asin(std::clamp(m[9], -1.0f, 1.0f)) * 180.0f / kPi;

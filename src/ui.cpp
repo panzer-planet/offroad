@@ -666,10 +666,10 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 		telemetryWindow(t);
 		paramsWindow();
 	}
-	dashboard(t, autopilot);
 	if (!paused)
-		provingOverlay();
+		provingOverlay(); // first, so the dashboard covers labels behind it
 	s_labels.clear();
+	dashboard(t, autopilot);
 	if (paused) {
 		const UiAction chosen = pauseMenu();
 		if (chosen != UiAction::None)
