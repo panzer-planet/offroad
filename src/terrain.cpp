@@ -17,7 +17,6 @@ namespace
 	constexpr int kCacheCap = 700;        // nodes, ~140 MB of vertices
 	constexpr int kUploadsPerFrame = 8;
 	constexpr uint32_t kKeepFrames = 30;  // a node unused this long may be evicted
-	constexpr float kShadowReach = 60.0f; // m from the truck; the shadow map covers 40 m
 
 	struct Node
 	{
@@ -211,6 +210,7 @@ void terrainShutdown()
 
 TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::TextureHandle textures[kGroundTextures])
 {
+	(void)focus;
 	++s_frame;
 	float viewProj[16];
 	renderViewProj(viewProj);
@@ -258,7 +258,16 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		worldNodeBox(id, min, max);
 		const float range = worldNodeRange(id.level), start = worldMorphStart() * range;
 		const float lod[8] = {eye[0], eye[1], eye[2], 0.0f, start, 1.0f / (range - start), 0.0f, 0.0f};
-		meshDrawTerrainNode(n.vb, s_ib, textures, lod, worldBoxDistance(focus, min, max) < kShadowReach);
+		// Terrain shadows terrain through hills, not its own bumps: it casts into the cascades
+		// beyond the first, where the texel is coarser than the 1 m grid and the bias covers it.
+		int mask = 0;
+		for (int c = 1; c < renderShadowCascades(); ++c) {
+			float centre[3], radius;
+			renderShadowSphere(c, centre, radius);
+			if (worldBoxDistance(centre, min, max) < radius)
+				mask |= 1 << c;
+		}
+		meshDrawTerrainNode(n.vb, s_ib, textures, lod, mask);
 		++stats.drawn;
 	}
 	stats.triangles = stats.drawn * (kGrid - 1) * (kGrid - 1) * 2;

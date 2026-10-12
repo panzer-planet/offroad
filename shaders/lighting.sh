@@ -1,27 +1,77 @@
-// Shared by the lit shaders: one sun with a shadow map, a sky/ground hemisphere ambient and distance fog.
-uniform vec4 u_sun;      // xyz: direction towards the sun; w: 1 with shadows, 0 without
-uniform vec4 u_fog;      // x: fog density per metre (graphics setting)
-uniform mat4 u_lightMtx; // world -> shadow map texture space
-SAMPLER2DSHADOW(s_shadowMap, 7); // stage 7: the terrain uses 0-6
+// Shared by the lit shaders: one sun with cascaded shadow maps, a sky/ground hemisphere ambient and
+// distance fog.
+uniform vec4 u_sun;         // xyz: direction towards the sun; w: 1 with shadows, 0 without
+uniform vec4 u_fog;         // x: fog density per metre (graphics setting)
+uniform mat4 u_lightMtx[3]; // world -> shadow texture space, per cascade
+uniform vec4 u_cascade[3];  // x: cascade end (m from the eye), y: texel size (m), z: 1 / depth range (m), w: cascades
+SAMPLER2DSHADOW(s_shadowMap0, 7); // stages 7-9: the terrain uses 0-6
+SAMPLER2DSHADOW(s_shadowMap1, 8);
+SAMPLER2DSHADOW(s_shadowMap2, 9);
 
-// 0 in shadow, 1 lit. Four hardware-filtered taps soften the edge; outside the map counts as lit.
-float sunVisibility(vec3 worldPos, vec3 n)
+// Four hardware-filtered taps, half a texel apart, in one cascade's map.
+float shadowTaps(int cascade, vec3 uvz)
 {
-	// Nudge along the normal so surfaces don't shadow themselves (acne).
-	if (u_sun.w < 0.5)
-		return 1.0;
-	vec4 coord = mul(u_lightMtx, vec4(worldPos + n * 0.05, 1.0));
+	float texel = 1.0 / 2048.0;
+	float lit = 0.0;
+	if (cascade == 0) {
+		lit += shadow2D(s_shadowMap0, uvz + vec3(-0.5, -0.5, 0.0) * texel);
+		lit += shadow2D(s_shadowMap0, uvz + vec3( 0.5, -0.5, 0.0) * texel);
+		lit += shadow2D(s_shadowMap0, uvz + vec3(-0.5,  0.5, 0.0) * texel);
+		lit += shadow2D(s_shadowMap0, uvz + vec3( 0.5,  0.5, 0.0) * texel);
+	} else if (cascade == 1) {
+		lit += shadow2D(s_shadowMap1, uvz + vec3(-0.5, -0.5, 0.0) * texel);
+		lit += shadow2D(s_shadowMap1, uvz + vec3( 0.5, -0.5, 0.0) * texel);
+		lit += shadow2D(s_shadowMap1, uvz + vec3(-0.5,  0.5, 0.0) * texel);
+		lit += shadow2D(s_shadowMap1, uvz + vec3( 0.5,  0.5, 0.0) * texel);
+	} else {
+		lit += shadow2D(s_shadowMap2, uvz + vec3(-0.5, -0.5, 0.0) * texel);
+		lit += shadow2D(s_shadowMap2, uvz + vec3( 0.5, -0.5, 0.0) * texel);
+		lit += shadow2D(s_shadowMap2, uvz + vec3(-0.5,  0.5, 0.0) * texel);
+		lit += shadow2D(s_shadowMap2, uvz + vec3( 0.5,  0.5, 0.0) * texel);
+	}
+	return lit * 0.25;
+}
+
+// 0 in shadow, 1 lit, in one cascade. The receiver is pushed along its normal by a texel or so
+// and the depth bias grows with the slope towards the sun, both in that cascade's texel size, so
+// a surface never shadows itself at grazing angles (the old fixed bias did, on steep slopes).
+float cascadeVisibility(int cascade, vec3 worldPos, vec3 n, float ndotl)
+{
+	float texel = u_cascade[cascade].y;
+	float sinTheta = sqrt(max(1.0 - ndotl * ndotl, 0.0));
+	float tanTheta = min(sinTheta / max(ndotl, 0.05), 10.0);
+	vec4 coord = mul(u_lightMtx[cascade], vec4(worldPos + n * (1.5 * texel * sinTheta + 0.02), 1.0));
 	vec3 uvz = coord.xyz / coord.w;
 	if (uvz.x <= 0.0 || uvz.x >= 1.0 || uvz.y <= 0.0 || uvz.y >= 1.0 || uvz.z >= 1.0)
 		return 1.0;
-	float texel = 1.0 / 2048.0;
-	float bias = 0.0008;
-	float lit = 0.0;
-	lit += shadow2D(s_shadowMap, vec3(uvz.xy + vec2(-0.5, -0.5) * texel, uvz.z - bias));
-	lit += shadow2D(s_shadowMap, vec3(uvz.xy + vec2( 0.5, -0.5) * texel, uvz.z - bias));
-	lit += shadow2D(s_shadowMap, vec3(uvz.xy + vec2(-0.5,  0.5) * texel, uvz.z - bias));
-	lit += shadow2D(s_shadowMap, vec3(uvz.xy + vec2( 0.5,  0.5) * texel, uvz.z - bias));
-	return lit * 0.25;
+	float bias = (0.03 + 2.0 * texel * tanTheta) * u_cascade[cascade].z;
+	return shadowTaps(cascade, vec3(uvz.xy, uvz.z - bias));
+}
+
+// Picks the cascade by distance from the eye, blending into the next (or into daylight after the
+// last) over the final 10 % of each, so no edge can follow the truck around.
+float sunVisibility(vec3 worldPos, vec3 n)
+{
+	if (u_sun.w < 0.5)
+		return 1.0;
+	float ndotl = max(dot(n, u_sun.xyz), 0.0);
+	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	float d = length(worldPos - eye);
+	int count = int(u_cascade[0].w);
+	int cascade = 0;
+	for (int i = 0; i < 2; ++i)
+		if (i + 1 < count && d > u_cascade[i].x)
+			cascade = i + 1;
+	float end = u_cascade[cascade].x;
+	if (d >= end)
+		return 1.0;
+	float lit = cascadeVisibility(cascade, worldPos, n, ndotl);
+	float band = 0.1 * end;
+	if (d > end - band) {
+		float next = cascade + 1 < count ? cascadeVisibility(cascade + 1, worldPos, n, ndotl) : 1.0;
+		lit = mix(lit, next, (d - (end - band)) / band);
+	}
+	return lit;
 }
 
 // Sky colours, also used by the sky dome (fs_sky) so the horizon and the fog match.

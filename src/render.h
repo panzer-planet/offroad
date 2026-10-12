@@ -28,10 +28,17 @@ bool renderInit(void* nwh, void* ndt, int width, int height);
 void renderShutdown();
 void renderResize(int width, int height);
 // Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x; fog density per metre.
-void renderSetOptions(bool vsync, int msaa, bool shadows, float fogDensity);
+void renderSetOptions(bool vsync, int msaa, int cascades, float fogDensity);
 // Right-handed, y-up, matching Jolt.
 // focus: where the sun's shadow map is centred (the truck); it covers 40 m either side.
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);
+// Sun shadows: up to 3 cascades fitted to slices of the view frustum (see renderSetOptions).
+// Casters say which cascades they cast into with a bit mask; kShadowNear = the first two (things
+// near the truck), kShadowAll = every cascade. The cascade's bounding sphere, for picking casters.
+constexpr int kMaxCascades = 3;
+constexpr int kShadowNear = 0x3, kShadowAll = 0x7;
+int renderShadowCascades();
+void renderShadowSphere(int cascade, float centre[3], float& radius);
 void renderEndFrame();
 
 struct ImDrawData;
@@ -58,7 +65,7 @@ const bgfx::VertexLayout& terrainVertexLayout();
 bgfx::TextureHandle textureLoadFile(const char* path);
 // One terrain node, in world space. lod: eye xyz, then morph start and 1 / morph length (m).
 void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib,
-	const bgfx::TextureHandle textures[kGroundTextures], const float lod[8], bool castShadow);
+	const bgfx::TextureHandle textures[kGroundTextures], const float lod[8], int shadowMask);
 // This frame's view-projection (column-major), for culling.
 void renderViewProj(float out[16]);
 
@@ -70,7 +77,7 @@ struct Instance
 	float col0[4], col1[4], col2[4], col3[4];
 };
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
-	int count, bool castShadow);
+	int count, int shadowMask);
 // Impostor cards from an atlas of 8 azimuth views: instance col0 = (x, y, z, fade),
 // col1 = (yaw radians, card size m, card centre height m, 0). Face the eye, no shadows.
 void meshDrawImpostors(bgfx::TextureHandle atlas, const Instance* instances, int count, const float eye[3]);
@@ -95,6 +102,6 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 // material: rgb tints the texture, a is the alpha cut-off (0 for opaque). metalRough is the glTF
 // texture (green roughness, blue metalness), scaled by pbr.x (roughness) and pbr.y (metallic).
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
-	const float material[4], const float pbr[4], const float model[16], bool castShadow = true);
+	const float material[4], const float pbr[4], const float model[16], int shadowMask = kShadowAll);
 // opacity < 1 blends; draw those last.
 void meshDraw(const Mesh& mesh, const float model[16], float opacity = 1.0f);

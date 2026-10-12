@@ -149,9 +149,11 @@ static const bgfx::EmbeddedShader kShaders[] = {
 };
 
 constexpr bgfx::ViewId kImguiView = 1;
-constexpr bgfx::ViewId kShadowView = 2; // drawn first, see setViewOrder
-constexpr uint16_t kShadowSize = 2048;  // texels; also in lighting.sh
-constexpr float kShadowArea = 40.0f;    // m either side of the focus point
+constexpr bgfx::ViewId kShadowView = 2; // cascade i is view kShadowView + i, drawn first (setViewOrder)
+constexpr uint16_t kShadowSize = 2048;  // texels per cascade
+// Cascade ends (m from the eye) per cascade count; each blends into the next over its last 10 %.
+constexpr float kSplits[kMaxCascades + 1][kMaxCascades] = {{}, {150.0f}, {30.0f, 150.0f}, {25.0f, 120.0f, 600.0f}};
+constexpr float kCasterReach = 300.0f;  // m up-sun of a cascade's sphere that can still cast into it (hills)
 // Towards the sun. Shared with the shaders through u_sun so lighting and shadows agree.
 constexpr float kSun[3] = {0.4f, 0.8f, 0.3f};
 
@@ -162,12 +164,14 @@ static bgfx::VertexLayout s_texLayout;
 static bgfx::ProgramHandle s_texProgram;
 static bgfx::UniformHandle s_albedo, s_material;
 static bgfx::ProgramHandle s_shadowProgram;
-static bgfx::FrameBufferHandle s_shadowMap;
-static bgfx::UniformHandle s_shadowSampler, s_sunUniform, s_lightMtxUniform, s_fogUniform;
+static bgfx::FrameBufferHandle s_shadowMaps[kMaxCascades];
+static bgfx::UniformHandle s_shadowSamplers[kMaxCascades], s_sunUniform, s_lightMtxUniform, s_fogUniform, s_cascadeUniform;
+static int s_cascades = 2;                  // 0: shadows off
+static float s_lightMtx[kMaxCascades][16];  // world -> shadow texture space
+static float s_cascadeParams[kMaxCascades][4]; // end distance, texel (m), 1 / depth range, cascade count
+static float s_cascadeCentre[kMaxCascades][3], s_cascadeRadius[kMaxCascades];
 static uint32_t s_reset = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
-static bool s_shadows = true;
 static float s_fogDensity = 0.00025f;
-static float s_lightMtx[16];
 static bgfx::VertexLayout s_billboardLayout;
 static bgfx::ProgramHandle s_billboardProgram;
 static float s_view[16]; // this frame's camera, for facing billboards at it
@@ -252,16 +256,20 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_shadow"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_shadow"),
 		true);
-	const bgfx::TextureHandle depth = bgfx::createTexture2D(kShadowSize, kShadowSize, false, 1, bgfx::TextureFormat::D16,
-		BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_UVW_CLAMP);
-	s_shadowMap = bgfx::createFrameBuffer(1, &depth, true);
-	s_shadowSampler = bgfx::createUniform("s_shadowMap", bgfx::UniformType::Sampler);
+	static const char* const kShadowSamplerNames[kMaxCascades] = {"s_shadowMap0", "s_shadowMap1", "s_shadowMap2"};
+	for (int i = 0; i < kMaxCascades; ++i) {
+		const bgfx::TextureHandle depth = bgfx::createTexture2D(kShadowSize, kShadowSize, false, 1, bgfx::TextureFormat::D16,
+			BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_UVW_CLAMP);
+		s_shadowMaps[i] = bgfx::createFrameBuffer(1, &depth, true);
+		s_shadowSamplers[i] = bgfx::createUniform(kShadowSamplerNames[i], bgfx::UniformType::Sampler);
+		bgfx::setViewFrameBuffer(bgfx::ViewId(kShadowView + i), s_shadowMaps[i]);
+		bgfx::setViewRect(bgfx::ViewId(kShadowView + i), 0, 0, kShadowSize, kShadowSize);
+		bgfx::setViewClear(bgfx::ViewId(kShadowView + i), BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
+	}
 	s_sunUniform = bgfx::createUniform("u_sun", bgfx::UniformType::Vec4);
 	s_fogUniform = bgfx::createUniform("u_fog", bgfx::UniformType::Vec4);
-	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4);
-	bgfx::setViewFrameBuffer(kShadowView, s_shadowMap);
-	bgfx::setViewRect(kShadowView, 0, 0, kShadowSize, kShadowSize);
-	bgfx::setViewClear(kShadowView, BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
+	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
+	s_cascadeUniform = bgfx::createUniform("u_cascade", bgfx::UniformType::Vec4, kMaxCascades);
 	s_billboardLayout.begin()
 		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
 		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
@@ -332,8 +340,8 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 			{0.5f, 1.0f, 0.0f, 0, 1, 0, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f, 0, 1, 0, 0.0f, 0.0f}};
 		s_card = meshCreateTextured(card, {0, 1, 2, 0, 2, 3});
 	}
-	const bgfx::ViewId order[] = {kShadowView, 0, kImguiView};
-	bgfx::setViewOrder(0, 3, order);
+	const bgfx::ViewId order[] = {kShadowView, kShadowView + 1, kShadowView + 2, 0, kImguiView};
+	bgfx::setViewOrder(0, 5, order);
 	return true;
 }
 
@@ -358,8 +366,11 @@ void renderShutdown()
 	bgfx::destroy(s_lightMtxUniform);
 	bgfx::destroy(s_sunUniform);
 	bgfx::destroy(s_fogUniform);
-	bgfx::destroy(s_shadowSampler);
-	bgfx::destroy(s_shadowMap);
+	for (int i = 0; i < kMaxCascades; ++i) {
+		bgfx::destroy(s_shadowSamplers[i]);
+		bgfx::destroy(s_shadowMaps[i]);
+	}
+	bgfx::destroy(s_cascadeUniform);
 	bgfx::destroy(s_shadowProgram);
 	bgfx::destroy(s_material);
 	bgfx::destroy(s_albedo);
@@ -376,7 +387,7 @@ void renderResize(int width, int height)
 	bgfx::reset(s_reset, &s_swapChain);
 }
 
-void renderSetOptions(bool vsync, int msaa, bool shadows, float fogDensity)
+void renderSetOptions(bool vsync, int msaa, int cascades, float fogDensity)
 {
 	static constexpr uint32_t kMsaa[] = {0, BGFX_RESET_MSAA_X2, BGFX_RESET_MSAA_X4, BGFX_RESET_MSAA_X8};
 	const uint32_t reset = (vsync ? BGFX_RESET_VSYNC : 0) | kMsaa[std::clamp(msaa, 0, 3)];
@@ -384,38 +395,72 @@ void renderSetOptions(bool vsync, int msaa, bool shadows, float fogDensity)
 		s_reset = reset;
 		bgfx::reset(s_reset, &s_swapChain);
 	}
-	// Off: the casters still submit but rasterise into one texel, and the shaders skip the lookup.
-	s_shadows = shadows;
-	bgfx::setViewRect(kShadowView, 0, 0, shadows ? kShadowSize : 1, shadows ? kShadowSize : 1);
+	// Unused cascades (and all of them with shadows off) rasterise into one texel; the shaders skip them.
+	s_cascades = std::clamp(cascades, 0, kMaxCascades);
+	for (int i = 0; i < kMaxCascades; ++i) {
+		const uint16_t size = i < s_cascades ? kShadowSize : 1;
+		bgfx::setViewRect(bgfx::ViewId(kShadowView + i), 0, 0, size, size);
+	}
 	s_fogDensity = fogDensity;
 }
 
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3])
 {
-	// Sun camera: orthographic, looking down the sun's rays at the focus point.
+	// Sun cascades: each an orthographic camera down the sun's rays, sized to the bounding sphere
+	// of its slice of the view frustum (so turning the camera doesn't change the texel grid) and
+	// snapped to whole texels so edges don't crawl. The depth range reaches kCasterReach up-sun of
+	// the sphere, so a hill outside the view can still shadow what's in it.
 	const bx::Vec3 sun = bx::normalize(bx::Vec3{kSun[0], kSun[1], kSun[2]});
-	const bx::Vec3 centre = {focus[0], focus[1], focus[2]};
-	float lightView[16], lightProj[16];
-	bx::mtxLookAt(lightView, bx::mad(sun, 150.0f, centre), centre, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
-	// Snap to whole texels so shadow edges don't crawl as the truck moves.
-	const float texel = 2.0f * kShadowArea / kShadowSize;
-	const float lx = lightView[0] * focus[0] + lightView[4] * focus[1] + lightView[8] * focus[2] + lightView[12];
-	const float ly = lightView[1] * focus[0] + lightView[5] * focus[1] + lightView[9] * focus[2] + lightView[13];
-	lightView[12] += std::round(lx / texel) * texel - lx;
-	lightView[13] += std::round(ly / texel) * texel - ly;
+	const bx::Vec3 eyeV = {eye[0], eye[1], eye[2]};
+	const bx::Vec3 forward = bx::normalize(bx::sub(bx::Vec3{at[0], at[1], at[2]}, eyeV));
+	const bx::Vec3 right = bx::normalize(bx::cross(forward, {0.0f, 1.0f, 0.0f}));
+	const bx::Vec3 upV = bx::cross(right, forward);
+	const float tanY = std::tan(0.5f * 60.0f * bx::kPi / 180.0f), tanX = tanY * float(width) / float(height);
 	const bgfx::Caps* caps = bgfx::getCaps();
-	bx::mtxOrtho(lightProj, -kShadowArea, kShadowArea, -kShadowArea, kShadowArea, 1.0f, 300.0f, 0.0f,
-		caps->homogeneousDepth, bx::Handedness::Right);
-	bgfx::setViewTransform(kShadowView, lightView, lightProj);
-	bgfx::touch(kShadowView);
-	// Clip space to shadow map texture coordinates, per backend conventions.
-	const float sy = caps->originBottomLeft ? 0.5f : -0.5f;
-	const float sz = caps->homogeneousDepth ? 0.5f : 1.0f;
-	const float tz = caps->homogeneousDepth ? 0.5f : 0.0f;
-	const float crop[16] = {0.5f, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0.5f, 0.5f, tz, 1.0f};
-	float projCrop[16];
-	bx::mtxMul(projCrop, lightProj, crop);
-	bx::mtxMul(s_lightMtx, lightView, projCrop);
+	for (int i = 0; i < kMaxCascades; ++i) {
+		if (i >= s_cascades) {
+			std::fill(std::begin(s_cascadeParams[i]), std::end(s_cascadeParams[i]), 0.0f);
+			continue;
+		}
+		const float near = i == 0 ? 0.5f : kSplits[s_cascades][i - 1], far = kSplits[s_cascades][i];
+		// Sphere round the slice's eight corners, centred on the view axis.
+		bx::Vec3 centre = bx::mad(forward, 0.5f * (near + far), eyeV);
+		float radius = 0.0f;
+		for (float d : {near, far})
+			for (float sx : {-1.0f, 1.0f})
+				for (float sy : {-1.0f, 1.0f}) {
+					const bx::Vec3 corner = bx::add(bx::mad(forward, d, eyeV), bx::add(bx::mul(right, sx * tanX * d), bx::mul(upV, sy * tanY * d)));
+					radius = std::max(radius, bx::length(bx::sub(corner, centre)));
+				}
+		radius *= 1.02f;
+		std::copy(&centre.x, &centre.x + 3, s_cascadeCentre[i]);
+		s_cascadeRadius[i] = radius;
+		float lightView[16], lightProj[16];
+		bx::mtxLookAt(lightView, bx::mad(sun, radius + kCasterReach, centre), centre, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
+		const float texel = 2.0f * radius / kShadowSize;
+		const float lx = lightView[0] * centre.x + lightView[4] * centre.y + lightView[8] * centre.z + lightView[12];
+		const float ly = lightView[1] * centre.x + lightView[5] * centre.y + lightView[9] * centre.z + lightView[13];
+		lightView[12] += std::round(lx / texel) * texel - lx;
+		lightView[13] += std::round(ly / texel) * texel - ly;
+		const float depthRange = 2.0f * radius + kCasterReach + 1.0f;
+		bx::mtxOrtho(lightProj, -radius, radius, -radius, radius, 1.0f, depthRange + 1.0f, 0.0f, caps->homogeneousDepth,
+			bx::Handedness::Right);
+		bgfx::setViewTransform(bgfx::ViewId(kShadowView + i), lightView, lightProj);
+		bgfx::touch(bgfx::ViewId(kShadowView + i));
+		// Clip space to shadow map texture coordinates, per backend conventions.
+		const float sy = caps->originBottomLeft ? 0.5f : -0.5f;
+		const float sz = caps->homogeneousDepth ? 0.5f : 1.0f;
+		const float tz = caps->homogeneousDepth ? 0.5f : 0.0f;
+		const float crop[16] = {0.5f, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0.5f, 0.5f, tz, 1.0f};
+		float projCrop[16];
+		bx::mtxMul(projCrop, lightProj, crop);
+		bx::mtxMul(s_lightMtx[i], lightView, projCrop);
+		s_cascadeParams[i][0] = far;
+		s_cascadeParams[i][1] = texel;
+		s_cascadeParams[i][2] = 1.0f / depthRange;
+		s_cascadeParams[i][3] = float(s_cascades);
+	}
+	(void)focus;
 
 	bgfx::setViewRect(0, 0, 0, uint16_t(width), uint16_t(height));
 	float view[16], proj[16];
@@ -520,32 +565,53 @@ void meshDestroy(const Mesh& mesh)
 	bgfx::destroy(mesh.ib);
 }
 
-// Casts into the sun's shadow map, keeping the buffers bound for the main draw that follows.
-static void castShadow(const Mesh& mesh, const float model[16])
+int renderShadowCascades()
 {
+	return s_cascades;
+}
+
+void renderShadowSphere(int cascade, float centre[3], float& radius)
+{
+	std::copy(std::begin(s_cascadeCentre[cascade]), std::end(s_cascadeCentre[cascade]), centre);
+	radius = s_cascadeRadius[cascade];
+}
+
+// Casts into the sun's shadow cascades in the mask, then leaves the buffers bound for the main
+// draw that follows.
+static void castShadow(const Mesh& mesh, const float model[16], int mask)
+{
+	for (int i = 0; i < s_cascades; ++i) {
+		if (!(mask >> i & 1))
+			continue;
+		bgfx::setTransform(model);
+		bgfx::setVertexBuffer(0, mesh.vb);
+		bgfx::setIndexBuffer(mesh.ib);
+		bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+		bgfx::submit(bgfx::ViewId(kShadowView + i), s_shadowProgram);
+	}
 	bgfx::setTransform(model);
 	bgfx::setVertexBuffer(0, mesh.vb);
 	bgfx::setIndexBuffer(mesh.ib);
-	bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
-	bgfx::submit(kShadowView, s_shadowProgram, 0, BGFX_DISCARD_STATE);
 }
 
-// Sun direction, shadow matrix and shadow map for the lit shaders.
+// Sun direction, cascade matrices and shadow maps for the lit shaders.
 static void bindLighting()
 {
 	const float sun[4] = {kSun[0], kSun[1], kSun[2], 0.0f};
 	const float len = std::sqrt(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
-	const float unit[4] = {sun[0] / len, sun[1] / len, sun[2] / len, s_shadows ? 1.0f : 0.0f};
+	const float unit[4] = {sun[0] / len, sun[1] / len, sun[2] / len, s_cascades > 0 ? 1.0f : 0.0f};
 	const float fog[4] = {s_fogDensity, 0.0f, 0.0f, 0.0f};
 	bgfx::setUniform(s_sunUniform, unit);
 	bgfx::setUniform(s_fogUniform, fog);
-	bgfx::setUniform(s_lightMtxUniform, s_lightMtx);
-	bgfx::setTexture(7, s_shadowSampler, bgfx::getTexture(s_shadowMap));
+	bgfx::setUniform(s_lightMtxUniform, s_lightMtx, kMaxCascades);
+	bgfx::setUniform(s_cascadeUniform, s_cascadeParams, kMaxCascades);
+	for (int i = 0; i < kMaxCascades; ++i)
+		bgfx::setTexture(uint8_t(7 + i), s_shadowSamplers[i], bgfx::getTexture(s_shadowMaps[i]));
 }
 
 void meshDraw(const Mesh& mesh, const float model[16], float opacity)
 {
-	castShadow(mesh, model);
+	castShadow(mesh, model, kShadowNear);
 	bindLighting();
 	const float uniform[4] = {opacity, 0.0f, 0.0f, 0.0f};
 	bgfx::setUniform(s_opacity, uniform);
@@ -682,10 +748,10 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 }
 
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
-	const float material[4], const float pbr[4], const float model[16], bool casts)
+	const float material[4], const float pbr[4], const float model[16], int shadowMask)
 {
-	if (casts) {
-		castShadow(mesh, model); // leaves the buffers bound for the draw below
+	if (shadowMask) {
+		castShadow(mesh, model, shadowMask); // leaves the buffers bound for the draw below
 	} else {
 		bgfx::setTransform(model);
 		bgfx::setVertexBuffer(0, mesh.vb);
@@ -703,7 +769,7 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 }
 
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
-	int count, bool casts)
+	int count, int shadowMask)
 {
 	count = std::min(count, int(bgfx::getAvailInstanceDataBuffer(uint32_t(count), sizeof(Instance))));
 	if (count <= 0)
@@ -711,12 +777,14 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 	bgfx::InstanceDataBuffer idb;
 	bgfx::allocInstanceDataBuffer(&idb, uint32_t(count), sizeof(Instance));
 	std::memcpy(idb.data, instances, size_t(count) * sizeof(Instance));
-	if (casts) {
+	for (int i = 0; i < s_cascades; ++i) {
+		if (!(shadowMask >> i & 1))
+			continue;
 		bgfx::setVertexBuffer(0, mesh.vb);
 		bgfx::setIndexBuffer(mesh.ib);
 		bgfx::setInstanceDataBuffer(&idb);
 		bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
-		bgfx::submit(kShadowView, s_shadowInstProgram);
+		bgfx::submit(bgfx::ViewId(kShadowView + i), s_shadowInstProgram);
 	}
 	bgfx::setVertexBuffer(0, mesh.vb);
 	bgfx::setIndexBuffer(mesh.ib);
@@ -818,12 +886,12 @@ bgfx::TextureHandle textureLoadFile(const char* path)
 }
 
 void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib,
-	const bgfx::TextureHandle textures[kGroundTextures], const float lod[8], bool casts)
+	const bgfx::TextureHandle textures[kGroundTextures], const float lod[8], int shadowMask)
 {
 	static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-	if (casts) {
-		// The shadow pass has no morph: nodes this close to the truck are leaves, which don't morph.
-		castShadow({vb, ib}, identity);
+	if (shadowMask) {
+		// The shadow pass has no morph; the far cascades' bias covers the morph delta.
+		castShadow({vb, ib}, identity, shadowMask);
 	} else {
 		bgfx::setTransform(identity);
 		bgfx::setVertexBuffer(0, vb);

@@ -306,7 +306,7 @@ TreeFar < 250 m, boulders < 200 m, grass < 50 m) that pop.
   Not done: the terrain-cast shadow for scenery (stage 5), per-kind instance caps (the triangle
   budget covers it), and a top view in the atlases.
 
-### Stage 5: cascaded shadows
+### Stage 5: cascaded shadows ✅
 Today: one 2048 map covering 80 m around the truck (`render.cpp` kShadowArea), terrain casts within
 60 m, scenery within 45 m, `lighting.sh` hard-codes the texel size. User report: "a large square
 shadow appearing above the vehicle sometimes" — reproduce and root-cause first (suspects: terrain
@@ -326,6 +326,20 @@ morph / detail noise than the visible pass; light near/far clipping; the 1-texel
   ~600 m with foliage casting. Pass texel sizes to the shader instead of the hard-coded 1/2048.
 - Checks: screenshots at the three distances and while turning the camera (no swimming, no seams
   at splits, no square), fps on Medium (60) and High (30) at the spawn and the tree valley.
+- Done 2026-10-12. Square shadow: reproduced once (`s5_rep3`, 130 km/h on a 31 degree slope facing
+  away from the sun): a dark region with the straight edges of the light-space footprint, acne
+  from the fixed 0.0008 bias at grazing incidence, cut off where the footprint ends; what looked
+  like a checker inside it was the gravel surface band (present with casters off too). Fixed by
+  construction: cascades fitted to view-frustum slices (no truck-centred square), slope-scaled
+  bias and normal offset in that cascade's texels, every cascade blending to the next / to
+  daylight over its last 10 %. Not seen again in ~15 drives on that slope.
+- As built: up to 3 cascades of 2048 D16, splits 25/120/600 m (Medium 30/150 m), each the
+  bounding sphere of its slice, texel-snapped, depth range reaching 300 m up-sun for hills.
+  Casters by mask: truck/markers near cascades, terrain all but the first, shadow kinds' finest
+  LOD into every cascade holding it, coarser LODs into the last, impostors none.
+- Known ceiling: MSAA 8x blacks out every shadow lookup (whole scene in shadow) on this
+  Metal/bgfx, also on the build before the cascades; the option is capped at 4x until that's
+  understood. High preset now 4x.
 
 ### Stage 5b: foliage quality pass (spend High's spare GPU)
 Measured: High in the tree valley uses 11.7 of its 33 ms; trees are not budget-limited any more,

@@ -24,7 +24,6 @@ namespace
 	constexpr int kFarCells = 32;   // ring with the kinds marked "far" (~2 km)
 	constexpr float kFadeTime = 0.3f;   // s, cross-fade between LOD levels
 	constexpr float kHysteresis = 1.1f; // a level switches at 10 % past its threshold
-	constexpr float kShadowReach = 45.0f; // m from the truck; the shadow map covers 40 m
 	constexpr float kFovDeg = 60.0f;      // render.cpp's projection
 	constexpr int kMaxInstances = 60000;  // per draw list, keeps the transient buffer bounded
 	// Ring changes are spread over frames so a teleport (spawn, R) doesn't create thousands of
@@ -374,11 +373,16 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 			frustumPlanes[p][c] = p % 2 == 0 ? r3 + ri : r3 - ri;
 		}
 
-	// Per kind and level: instances to draw, split by whether they cast into the shadow map.
+	// Per kind and level: instances to draw, split by which shadow cascades they cast into
+	// (0: none, 1: the far cascade only, 2: all).
 	struct List
 	{
-		std::vector<Instance> casting, plain;
+		std::vector<Instance> lists[3];
 	};
+	float cascadeCentre[kMaxCascades][3], cascadeRadius[kMaxCascades];
+	const int cascades = renderShadowCascades();
+	for (int c = 0; c < cascades; ++c)
+		renderShadowSphere(c, cascadeCentre[c], cascadeRadius[c]);
 	std::vector<std::vector<List>> lists(s_kinds.size());
 	for (size_t k = 0; k < s_kinds.size(); ++k) {
 		lists[k].resize(s_kinds[k].lods.size());
@@ -391,9 +395,19 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 		if (lod < 0)
 			return;
 		List& list = lists[inst.kind][size_t(lod)];
-		const float fx = inst.x - focus[0], fz = inst.z - focus[2];
-		const bool casts = kind.shadow && lod == 0 && fx * fx + fz * fz < kShadowReach * kShadowReach;
-		std::vector<Instance>& out = casts ? list.casting : list.plain;
+		// Mesh levels of shadow kinds cast: the finest into every cascade whose sphere holds them,
+		// coarser ones (and anything far off) only into the last; impostors never.
+		int which = 0;
+		if (kind.shadow && cascades > 0 && kind.lods[size_t(lod)].index >= 0) {
+			const float p[3] = {inst.x, inst.y, inst.z};
+			const float last = cascadeRadius[cascades - 1];
+			const float dl = worldBoxDistance(p, cascadeCentre[cascades - 1], cascadeCentre[cascades - 1]);
+			if (dl < last)
+				which = 1;
+			if (lod == 0 && cascades > 1 && worldBoxDistance(p, cascadeCentre[0], cascadeCentre[0]) < cascadeRadius[cascades - 2] + 5.0f)
+				which = 2;
+		}
+		std::vector<Instance>& out = list.lists[which];
 		if (out.size() >= size_t(kMaxInstances))
 			return;
 		out.emplace_back();
@@ -456,9 +470,11 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 		Kind& kind = s_kinds[k];
 		for (size_t l = 0; l < kind.lods.size(); ++l) {
 			const Lod& lod = kind.lods[l];
-			for (const std::vector<Instance>* list : {&lists[k][l].casting, &lists[k][l].plain}) {
+			for (int which = 0; which < 3; ++which) {
+				const std::vector<Instance>* list = &lists[k][l].lists[which];
 				if (list->empty())
 					continue;
+				const int mask = which == 2 ? kShadowAll : which == 1 ? 1 << (cascades - 1) : 0;
 				kind.instances += int(list->size());
 				kind.triangles += int(list->size()) * lod.triangles;
 				if (lod.index < 0) {
@@ -468,8 +484,7 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 				for (const ModelPart& part : kind.model.nodes[size_t(lod.index)]) {
 					const float material[4] = {part.material[0] * kind.tint[0], part.material[1] * kind.tint[1],
 						part.material[2] * kind.tint[2], part.material[3]};
-					meshDrawInstanced(part.mesh, part.texture, material, list->data(), int(list->size()),
-						list == &lists[k][l].casting);
+					meshDrawInstanced(part.mesh, part.texture, material, list->data(), int(list->size()), mask);
 				}
 			}
 		}

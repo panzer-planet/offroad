@@ -487,7 +487,7 @@ static UiAction pauseMenu()
 	} else if (s_page == 1) {
 		static const char* const kLevels[] = {"Low", "Medium", "High"};
 		static const char* const kResolutions[] = {"1280 x 720", "1600 x 900", "1920 x 1080"};
-		static const char* const kAa[] = {"Off", "MSAA 2x", "MSAA 4x", "MSAA 8x"};
+		static const char* const kAa[] = {"Off", "MSAA 2x", "MSAA 4x"};
 		static const char* const kDistances[] = {"Near", "Normal", "Far"};
 		GraphicsSettings& s = settings();
 		ImGui::TextUnformatted("GRAPHICS");
@@ -502,7 +502,7 @@ static UiAction pauseMenu()
 		}
 		ImGui::PushItemWidth(200.0f);
 		ImGui::Combo("Resolution", &s.resolution, kResolutions, 3);
-		ImGui::Combo("Anti-aliasing", &s.antiAliasing, kAa, 4);
+		ImGui::Combo("Anti-aliasing", &s.antiAliasing, kAa, 3);
 		ImGui::Combo("Terrain detail", &s.terrainDetail, kLevels, 3);
 		ImGui::Combo("Foliage detail", &s.foliageDetail, kLevels, 3);
 		ImGui::Combo("View distance", &s.viewDistance, kDistances, 3);

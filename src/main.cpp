@@ -253,7 +253,11 @@ int main(int argc, char** argv)
 	GraphicsSettings applied, saved = settings();
 	auto applySettings = [&] {
 		const GraphicsSettings& gs = settings();
-		renderSetOptions(gs.vsync, gs.antiAliasing, gs.shadows, settingsFogDensity());
+		// Medium: two cascades to 150 m; High: three to 600 m (PLAN.md stage 5).
+		int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
+		if (const char* forced = std::getenv("OFFROAD_CASCADES")) // for measuring
+			cascades = std::clamp(std::atoi(forced), 0, kMaxCascades);
+		renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFogDensity());
 		worldSetRangeFactor(settingsTerrainRange());
 		scenerySetDetail(settingsFoliageScale());
 		applied = gs;

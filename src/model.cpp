@@ -138,12 +138,12 @@ void modelDestroy(Model& model)
 	model = {};
 }
 
-void modelDraw(const Model& model, const char* node, const float mtx[16], bool castShadow)
+void modelDraw(const Model& model, const char* node, const float mtx[16], int shadowMask)
 {
 	for (size_t i = 0; i < model.names.size(); ++i)
 		if (model.names[i] == node)
 			for (const ModelPart& part : model.nodes[i])
-				meshDrawTextured(part.mesh, part.texture, part.metalRough, part.material, part.pbr, mtx, castShadow);
+				meshDrawTextured(part.mesh, part.texture, part.metalRough, part.material, part.pbr, mtx, shadowMask);
 }
 
 int modelNode(const Model& model, const char* node)
