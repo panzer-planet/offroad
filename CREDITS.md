@@ -41,8 +41,11 @@ and exported to `assets/models/foliage/`:
 | shrub_rooibos.glb | [Wild Rooibos Bush](https://polyhaven.com/a/wild_rooibos_bush) (variant c, plus a decimated far version) | James Ray Cock, Jenelle van Heerden |
 | rock_namaqua.glb | [Namaqualand Boulder 02](https://polyhaven.com/a/namaqualand_boulder_02) (decimated to 1.5k faces) | Greg Zaal, Rico Cilliers |
 | aloe_quiver.glb | [Quiver Tree 02](https://polyhaven.com/a/quiver_tree_02) (decimated to 2.5k triangles, stands in for the pass's aloes) | Dario Barresi, Rico Cilliers |
+| shrub_searsia.glb | [Searsia Lucida](https://polyhaven.com/a/searsia_lucida) (variant b: 14% of the leaves as 2x cards, wood decimated, plus a far version; the Cape's fynbos) | James Ray Cock, Jenelle van Heerden |
+| rock_sandstone.glb | [Namaqualand Boulder 05](https://polyhaven.com/a/namaqualand_boulder_05) (decimated to 1.5k faces, tinted grey for the Cape's sandstone) | Jenelle van Heerden, Dario Barresi |
 
-Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb and shrub_rooibos.glb.
+Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb, shrub_rooibos.glb and
+shrub_searsia.glb.
 
 ## Elevation data
 

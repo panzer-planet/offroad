@@ -396,6 +396,12 @@ or roads yet (stage 7).
   (proteas, restios, ericas) for the user to approve; don't import them unasked.
 - Winter rainfall: grass/terrain greenness by a per-map season curve (`map.json "rainfall":
   "winter"`): green May-September, dry and golden in late summer.
+- Done (2026-10-13, tried on Sani as a stand-in): `assets/maps/cape/biome.json` with restios
+  (tussock), rooibos and Searsia lucida shrubs, sandstone boulders, milkwood-ish trees in the wet
+  hollows, open grass at 0.35; the cape's map.json needs `"rainfall": "winter"`. Cost on Sani's
+  spawn: GPU +0.2-0.7 ms Medium, +2 ms High; scenery CPU ~0.5 -> ~1.8 ms. Open: real proteas and
+  ericas (CC-BY candidates listed, not imported), denser cover once the CPU visit is cheaper, and
+  tuning on the real map (altitudes, sand by the sea).
 
 ## Deliberately deferred
 
