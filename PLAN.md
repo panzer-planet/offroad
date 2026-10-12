@@ -1059,7 +1059,7 @@ tarmac. Flat, no losses: Defender 14.9 s, LC79 14.0 s, 164 km/h. With 0.92:
 |---|---|---|---|
 | Defender 0-100 | 17.55 s | 16.13 s | 15.8 s (Land Rover) |
 | LC79 0-100 | 12.65 s | 14.71 s | 13.4-14.5 s (VBox) |
-| LC79 top speed | 154 km/h (on dirt) | 156.5 km/h | 160 km/h |
+| LC79 top speed | 164 km/h | 156.5 km/h | 160 km/h |
 | 80-0 ABS (g) | 0.78 | 0.80 | bound raised to mu + 0.06: drivetrain friction adds to engine braking |
 
 ## Deliberately deferred
