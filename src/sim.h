@@ -28,6 +28,9 @@ struct SimStatus
 	float throttle;     // last applied throttle, 0..1, whoever was driving
 	int tiles;          // ground tiles resident (M7 streaming)
 	int tileStalls;     // tiles the main thread had to build itself, total
+	// Physics steps so far with the body box / an axle housing touching the ground or an obstacle
+	// (grounded on a crest, diff on a rock). Counts, so a one-step scrape between frames still shows.
+	int chassisContacts, axleContacts;
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
@@ -145,6 +148,7 @@ struct WheelTelemetry
 // Body box half extents, for rendering the same box the physics uses.
 constexpr float kBodyHalfExtents[3] = {0.895f, 0.75f, 2.22f};
 constexpr float kWheelbase = 2.794f; // m
+constexpr float kTrack = 1.486f;     // m (verify)
 constexpr float kWheelRadius = 0.403f;
 constexpr float kWheelWidth = 0.235f;
 constexpr int kNumWheels = 4;
@@ -177,12 +181,15 @@ Surface simSurfaceAt(float x, float z);
 void simOverrideSurface(int surface);
 
 // Static scenery the truck can hit. The game places these with its streamed scenery cells and
-// removes them again by the returned handle; tests run without them.
+// removes them again by the returned handle; tests run without them. A tyre on one grips like its
+// surface (rock for trunks and boulders), not like the ground under it.
 // A tree trunk: vertical cylinder standing on the ground at (x, z).
 uint32_t simAddTrunk(float x, float z, float radius, float height);
 // A boulder: convex hull of the given model-space points (y up, base at 0), scaled, rotated by
 // yawDeg about +Y and placed at (x, z) sunk `sink` m into the ground.
 uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count);
+// A static triangle mesh in world space (counter-clockwise seen from outside), e.g. concrete obstacles.
+uint32_t simAddMesh(const float* xyz, int vertices, const uint32_t* indices, int triangles, Surface surface);
 void simRemoveStatic(uint32_t handle);
 // Puts the truck back on its wheels where it is.
 void simRecover();

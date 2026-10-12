@@ -15,7 +15,9 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -40,7 +42,6 @@ using namespace JPH;
 // See PLAN.md for sources; "verify" = not yet confirmed from a workshop manual or brochure.
 namespace defender
 {
-	constexpr float kTrack = 1.486f;           // m (verify)
 	constexpr float kFrontAxleZ = 1.52f;       // m from body box centre, ~0.7 m front overhang
 	constexpr float kBodyCentreHeight = 1.25f; // box spans 0.5 m .. 2.0 m above ground at ride height
 	constexpr float kCoilSpacing = 1.0f;       // m between the coils on one axle (verify)
@@ -244,6 +245,23 @@ static void updateTiles()
 	}
 }
 
+// Body box or axle housing against anything static: grounding on a crest, a diff on a rock.
+static bool s_chassisTouch, s_axleTouch;
+static int s_chassisContacts, s_axleContacts;
+class Touches : public ContactListener
+{
+	void note(const Body& a, const Body& b)
+	{
+		const Body& mine = a.IsStatic() ? b : a;
+		if (!(a.IsStatic() || b.IsStatic()))
+			return;
+		(&mine == s_chassis ? s_chassisTouch : s_axleTouch) = true;
+	}
+	void OnContactAdded(const Body& a, const Body& b, const ContactManifold&, ContactSettings&) override { note(a, b); }
+	void OnContactPersisted(const Body& a, const Body& b, const ContactManifold&, ContactSettings&) override { note(a, b); }
+};
+static Touches s_touches;
+
 static void createVehicle()
 {
 	using namespace defender;
@@ -363,7 +381,7 @@ static void suspension(int a)
 		// Coils sit in seats: they push, never pull.
 		push(point, std::max(0.0f, axle.coilPreload + axle.coilRate * d + axle.coilDamping * rate));
 
-		point = travel(axle, sign * 0.5f * defender::kTrack, d, rate);
+		point = travel(axle, sign * 0.5f * kTrack, d, rate);
 		s_wheels[2 * a + side].travel = d;
 		// A stop only pushes and a strap only pulls, damping included.
 		if (d > axle.bump) {
@@ -379,7 +397,7 @@ static void suspension(int a)
 // Wheel centre frame, steered, not spinning.
 static RMat44 wheelFrame(int i)
 {
-	const float x = (i % 2 == 0 ? 0.5f : -0.5f) * defender::kTrack;
+	const float x = (i % 2 == 0 ? 0.5f : -0.5f) * kTrack;
 	return s_axles[i / 2].body->GetWorldTransform() * Mat44::sTranslation(Vec3(x, 0.0f, 0.0f))
 		* Mat44::sRotationY(s_wheels[i].steer);
 }
@@ -433,7 +451,9 @@ static float tyreForces(int i)
 	const float fz = std::max(0.0f, stiffness * depth - kDamping * vel.Dot(n));
 	const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * kWheelRadius * std::min(depth, kWheelRadius)));
 	const RVec3 contact(hit.mHit.mContactPointOn2);
-	w.surface = simSurfaceAt(float(contact.GetX()), float(contact.GetZ()));
+	// Static scenery carries its surface in the user data (see addStatic); ground tiles have none.
+	const uint64 tag = s_physics->GetBodyInterfaceNoLock().GetUserData(hit.mHit.mBodyID2);
+	w.surface = tag && s_surfaceOverride < 0 ? int(tag - 1) : simSurfaceAt(float(contact.GetX()), float(contact.GetZ()));
 	const SurfaceInfo& ground = kSurfaces[w.surface];
 	const float vsx = w.omega * kWheelRadius - vx;
 
@@ -746,6 +766,8 @@ void simInit()
 
 	s_physics = std::make_unique<PhysicsSystem>();
 	s_physics->Init(1024, 0, 1024, 1024, *s_broadPhaseLayers, *s_objectVsBroadPhaseFilter, *s_objectLayerFilter);
+	s_physics->SetContactListener(&s_touches);
+	s_chassisContacts = s_axleContacts = 0;
 
 	// The ground tiles arrive on the first step, around wherever simPlace put the truck.
 	createVehicle();
@@ -813,7 +835,10 @@ void simStep(const DriverInput& input)
 	const Vec3 v = s_chassis->GetLinearVelocity();
 	s_chassis->AddForce(-0.5f * kAirDensity * s_params.dragArea * v.Length() * v, s_chassis->GetCenterOfMassPosition());
 
+	s_chassisTouch = s_axleTouch = false;
 	s_physics->Update(kSimStep, 1, s_tempAllocator.get(), s_jobSystem.get());
+	s_chassisContacts += s_chassisTouch;
+	s_axleContacts += s_axleTouch;
 }
 
 void simToggleLowRange()
@@ -861,13 +886,14 @@ void simOverrideSurface(int surface)
 	s_surfaceOverride = surface;
 }
 
-static uint32_t addStatic(const ShapeSettings& settings, RVec3Arg position, QuatArg rotation)
+static uint32_t addStatic(const ShapeSettings& settings, RVec3Arg position, QuatArg rotation, Surface surface = kRock)
 {
 	const ShapeSettings::ShapeResult shape = settings.Create();
 	if (shape.HasError())
 		return BodyID().GetIndexAndSequenceNumber();
 	BodyCreationSettings body(shape.Get(), position, rotation, EMotionType::Static, Layers::kStatic);
-	body.mFriction = kSurfaces[kRock].mu;
+	body.mFriction = kSurfaces[surface].mu;
+	body.mUserData = uint64(surface) + 1; // the tyre model's surface (tyreForces)
 	return s_physics->GetBodyInterface().CreateAndAddBody(body, EActivation::DontActivate).GetIndexAndSequenceNumber();
 }
 
@@ -885,6 +911,19 @@ uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, 
 		hull.push_back(scale * Vec3(points[3 * i], points[3 * i + 1], points[3 * i + 2]));
 	return addStatic(ConvexHullShapeSettings(hull), RVec3(x, simTerrainHeight(x, z) - sink, z),
 		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
+}
+
+uint32_t simAddMesh(const float* xyz, int vertices, const uint32_t* indices, int triangles, Surface surface)
+{
+	VertexList verts;
+	verts.reserve(size_t(vertices));
+	for (int i = 0; i < vertices; ++i)
+		verts.push_back(Float3(xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]));
+	IndexedTriangleList tris;
+	tris.reserve(size_t(triangles));
+	for (int i = 0; i < triangles; ++i)
+		tris.push_back(IndexedTriangle(indices[3 * i], indices[3 * i + 1], indices[3 * i + 2]));
+	return addStatic(MeshShapeSettings(verts, tris), RVec3::sZero(), Quat::sIdentity(), surface);
 }
 
 void simRemoveStatic(uint32_t handle)
@@ -1041,7 +1080,7 @@ SimStatus simStatus()
 {
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs, s_tractionControl, s_absActive,
-		s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls};
+		s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts, s_axleContacts};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)
