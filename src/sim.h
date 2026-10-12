@@ -34,6 +34,8 @@ struct SimStatus
 	// Physics steps so far with the body box / an axle housing touching the ground or an obstacle
 	// (grounded on a crest, diff on a rock). Counts, so a one-step scrape between frames still shows.
 	int chassisContacts, axleContacts;
+	bool partTime;                 // the vehicle's transfer: centreDiffLocked then means 4H/4L, else 2H
+	bool frontLocked, rearLocked;  // axle diff locks
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
@@ -167,6 +169,10 @@ struct VehicleParams
 	float clutchCapacity = 1.4f;    // x max engine torque
 	float shiftTime = 0.25f;        // s with the clutch out for a gear change
 	float shiftUpRpm = 3200.0f, shiftDownRpm = 1400.0f; // auto mode shift points
+	// drivetrain. Permanent (the Defender's LT230): open centre diff, C locks it. Part-time: 2H drives the
+	// rear axle only, 4H and 4L tie the front prop shaft rigidly to the rear one, no centre diff.
+	bool partTime = false;
+	bool frontLocker = false, rearLocker = false; // axle diff locks fitted
 	// brakes
 	float frontBrakeTorque = 2500.0f, rearBrakeTorque = 1700.0f; // Nm
 	float handBrakeTorque = 700.0f; // Nm per wheel equivalent, x4 on the transfer box rear output drum
@@ -176,6 +182,9 @@ struct VehicleParams
 	float absMinSpeed = 2.0f;       // m/s; below this ABS lets the wheels lock to stop
 	float tcSlip = 0.15f;           // allowed spin over ground speed
 	float tcMinSlip = 0.5f;         // m/s of tread speed always allowed, so it can dig in
+	// Fitted or not, and on at the start: "on", "off" or "none" in the file (aids.abs, aids.tractionControl).
+	enum Aid : uint8_t { kAidNone, kAidOff, kAidOn };
+	Aid absAid = kAidOn, tcAid = kAidOn;
 	EngineSound sound;
 
 	bool operator==(const VehicleParams&) const = default;
@@ -336,10 +345,18 @@ void simShutdown();
 void simStep(const DriverInput& input);
 constexpr float kSimStep = 1.0f / 1000.0f;
 
+// Low range. Part-time: only stopped (under 2 km/h), into 4L from 2H or 4H, and back out to 4H.
 void simToggleLowRange();
+// Permanent 4WD: the centre diff lock. Part-time: 2H <-> 4H, under 100 km/h and not in 4L.
 void simToggleCentreDiffLock();
+// Axle diff locks, where fitted, Toyota's rules: only in 4L (low range) and under 8 km/h to engage, the
+// front only with the rear locked; unlocking the rear unlocks both. Either one switches ABS and
+// traction control off while engaged.
+void simToggleRearLocker();
+void simToggleFrontLocker();
 // Manual: simShift picks R/N/1-6 and "reverse" on the pedals brakes. Auto: the box shifts itself.
-// ABS and traction control, both on by default like the Puma.
+// ABS and traction control as the vehicle file has them (aids.abs, aids.tractionControl); unfitted
+// ones can't be switched on.
 void simToggleAbs();
 void simToggleTractionControl();
 void simToggleManual();

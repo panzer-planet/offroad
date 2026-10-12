@@ -79,12 +79,19 @@
     "shiftDownRpm": 1400,
     "gears": [5.443, 2.839, 1.721, 1.223, 1, 0.742]
   },
+  "drivetrain": {
+    "type": "permanent",
+    "frontLocker": false,
+    "rearLocker": false
+  },
   "brakes": {
     "front": 2500,
     "rear": 1700,
     "handBrake": 700
   },
   "aids": {
+    "abs": "on",
+    "tractionControl": "on",
     "absSlip": 0.1,
     "absMinSpeed": 2,
     "tcSlip": 0.15,

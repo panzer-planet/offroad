@@ -80,12 +80,19 @@
     "shiftDownRpm": 1300,
     "gears": [4.529, 2.464, 1.49, 1, 0.881]
   },
+  "drivetrain": {
+    "type": "partTime",
+    "frontLocker": true,
+    "rearLocker": true
+  },
   "brakes": {
     "front": 3400,
     "rear": 1800,
     "handBrake": 700
   },
   "aids": {
+    "abs": "on",
+    "tractionControl": "none",
     "absSlip": 0.1,
     "absMinSpeed": 2,
     "tcSlip": 0.15,

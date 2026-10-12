@@ -92,7 +92,8 @@ static float s_engineOmega = VehicleParams{}.idleRpm * 2.0f * JPH_PI / 60.0f; //
 static float s_boost = 0.0f; // turbo, 0..1 of full boost
 static float s_grip[kNumWheels] = {1.0f, 1.0f, 1.0f, 1.0f};
 static bool s_lowRange;
-static bool s_centreDiffLocked;
+static bool s_centreDiffLocked; // part-time: 4H/4L, the front prop tied to the rear; open = 2H
+static bool s_frontLocked, s_rearLocked;
 
 static float smoothstep(float e0, float e1, float x)
 {
@@ -522,12 +523,14 @@ static float engineTorque(float rpm, float throttle)
 	return throttle * p.maxTorque * curve - (1.0f - throttle) * drag;
 }
 
-// Drivetrain: engine -> clutch -> MT82 -> LT230 centre diff -> open axle diffs -> wheels.
+// Drivetrain: engine -> clutch -> gearbox -> transfer (centre diff, or part-time) -> axle diffs -> wheels.
 // States are engine and wheel speeds; everything between is massless. The couplings are velocity
 // constraints solved with bounded impulses each step (projected Gauss-Seidel), so a locked centre
 // diff is rigid, and a slipping clutch or brake simply caps its impulse at its torque capacity.
 // Open diffs need no row of their own: the clutch row spreads its impulse equally to all four
-// wheels, which is exactly an open centre diff feeding two open axle diffs.
+// wheels, which is exactly an open centre diff feeding two open axle diffs. A part-time box in 2H
+// spreads it over the rear wheels only; in 4H/4L the centre lock row ties the front prop to the
+// rear, which is the same thing as no centre diff. Axle diff locks tie left to right the same way.
 constexpr int kSolverIterations = 30;
 
 static bool s_abs = true, s_tractionControl = true;
@@ -555,9 +558,15 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	const VehicleParams& p = s_params;
 	constexpr float kRpm = 60.0f / (2.0f * JPH_PI);
 	const float ratio = totalRatio();
+	// 2H: the front axle turns free. ponytail: the hubs are treated as locked and the front diff,
+	// shafts and prop spun by the wheels add no drag (the SA V8 has auto hubs that free them in 2H).
+	const bool twoWheel = p.partTime && !s_centreDiffLocked;
 	float meanOmega = 0.0f;
-	for (const WheelState& w : s_wheels)
-		meanOmega += 0.25f * w.omega;
+	if (twoWheel)
+		meanOmega = 0.5f * (s_wheels[2].omega + s_wheels[3].omega);
+	else
+		for (const WheelState& w : s_wheels)
+			meanOmega += 0.25f * w.omega;
 	const float drivelineRpm = meanOmega * ratio * kRpm; // what the engine would turn with the clutch in
 	s_drivelineRpm = drivelineRpm;
 
@@ -606,7 +615,7 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		float target;  // velocity the row drives J v towards
 		float lambda;
 	};
-	Row rows[3 + kNumWheels];
+	Row rows[5 + kNumWheels];
 	int count = 0;
 
 	// Auto clutch: bites as the engine comes off idle, so it launches without stalling and a
@@ -617,12 +626,19 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		: std::max(smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
 			smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm)));
 	if (s_clutch > 0.0f) {
-		const float q = -0.25f * ratio;
+		const float q = -0.25f * ratio, front = twoWheel ? 0.0f : q, rear = twoWheel ? 2.0f * q : q;
 		const float cap = s_clutch * p.clutchCapacity * p.maxTorque * kSimStep;
-		rows[count++] = {{1.0f, q, q, q, q}, -cap, cap, 0.0f, 0.0f};
+		rows[count++] = {{1.0f, front, front, rear, rear}, -cap, cap, 0.0f, 0.0f};
 	}
 	if (s_centreDiffLocked) // front axle mean speed = rear axle mean speed
 		rows[count++] = {{0.0f, 0.5f, 0.5f, -0.5f, -0.5f}, -FLT_MAX, FLT_MAX, 0.0f, 0.0f};
+	if (s_frontLocked) // left wheel speed = right wheel speed
+		rows[count++] = {{0.0f, 1.0f, -1.0f, 0.0f, 0.0f}, -FLT_MAX, FLT_MAX, 0.0f, 0.0f};
+	if (s_rearLocked)
+		rows[count++] = {{0.0f, 0.0f, 0.0f, 1.0f, -1.0f}, -FLT_MAX, FLT_MAX, 0.0f, 0.0f};
+	// Toyota's diff locks switch ABS (and the traction control of the models that have it) off.
+	const bool locked = s_frontLocked || s_rearLocked;
+	const bool absOn = s_abs && !locked, tcOn = s_tractionControl && !locked;
 
 	// Wheel brakes. Plain: hold the wheel still up to the brake's torque. ABS and traction control
 	// work through the same brakes, as on the Puma: they only ever slow a wheel's spin, down to a
@@ -641,13 +657,13 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 			aidRow[i] = count++;
 		};
 		if (brake > 0.0f) {
-			if (s_abs && std::abs(s_wheels[i].hubSpeed) > p.absMinSpeed) {
+			if (absOn && std::abs(s_wheels[i].hubSpeed) > p.absMinSpeed) {
 				slowTo((1.0f - p.absSlip) * rolling, brake * maxImpulse); // ABS: never below ~10% slip
 			} else {
 				rows[count] = {{}, -brake * maxImpulse, brake * maxImpulse, 0.0f, 0.0f};
 				rows[count++].j[i + 1] = 1.0f;
 			}
-		} else if (s_tractionControl) {
+		} else if (tcOn) {
 			// Traction control: brake a wheel spinning well past the ground, so its open diff sends
 			// the torque to the other side instead. Allows enough slip to dig in when crawling.
 			// A wheel spinning against the ground's motion (rolling back on a hill start) still gets
@@ -711,12 +727,27 @@ static void steer(float input)
 	s_wheels[1].steer = -std::copysign(right, input);
 }
 
+// The switches as the vehicle comes: high range, centre open (2H), lockers off, aids on where fitted.
+static int s_controlsFor; // the drivetrain and aids they were set for
+static int controlsKey(const VehicleParams& p)
+{
+	return p.partTime | p.frontLocker << 1 | p.rearLocker << 2 | p.absAid << 3 | p.tcAid << 5;
+}
+
+static void resetControls()
+{
+	s_lowRange = s_centreDiffLocked = s_frontLocked = s_rearLocked = false;
+	s_abs = s_params.absAid == VehicleParams::kAidOn;
+	s_tractionControl = s_params.tcAid == VehicleParams::kAidOn;
+	s_controlsFor = controlsKey(s_params);
+}
+
 void simInit()
 {
 	// A fresh world: default params and controls, whatever the last run left behind.
 	s_params = {};
-	s_manual = s_lowRange = s_centreDiffLocked = false;
-	s_abs = s_tractionControl = true;
+	s_manual = false;
+	resetControls();
 	s_tyrePressure = s_params.nominalPressure;
 	s_surfaceOverride = -1;
 	std::fill(std::begin(s_grip), std::end(s_grip), 1.0f);
@@ -817,22 +848,52 @@ void simStep(const DriverInput& input)
 
 void simToggleLowRange()
 {
+	if (s_params.partTime) {
+		// Toyota: stop to shift into or out of L4 (approximated as under 2 km/h). The lever goes from 2H
+		// or 4H to 4L, and from 4L back to 4H.
+		if (std::abs(forwardSpeed()) * 3.6f > 2.0f)
+			return;
+		s_centreDiffLocked = true;
+	}
+	if (s_lowRange) // the diff locks only work in low
+		s_frontLocked = s_rearLocked = false;
 	s_lowRange = !s_lowRange;
 }
 
 void simToggleCentreDiffLock()
 {
+	// Part-time: 2H <-> 4H on the move with the hubs locked, up to 100 km/h (a 79 fleet driving guide's figure
+	// for it); 4L comes out through the range lever, not this.
+	if (s_params.partTime && (s_lowRange || std::abs(forwardSpeed()) * 3.6f > 100.0f))
+		return;
 	s_centreDiffLocked = !s_centreDiffLocked;
+}
+
+// ponytail: engaging is instant below 8 km/h; the real actuator waits for the dog teeth to line up.
+void simToggleRearLocker()
+{
+	if (s_rearLocked)
+		s_rearLocked = s_frontLocked = false;
+	else if (s_params.rearLocker && s_lowRange && std::abs(forwardSpeed()) * 3.6f < 8.0f)
+		s_rearLocked = true;
+}
+
+void simToggleFrontLocker()
+{
+	if (s_frontLocked)
+		s_frontLocked = false;
+	else if (s_params.frontLocker && s_rearLocked && std::abs(forwardSpeed()) * 3.6f < 8.0f)
+		s_frontLocked = true;
 }
 
 void simToggleAbs()
 {
-	s_abs = !s_abs;
+	s_abs = !s_abs && s_params.absAid != VehicleParams::kAidNone;
 }
 
 void simToggleTractionControl()
 {
-	s_tractionControl = !s_tractionControl;
+	s_tractionControl = !s_tractionControl && s_params.tcAid != VehicleParams::kAidNone;
 }
 
 void simToggleManual()
@@ -973,15 +1034,19 @@ void simApplyParams()
 	const RVec3 pos = chassis.GetTranslation();
 	destroyVehicle();
 	createVehicle();
+	if (controlsKey(s_params) != s_controlsFor) // another drivetrain or other aids: start it as it comes
+		resetControls();
 	for (auto& [key, t] : s_tiles)
 		if (!t->body.IsInvalid())
 			s_physics->GetBodyInterfaceNoLock().SetFriction(t->body, s_params.surfaceMu);
 	simPlace(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())));
 }
 
-// The vehicle file: kParams' scalars at their dotted paths, plus the arrays below.
+// The vehicle file: kParams' scalars at their dotted paths, plus the arrays and words below.
 static constexpr const char* kArrays[] = {"body.inertiaHalfExtents", "body.shapes", "suspension.axleHalfExtents", "engine.torqueCurve",
-	"transmission.gears", "sound.engine.cylinders", "sound.engine.type"};
+	"transmission.gears", "sound.engine.cylinders", "sound.engine.type", "drivetrain.type", "drivetrain.frontLocker",
+	"drivetrain.rearLocker", "aids.abs", "aids.tractionControl"};
+static constexpr const char* kAidWords[] = {"none", "off", "on"}; // VehicleParams::Aid
 
 static const Json& lookup(const Json& root, const char* path)
 {
@@ -1140,6 +1205,27 @@ bool simLoadParams(const char* path)
 			std::fprintf(stderr, "%s: sound.engine.cylinders wants 1-%d strike levels; ignored\n", path, EngineSound::kMaxCylinders);
 		}
 	}
+	// Drivetrain type, lockers fitted, and the aids as words.
+	if (const Json& type = lookup(root, "drivetrain.type"); type.is("permanent") || type.is("partTime"))
+		p.partTime = type.is("partTime");
+	else if (type.type != Json::kNull)
+		std::fprintf(stderr, "%s: drivetrain.type wants \"permanent\" or \"partTime\"; ignored\n", path);
+	for (auto [key, fitted] : {std::pair{"drivetrain.frontLocker", &p.frontLocker}, {"drivetrain.rearLocker", &p.rearLocker}}) {
+		if (const Json& j = lookup(root, key); j.type == Json::kBool)
+			*fitted = j.number != 0.0;
+		else if (j.type != Json::kNull)
+			std::fprintf(stderr, "%s: %s wants true or false; ignored\n", path, key);
+	}
+	for (auto [key, aid] : {std::pair{"aids.abs", &p.absAid}, {"aids.tractionControl", &p.tcAid}}) {
+		const Json& j = lookup(root, key);
+		int k = 0;
+		while (k < 3 && !j.is(kAidWords[k]))
+			++k;
+		if (k < 3)
+			*aid = VehicleParams::Aid(k);
+		else if (j.type != Json::kNull)
+			std::fprintf(stderr, "%s: %s wants \"on\", \"off\" or \"none\"; ignored\n", path, key);
+	}
 	if (p.cutRpm < p.idleRpm + 500.0f) {
 		std::fprintf(stderr, "%s: engine.cutRpm %g too close to idleRpm %g, raised\n", path, p.cutRpm, p.idleRpm);
 		p.cutRpm = p.idleRpm + 500.0f;
@@ -1190,6 +1276,8 @@ static void writeJson(FILE* f, const Json& j, int indent, bool oneLine = false)
 		std::fputs(text, f);
 	} else if (j.type == Json::kString) {
 		std::fprintf(f, "\"%s\"", j.string.c_str());
+	} else if (j.type == Json::kBool) {
+		std::fputs(j.number != 0.0 ? "true" : "false", f);
 	} else if (j.type == Json::kArray && !j.items.empty() && j.items[0].type == Json::kObject) {
 		std::fputs("[\n", f);
 		for (size_t i = 0; i < j.items.size(); ++i) {
@@ -1259,6 +1347,21 @@ bool simSaveParams(const char* path)
 	member(engine, "type").type = Json::kString;
 	member(engine, "type").string = "synth"; // the only kind so far
 	std::rotate(engine.items.begin(), engine.items.end() - 1, engine.items.end()); // type first
+	Json& aids = member(root, "aids");
+	member(aids, "abs").type = Json::kString;
+	member(aids, "abs").string = kAidWords[p.absAid];
+	member(aids, "tractionControl").type = Json::kString;
+	member(aids, "tractionControl").string = kAidWords[p.tcAid];
+	std::rotate(aids.items.begin(), aids.items.end() - 2, aids.items.end()); // switches first
+	Json& drivetrain = member(root, "drivetrain");
+	member(drivetrain, "type").type = Json::kString;
+	member(drivetrain, "type").string = p.partTime ? "partTime" : "permanent";
+	member(drivetrain, "frontLocker").type = Json::kBool;
+	member(drivetrain, "frontLocker").number = p.frontLocker;
+	member(drivetrain, "rearLocker").type = Json::kBool;
+	member(drivetrain, "rearLocker").number = p.rearLocker;
+	const auto brakes = std::find_if(root.items.begin(), root.items.end(), [](const Json& j) { return j.key == "brakes"; });
+	std::rotate(brakes, root.items.end() - 1, root.items.end()); // after the transmission
 
 	FILE* f = std::fopen(path, "w");
 	if (!f)
@@ -1294,9 +1397,11 @@ static float articulation(int a)
 
 SimStatus simStatus()
 {
+	const bool locked = s_frontLocked || s_rearLocked; // switches ABS and TC off
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
-		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs, s_tractionControl, s_absActive,
-		s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts, s_axleContacts};
+		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
+		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
+		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)
