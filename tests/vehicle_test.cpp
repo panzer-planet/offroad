@@ -1,5 +1,6 @@
 // Headless physics checks. Plain checks instead of assert(), which Release builds compile out.
 #include "../src/sim.h"
+#include "../src/world.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +37,7 @@ static void scriptedDrive(float out[16])
 
 int main()
 {
+	worldLoad("testground", nullptr);
 	simInit();
 	float m[16];
 
@@ -371,6 +373,52 @@ int main()
 	scriptedDrive(a);
 	scriptedDrive(b);
 	check(std::memcmp(a, b, sizeof(a)) == 0, "deterministic replay (x)", a[12]);
+
+	// M7, the Sani Pass map: the height function has no steps at the 32 m DEM lines, tile seams are
+	// exact, and the truck can be dropped anywhere along 2 km of it and land on the ground.
+	if (worldLoad("sani", OFFROAD_MAP_DIR)) {
+		float maxStep = 0.0f, mean = 0.0f;
+		for (float x = -2000.0f; x < 2000.0f; x += 0.05f) {
+			const float step = std::abs(worldHeight(x + 0.05f, 123.4f) - worldHeight(x, 123.4f));
+			maxStep = std::max(maxStep, step);
+			mean += step / 80000.0f;
+		}
+		check(maxStep < 0.1f && maxStep < 20.0f * mean, "Sani: height function max step over 5 cm (m)", maxStep);
+		// Eyeball check: height as brightness, tinted by surface, one pixel per 64 m (build/sani_map.ppm).
+		if (FILE* ppm = std::fopen("sani_map.ppm", "wb")) {
+			const int n = 256;
+			std::fprintf(ppm, "P6 %d %d 255\n", n, n);
+			for (int j = n - 1; j >= 0; --j)
+				for (int i = n - 1; i >= 0; --i) { // +X is west, so flip it to put west on the left
+					const float x = (float(i) + 0.5f) * 64.0f - 8192.0f, z = (float(j) + 0.5f) * 64.0f - 8192.0f;
+					const uint32_t abgr = kSurfaces[worldSurface(x, z)].abgr;
+					const float shade = 0.4f + 0.6f * std::clamp(worldHeight(x, z, 32.0f) / 1600.0f, 0.0f, 1.0f);
+					const unsigned char rgb[3] = {(unsigned char)(shade * (abgr & 0xff)), (unsigned char)(shade * (abgr >> 8 & 0xff)),
+						(unsigned char)(shade * (abgr >> 16 & 0xff))};
+					std::fwrite(rgb, 1, 3, ppm);
+				}
+			std::fclose(ppm);
+		}
+		simInit();
+		run(0.01f, {}); // the first step streams the tiles in around the truck
+		const float seam = std::abs(simTerrainHeight(63.999f, 10.0f) - simTerrainHeight(64.001f, 10.0f));
+		check(seam < 0.01f, "Sani: height continuous across a tile seam (m)", seam);
+		const MapInfo& map = worldMap();
+		int landed = 0;
+		for (int i = 0; i < 20; ++i) {
+			simPlace(map.spawnX + 100.0f * float(i), map.spawnZ, map.spawnHeading); // heading 90: west, +X
+			run(1.0f, {});
+			simBodyTransform(m);
+			const float above = m[13] - simTerrainHeight(m[12], m[14]);
+			landed += above > 0.5f && above < 2.0f;
+		}
+		check(landed == 20, "Sani: drops along 2 km that land on their wheels", float(landed));
+		check(simStatus().tiles <= 49, "  ...tiles resident after the drive", float(simStatus().tiles));
+		simShutdown();
+	} else {
+		check(false, "Sani map present (tools/import_dem.py)", 0.0f);
+	}
+	worldUnload();
 
 	std::printf(s_failures ? "%d FAILED\n" : "all passed\n", s_failures);
 	return s_failures ? 1 : 0;

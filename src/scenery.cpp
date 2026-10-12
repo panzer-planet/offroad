@@ -2,6 +2,7 @@
 #include "course.h"
 #include "model.h"
 #include "sim.h"
+#include "world.h"
 
 #include <algorithm>
 #include <cmath>
@@ -84,8 +85,7 @@ void sceneryInit(const char* modelDir)
 	for (int k = 0; k < kKinds; ++k)
 		modelLoad((std::string(modelDir) + kKindInfo[k].file).c_str(), s_models[k]);
 
-	const Terrain& t = simTerrain();
-	const float half = 0.5f * float(t.samples - 1) * t.spacing - 10.0f;
+	const float half = 0.5f * worldMap().size - 10.0f;
 	for (int k = 0; k < kKinds; ++k) {
 		const float cell = kKindInfo[k].cell;
 		const int cells = int(2.0f * half / cell);

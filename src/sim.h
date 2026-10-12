@@ -1,6 +1,6 @@
 #pragma once
 
-#include <vector>
+#include <cstdint>
 
 struct DriverInput
 {
@@ -26,6 +26,8 @@ struct SimStatus
 	float handBrake; // last applied handbrake input, 0..1
 	float tyrePressure; // bar, all four
 	float throttle;     // last applied throttle, 0..1, whoever was driving
+	int tiles;          // ground tiles resident (M7 streaming)
+	int tileStalls;     // tiles the main thread had to build itself, total
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
@@ -55,15 +57,6 @@ inline constexpr SurfaceInfo kSurfaces[kSurfaceCount] = {
 	{"gravel", 0.6f, 0.04f, 3.0e6f, 0xff80919a},
 	{"mud", 0.3f, 0.05f, 7.0e5f, 0xff283a4a},
 	{"sand", 0.55f, 0.04f, 6.0e5f, 0xff8cc4d8},
-};
-
-struct Terrain
-{
-	int samples;            // per side
-	float spacing;          // metres between samples
-	float originX, originZ; // world position of sample (0, 0)
-	std::vector<float> heights; // heights[z * samples + x]
-	std::vector<uint8_t> surfaces; // Surface, same layout
 };
 
 // Land Rover Defender 110 Puma, the tunable part. Geometry stays constexpr below and in
@@ -201,7 +194,8 @@ void simApplyParams();
 bool simLoadParams(const char* path);
 bool simSaveParams(const char* path);
 
-const Terrain& simTerrain();
+// Ground height under (x, z), from the resident tile's 1 m grid (see world.h for the map itself).
+// The map is picked with worldLoad before simInit.
 float simTerrainHeight(float x, float z);
 SimStatus simStatus();
 WheelTelemetry simWheelTelemetry(int wheel);

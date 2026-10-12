@@ -6,6 +6,7 @@
 #include "scenery.h"
 #include "sim.h"
 #include "ui.h"
+#include "world.h"
 
 #include <bx/platform.h>
 
@@ -46,11 +47,22 @@ static void* nativeDisplay()
 #endif
 }
 
-static Mesh meshTerrain(const Terrain& t)
+// ponytail: one mesh of at most 513 x 513 samples over the whole map; stage 3's quadtree replaces it.
+static Mesh meshTerrain()
 {
-	const int n = t.samples;
+	const float size = worldMap().size;
+	const float spacing = std::max(1.0f, size / 512.0f);
+	const int n = int(size / spacing) + 1;
+	const float originX = -0.5f * size, originZ = -0.5f * size;
+	std::vector<float> heights(size_t(n) * n);
+	std::vector<uint8_t> surfaces(size_t(n) * n);
+	for (int z = 0; z < n; ++z)
+		for (int x = 0; x < n; ++x) {
+			heights[size_t(z) * n + x] = worldHeight(originX + float(x) * spacing, originZ + float(z) * spacing, spacing);
+			surfaces[size_t(z) * n + x] = worldSurface(originX + float(x) * spacing, originZ + float(z) * spacing);
+		}
 	auto h = [&](int x, int z) {
-		return t.heights[size_t(std::clamp(z, 0, n - 1)) * n + std::clamp(x, 0, n - 1)];
+		return heights[size_t(std::clamp(z, 0, n - 1)) * n + std::clamp(x, 0, n - 1)];
 	};
 
 	// Texture weights per sample (grass, earth, rock, sand, mud, gravel): the surface's own texture;
@@ -60,12 +72,12 @@ static Mesh meshTerrain(const Terrain& t)
 	for (int z = 0; z < n; ++z) {
 		for (int x = 0; x < n; ++x) {
 			const size_t i = size_t(z) * n + x;
-			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * t.spacing);
-			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * t.spacing);
+			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * spacing);
+			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * spacing);
 			const float ny = 1.0f / std::sqrt(dx * dx + 1.0f + dz * dz);
 			auto& w = base[i];
 			w.fill(0.0f);
-			switch (t.surfaces[i]) {
+			switch (surfaces[i]) {
 			case kRock: w[2] = 1.0f; break;
 			case kSand: w[3] = 1.0f; break;
 			case kMud: w[4] = 1.0f; break;
@@ -84,8 +96,8 @@ static Mesh meshTerrain(const Terrain& t)
 	for (int z = 0; z < n; ++z) {
 		for (int x = 0; x < n; ++x) {
 			// Central differences; normal of the surface y = h(x, z).
-			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * t.spacing);
-			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * t.spacing);
+			const float dx = (h(x + 1, z) - h(x - 1, z)) / (2.0f * spacing);
+			const float dz = (h(x, z + 1) - h(x, z - 1)) / (2.0f * spacing);
 			const float len = std::sqrt(dx * dx + 1.0f + dz * dz);
 			std::array<float, kGroundTextures> w{};
 			for (int oz = -1; oz <= 1; ++oz)
@@ -97,7 +109,7 @@ static Mesh meshTerrain(const Terrain& t)
 			uint32_t packed = 0;
 			for (int k = 0; k < 4; ++k)
 				packed |= uint32_t(std::lround(w[k] * 255.0f)) << (8 * k);
-			verts.push_back({t.originX + float(x) * t.spacing, h(x, z), t.originZ + float(z) * t.spacing,
+			verts.push_back({originX + float(x) * spacing, h(x, z), originZ + float(z) * spacing,
 				-dx / len, 1.0f / len, -dz / len, packed, w[4], w[5]});
 		}
 	}
@@ -139,8 +151,16 @@ static float approach(float value, float target, float maxDelta)
 	return value + std::clamp(target - value, -maxDelta, maxDelta);
 }
 
-int main()
+int main(int argc, char** argv)
 {
+	// --map <name>: a folder in assets/maps, or the procedural testground (default until stage 6).
+	const char* mapName = "testground";
+	for (int i = 1; i + 1 < argc; ++i)
+		if (std::string(argv[i]) == "--map")
+			mapName = argv[++i];
+	if (!worldLoad(mapName, OFFROAD_MAP_DIR))
+		return 1;
+	const MapInfo& map = worldMap();
 	if (!glfwInit()) {
 		std::fprintf(stderr, "glfwInit failed\n");
 		return 1;
@@ -172,7 +192,7 @@ int main()
 	glfwSetScrollCallback(window, onScroll);
 	uiInit(window, OFFROAD_PARAMS_FILE);
 
-	const Mesh terrain = meshTerrain(simTerrain());
+	const Mesh terrain = meshTerrain();
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
 	bgfx::TextureHandle ground[kGroundTextures];
 	for (int i = 0; i < kGroundTextures; ++i) {
@@ -188,9 +208,19 @@ int main()
 	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
-	courseInit();
-	courseRestart(); // on the run-up to the line, facing down the course
-	sceneryInit(OFFROAD_SCENERY_DIR);
+	// The course, its markers and the scenery are built for the testground; a real map just spawns
+	// the truck where map.json says (scenery streams in stage 4, a course needs real tracks, stage 7).
+	auto respawn = [&] {
+		if (map.real)
+			simPlace(map.spawnX, map.spawnZ, map.spawnHeading);
+		else
+			courseRestart(); // on the run-up to the line, facing down the course
+	};
+	if (!map.real) {
+		courseInit();
+		sceneryInit(OFFROAD_SCENERY_DIR);
+	}
+	respawn();
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
 	// and a start/finish gate with a red crossbar.
 	const Mesh poleOrange = meshBox(0.08f, 0.6f, 0.08f, 0xff1a8cff);
@@ -203,7 +233,7 @@ int main()
 		float mtx[16];
 	};
 	std::vector<Marker> markers;
-	{
+	if (!map.real) {
 		const std::vector<CoursePoint>& path = coursePath();
 		const int count = int(path.size());
 		auto across = [&](int i, float& ax, float& az) { // unit vector to the left of the track at i
@@ -329,7 +359,7 @@ int main()
 			if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)
 				simRecover(); // right it in place
 			else
-				courseRestart();
+				respawn();
 		}
 		if (manualKey && !prevManual && !autopilot) // the autopilot only works the pedals, so it needs the auto box
 			simToggleManual();
@@ -341,7 +371,7 @@ int main()
 			simToggleAbs();
 		if (tcKey && !prevTc)
 			simToggleTractionControl();
-		if (autoKey && !prevAuto) {
+		if (autoKey && !prevAuto && !map.real) { // the autopilot follows the testground course
 			autopilot = !autopilot;
 			if (autopilot && simStatus().manual)
 				simToggleManual();
@@ -377,7 +407,8 @@ int main()
 			const DriverInput stepInput = autopilot ? courseAutopilot() : input;
 			simStep(stepInput);
 			simTime += kSimStep;
-			courseUpdate(simTime);
+			if (!map.real)
+				courseUpdate(simTime);
 			uiRecordStep(simTime, stepInput);
 			++stats.steps;
 		}
@@ -471,7 +502,8 @@ int main()
 		meshDrawTerrain(terrain, ground, identity);
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);
-		sceneryDraw(eye, pos);
+		if (!map.real)
+			sceneryDraw(eye, pos);
 		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
 		if (physicsKey && !prevPhysicsView && !defender.names.empty())
 			physicsView = !physicsView;
@@ -545,6 +577,7 @@ int main()
 		bgfx::destroy(t);
 	meshDestroy(terrain);
 	simShutdown();
+	worldUnload();
 	renderShutdown();
 	glfwDestroyWindow(window);
 	glfwTerminate();
