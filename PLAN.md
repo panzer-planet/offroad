@@ -940,6 +940,27 @@ permanent 4WD (open centre diff, C locks it), open axle diffs, ABS and TC on by 
   diagonally-unloaded LC79 across the proving-ground twister without TC; 4H on high grip shows
   wind-up (tyre scrub) in a tight turn; Defender numbers unchanged.
 
+## Tyre model: wheelspin that never recovers (planned 2026-10-12)
+Found while doing the LC79's 2H: a full-throttle launch in 2H spins one rear wheel through the open
+diff and it never hooks up again; the truck slews sideways, on dirt and even on rock. Some of that is
+real (40 % on the rear of an empty bakkie, open diff, 430 Nm), but a real truck spinning a wheel
+still pushes forward and settles when the driver eases off; here it doesn't.
+- **Diagnose first, with numbers:** record the launch (F2-style CSV from a headless run: slip ratio,
+  slip angle, Fx/Fy, load, wheel speed per wheel) and compare with the Magic Formula curves in use
+  (bx/cx/by/cy, maxSlip, the combined-slip treatment, relaxation length, low-speed damping). Likely
+  suspects: grip falls off too steeply past the peak (Cx too high / no flat tail), combined slip
+  that kills lateral grip completely at high slip ratio (so the axle steps out), the open diff
+  feeding the unloaded wheel, a feedback loop between relaxation length and the spinning wheel, or
+  engine inertia/ TC interplay. Find the real cause; don't just detune.
+- **Fix at the root**, keeping published-tyre-like behaviour: peak friction around 8-12 % slip, a
+  gentle drop to ~70-80 % of peak at full spin on dirt/tarmac (less drop in mud/sand where the curve
+  is flatter), lateral grip falling with longitudinal slip but not to nothing.
+- **Checks:** both trucks: a 2H (LC79) and permanent-4WD (Defender) full-throttle launch goes forward
+  with some wheelspin and straightens up; easing off after a spin recovers grip; every existing
+  vehicle_test benchmark stays in its window (0-100, braking, climbs, twister, proving ground), and say
+  which numbers moved and why. The 0-100 and braking tests can go back to dirt for the LC79 if it now
+  launches there.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
