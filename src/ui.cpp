@@ -12,6 +12,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <string>
@@ -22,7 +23,7 @@ static std::filesystem::file_time_type s_paramsTime;
 static std::string s_paramsMessage;
 // Sliders edit this; Apply/Save copy it into the live params so the truck never runs half-applied.
 static VehicleParams s_draft;
-static bool s_visible = true;
+static bool s_visible = !std::getenv("OFFROAD_SHOTS"); // F1; measuring screenshots want the view clear
 
 // Rolling telemetry history for the plots, one sample per frame.
 constexpr int kHistory = 1200;
