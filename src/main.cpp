@@ -23,7 +23,6 @@
 #include <GLFW/glfw3native.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
