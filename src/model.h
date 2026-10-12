@@ -14,6 +14,8 @@ struct ModelPart
 	bgfx::TextureHandle metalRough;
 	float material[4]; // base colour factor rgb, alpha cut-off
 	float pbr[4];      // roughness factor, metallic factor
+	std::string materialName;
+	float min[3], max[3]; // bounds in the node's frame, e.g. to find the headlamps
 };
 
 struct Model

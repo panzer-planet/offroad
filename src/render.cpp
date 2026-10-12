@@ -186,7 +186,8 @@ static bgfx::ProgramHandle s_texProgram;
 static bgfx::UniformHandle s_albedo, s_material;
 static bgfx::ProgramHandle s_shadowProgram;
 static bgfx::FrameBufferHandle s_shadowMaps[kMaxCascades] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
-static bgfx::UniformHandle s_shadowSamplers[kMaxCascades], s_lightUniform, s_lightMtxUniform, s_cascadeUniform;
+static bgfx::UniformHandle s_shadowSamplers[kMaxCascades], s_lightUniform, s_lightMtxUniform, s_cascadeUniform, s_spotUniform;
+static float s_spot[4][4]; // headlights, lighting.sh u_spot
 static Lighting s_light; // this frame's; the shadow cascades follow its sun
 static int s_cascades = 2;                  // 0: shadows off
 static float s_lightMtx[kMaxCascades][16];  // world -> shadow texture space
@@ -379,6 +380,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 10);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
 	s_cascadeUniform = bgfx::createUniform("u_cascade", bgfx::UniformType::Vec4, kMaxCascades);
+	s_spotUniform = bgfx::createUniform("u_spot", bgfx::UniformType::Vec4, 4);
 	s_billboardLayout.begin()
 		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
 		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
@@ -500,6 +502,7 @@ void renderShutdown()
 		bgfx::destroy(s_shadowMaps[i]);
 	}
 	bgfx::destroy(s_cascadeUniform);
+	bgfx::destroy(s_spotUniform);
 	bgfx::destroy(s_shadowProgram);
 	bgfx::destroy(s_material);
 	bgfx::destroy(s_albedo);
@@ -520,6 +523,25 @@ void renderResize(int width, int height)
 void renderSetLighting(const Lighting& lighting)
 {
 	s_light = lighting;
+}
+
+void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[3], const float up[3])
+{
+	// Halogen-warm white. Low beam: a wide spread, brightest just under the cut-off and falling off
+	// steeply downwards, so the road from 5 to 30 m is lit about evenly (as real beam patterns are
+	// shaped) rather than a blinding pool at the bumper; high beam: level, narrower, reaching further.
+	// Intensity in the lighting state's units (the midday sun is ~1).
+	const float strength = mode == 2 ? 4000.0f : mode == 1 ? 2000.0f : 0.0f;
+	const float drop = mode == 2 ? 0.0f : 0.01f;
+	const float cosOuter = mode == 2 ? 0.87f : 0.77f, cosInner = mode == 2 ? 0.985f : 0.94f;
+	const float focus = mode == 2 ? 0.03f : -0.03f; // rad below the aim where the beam is full; < 0: low beam cut-off
+	float dir[3];
+	for (int k = 0; k < 3; ++k)
+		dir[k] = forward[k] - drop * up[k];
+	const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+	const float spot[4][4] = {{lamps[0][0], lamps[0][1], lamps[0][2], strength}, {lamps[1][0], lamps[1][1], lamps[1][2], cosOuter},
+		{dir[0] / len, dir[1] / len, dir[2] / len, cosInner}, {up[0], up[1], up[2], focus}};
+	std::copy(&spot[0][0], &spot[0][0] + 16, &s_spot[0][0]);
 }
 
 void renderSetOptions(bool vsync, int msaa, int cascades)
@@ -801,6 +823,7 @@ static void bindLighting()
 	bgfx::setUniform(s_lightUniform, light, 10);
 	bgfx::setUniform(s_lightMtxUniform, s_lightMtx, kMaxCascades);
 	bgfx::setUniform(s_cascadeUniform, s_cascadeParams, kMaxCascades);
+	bgfx::setUniform(s_spotUniform, s_spot, 4);
 	for (int i = 0; i < kMaxCascades; ++i)
 		bgfx::setTexture(uint8_t(7 + i), s_shadowSamplers[i], bgfx::getTexture(s_shadowMaps[i]));
 }

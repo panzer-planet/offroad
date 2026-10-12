@@ -301,6 +301,19 @@ int main(int argc, char** argv)
 	if (!modelLoad(OFFROAD_MODEL_FILE, defender))
 		std::fprintf(stderr, "can't load %s, drawing the physics shapes\n", OFFROAD_MODEL_FILE);
 	bool physicsView = defender.names.empty(), prevPhysicsView = false;
+	// Headlamps, in the body's frame: the round main lamps (material Main_Headlights, both in one
+	// primitive) are as tall as they are wide, so each centre is a half-height in from the outer edge.
+	float lampLocal[2][3] = {{0.58f, -0.45f, 2.14f}, {-0.58f, -0.45f, 2.14f}};
+	if (const int body = modelNode(defender, "Body"); body >= 0)
+		for (const ModelPart& part : defender.nodes[size_t(body)])
+			if (part.materialName == "Main_Headlights")
+				for (int side = 0; side < 2; ++side) {
+					const float half = 0.5f * (part.max[1] - part.min[1]);
+					lampLocal[side][0] = side == 0 ? part.max[0] - half : part.min[0] + half;
+					lampLocal[side][1] = 0.5f * (part.min[1] + part.max[1]);
+					lampLocal[side][2] = part.max[2];
+				}
+	int headlights = 0; // 0 off, 1 low beam, 2 high beam (H cycles)
 	static const char* const kWheelNodes[kNumWheels] = {"Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"};
 
 	// Physics view meshes, rebuilt when the vehicle's numbers change (hot reload, another vehicle).
@@ -332,7 +345,7 @@ int main(int argc, char** argv)
 	float keySteer = 0.0f;
 	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
 		prevAbs = false, prevTc = false, prevAuto = false,
-		prevAirDown = false, prevAirUp = false, prevMute = false;
+		prevAirDown = false, prevAirUp = false, prevMute = false, prevLights = false;
 	bool prevStation[9] = {};
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
@@ -366,8 +379,8 @@ int main(int argc, char** argv)
 		for (std::sscanf(shots, "%255s%n", shotPrefix, &used); std::sscanf(shots += used, "%f%n", &t, &used) == 1;)
 			shotTimes.push_back(t);
 	}
-	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 ...": at wall time t respawn, pick preset n, teleport
-	// to (x, z), or switch vehicle.
+	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h ...": at wall time t respawn, pick preset n,
+	// teleport to (x, z), switch vehicle, or cycle the headlights.
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
 	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
@@ -422,9 +435,11 @@ int main(int argc, char** argv)
 		bool airUpKey = glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS;
 		bool autoKey = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
 		bool muteKey = glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS;
+		bool lightsKey = glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
 		if (!keys) {
 			throttle = steer = handBrake = 0.0f;
 			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = muteKey = false;
+			lightsKey = false;
 		}
 
 		float padSteer = 0.0f;
@@ -472,6 +487,8 @@ int main(int argc, char** argv)
 			std::sscanf(events, "%*f:%c%n", &what, &used);
 			if (what == 'r')
 				respawn();
+			else if (what == 'h')
+				headlights = (headlights + 1) % 3;
 			else if (what == 'p' && std::sscanf(events + used, "%f", &a) == 1)
 				settingsPreset(int(a));
 			else if (char id[64]; what == 'v' && std::sscanf(events + used, "%63[^ ]", id) == 1)
@@ -510,6 +527,9 @@ int main(int argc, char** argv)
 		if (muteKey && !prevMute)
 			audioToggleMute();
 		prevMute = muteKey;
+		if (lightsKey && !prevLights)
+			headlights = (headlights + 1) % 3;
+		prevLights = lightsKey;
 		prevAirDown = airDownKey;
 		prevAirUp = airUpKey;
 		prevAbs = absKey;
@@ -639,6 +659,14 @@ int main(int argc, char** argv)
 		lighting.exposure = exposure;
 		lighting.fogDensity = settingsFogDensity();
 		renderSetLighting(lighting);
+		{
+			float lamps[2][3];
+			for (int side = 0; side < 2; ++side)
+				for (int k = 0; k < 3; ++k)
+					lamps[side][k] = bodyMtx[k] * lampLocal[side][0] + bodyMtx[4 + k] * lampLocal[side][1] + bodyMtx[8 + k] * lampLocal[side][2]
+						+ bodyMtx[12 + k];
+			renderSetHeadlights(headlights, lamps, &bodyMtx[8], &bodyMtx[4]);
+		}
 		double tick = glfwGetTime();
 		renderBeginFrame(width, height, eye, at, pos);
 		const float beginMs = float(1000.0 * (glfwGetTime() - tick));
@@ -744,7 +772,7 @@ int main(int argc, char** argv)
 				s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
 				!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 			bgfx::dbgTextPrintf(1, 2, 0x08,
-				"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
+				"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  H lights  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
 		}
 		const bgfx::Stats* gpu = bgfx::getStats();
 		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));
@@ -787,7 +815,7 @@ int main(int argc, char** argv)
 			uiPanel(provingPanel().c_str(), provingWarning().c_str());
 		}
 		tick = glfwGetTime();
-		switch (uiFrame(simTime, stats, autopilot, paused)) {
+		switch (uiFrame(simTime, stats, autopilot, paused, headlights)) {
 		case UiAction::Pause: paused = true; break;
 		case UiAction::Resume: paused = false; break;
 		case UiAction::Restart: respawn(); paused = false; break;

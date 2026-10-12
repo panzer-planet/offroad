@@ -117,6 +117,12 @@ bool modelLoad(const char* path, Model& model)
 				if (const bgfx::TextureHandle mr = texture(pbr.metallic_roughness_texture); bgfx::isValid(mr))
 					part.metalRough = mr;
 			}
+			if (mat && mat->name)
+				part.materialName = mat->name;
+			for (int k = 0; k < 3; ++k) {
+				part.min[k] = position->has_min ? position->min[k] : 0.0f;
+				part.max[k] = position->has_max ? position->max[k] : 0.0f;
+			}
 			parts.push_back(part);
 		}
 		model.names.push_back(node.name ? node.name : "");

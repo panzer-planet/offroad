@@ -20,7 +20,8 @@ void uiShutdown();
 enum class UiAction { None, Pause, Resume, Restart, Quit };
 // Builds and draws the UI; call between renderBeginFrame and renderEndFrame. Esc pauses; while
 // paused it draws the pause menu (graphics settings edit settings() live) and returns its choice.
-UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused);
+// headlights: 0 off, 1 low beam, 2 high beam, for the dashboard lamps.
+UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights);
 // The backbuffer size in pixels, whenever it changes (ImGui works in window points).
 void uiSetRenderSize(int width, int height);
 // Call after every simStep: feeds the 30 s recorder that F2 writes to recordings/*.csv.

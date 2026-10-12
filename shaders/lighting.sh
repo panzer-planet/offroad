@@ -11,6 +11,8 @@ uniform vec4 u_light[10];
 #define u_fog u_light[7]           // rgb: fog colour, w: density per metre
 #define u_moon u_light[8]          // xyz: direction towards the moon, w: disc brightness
 #define u_realSun u_light[9].xyz   // the sun itself (u_sun is the moon at night)
+uniform vec4 u_spot[4];     // headlights: lamp xyz + strength, lamp xyz + cos outer, aim + cos inner,
+                            // up + focus angle (rad; negative: low beam with its cut-off)
 uniform mat4 u_lightMtx[3]; // world -> shadow texture space, per cascade
 uniform vec4 u_cascade[3];  // x: cascade end (m from the eye), y: texel size (m), z: 1 / depth range (m), w: cascades
 SAMPLER2DSHADOW(s_shadowMap0, 7); // stages 7-9: the terrain uses 0-6
@@ -90,6 +92,37 @@ vec3 skyColor(vec3 dir)
 	return sky + u_sunGlow.rgb * pow(max(dot(dir, u_sun.xyz), 0.0), u_sunGlow.w);
 }
 
+// Light from the two headlamps arriving at worldPos, before the surface's cosine: inverse square
+// from each lamp, a soft cone round the aim, full only within the focus angle of the lamps' horizon
+// and falling as (focus / angle)^2.5 beyond it (the ground near the truck gets little), and for the
+// low beam a cut-off just above that horizon (in the truck's frame), so it lights the road, not
+// the eyes of oncoming drivers.
+// ponytail: no shadow map for them; whatever is in the beam is lit, even behind a rock.
+vec3 headlightAt(vec3 worldPos, vec3 lamp, out vec3 l)
+{
+	vec3 toLamp = lamp - worldPos;
+	float d2 = dot(toLamp, toLamp);
+	l = toLamp * inversesqrt(d2);
+	float cone = smoothstep(u_spot[1].w, u_spot[2].w, dot(-l, u_spot[2].xyz));
+	float above = dot(-l, u_spot[3].xyz);
+	float focus = abs(u_spot[3].w);
+	cone *= min(pow(focus / max(abs(above), 0.001), 2.5), 1.0);
+	if (u_spot[3].w < 0.0)
+		cone *= 0.04 + 0.96 * smoothstep(0.012, -0.004, above);
+	return vec3(1.0, 0.93, 0.8) * (u_spot[0].w * cone / (d2 + 1.0));
+}
+
+// Both lamps' light on a surface with normal n (diffuse); none when they're off.
+vec3 headlights(vec3 n, vec3 worldPos)
+{
+	if (u_spot[0].w <= 0.0)
+		return vec3_splat(0.0);
+	vec3 l0, l1;
+	vec3 a = headlightAt(worldPos, u_spot[0].xyz, l0);
+	vec3 b = headlightAt(worldPos, u_spot[1].xyz, l1);
+	return a * max(dot(n, l0), 0.0) + b * max(dot(n, l1), 0.0);
+}
+
 vec3 ambientLight(vec3 n)
 {
 	return mix(u_ambientGround, u_ambientSky, 0.5 + 0.5 * n.y);
@@ -123,7 +156,7 @@ vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float meta
 	float highlight = pow(max(dot(n, h), 0.0), shininess) * (shininess + 8.0) / 25.0;
 	vec3 sunLight = u_sunColor * ndotl * visible;
 	vec3 specular = reflectance * (highlight * sunLight + skyColor(reflect(-v, n)) * (1.0 - roughness) * 0.6);
-	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambientLight(n)) + specular;
+	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambientLight(n) + headlights(n, worldPos)) + specular;
 	return applyFog(color, worldPos);
 }
 
@@ -132,5 +165,5 @@ vec3 shade(vec3 albedo, vec3 n, vec3 worldPos)
 	// Warm sun plus sky/ground hemisphere ambient, so faces turned away from the sun still read.
 	float ndotl = max(dot(n, u_sun.xyz), 0.0);
 	vec3 sun = u_sunColor * ndotl * (ndotl > 0.0 ? sunVisibility(worldPos, n) : 1.0);
-	return applyFog(albedo * (sun + ambientLight(n)), worldPos);
+	return applyFog(albedo * (sun + ambientLight(n) + headlights(n, worldPos)), worldPos);
 }

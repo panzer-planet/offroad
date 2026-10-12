@@ -11,7 +11,10 @@ void main()
 	puff *= puff;
 	// Lit like a soft cloud by the sky and the key light (the colours are its midday look), and fading
 	// into the fog colour faster than the scene (its own haze density).
-	vec3 light = (ambientLight(vec3(0.0, 1.0, 0.0)) + u_sunColor * 0.6) * 0.9;
+	// The headlights light puffs in their beams from any side: a dust cloud shows the beams' cones.
+	vec3 l0, l1;
+	vec3 beams = u_spot[0].w > 0.0 ? headlightAt(v_worldPos, u_spot[0].xyz, l0) + headlightAt(v_worldPos, u_spot[1].xyz, l1) : vec3_splat(0.0);
+	vec3 light = (ambientLight(vec3(0.0, 1.0, 0.0)) + u_sunColor * 0.6) * 0.9 + min(beams * 0.02, vec3_splat(0.4));
 	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float fog = 1.0 - exp(-length(v_worldPos - eye) * 0.006);
 	vec3 color = mix(v_color0.rgb * light, u_fog.rgb, fog);

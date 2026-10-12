@@ -465,7 +465,7 @@ static void lapTime(char* out, size_t size, float seconds)
 }
 
 // The Puma's instrument cluster, roughly: tacho and speedo with the warning lamps between them.
-static void dashboard(float t, bool autopilot)
+static void dashboard(float t, bool autopilot, int headlights)
 {
 	const SimStatus st = simStatus();
 	const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -531,6 +531,9 @@ static void dashboard(float t, bool autopilot)
 	y += lampSize.y + 6.0f;
 	lamp(dl, ImVec2(lx, y), lampSize, "LOW", st.lowRange, green);
 	lamp(dl, ImVec2(rx, y), lampSize, "ABS ACTIVE", st.absActive, amber);
+	y += lampSize.y + 6.0f;
+	lamp(dl, ImVec2(lx, y), lampSize, "LIGHTS", headlights > 0, green);
+	lamp(dl, ImVec2(rx, y), lampSize, "MAIN BEAM", headlights == 2, IM_COL32(40, 110, 255, 255));
 }
 
 // Pause menu: a main page plus graphics and controls pages.
@@ -619,7 +622,7 @@ static UiAction pauseMenu()
 			{"W / S", "throttle / brake, reverse when stopped"}, {"A / D", "steer"}, {"Space", "handbrake"},
 			{"L", "low range"}, {"C", "centre diff lock"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
 			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},
-			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "mute"},
+			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "mute"}, {"H", "headlights: low beam, high beam, off"},
 			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
 			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"Esc", "pause"},
 		};
@@ -722,7 +725,7 @@ static void provingOverlay()
 	s_warning.clear();
 }
 
-UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused)
+UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
 	// ponytail: polls mtime every frame; one stat() is cheap next to 16 ms.
@@ -760,7 +763,7 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 	if (!paused)
 		provingOverlay(); // first, so the dashboard covers labels behind it
 	s_labels.clear();
-	dashboard(t, autopilot);
+	dashboard(t, autopilot, headlights);
 	if (paused) {
 		const UiAction chosen = pauseMenu();
 		if (chosen != UiAction::None)

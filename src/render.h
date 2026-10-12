@@ -56,6 +56,10 @@ struct Lighting
 	float exposure = 1.0f; // scene light -> screen, for the tonemap (eye adaptation in main)
 };
 void renderSetLighting(const Lighting& lighting);
+// Headlights, two spot lights from the lamps (world positions), pointing along forward with up the
+// truck's up; mode 0 off, 1 low beam (aimed down, cut off above the lamps), 2 high beam. Every lit
+// shader adds them (lighting.sh headlights). Set once a frame, before the draws.
+void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[3], const float up[3]);
 // Right-handed, y-up, matching Jolt.
 // focus: where the sun's shadow map is centred (the truck); it covers 40 m either side.
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);
