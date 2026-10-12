@@ -122,8 +122,9 @@ struct Instance
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
 	int count, int shadowMask);
 // Impostor cards from an atlas of 8 azimuth views: instance col0 = (x, y, z, fade),
-// col1 = (yaw radians, card size m, card centre height m, 0). Face the eye, no shadows.
-void meshDrawImpostors(bgfx::TextureHandle atlas, const Instance* instances, int count, const float eye[3]);
+// col1 = (yaw radians, card size m, card centre height m, 0). Face the eye, no shadows. tint: rgb
+// on the atlas colour, like the model's.
+void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Instance* instances, int count, const float eye[3]);
 
 // Grass (grass.cpp): a clump mesh (TexturedVertex, unit height; u = per-blade random) drawn for
 // count instances from a static buffer of grassInstanceLayout: (x, y, z, yaw, height m, scale,

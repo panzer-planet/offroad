@@ -1,5 +1,6 @@
 #include "scenery.h"
 #include "course.h"
+#include "grass.h"
 #include "json.h"
 #include "model.h"
 #include "sim.h"
@@ -481,7 +482,7 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 				kind.instances += int(list->size());
 				kind.triangles += int(list->size()) * lod.triangles;
 				if (lod.index < 0) {
-					meshDrawImpostors(kind.atlas, list->data(), int(list->size()), eye);
+					meshDrawImpostors(kind.atlas, kind.tint, list->data(), int(list->size()), eye);
 					continue;
 				}
 				for (const ModelPart& part : kind.model.nodes[size_t(lod.index)]) {
@@ -537,6 +538,7 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 	buffer << file.rdbuf();
 	const Json biome = Json::parse(buffer.str());
 	const Json& table = biome[worldMap().name];
+	grassSetCover(biome["grass"].num(1.0f));
 	if (table.type != Json::kArray)
 		std::fprintf(stderr, "%s: no scenery for map %s\n", biomeFile, worldMap().name);
 	static const char* const kSurfaceNames[kSurfaceCount] = {"dirt", "rock", "gravel", "mud", "sand"};

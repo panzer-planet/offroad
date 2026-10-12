@@ -232,8 +232,6 @@ int main(int argc, char** argv)
 			ground[i] = textureCreateRgba8(1, 1, &grey);
 		}
 	}
-	terrainInit();
-	grassInit();
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
 	audioSetPaused(true); // until the loading screen is done
@@ -298,7 +296,11 @@ int main(int argc, char** argv)
 			}
 		}
 	}
-	sceneryInit(OFFROAD_SCENERY_DIR, OFFROAD_BIOME_FILE);
+	// A map's own biome.json (the Cape's fynbos) replaces the shared table.
+	const std::string mapBiome = OFFROAD_MAP_DIR + mapName + "/biome.json";
+	sceneryInit(OFFROAD_SCENERY_DIR, access(mapBiome.c_str(), R_OK) == 0 ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
+	terrainInit(); // after the biome, which sets how much of the ground is grass
+	grassInit();
 	respawn();
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
 	// and a start/finish gate with a red crossbar.

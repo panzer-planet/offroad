@@ -4,6 +4,7 @@ $input v_normal, v_worldPos, v_color0, v_texcoord0
 #include "lighting.sh"
 
 SAMPLER2D(s_albedo, 0); // the atlas: 8 views side by side
+uniform vec4 u_material; // rgb: the kind's tint
 
 float gradientNoise(vec2 p)
 {
@@ -25,5 +26,5 @@ void main()
 	float noise = gradientNoise(gl_FragCoord.xy);
 	if ((fade > 0.0 && noise >= fade) || (fade < 0.0 && noise < -fade))
 		discard;
-	gl_FragColor = vec4(shade(texel.rgb, normalize(v_normal), v_worldPos), 1.0);
+	gl_FragColor = vec4(shade(texel.rgb * u_material.rgb, normalize(v_normal), v_worldPos), 1.0);
 }
