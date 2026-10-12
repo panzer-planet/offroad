@@ -379,8 +379,9 @@ int main(int argc, char** argv)
 		for (std::sscanf(shots, "%255s%n", shotPrefix, &used); std::sscanf(shots += used, "%f%n", &t, &used) == 1;)
 			shotTimes.push_back(t);
 	}
-	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h ...": at wall time t respawn, pick preset n,
-	// teleport to (x, z), switch vehicle, or cycle the headlights.
+	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 ...": at wall time t respawn, pick preset
+	// n, teleport to (x, z), switch vehicle, cycle the headlights, or set the time of day (0 real, 1-24
+	// the hours 00:00-23:00, as in the pause menu).
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
 	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
@@ -489,6 +490,8 @@ int main(int argc, char** argv)
 				respawn();
 			else if (what == 'h')
 				headlights = (headlights + 1) % 3;
+			else if (what == 'o' && std::sscanf(events + used, "%f", &a) == 1)
+				settings().timeOfDay = std::clamp(int(a), 0, 24);
 			else if (what == 'p' && std::sscanf(events + used, "%f", &a) == 1)
 				settingsPreset(int(a));
 			else if (char id[64]; what == 'v' && std::sscanf(events + used, "%63[^ ]", id) == 1)
