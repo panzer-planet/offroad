@@ -60,6 +60,16 @@ void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib
 // This frame's view-projection (column-major), for culling.
 void renderViewProj(float out[16]);
 
+// Instanced scenery: one TexturedVertex mesh drawn count times. An instance is the model matrix's
+// four columns (xyz of the first three; the fourth is the translation) with the fade in col0.w:
+// (0, 1] keeps the pixels whose screen noise is under it, [-1, 0) the others, 1 = solid.
+struct Instance
+{
+	float col0[4], col1[4], col2[4], col3[4];
+};
+void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
+	int count, bool castShadow);
+
 struct Billboard
 {
 	float x, y, z;

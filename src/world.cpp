@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -200,6 +201,19 @@ Surface worldSurface(float x, float z)
 	if ((flow > 400.0f && slope < 0.25f) || (flow > 50.0f && slope < 0.03f && bilinear(s_demCurve, x, z) > 4.0e-4f))
 		return kMud;
 	return kDirt;
+}
+
+float worldAltitude(float x, float z)
+{
+	return s_map.real ? s_demOffset + bilinear(s_dem, x, z) : generateHeight(x, z);
+}
+
+float worldWetness(float x, float z)
+{
+	if (!s_map.real)
+		return 0.0f;
+	// log scale: 1 cell = 0, 30 cells (a trickle) = 0.5, 1000 cells (a stream) = 1.
+	return std::clamp(std::log(bilinear(s_demFlow, x, z)) / std::log(1000.0f), 0.0f, 1.0f);
 }
 
 int worldLevels()
@@ -410,8 +424,9 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.spawnHeading = jsonNumber(text, "heading", 0.0f);
 	if (const char* spawn = jsonValue(text, "spawn")) {
 		char* end;
-		s_map.spawnX = std::strtof(spawn + 1, &end); // past the '['
-		s_map.spawnZ = std::strtof(end + 1, nullptr);
+		spawn = std::strchr(spawn, '[');
+		s_map.spawnX = spawn ? std::strtof(spawn + 1, &end) : 0.0f;
+		s_map.spawnZ = spawn ? std::strtof(end + 1, nullptr) : 0.0f;
 	}
 	s_levels = int(std::lround(std::log2(s_map.size / kLeafSize)));
 

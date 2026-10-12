@@ -861,30 +861,40 @@ void simOverrideSurface(int surface)
 	s_surfaceOverride = surface;
 }
 
-static void addStatic(const ShapeSettings& settings, RVec3Arg position, QuatArg rotation)
+static uint32_t addStatic(const ShapeSettings& settings, RVec3Arg position, QuatArg rotation)
 {
 	const ShapeSettings::ShapeResult shape = settings.Create();
 	if (shape.HasError())
-		return;
+		return BodyID().GetIndexAndSequenceNumber();
 	BodyCreationSettings body(shape.Get(), position, rotation, EMotionType::Static, Layers::kStatic);
 	body.mFriction = kSurfaces[kRock].mu;
-	s_physics->GetBodyInterface().CreateAndAddBody(body, EActivation::DontActivate);
+	return s_physics->GetBodyInterface().CreateAndAddBody(body, EActivation::DontActivate).GetIndexAndSequenceNumber();
 }
 
-void simAddTrunk(float x, float z, float radius, float height)
+uint32_t simAddTrunk(float x, float z, float radius, float height)
 {
-	addStatic(CylinderShapeSettings(0.5f * height, radius), RVec3(x, simTerrainHeight(x, z) + 0.5f * height, z),
+	return addStatic(CylinderShapeSettings(0.5f * height, radius), RVec3(x, simTerrainHeight(x, z) + 0.5f * height, z),
 		Quat::sIdentity());
 }
 
-void simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count)
+uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count)
 {
 	Array<Vec3> hull;
 	hull.reserve(size_t(count));
 	for (int i = 0; i < count; ++i)
 		hull.push_back(scale * Vec3(points[3 * i], points[3 * i + 1], points[3 * i + 2]));
-	addStatic(ConvexHullShapeSettings(hull), RVec3(x, simTerrainHeight(x, z) - sink, z),
+	return addStatic(ConvexHullShapeSettings(hull), RVec3(x, simTerrainHeight(x, z) - sink, z),
 		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
+}
+
+void simRemoveStatic(uint32_t handle)
+{
+	const BodyID id(handle);
+	if (id.IsInvalid())
+		return;
+	BodyInterface& bodies = s_physics->GetBodyInterface();
+	bodies.RemoveBody(id);
+	bodies.DestroyBody(id);
 }
 
 void simPlace(float x, float z, float yawDeg)

@@ -1,0 +1,53 @@
+{
+ "_doc": [
+  "Scenery species per map (src/scenery.cpp). Each kind: a glTF in assets/models/foliage with LOD",
+  "nodes, where it grows, how dense, and how it is drawn.",
+  "  lods: [[node, minPixels], ...] finest first; drawn when the object's projected height is at",
+  "        least minPixels (with 10% hysteresis). Below the last: impostor if any, else nothing.",
+  "  impostor: atlas PNG of 8 azimuth views (tools/render_impostors.py), minPixels when used.",
+  "  height: metres, for the screen-size test and the impostor quad. scale: [min, max] random.",
+  "  cell: metres per placement cell (one chance each); chance: 0..1 per cell.",
+  "  surfaces: where it grows; slope: max rise/run; altitude: [min, max] metres above sea level.",
+  "  wet: 0 anywhere, 1 only near water (DEM hollows), -1 only away from it.",
+  "  thin: fades out with distance by random thinning (grass) instead of popping at the end.",
+  "  far: true keeps it in the far ring (impostor distance); else only within ~200 m.",
+  "  collider: trunk (cylinder radius x height, model scale) | hull (convex hull of the first LOD) | none.",
+  "  shadow: the first LOD casts into the sun's shadow map. tint: [r, g, b] on the base colour.",
+  "  keepClear: metres from the course line and the spawn to leave empty."
+ ],
+ "testground": [
+  {"name": "tree", "file": "tree_syringa.glb", "lods": [["Tree", 140], ["TreeFar", 4]], "height": 4.6,
+   "scale": [0.8, 1.6], "cell": 14, "chance": 0.22, "surfaces": ["dirt"], "slope": 0.4, "altitude": [-1000, 9000],
+   "far": true, "collider": "trunk", "trunk": [0.12, 2.5], "shadow": true, "keepClear": 10,
+   "exclude": [[-95, -30, -30, 30]]},
+  {"name": "boulder", "file": "boulder_karoo.glb", "lods": [["Boulder", 3]], "height": 1.5,
+   "scale": [0.35, 0.95], "cell": 18, "chance": 0.12, "chanceOnRock": 0.6, "surfaces": ["dirt", "rock", "gravel", "sand"],
+   "slope": 9, "altitude": [-1000, 9000], "far": true, "collider": "hull", "sink": 0.2, "shadow": true, "keepClear": 10,
+   "exclude": [[-95, -30, -30, 30]]},
+  {"name": "grass", "file": "grass_tuft.glb", "lods": [["GrassTuft", 6]], "height": 0.4,
+   "scale": [1.5, 2.5], "cell": 3, "chance": 0.35, "surfaces": ["dirt"], "slope": 0.33, "altitude": [-1000, 9000],
+   "thin": true, "keepClear": 4, "exclude": [[-95, -30, -30, 30]]}
+ ],
+ "sani": [
+  {"name": "tussock", "file": "tussock.glb", "lods": [["Tussock", 6]], "height": 0.5, "tint": [1.15, 1.05, 0.7],
+   "scale": [0.9, 1.5], "cell": 2.4, "chance": 0.45, "surfaces": ["dirt"], "slope": 0.7, "altitude": [2400, 9000],
+   "thin": true, "keepClear": 6},
+  {"name": "grass", "file": "grass_tuft.glb", "lods": [["GrassTuft", 6]], "height": 0.4,
+   "scale": [1.5, 2.5], "cell": 3, "chance": 0.3, "surfaces": ["dirt"], "slope": 0.4, "altitude": [0, 2450],
+   "thin": true, "keepClear": 4},
+  {"name": "shrub", "file": "shrub_rooibos.glb", "lods": [["Shrub", 60], ["ShrubFar", 8]], "height": 0.9,
+   "impostor": "shrub_rooibos_impostor.png", "impostorPixels": 3,
+   "scale": [0.9, 1.8], "cell": 9, "chance": 0.3, "surfaces": ["dirt", "gravel"], "slope": 0.75, "altitude": [1700, 2750],
+   "wet": -1, "far": true, "thin": true, "keepClear": 6},
+  {"name": "tree", "file": "tree_syringa.glb", "lods": [["Tree", 140], ["TreeFar", 4]], "height": 4.6,
+   "impostor": "tree_syringa_impostor.png", "impostorPixels": 2,
+   "scale": [0.8, 1.6], "cell": 16, "chance": 0.25, "surfaces": ["dirt"], "slope": 0.5, "altitude": [1700, 2250],
+   "wet": 1, "far": true, "collider": "trunk", "trunk": [0.12, 2.5], "shadow": true, "keepClear": 10},
+  {"name": "rock", "file": "rock_namaqua.glb", "lods": [["Rock", 3]], "height": 0.9,
+   "scale": [0.4, 1.3], "cell": 12, "chance": 0.1, "chanceOnRock": 0.5, "surfaces": ["dirt", "rock", "gravel"],
+   "slope": 9, "altitude": [2300, 9000], "far": true, "collider": "hull", "sink": 0.2, "shadow": true, "keepClear": 8},
+  {"name": "boulder", "file": "boulder_karoo.glb", "lods": [["Boulder", 3]], "height": 1.5,
+   "scale": [0.35, 0.95], "cell": 24, "chance": 0.06, "chanceOnRock": 0.35, "surfaces": ["dirt", "rock", "gravel"],
+   "slope": 9, "altitude": [0, 9000], "far": true, "collider": "hull", "sink": 0.2, "shadow": true, "keepClear": 8}
+ ]
+}

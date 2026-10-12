@@ -21,6 +21,9 @@
 #include <generated/shaders/spirv/fs_sky.sc.bin.h>
 #include <generated/shaders/spirv/vs_terrain.sc.bin.h>
 #include <generated/shaders/spirv/fs_terrain.sc.bin.h>
+#include <generated/shaders/spirv/vs_foliage.sc.bin.h>
+#include <generated/shaders/spirv/fs_foliage.sc.bin.h>
+#include <generated/shaders/spirv/vs_shadow_inst.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -33,6 +36,9 @@
 #include <generated/shaders/glsl/fs_sky.sc.bin.h>
 #include <generated/shaders/glsl/vs_terrain.sc.bin.h>
 #include <generated/shaders/glsl/fs_terrain.sc.bin.h>
+#include <generated/shaders/glsl/vs_foliage.sc.bin.h>
+#include <generated/shaders/glsl/fs_foliage.sc.bin.h>
+#include <generated/shaders/glsl/vs_shadow_inst.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -45,6 +51,9 @@
 #include <generated/shaders/essl/fs_sky.sc.bin.h>
 #include <generated/shaders/essl/vs_terrain.sc.bin.h>
 #include <generated/shaders/essl/fs_terrain.sc.bin.h>
+#include <generated/shaders/essl/vs_foliage.sc.bin.h>
+#include <generated/shaders/essl/fs_foliage.sc.bin.h>
+#include <generated/shaders/essl/vs_shadow_inst.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -58,6 +67,9 @@
 #	include <generated/shaders/metal/fs_sky.sc.bin.h>
 #	include <generated/shaders/metal/vs_terrain.sc.bin.h>
 #	include <generated/shaders/metal/fs_terrain.sc.bin.h>
+#	include <generated/shaders/metal/vs_foliage.sc.bin.h>
+#	include <generated/shaders/metal/fs_foliage.sc.bin.h>
+#	include <generated/shaders/metal/vs_shadow_inst.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -71,6 +83,9 @@
 #	include <generated/shaders/dxbc/fs_sky.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_terrain.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_terrain.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_foliage.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_foliage.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_shadow_inst.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -83,6 +98,9 @@
 #	include <generated/shaders/dxil/fs_sky.sc.bin.h>
 #	include <generated/shaders/dxil/vs_terrain.sc.bin.h>
 #	include <generated/shaders/dxil/fs_terrain.sc.bin.h>
+#	include <generated/shaders/dxil/vs_foliage.sc.bin.h>
+#	include <generated/shaders/dxil/fs_foliage.sc.bin.h>
+#	include <generated/shaders/dxil/vs_shadow_inst.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -108,6 +126,9 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_sky),
 	BGFX_EMBEDDED_SHADER(vs_terrain),
 	BGFX_EMBEDDED_SHADER(fs_terrain),
+	BGFX_EMBEDDED_SHADER(vs_foliage),
+	BGFX_EMBEDDED_SHADER(fs_foliage),
+	BGFX_EMBEDDED_SHADER(vs_shadow_inst),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -140,6 +161,8 @@ static bgfx::VertexLayout s_terrainLayout;
 static bgfx::ProgramHandle s_terrainProgram;
 static bgfx::UniformHandle s_groundSamplers[kGroundTextures];
 static bgfx::UniformHandle s_lodUniform;
+static bgfx::ProgramHandle s_foliageProgram, s_shadowInstProgram;
+static bgfx::VertexLayout s_instanceLayout;
 static float s_viewProj[16];
 static void bindLighting();
 static bgfx::VertexLayout s_imguiLayout;
@@ -270,6 +293,14 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	for (int i = 0; i < kGroundTextures; ++i)
 		s_groundSamplers[i] = bgfx::createUniform(kGroundSamplerNames[i], bgfx::UniformType::Sampler);
 	s_pbr = bgfx::createUniform("u_pbr", bgfx::UniformType::Vec4);
+	s_foliageProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_foliage"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_foliage"),
+		true);
+	s_shadowInstProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_shadow_inst"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_shadow"),
+		true);
 	const bgfx::ViewId order[] = {kShadowView, 0, kImguiView};
 	bgfx::setViewOrder(0, 3, order);
 	return true;
@@ -283,6 +314,8 @@ void renderShutdown()
 		bgfx::destroy(u);
 	bgfx::destroy(s_terrainProgram);
 	bgfx::destroy(s_lodUniform);
+	bgfx::destroy(s_foliageProgram);
+	bgfx::destroy(s_shadowInstProgram);
 	bgfx::destroy(s_pbr);
 	bgfx::destroy(s_metalRough);
 	meshDestroy(s_skyDome);
@@ -616,6 +649,34 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
 		| BGFX_STATE_MSAA);
 	bgfx::submit(0, s_texProgram);
+}
+
+void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
+	int count, bool casts)
+{
+	count = std::min(count, int(bgfx::getAvailInstanceDataBuffer(uint32_t(count), sizeof(Instance))));
+	if (count <= 0)
+		return;
+	bgfx::InstanceDataBuffer idb;
+	bgfx::allocInstanceDataBuffer(&idb, uint32_t(count), sizeof(Instance));
+	std::memcpy(idb.data, instances, size_t(count) * sizeof(Instance));
+	if (casts) {
+		bgfx::setVertexBuffer(0, mesh.vb);
+		bgfx::setIndexBuffer(mesh.ib);
+		bgfx::setInstanceDataBuffer(&idb);
+		bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+		bgfx::submit(kShadowView, s_shadowInstProgram);
+	}
+	bgfx::setVertexBuffer(0, mesh.vb);
+	bgfx::setIndexBuffer(mesh.ib);
+	bgfx::setInstanceDataBuffer(&idb);
+	bindLighting();
+	bgfx::setTexture(0, s_albedo, texture);
+	bgfx::setUniform(s_material, material);
+	// No culling: leaf cards are two-sided.
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+		| BGFX_STATE_MSAA);
+	bgfx::submit(0, s_foliageProgram);
 }
 
 void renderBillboards(const Billboard* billboards, int count)

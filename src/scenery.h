@@ -1,8 +1,18 @@
 #pragma once
 
-// Trees, boulders and grass scattered over the map. Trees and boulders get physics colliders.
-// Call after simInit and courseInit (it keeps clear of the course); needs bgfx for the models.
-void sceneryInit(const char* modelDir);
+// Streamed scenery with dynamic LOD: species from assets/scenery/biome.json placed per 64 m cell
+// from a hash (the same every visit), built on the world pool, drawn instanced with LOD by
+// projected size, hysteresis, a dithered cross-fade and distance thinning. Trees and boulders get
+// physics colliders while their cell is near the truck. See PLAN.md, M7 stage 4.
+// Call after simInit (and courseInit on the testground: it keeps clear of the course).
+void sceneryInit(const char* modelDir, const char* biomeFile);
 void sceneryShutdown();
-// Draws what's near enough to the camera to matter; focus is where the sun's shadow map is.
-void sceneryDraw(const float eye[3], const float focus[3]);
+// Streams cells around focus (the truck) and draws what the camera at eye sees; now is wall time.
+void sceneryDraw(const float eye[3], const float focus[3], double now);
+// Instances and triangles drawn per kind this frame, for the HUD.
+const char* sceneryStats();
+
+// Test hooks: the instances a cell would hold (x, z, yaw, scale per instance, flattened), and the
+// LOD level picked for a projected size with hysteresis from the current level.
+int sceneryCellInstances(int cx, int cz, int kind, float* out, int max);
+int sceneryLodFor(int kind, float pixels, int current);

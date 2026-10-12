@@ -75,13 +75,27 @@ static float approach(float value, float target, float maxDelta)
 int main(int argc, char** argv)
 {
 	// --map <name>: a folder in assets/maps, or the procedural testground (default until stage 6).
+	// --spawn <x> <z>: start somewhere else on the map (metres from its centre), for looking around.
 	const char* mapName = "testground";
-	for (int i = 1; i + 1 < argc; ++i)
+	bool customSpawn = false;
+	float spawnX = 0.0f, spawnZ = 0.0f;
+	for (int i = 1; i + 1 < argc; ++i) {
 		if (std::string(argv[i]) == "--map")
 			mapName = argv[++i];
+		else if (std::string(argv[i]) == "--spawn" && i + 2 < argc) {
+			customSpawn = true;
+			spawnX = std::strtof(argv[++i], nullptr);
+			spawnZ = std::strtof(argv[++i], nullptr);
+		}
+	}
 	if (!worldLoad(mapName, OFFROAD_MAP_DIR))
 		return 1;
-	const MapInfo& map = worldMap();
+	MapInfo map = worldMap();
+	if (customSpawn) {
+		map.spawnX = spawnX;
+		map.spawnZ = spawnZ;
+		map.real = true; // no course here either way
+	}
 	if (!glfwInit()) {
 		std::fprintf(stderr, "glfwInit failed\n");
 		return 1;
@@ -146,10 +160,9 @@ int main(int argc, char** argv)
 		else
 			courseRestart(); // on the run-up to the line, facing down the course
 	};
-	if (!map.real) {
+	if (!map.real)
 		courseInit();
-		sceneryInit(OFFROAD_SCENERY_DIR);
-	}
+	sceneryInit(OFFROAD_SCENERY_DIR, OFFROAD_BIOME_FILE);
 	respawn();
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
 	// and a start/finish gate with a red crossbar.
@@ -431,8 +444,7 @@ int main(int argc, char** argv)
 		const TerrainStats terrain = terrainDraw(eye, pos, ground);
 		for (const Marker& m : markers)
 			meshDraw(*m.mesh, m.mtx);
-		if (!map.real)
-			sceneryDraw(eye, pos);
+		sceneryDraw(eye, pos, now);
 		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
 		if (physicsKey && !prevPhysicsView && !defender.names.empty())
 			physicsView = !physicsView;
@@ -495,12 +507,13 @@ int main(int argc, char** argv)
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, droppedTotalMs,
 			terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls);
 		bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
+		bgfx::dbgTextPrintf(1, 4, 0x08, "scenery (instances/triangles, ! = over budget): %s", sceneryStats());
 		// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal.
 		static const bool logStats = std::getenv("OFFROAD_STATS") != nullptr;
 		static double nextLog = 0.0;
 		if (logStats && now >= nextLog) {
 			nextLog = now + 1.0;
-			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d\n", hud, pos[0], pos[1], pos[2], width, height);
+			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats());
 		}
 		uiFrame(simTime, stats, autopilot);
 		renderEndFrame();

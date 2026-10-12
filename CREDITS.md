@@ -31,6 +31,11 @@ and exported to `assets/models/foliage/`:
 | tree_syringa.glb | [Tree Small 02](https://polyhaven.com/a/tree_small_02) (*Burkea africana*, wild syringa) | Rico Cilliers |
 | boulder_karoo.glb | [Namaqualand Boulder 03](https://polyhaven.com/a/namaqualand_boulder_03) | Dario Barresi, Jenelle van Heerden |
 | grass_tuft.glb | [Grass Medium 02](https://polyhaven.com/a/grass_medium_02) (one tuft) | Rico Cilliers |
+| tussock.glb | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (three tall tufts, mixed with its dry map) | Rico Cilliers, Rob Tuytel |
+| shrub_rooibos.glb | [Wild Rooibos Bush](https://polyhaven.com/a/wild_rooibos_bush) (variant c, plus a decimated far version) | James Ray Cock, Jenelle van Heerden |
+| rock_namaqua.glb | [Namaqualand Boulder 02](https://polyhaven.com/a/namaqualand_boulder_02) (decimated to 1.5k faces) | Greg Zaal, Rico Cilliers |
+
+Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb and shrub_rooibos.glb.
 
 ## Elevation data
 

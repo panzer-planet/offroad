@@ -21,6 +21,7 @@ struct Model
 	std::vector<std::string> names;              // node names
 	std::vector<std::vector<ModelPart>> nodes;   // one entry per name, a part per primitive
 	std::vector<std::vector<float>> positions;   // per name: xyz of every vertex, e.g. for colliders
+	std::vector<int> triangles;                  // per name
 	std::vector<bgfx::TextureHandle> textures;
 };
 
@@ -33,3 +34,5 @@ void modelDestroy(Model& model);
 void modelDraw(const Model& model, const char* node, const float mtx[16], bool castShadow = true);
 // Vertex positions of the named node (empty if unknown).
 const std::vector<float>& modelPositions(const Model& model, const char* node);
+// Index of the named node, -1 if unknown.
+int modelNode(const Model& model, const char* node);

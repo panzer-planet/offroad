@@ -59,6 +59,7 @@ bool modelLoad(const char* path, Model& model)
 			continue;
 		std::vector<ModelPart> parts;
 		std::vector<float> positions;
+		int triangles = 0;
 		for (size_t p = 0; p < node.mesh->primitives_count; ++p) {
 			const cgltf_primitive& prim = node.mesh->primitives[p];
 			if (prim.type != cgltf_primitive_type_triangles || !prim.indices)
@@ -95,6 +96,7 @@ bool modelLoad(const char* path, Model& model)
 			std::vector<uint32_t> indices(prim.indices->count);
 			for (size_t i = 0; i < indices.size(); ++i)
 				indices[i] = uint32_t(cgltf_accessor_read_index(prim.indices, i));
+			triangles += int(indices.size() / 3);
 
 			ModelPart part{meshCreateTextured(verts, indices), model.textures[0], model.textures[1],
 				{1.0f, 1.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}};
@@ -120,6 +122,7 @@ bool modelLoad(const char* path, Model& model)
 		model.names.push_back(node.name ? node.name : "");
 		model.nodes.push_back(std::move(parts));
 		model.positions.push_back(std::move(positions));
+		model.triangles.push_back(triangles);
 	}
 	cgltf_free(data);
 	return true;
@@ -141,6 +144,14 @@ void modelDraw(const Model& model, const char* node, const float mtx[16], bool c
 		if (model.names[i] == node)
 			for (const ModelPart& part : model.nodes[i])
 				meshDrawTextured(part.mesh, part.texture, part.metalRough, part.material, part.pbr, mtx, castShadow);
+}
+
+int modelNode(const Model& model, const char* node)
+{
+	for (size_t i = 0; i < model.names.size(); ++i)
+		if (model.names[i] == node)
+			return int(i);
+	return -1;
 }
 
 const std::vector<float>& modelPositions(const Model& model, const char* node)

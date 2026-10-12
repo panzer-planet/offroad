@@ -30,6 +30,10 @@ float worldHeight(float x, float z, float spacing = 1.0f);
 // every LOD level agrees and the ground under the tyre is what's drawn.
 float worldSlope(float x, float z);
 Surface worldSurface(float x, float z);
+// Metres above sea level (the testground sits at 0) and 0..1 how much water drains past (x, z):
+// 0 on ridges, ~0.5 at a small stream, 1 at a river; from the DEM flow accumulation.
+float worldAltitude(float x, float z);
+float worldWetness(float x, float z);
 // Quadtree over the map: level 0 nodes are kLeafSize m, each level doubles; the root is the map.
 int worldLevels();
 // Height bounds (with margin) of node (level, ix, iz), for culling and LOD distance.

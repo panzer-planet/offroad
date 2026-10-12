@@ -176,12 +176,14 @@ Surface simSurfaceAt(float x, float z);
 // Test hook: pretend the whole map is one surface (-1 back to the map).
 void simOverrideSurface(int surface);
 
-// Static scenery the truck can hit. The game places these; tests run without them.
+// Static scenery the truck can hit. The game places these with its streamed scenery cells and
+// removes them again by the returned handle; tests run without them.
 // A tree trunk: vertical cylinder standing on the ground at (x, z).
-void simAddTrunk(float x, float z, float radius, float height);
+uint32_t simAddTrunk(float x, float z, float radius, float height);
 // A boulder: convex hull of the given model-space points (y up, base at 0), scaled, rotated by
 // yawDeg about +Y and placed at (x, z) sunk `sink` m into the ground.
-void simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count);
+uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count);
+void simRemoveStatic(uint32_t handle);
 // Puts the truck back on its wheels where it is.
 void simRecover();
 // Drops the truck on its wheels at (x, z), heading yawDeg from +Z towards +X, settled to the slope.
