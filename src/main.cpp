@@ -91,7 +91,7 @@ int main(int argc, char** argv)
 	int areaX = 0, areaY = 0, areaW = 1280, areaH = 720;
 	if (GLFWmonitor* monitor = glfwGetPrimaryMonitor())
 		glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-	const int windowW = std::max(1280, areaW * 85 / 100), windowH = std::max(720, areaH * 85 / 100);
+	const int windowW = std::clamp(areaW * 85 / 100, 1280, 1920), windowH = std::clamp(areaH * 85 / 100, 720, 1080);
 	glfwWindowHint(GLFW_POSITION_X, areaX + (areaW - windowW) / 2);
 	glfwWindowHint(GLFW_POSITION_Y, areaY + (areaH - windowH) / 2);
 	GLFWwindow* window = glfwCreateWindow(windowW, windowH, "Offroad", nullptr, nullptr);
@@ -100,9 +100,18 @@ int main(int argc, char** argv)
 		glfwTerminate();
 		return 1;
 	}
+	glfwSetWindowSizeLimits(window, 1280, 720, 1920, 1080);
 
+	// Never more than 1920 x 1080 pixels: the Vega 20 can't fill a 4K Retina backbuffer at 60 fps.
+	// GLFW's Retina hint only covers OpenGL views, so the backbuffer is sized here from the window's
+	// points (the window is capped at 1080p above) and Metal scales it onto the Retina layer.
+	auto renderSize = [&](int& w, int& h) {
+		glfwGetWindowSize(window, &w, &h);
+		w = std::min(w, 1920);
+		h = std::min(h, 1080);
+	};
 	int width, height;
-	glfwGetFramebufferSize(window, &width, &height);
+	renderSize(width, height);
 	if (!renderInit(nativeWindow(window), nativeDisplay(), width, height)) {
 		std::fprintf(stderr, "bgfx::init failed\n");
 		glfwTerminate();
@@ -337,8 +346,8 @@ int main(int argc, char** argv)
 		smooth.physicsMs += 0.05f * (stats.physicsMs - smooth.physicsMs);
 
 		int w, h;
-		glfwGetFramebufferSize(window, &w, &h);
-		// Minimised: 0x0 framebuffer, nothing to draw. The sim keeps running so time doesn't jump on restore.
+		renderSize(w, h);
+		// Minimised: 0x0 window, nothing to draw. The sim keeps running so time doesn't jump on restore.
 		if (w == 0 || h == 0) {
 			glfwWaitEventsTimeout(0.01); // no vsync to pace us while hidden, so don't spin a core
 			continue;
@@ -491,7 +500,7 @@ int main(int argc, char** argv)
 		static double nextLog = 0.0;
 		if (logStats && now >= nextLog) {
 			nextLog = now + 1.0;
-			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f\n", hud, pos[0], pos[1], pos[2]);
+			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d\n", hud, pos[0], pos[1], pos[2], width, height);
 		}
 		uiFrame(simTime, stats, autopilot);
 		renderEndFrame();

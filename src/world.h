@@ -42,7 +42,7 @@ struct WorldNode
 };
 // A level's range is 3 x its node size; a node draws morphed into its parent's shape over the last
 // 30 % of it. Crack-free needs morph start >= 0.5 + size / (2 x range) = 0.67 (see PLAN.md).
-constexpr float kRangeFactor = 3.0f, kMorphStart = 0.7f;
+constexpr float kRangeFactor = 2.0f, kMorphStart = 0.8f;
 float worldNodeRange(int level);
 void worldNodeBox(const WorldNode& node, float min[3], float max[3]);
 float worldBoxDistance(const float p[3], const float min[3], const float max[3]);

@@ -456,6 +456,8 @@ void uiFrame(double simTime, const FrameStats& stats, bool autopilot)
 	record(t, stats);
 
 	ImGui_ImplGlfw_NewFrame();
+	// The backbuffer is the window's size in points (capped at 1080p, main.cpp), not Retina pixels.
+	ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 	ImGui::NewFrame();
 	if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
 		s_visible = !s_visible;
