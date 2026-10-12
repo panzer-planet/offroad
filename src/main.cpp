@@ -32,6 +32,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 static void* nativeWindow(GLFWwindow* w)
 {
@@ -320,6 +321,15 @@ int main(int argc, char** argv)
 	// pitch distance" sets the orbit (radians, m).
 	if (const char* preset = std::getenv("OFFROAD_PRESET"))
 		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
+	// OFFROAD_SHOTS="prefix t1 t2 ...": a screenshot at each wall time (s), as <prefix><t>.tga.
+	char shotPrefix[256] = "";
+	std::vector<float> shotTimes;
+	if (const char* shots = std::getenv("OFFROAD_SHOTS")) {
+		int used = 0;
+		float t;
+		for (std::sscanf(shots, "%255s%n", shotPrefix, &used); std::sscanf(shots += used, "%f%n", &t, &used) == 1;)
+			shotTimes.push_back(t);
+	}
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
 	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
 	GraphicsSettings applied, saved = settings();
@@ -696,6 +706,11 @@ int main(int argc, char** argv)
 			saved = settings();
 		}
 		lastUiMs = float(1000.0 * (glfwGetTime() - tick));
+		if (!shotTimes.empty() && wall >= shotTimes.front()) {
+			const std::string path = shotPrefix + std::to_string(int(shotTimes.front())) + ".tga";
+			renderScreenshot(path.c_str());
+			shotTimes.erase(shotTimes.begin());
+		}
 		tick = glfwGetTime();
 		renderEndFrame();
 		lastFrameMs = float(1000.0 * (glfwGetTime() - tick)); // bgfx::frame: submit + the vsync wait

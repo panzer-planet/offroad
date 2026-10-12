@@ -123,6 +123,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 static const bgfx::EmbeddedShader kShaders[] = {
@@ -195,6 +196,48 @@ static bgfx::ProgramHandle s_imguiProgram;
 static bgfx::UniformHandle s_imguiTexture;
 static bgfx::SwapChain s_swapChain;
 
+// bgfx callbacks, only for renderScreenshot: the frame as a TGA, readable while the window can't be
+// captured (a locked screen composites nothing). Everything else is bgfx's default behaviour.
+struct Callback : bgfx::CallbackI
+{
+	void fatal(const char* file, uint16_t line, bgfx::Fatal::Enum code, const char* str) override
+	{
+		std::fprintf(stderr, "bgfx fatal %s:%d: %s\n", file, line, str);
+		if (code != bgfx::Fatal::DebugCheck)
+			std::abort();
+	}
+	void traceVargs(const char*, uint16_t, const char* format, va_list args) override { std::vfprintf(stderr, format, args); }
+	void profilerBegin(const char*, uint32_t, const char*, uint16_t) override {}
+	void profilerBeginLiteral(const char*, uint32_t, const char*, uint16_t) override {}
+	void profilerEnd() override {}
+	uint32_t cacheReadSize(uint64_t) override { return 0; }
+	bool cacheRead(uint64_t, void*, uint32_t) override { return false; }
+	void cacheWrite(uint64_t, const void*, uint32_t) override {}
+	void screenShot(const char* path, uint32_t width, uint32_t height, uint32_t pitch, bgfx::TextureFormat::Enum,
+		const void* data, uint32_t, bool yflip) override
+	{
+		FILE* f = std::fopen(path, "wb");
+		if (!f)
+			return;
+		// Uncompressed 32-bit TGA; the pixels are BGRA like TGA's, bottom row first unless flipped.
+		const uint8_t header[18] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, uint8_t(width), uint8_t(width >> 8), uint8_t(height),
+			uint8_t(height >> 8), 32, uint8_t(yflip ? 0 : 0x20)};
+		std::fwrite(header, 1, sizeof(header), f);
+		for (uint32_t y = 0; y < height; ++y)
+			std::fwrite(static_cast<const uint8_t*>(data) + size_t(y) * pitch, 4, width, f);
+		std::fclose(f);
+	}
+	void captureBegin(uint32_t, uint32_t, uint32_t, bgfx::TextureFormat::Enum, bool) override {}
+	void captureEnd() override {}
+	void captureFrame(const void*, uint32_t) override {}
+};
+static Callback s_callback;
+
+void renderScreenshot(const char* path)
+{
+	bgfx::requestScreenShot(BGFX_INVALID_HANDLE, path);
+}
+
 bool renderInit(void* nwh, void* ndt, int width, int height)
 {
 	// Calling renderFrame before init keeps bgfx single-threaded, which macOS needs.
@@ -206,6 +249,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	init.swapChain.width = uint32_t(width);
 	init.swapChain.height = uint32_t(height);
 	init.reset = s_reset;
+	init.callback = &s_callback;
 	if (!bgfx::init(init))
 		return false;
 	s_swapChain = init.swapChain;

@@ -40,6 +40,8 @@ constexpr int kShadowNear = 0x3, kShadowAll = 0x7;
 int renderShadowCascades();
 void renderShadowSphere(int cascade, float centre[3], float& radius);
 void renderEndFrame();
+// Writes the next frame to path as a TGA (for measuring scripts).
+void renderScreenshot(const char* path);
 
 struct ImDrawData;
 // Call after ImGui::CreateContext / before DestroyContext.
