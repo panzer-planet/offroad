@@ -760,7 +760,7 @@ and HUD title stay Defender-only for now (steps 3 and the model part of the sche
 - Not now: multiple engines/variants per vehicle (a second file covers it); sample-based engine
   sound (`sound.engine.type = "samples"` slot reserved, implemented with the recorded-loops item).
 
-## Land Cruiser 79 single cab, 4.5 V8 (planned 2026-10-12)
+## Land Cruiser 79 single cab, 4.5 V8 ✅ (2026-10-12, branch time-of-day)
 User: "let's turn it into a real cruiser", engine choice the 4.5 V8 turbo diesel (1VD-FTV).
 - Model done (`assets/models/landcruiser70.glb`, `tools/prepare_landcruiser_model.py`); geometry in
   `vehicles/landcruiser70/vehicle.json` follows the model (3.027 m wheelbase, 1.482 m track, 0.445 m
@@ -777,6 +777,41 @@ User: "let's turn it into a real cruiser", engine choice the 4.5 V8 turbo diesel
 - Checks: headless 0-100 km/h, 80-120, top speed, braking 100-0 against published figures (or
   plausible ranges if none); climbs and crawl at low range on the proving ground; vehicle_test has a
   Land Cruiser block like the Defender's benchmarks; the Defender's numbers unchanged.
+
+### Done
+- `vehicles/landcruiser70/vehicle.json`: model geometry kept (3.027 / 1.482 / 0.445); 2200 kg, 60 % front,
+  CoG 0.78, drag area 2.0; 1VD-FTV 430 Nm, idle 650, cut 4000, inertia 0.6, curve 0.45 / 0.55 @ 650 /
+  0.82 @ 1000 / 1.0 @ 1200-3200 / 0.986 @ 3400 (= 151 kW) / 0.88 @ 3700 (146 kW) / 0.65 @ 4000;
+  4.529 / 2.464 / 1.490 / 1.000 / 0.881, R 4.313, diff 3.909, transfer 1.0 / 2.488, auto shifts
+  3400 / 1300, shift 0.5 s (a long truck gate, verify); 265 mm tyres; brakes 3400 front (vented
+  discs, the front carries ~80 % under hard braking) / 1800 rear drums; lock 31 deg (Toyota's 7.2 m
+  turning radius on the model's wheelbase and track); no limiter (300 km/h, gearing and drag stop it).
+- Leaf rear on the coil model: one ride frequency for both axles (1.4 Hz, damping 0.4), so the leaves'
+  extra rate goes in as roll stiffness: rear 22000 Nm/rad (~40 kN/m more per side x 1 m spacing / 2),
+  front bar 12000. Heavier axles (200 kg).
+- Sound: 8 cylinders, strike levels by bank for the 1-8-4-3-6-5-7-2 order (L R R L R L L R), block
+  40 Hz, pipe 80 Hz (longer ute exhaust), silencer 180, rumble 0.7, single VNT turbo from 1100 rpm.
+  The synth fires evenly, which a cross-plane V8 does at the crank; the per-bank burble is only the
+  strike pattern and the rumble (a bit of energy at half order, ~4-5 % in the pull). Renders: idle
+  peak 44 Hz (4th order of 650 rpm), 228 Hz at 3400.
+- vehicle_test LC79 block (Defender output byte-identical): measured vs source
+
+  | check | sim | source |
+  |---|---|---|
+  | 0-100 km/h | 12.3 s | 13.37 (The Auto) / 14.5 (EFTM) VBox; check 10.9-15 |
+  | top speed, 5th | 165 km/h @ 3425 rpm | 160 (Toyota); on a 5 km strip off the map |
+  | 100-0, ABS, dirt mu 0.75 | 51.8 m | none published; check 48-62 m |
+  | 15 deg rock, low range, 12 s | 18.2 m | climbs |
+  | manual low first up 15 deg | 14.7 km/h | 15.2 at the cut (44:1) |
+
+  Also measured (scratch harness): ride height 1.200, front share 0.600, roll 6.3 deg/g at 0.31 g
+  (Defender 8.9), full-lock body-centre circle 11.9 m = 7.19 m outer front wheel radius (Toyota 7.2).
+- **Gaps:** the model's 0.445 m tyres vs the real 265/70R16's 0.389 make the overall gearing 14 % tall
+  (160 km/h at 3330 rpm instead of ~3810; low first crawls faster). 0-100 is 1-2 s quick: no turbo
+  lag or drivetrain losses in the sim. The sim is permanent 4WD with an open centre diff and TC on by
+  default; the real V8 is part-time with free-wheel hubs, front and rear lockers and no TRC (aids
+  on/off and lockers aren't in the file). Separate front/rear ride rates need a per-axle frequency.
+  Tacho range and redline are still the Defender's (step 3 of the vehicle definitions).
 
 ### Sources
 - Toyota South Africa, *Land Cruiser 79 Single Cab specifications* (issued 2025-03-14,
