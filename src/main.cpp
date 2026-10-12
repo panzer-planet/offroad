@@ -154,8 +154,15 @@ int main(int argc, char** argv)
 	}
 
 	simInit();
+	const std::string vehicleFile = OFFROAD_VEHICLE_DIR "defender110/vehicle.json";
+	// Before vehicles/, the Defender's numbers lived in a flat params/defender.json: read it once.
+	if (simLoadParams(OFFROAD_OLD_PARAMS_FILE)) {
+		std::fprintf(stderr, "%s is now %s: moved it there\n", OFFROAD_OLD_PARAMS_FILE, vehicleFile.c_str());
+		simSaveParams(vehicleFile.c_str());
+		std::rename(OFFROAD_OLD_PARAMS_FILE, OFFROAD_OLD_PARAMS_FILE ".old");
+	}
 	glfwSetScrollCallback(window, onScroll);
-	uiInit(window, OFFROAD_PARAMS_FILE);
+	uiInit(window, vehicleFile.c_str());
 	uiSetRenderSize(width, height);
 
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
@@ -172,7 +179,6 @@ int main(int argc, char** argv)
 	}
 	terrainInit();
 	grassInit();
-	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
 	// The course, its markers and the scenery are built for the testground; a real map just spawns
@@ -292,8 +298,19 @@ int main(int argc, char** argv)
 	bool physicsView = defender.names.empty(), prevPhysicsView = false;
 	static const char* const kWheelNodes[kNumWheels] = {"Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"};
 
-	const Mesh axle = meshBox(kAxleHalfExtents[0], kAxleHalfExtents[1], kAxleHalfExtents[2], 0xff1e1e1e);
-	const Mesh wheel = meshCylinder(kWheelRadius, 0.5f * kWheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
+	// Physics view meshes, rebuilt when the vehicle's numbers change (hot reload, another vehicle).
+	Mesh body{BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}, axle = body, wheel = body;
+	VehicleParams meshParams;
+	auto buildTruckMeshes = [&] {
+		for (const Mesh* m : {&body, &axle, &wheel})
+			if (bgfx::isValid(m->vb))
+				meshDestroy(*m);
+		const VehicleParams& p = meshParams = simParams();
+		body = meshBox(p.halfExtents[0], p.halfExtents[1], p.halfExtents[2], 0xff3d5a2e);
+		axle = meshBox(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2], 0xff1e1e1e);
+		wheel = meshCylinder(p.wheelRadius, 0.5f * p.wheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
+	};
+	buildTruckMeshes();
 
 	DriverInput input;
 	float keySteer = 0.0f;
@@ -605,7 +622,7 @@ int main(int argc, char** argv)
 			for (int i = 0; i < kNumWheels; ++i) {
 				float wheelMtx[16];
 				simWheelTransform(i, wheelMtx);
-				const float p[4] = {wheelMtx[12], wheelMtx[13] - drawnSink, wheelMtx[14], kWheelRadius + 0.25f};
+				const float p[4] = {wheelMtx[12], wheelMtx[13] - drawnSink, wheelMtx[14], simParams().wheelRadius + 0.25f};
 				std::copy(p, p + 4, pushers[i]);
 			}
 			const float b[4] = {bodyMtx[12], bodyMtx[13], bodyMtx[14], 1.9f};
@@ -633,6 +650,8 @@ int main(int argc, char** argv)
 		sceneryDraw(eye, pos, now);
 		const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
 		tick = glfwGetTime();
+		if (!(simParams() == meshParams))
+			buildTruckMeshes();
 		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
 		if (physicsKey && !prevPhysicsView && !defender.names.empty())
 			physicsView = !physicsView;
@@ -686,8 +705,8 @@ int main(int argc, char** argv)
 		const bool showStats = settings().showStats; // graphics setting: the debug text lines
 		if (showStats) {
 			bgfx::dbgTextPrintf(1, 1, 0x0f,
-				"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
-				s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
+				"%s  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
+				simParams().name, s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
 				s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
 				!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 			bgfx::dbgTextPrintf(1, 2, 0x08,

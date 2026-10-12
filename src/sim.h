@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 struct DriverInput
@@ -62,74 +63,169 @@ inline constexpr SurfaceInfo kSurfaces[kSurfaceCount] = {
 	{"sand", 0.55f, 0.04f, 6.0e5f, 0xff8cc4d8},
 };
 
-// Land Rover Defender 110 Puma, the tunable part. Geometry stays constexpr below and in
-// sim.cpp because the renderer draws the same boxes. See PLAN.md; "verify" = unconfirmed.
+// One vehicle, everything about it the physics needs: vehicles/<id>/vehicle.json (grouped, see
+// kParams for where each number lives). The defaults are the Land Rover Defender 110 Puma and mirror
+// vehicles/defender110/vehicle.json (a test checks). See PLAN.md; "verify" = unconfirmed.
 struct VehicleParams
 {
+	char name[64] = "Land Rover Defender 110 Puma 2.4 TDCi";
+	// body
 	float mass = 2040.0f;           // kg, 110 2.4 kerb; spec databases give 2040-2041 (no official source found)
 	float frontWeightShare = 0.53f; // (verify)
 	float cogHeight = 0.72f;        // m above ground: tall body, but chassis, axles and engine sit low;
 	                                // static stability factor ~1.03 (verify, needs tilt-test data)
+	float dragArea = 1.8f;          // m^2, Cd x frontal area: ~0.55 x 3.3 for the Defender's brick (verify)
+	float wheelbase = 2.794f;       // m
+	float track = 1.486f;           // m (verify)
+	float frontAxleOffset = 1.52f;  // m ahead of the body box centre, ~0.7 m front overhang
+	float bodyCentreHeight = 1.25f; // box spans 0.5 m .. 2.0 m above ground at ride height
+	float halfExtents[3] = {0.895f, 0.75f, 2.22f}; // body box, m
+	// suspension
 	float rideFrequency = 1.3f;     // Hz (verify)
 	float dampingRatio = 0.35f;     // (verify)
+	float coilSpacing = 1.0f;       // m between the coils on one axle (verify)
 	float frontBump = 0.085f, frontDroop = 0.105f; // m, ~190 mm total (verify)
 	float rearBump = 0.096f, rearDroop = 0.120f;   // m, ~216 mm total (verify)
 	float frontAntiRoll = 10000.0f; // Nm/rad, Station Wagon anti-roll bars; ~9 deg/g of body roll (verify)
 	float rearAntiRoll = 8000.0f;   // Nm/rad (verify)
 	float axleMass = 180.0f;        // kg per axle incl. wheels and tyres (verify)
+	float axleHalfExtents[3] = {0.6f, 0.11f, 0.11f}; // axle housing box, centred between the wheels
+	// Bump stop rubbers and limit straps: rate builds over the first few cm, and they soak up energy
+	// rather than bouncing the axle back (verify rates against a real stop's load curve).
+	float stopRate = 300000.0f;     // N/m once fully engaged
+	float stopRamp = 0.02f;         // m to reach full rate
+	float stopDamping = 5000.0f;    // N s/m, ~half critical on the unsprung corner
+	// tyres
+	float wheelRadius = 0.403f, wheelWidth = 0.235f; // m, 235/85R16
 	float tyreStiffness = 250000.0f; // N/m vertical, 235/85R16 at road pressure (verify)
 	float relaxationLength = 0.3f;  // m, carcass lag behind slip (verify)
-	float maxSteer = 35.0f;         // degrees, inner wheel, from 12.8 m turning circle
 	float wheelInertia = 4.0f;      // kg m^2, ~38 kg steel wheel + 235/85R16 (verify)
-	float frontBrakeTorque = 2500.0f, rearBrakeTorque = 1700.0f; // Nm
-	float handBrakeTorque = 700.0f; // Nm per wheel equivalent, x4 on the transfer box rear output drum
+	float nominalPressure = 2.4f;   // bar (verify against the Puma handbook)
+	float surfaceMu = 0.75f;        // peak grip on dry dirt; the other surfaces are in kSurfaces
+	// Magic Formula shape for an all-terrain tyre on dirt, no E term (verify against test data).
+	// Peak at ~14% slip ratio and ~12 degrees slip angle.
+	float bx = 10.0f, cx = 1.65f, by = 12.0f, cy = 1.3f;
+	float maxSlip = 1.0f;           // carcass deflection limit, as combined slip
+	float lowSpeed = 2.0f;          // m/s below which the carcass spring gets damping
+	float lowSpeedDamping = 0.5f;   // fraction of critical
+	float verticalDamping = 1000.0f; // N s/m
+	// steering
+	float maxSteer = 35.0f;         // degrees, inner wheel, from 12.8 m turning circle
+	// engine
 	float maxTorque = 360.0f;       // Nm @ ~2000 rpm
+	float idleRpm = 750.0f;
+	float cutRpm = 4400.0f;         // fuel cut; brochure has >= 90% power to 4350 rpm (exact cut unverified)
 	float engineInertia = 0.4f;     // kg m^2
-	float shiftUpRpm = 3200.0f, shiftDownRpm = 1400.0f; // auto mode shift points
+	float motoringDrag = 0.2f;      // diesel's motoring friction at the cut, x peak torque (verify)
+	float speedLimitKmh = 132.0f;   // ECU road-speed limiter
+	// rpm, fraction of peak. Land Rover figures: 360 Nm at 2000 rpm, 90 kW (122 PS) at 3500, >= 85 % torque
+	// from 1500 and >= 90 % power from 2200 to 4350 rpm. 90 kW caps torque past 2000: it can't hold 360 Nm
+	// to 2500 (that's 94 kW), so power plateaus at 88-90 kW from 2500 to 3500. Below 1500 is a guess.
+	static constexpr int kMaxCurvePoints = 16;
+	float torqueCurve[kMaxCurvePoints][2] = {{0.0f, 0.5f}, {750.0f, 0.55f}, {1500.0f, 0.85f}, {2000.0f, 1.0f},
+		{2500.0f, 0.94f}, {3000.0f, 0.79f}, {3500.0f, 0.68f}, {4000.0f, 0.57f}, {4400.0f, 0.5f}};
+	int curvePoints = 9;
+	// transmission
+	static constexpr int kMaxGears = 10;
+	float gears[kMaxGears] = {5.443f, 2.839f, 1.721f, 1.223f, 1.000f, 0.742f}; // MT82 (verify)
+	int gearCount = 6;
+	float reverse = 4.935f;         // Puma 6-speed, per enthusiast/spec sources (no official source found)
 	float axleRatio = 3.54f;
 	float transferHigh = 1.211f;
 	float transferLow = 3.269f;     // 2007+ LT230 per enthusiast/spec sources; 3.32 was the older box
-	float surfaceMu = 0.75f;        // dry dirt; surface materials arrive in M5
-	float dragArea = 1.8f;          // m^2, Cd x frontal area: ~0.55 x 3.3 for the Defender's brick (verify)
+	float clutchCapacity = 1.4f;    // x max engine torque
+	float shiftTime = 0.25f;        // s with the clutch out for a gear change
+	float shiftUpRpm = 3200.0f, shiftDownRpm = 1400.0f; // auto mode shift points
+	// brakes
+	float frontBrakeTorque = 2500.0f, rearBrakeTorque = 1700.0f; // Nm
+	float handBrakeTorque = 700.0f; // Nm per wheel equivalent, x4 on the transfer box rear output drum
+	// Puma driver aids. ABS keeps braked wheels near peak grip; traction control (Land Rover's ETC)
+	// brakes a spinning wheel. Thresholds are guesses at the real system's (verify).
+	float absSlip = 0.1f;           // target slip under ABS
+	float absMinSpeed = 2.0f;       // m/s; below this ABS lets the wheels lock to stop
+	float tcSlip = 0.15f;           // allowed spin over ground speed
+	float tcMinSlip = 0.5f;         // m/s of tread speed always allowed, so it can dig in
+
+	bool operator==(const VehicleParams&) const = default;
 };
 
+// The scalars: where each lives in the file, and its range. Arrays (halfExtents, torqueCurve, gears...)
+// are read and written by hand in sim.cpp.
 struct ParamInfo
 {
-	const char* name;
-	float VehicleParams::*field;
-	float min, max; // file values are clamped to this, and it's the slider range
+	const char* path;   // "engine.idleRpm": nested objects in the file
+	size_t offset;      // of the float in VehicleParams
+	float min, max;     // file values are clamped to this, and it's the slider range
+	const char* legacy = nullptr; // its key in the old flat params/defender.json
 };
 
+inline float& paramRef(VehicleParams& p, const ParamInfo& info)
+{
+	return *reinterpret_cast<float*>(reinterpret_cast<char*>(&p) + info.offset);
+}
+
+#define VEHICLE_PARAM(path, field, min, max, ...) {path, offsetof(VehicleParams, field), min, max, __VA_ARGS__}
 inline constexpr ParamInfo kParams[] = {
-	{"mass", &VehicleParams::mass, 1500.0f, 3500.0f},
-	{"frontWeightShare", &VehicleParams::frontWeightShare, 0.3f, 0.7f},
-	{"cogHeight", &VehicleParams::cogHeight, 0.5f, 1.4f},
-	{"rideFrequency", &VehicleParams::rideFrequency, 0.6f, 3.0f},
-	{"dampingRatio", &VehicleParams::dampingRatio, 0.05f, 1.5f},
-	{"frontBump", &VehicleParams::frontBump, 0.02f, 0.2f},
-	{"frontDroop", &VehicleParams::frontDroop, 0.02f, 0.25f},
-	{"rearBump", &VehicleParams::rearBump, 0.02f, 0.2f},
-	{"rearDroop", &VehicleParams::rearDroop, 0.02f, 0.25f},
-	{"frontAntiRoll", &VehicleParams::frontAntiRoll, 0.0f, 80000.0f},
-	{"rearAntiRoll", &VehicleParams::rearAntiRoll, 0.0f, 80000.0f},
-	{"axleMass", &VehicleParams::axleMass, 80.0f, 300.0f},
-	{"tyreStiffness", &VehicleParams::tyreStiffness, 80000.0f, 600000.0f},
-	{"relaxationLength", &VehicleParams::relaxationLength, 0.05f, 1.0f},
-	{"maxSteer", &VehicleParams::maxSteer, 10.0f, 50.0f},
-	{"wheelInertia", &VehicleParams::wheelInertia, 0.5f, 15.0f},
-	{"frontBrakeTorque", &VehicleParams::frontBrakeTorque, 0.0f, 6000.0f},
-	{"rearBrakeTorque", &VehicleParams::rearBrakeTorque, 0.0f, 6000.0f},
-	{"handBrakeTorque", &VehicleParams::handBrakeTorque, 0.0f, 3000.0f},
-	{"maxTorque", &VehicleParams::maxTorque, 50.0f, 1000.0f},
-	{"engineInertia", &VehicleParams::engineInertia, 0.05f, 2.0f},
-	{"shiftUpRpm", &VehicleParams::shiftUpRpm, 1500.0f, 4000.0f},
-	{"shiftDownRpm", &VehicleParams::shiftDownRpm, 800.0f, 2500.0f},
-	{"axleRatio", &VehicleParams::axleRatio, 2.5f, 6.0f},
-	{"transferHigh", &VehicleParams::transferHigh, 0.8f, 2.0f},
-	{"transferLow", &VehicleParams::transferLow, 1.5f, 5.0f},
-	{"surfaceMu", &VehicleParams::surfaceMu, 0.05f, 1.5f},
-	{"dragArea", &VehicleParams::dragArea, 0.0f, 4.0f},
+	VEHICLE_PARAM("body.mass", mass, 1500.0f, 3500.0f, "mass"),
+	VEHICLE_PARAM("body.frontWeightShare", frontWeightShare, 0.3f, 0.7f, "frontWeightShare"),
+	VEHICLE_PARAM("body.cogHeight", cogHeight, 0.5f, 1.4f, "cogHeight"),
+	VEHICLE_PARAM("body.dragArea", dragArea, 0.0f, 4.0f, "dragArea"),
+	VEHICLE_PARAM("body.wheelbase", wheelbase, 1.5f, 4.5f),
+	VEHICLE_PARAM("body.track", track, 1.0f, 2.2f),
+	VEHICLE_PARAM("body.frontAxleOffset", frontAxleOffset, -1.0f, 3.0f),
+	VEHICLE_PARAM("body.bodyCentreHeight", bodyCentreHeight, 0.6f, 2.5f),
+	VEHICLE_PARAM("suspension.rideFrequency", rideFrequency, 0.6f, 3.0f, "rideFrequency"),
+	VEHICLE_PARAM("suspension.dampingRatio", dampingRatio, 0.05f, 1.5f, "dampingRatio"),
+	VEHICLE_PARAM("suspension.coilSpacing", coilSpacing, 0.3f, 2.0f),
+	VEHICLE_PARAM("suspension.front.bump", frontBump, 0.02f, 0.2f, "frontBump"),
+	VEHICLE_PARAM("suspension.front.droop", frontDroop, 0.02f, 0.25f, "frontDroop"),
+	VEHICLE_PARAM("suspension.front.antiRoll", frontAntiRoll, 0.0f, 80000.0f, "frontAntiRoll"),
+	VEHICLE_PARAM("suspension.rear.bump", rearBump, 0.02f, 0.2f, "rearBump"),
+	VEHICLE_PARAM("suspension.rear.droop", rearDroop, 0.02f, 0.25f, "rearDroop"),
+	VEHICLE_PARAM("suspension.rear.antiRoll", rearAntiRoll, 0.0f, 80000.0f, "rearAntiRoll"),
+	VEHICLE_PARAM("suspension.axleMass", axleMass, 80.0f, 300.0f, "axleMass"),
+	VEHICLE_PARAM("suspension.stopRate", stopRate, 10000.0f, 2000000.0f),
+	VEHICLE_PARAM("suspension.stopRamp", stopRamp, 0.001f, 0.1f),
+	VEHICLE_PARAM("suspension.stopDamping", stopDamping, 0.0f, 50000.0f),
+	VEHICLE_PARAM("tyres.radius", wheelRadius, 0.25f, 0.6f),
+	VEHICLE_PARAM("tyres.width", wheelWidth, 0.1f, 0.45f),
+	VEHICLE_PARAM("tyres.stiffness", tyreStiffness, 80000.0f, 600000.0f, "tyreStiffness"),
+	VEHICLE_PARAM("tyres.relaxationLength", relaxationLength, 0.05f, 1.0f, "relaxationLength"),
+	VEHICLE_PARAM("tyres.wheelInertia", wheelInertia, 0.5f, 15.0f, "wheelInertia"),
+	VEHICLE_PARAM("tyres.nominalPressure", nominalPressure, 0.8f, 3.5f),
+	VEHICLE_PARAM("tyres.dirtMu", surfaceMu, 0.05f, 1.5f, "surfaceMu"),
+	VEHICLE_PARAM("tyres.bx", bx, 1.0f, 30.0f),
+	VEHICLE_PARAM("tyres.cx", cx, 1.0f, 2.0f),
+	VEHICLE_PARAM("tyres.by", by, 1.0f, 30.0f),
+	VEHICLE_PARAM("tyres.cy", cy, 1.0f, 2.0f),
+	VEHICLE_PARAM("tyres.maxSlip", maxSlip, 0.1f, 3.0f),
+	VEHICLE_PARAM("tyres.lowSpeed", lowSpeed, 0.1f, 10.0f),
+	VEHICLE_PARAM("tyres.lowSpeedDamping", lowSpeedDamping, 0.0f, 2.0f),
+	VEHICLE_PARAM("tyres.verticalDamping", verticalDamping, 0.0f, 10000.0f),
+	VEHICLE_PARAM("steering.maxSteer", maxSteer, 10.0f, 50.0f, "maxSteer"),
+	VEHICLE_PARAM("engine.peakTorque", maxTorque, 50.0f, 1000.0f, "maxTorque"),
+	VEHICLE_PARAM("engine.idleRpm", idleRpm, 400.0f, 1500.0f),
+	VEHICLE_PARAM("engine.cutRpm", cutRpm, 2000.0f, 9000.0f),
+	VEHICLE_PARAM("engine.inertia", engineInertia, 0.05f, 2.0f, "engineInertia"),
+	VEHICLE_PARAM("engine.motoringDrag", motoringDrag, 0.0f, 1.0f),
+	VEHICLE_PARAM("engine.speedLimitKmh", speedLimitKmh, 20.0f, 300.0f),
+	VEHICLE_PARAM("transmission.reverse", reverse, 1.0f, 10.0f),
+	VEHICLE_PARAM("transmission.axleRatio", axleRatio, 2.5f, 6.0f, "axleRatio"),
+	VEHICLE_PARAM("transmission.transferHigh", transferHigh, 0.8f, 2.0f, "transferHigh"),
+	VEHICLE_PARAM("transmission.transferLow", transferLow, 1.5f, 5.0f, "transferLow"),
+	VEHICLE_PARAM("transmission.clutchCapacity", clutchCapacity, 1.0f, 4.0f),
+	VEHICLE_PARAM("transmission.shiftTime", shiftTime, 0.0f, 1.5f),
+	VEHICLE_PARAM("transmission.shiftUpRpm", shiftUpRpm, 1500.0f, 8000.0f, "shiftUpRpm"),
+	VEHICLE_PARAM("transmission.shiftDownRpm", shiftDownRpm, 800.0f, 5000.0f, "shiftDownRpm"),
+	VEHICLE_PARAM("brakes.front", frontBrakeTorque, 0.0f, 6000.0f, "frontBrakeTorque"),
+	VEHICLE_PARAM("brakes.rear", rearBrakeTorque, 0.0f, 6000.0f, "rearBrakeTorque"),
+	VEHICLE_PARAM("brakes.handBrake", handBrakeTorque, 0.0f, 3000.0f, "handBrakeTorque"),
+	VEHICLE_PARAM("aids.absSlip", absSlip, 0.02f, 0.5f),
+	VEHICLE_PARAM("aids.absMinSpeed", absMinSpeed, 0.0f, 10.0f),
+	VEHICLE_PARAM("aids.tcSlip", tcSlip, 0.0f, 1.0f),
+	VEHICLE_PARAM("aids.tcMinSlip", tcMinSlip, 0.0f, 3.0f),
 };
+#undef VEHICLE_PARAM
 
 struct WheelTelemetry
 {
@@ -145,15 +241,7 @@ struct WheelTelemetry
 	float sinkage;         // m into soft ground
 };
 
-// Body box half extents, for rendering the same box the physics uses.
-constexpr float kBodyHalfExtents[3] = {0.895f, 0.75f, 2.22f};
-constexpr float kWheelbase = 2.794f; // m
-constexpr float kTrack = 1.486f;     // m (verify)
-constexpr float kWheelRadius = 0.403f;
-constexpr float kWheelWidth = 0.235f;
 constexpr int kNumWheels = 4;
-// Axle housing box, centred between the wheels.
-constexpr float kAxleHalfExtents[3] = {0.6f, 0.11f, 0.11f};
 
 // Wheel order: front left, front right, rear left, rear right.
 void simInit();
@@ -174,7 +262,6 @@ void simShift(int direction); // +1 up, -1 down
 void simSetWheelGrip(int wheel, float scale);
 // Tyre pressure, all four. Airing down lengthens the contact patch: less sinkage on sand and mud,
 // a little more grip on rock, more rolling resistance on hard ground.
-constexpr float kNominalTyrePressure = 2.4f; // bar (verify against the Puma handbook)
 void simSetTyrePressure(float bar);
 Surface simSurfaceAt(float x, float z);
 // Test hook: pretend the whole map is one surface (-1 back to the map).
@@ -199,7 +286,8 @@ void simPlace(float x, float z, float yawDeg);
 // Edit freely, then simApplyParams() rebuilds the truck with them where it stands.
 VehicleParams& simParams();
 void simApplyParams();
-// Flat JSON object of numbers. Missing keys keep their current value. False if unreadable.
+// A vehicle file (grouped JSON; the old flat params file too). Missing keys keep their current value,
+// out-of-range values are clamped and unknown keys warned about. False if unreadable.
 bool simLoadParams(const char* path);
 bool simSaveParams(const char* path);
 

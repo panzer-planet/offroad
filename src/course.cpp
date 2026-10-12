@@ -165,7 +165,7 @@ DriverInput courseAutopilot()
 	const float flat = std::max(std::hypot(fx, fz), 1e-3f);
 	const float left = (fz * dx - fx * dz) / flat, ahead = (fx * dx + fz * dz) / flat;
 	const float alpha = std::atan2(left, ahead);
-	const float wheelAngle = std::atan(2.0f * kWheelbase * std::sin(alpha) / lookahead);
+	const float wheelAngle = std::atan(2.0f * simParams().wheelbase * std::sin(alpha) / lookahead);
 	const float steer = std::clamp(-wheelAngle / (simParams().maxSteer * kPi / 180.0f), -1.0f, 1.0f);
 	s_steer += std::clamp(steer - s_steer, -4.0f * kSimStep, 4.0f * kSimStep); // like a driver's hands
 

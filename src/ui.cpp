@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <string>
@@ -290,6 +291,37 @@ static void telemetryWindow(float t)
 	ImGui::End();
 }
 
+// The torque curve with its power curve; drag the points (rpm stays between its neighbours).
+static bool torqueCurveEditor()
+{
+	VehicleParams& p = s_draft;
+	bool changed = false;
+	if (!ImPlot::BeginPlot("Torque (Nm) and power (kW)", ImVec2(-1, 180)))
+		return false;
+	ImPlot::SetupAxes("rpm", nullptr);
+	ImPlot::SetupAxesLimits(0, p.cutRpm + 200.0, 0, 1.6 * p.maxTorque);
+	float rpm[VehicleParams::kMaxCurvePoints], torque[VehicleParams::kMaxCurvePoints], kw[VehicleParams::kMaxCurvePoints];
+	for (int i = 0; i < p.curvePoints; ++i) {
+		rpm[i] = p.torqueCurve[i][0];
+		torque[i] = p.torqueCurve[i][1] * p.maxTorque;
+		kw[i] = torque[i] * rpm[i] / 9549.3f;
+	}
+	ImPlot::PlotLine("torque", rpm, torque, p.curvePoints);
+	ImPlot::PlotLine("power", rpm, kw, p.curvePoints);
+	for (int i = 0; i < p.curvePoints; ++i) {
+		double x = rpm[i], y = torque[i];
+		if (ImPlot::DragPoint(i, &x, &y, ImVec4(1.0f, 0.6f, 0.2f, 1.0f))) {
+			const float lower = i > 0 ? p.torqueCurve[i - 1][0] + 10.0f : 0.0f;
+			const float upper = i + 1 < p.curvePoints ? p.torqueCurve[i + 1][0] - 10.0f : 9000.0f;
+			p.torqueCurve[i][0] = std::clamp(float(x), lower, upper);
+			p.torqueCurve[i][1] = std::clamp(float(y) / p.maxTorque, 0.0f, 1.5f);
+			changed = true;
+		}
+	}
+	ImPlot::EndPlot();
+	return changed;
+}
+
 static void paramsWindow()
 {
 	ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 370, 70), ImGuiCond_FirstUseEver);
@@ -298,10 +330,31 @@ static void paramsWindow()
 		ImGui::End();
 		return;
 	}
+	ImGui::TextUnformatted(s_draft.name);
+	// One header per group of the file; the sliders are labelled with the rest of their path.
 	bool changed = false;
-	for (const ParamInfo& info : kParams)
-		changed |= ImGui::SliderFloat(info.name, &(s_draft.*info.field), info.min, info.max, "%.4g",
-			ImGuiSliderFlags_AlwaysClamp);
+	std::string group;
+	bool open = false;
+	for (const ParamInfo& info : kParams) {
+		const char* dot = std::strchr(info.path, '.');
+		if (group != std::string(info.path, dot)) {
+			group.assign(info.path, dot);
+			open = ImGui::CollapsingHeader(group.c_str());
+			if (open && group == "engine")
+				changed |= torqueCurveEditor();
+			if (open && group == "transmission")
+				for (int i = 0; i < s_draft.gearCount; ++i) { // falling, as the file wants
+					const float lower = i + 1 < s_draft.gearCount ? s_draft.gears[i + 1] + 0.01f : 0.3f;
+					const float upper = i > 0 ? s_draft.gears[i - 1] - 0.01f : 8.0f;
+					char label[16];
+					std::snprintf(label, sizeof(label), "gear %d", i + 1);
+					changed |= ImGui::SliderFloat(label, &s_draft.gears[i], lower, upper, "%.4g", ImGuiSliderFlags_AlwaysClamp);
+				}
+		}
+		if (open)
+			changed |= ImGui::SliderFloat(dot + 1, &paramRef(s_draft, info), info.min, info.max, "%.4g",
+				ImGuiSliderFlags_AlwaysClamp);
+	}
 	static bool live = false;
 	ImGui::Checkbox("apply while dragging", &live);
 	if (ImGui::Button("Apply") || (live && changed)) // button first, so it's drawn every frame
@@ -315,12 +368,8 @@ static void paramsWindow()
 	ImGui::SameLine();
 	if (ImGui::Button("Reload"))
 		loadParams("reloaded");
-	for (const ParamInfo& info : kParams) {
-		if (s_draft.*info.field != simParams().*info.field) {
-			ImGui::TextDisabled("unapplied changes");
-			break;
-		}
-	}
+	if (!(s_draft == simParams()))
+		ImGui::TextDisabled("unapplied changes");
 	ImGui::TextWrapped("%s", s_paramsMessage.c_str());
 	ImGui::End();
 }
@@ -432,7 +481,7 @@ static void dashboard(float t, bool autopilot)
 	std::snprintf(tyres, sizeof(tyres), "TYRES %.1f bar", st.tyrePressure);
 	const ImVec2 tyreSize = ImGui::CalcTextSize(tyres);
 	dl->AddText(ImVec2(cx - tyreSize.x * 0.5f, origin.y + 18.0f + big + modeSize.y),
-		st.tyrePressure < kNominalTyrePressure - 0.1f ? IM_COL32(245, 165, 20, 255) : IM_COL32(150, 155, 165, 255), tyres);
+		st.tyrePressure < simParams().nominalPressure - 0.1f ? IM_COL32(245, 165, 20, 255) : IM_COL32(150, 155, 165, 255), tyres);
 
 	const bool flash = std::fmod(t, 0.5f) < 0.25f; // the real ETC lamp flashes while it works
 	const ImVec2 lampSize(84.0f, 22.0f);

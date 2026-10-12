@@ -65,7 +65,7 @@ void dustUpdate(float dt)
 		for (; s_debt[i] >= 1.0f && s_particles.size() < kMaxParticles; s_debt[i] -= 1.0f) {
 			Particle p{};
 			p.pos[0] = m[12] + (random01() - 0.5f) * 0.4f;
-			p.pos[1] = m[13] - kWheelRadius * 0.7f;
+			p.pos[1] = m[13] - simParams().wheelRadius * 0.7f;
 			p.pos[2] = m[14] + (random01() - 0.5f) * 0.4f;
 			for (int k = 0; k < 3; ++k)
 				p.vel[k] = heading[k] * throwBack + (random01() - 0.5f) * 1.6f;

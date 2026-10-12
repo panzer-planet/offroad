@@ -461,7 +461,7 @@ static void buildBounds()
 	}
 }
 
-// ponytail: key search over a flat object (as simLoadParams); nested values need a real parser.
+// ponytail: key search over a flat object; nested values need a real parser (json.h).
 static const char* jsonValue(const std::string& text, const char* key)
 {
 	const std::string quoted = std::string("\"") + key + "\"";

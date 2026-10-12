@@ -1,0 +1,85 @@
+{
+  "name": "Land Rover Defender 110 Puma 2.4 TDCi",
+  "body": {
+    "mass": 2040,
+    "frontWeightShare": 0.53,
+    "cogHeight": 0.72,
+    "dragArea": 1.8,
+    "wheelbase": 2.794,
+    "track": 1.486,
+    "frontAxleOffset": 1.52,
+    "bodyCentreHeight": 1.25,
+    "halfExtents": [0.895, 0.75, 2.22]
+  },
+  "suspension": {
+    "rideFrequency": 1.3,
+    "dampingRatio": 0.35,
+    "coilSpacing": 1,
+    "front": {
+      "bump": 0.085,
+      "droop": 0.105,
+      "antiRoll": 10000
+    },
+    "rear": {
+      "bump": 0.096,
+      "droop": 0.12,
+      "antiRoll": 8000
+    },
+    "axleMass": 180,
+    "stopRate": 300000,
+    "stopRamp": 0.02,
+    "stopDamping": 5000,
+    "axleHalfExtents": [0.6, 0.11, 0.11]
+  },
+  "tyres": {
+    "radius": 0.403,
+    "width": 0.235,
+    "stiffness": 250000,
+    "relaxationLength": 0.3,
+    "wheelInertia": 4,
+    "nominalPressure": 2.4,
+    "dirtMu": 0.75,
+    "bx": 10,
+    "cx": 1.65,
+    "by": 12,
+    "cy": 1.3,
+    "maxSlip": 1,
+    "lowSpeed": 2,
+    "lowSpeedDamping": 0.5,
+    "verticalDamping": 1000
+  },
+  "steering": {
+    "maxSteer": 35
+  },
+  "engine": {
+    "peakTorque": 360,
+    "idleRpm": 750,
+    "cutRpm": 4400,
+    "inertia": 0.4,
+    "motoringDrag": 0.2,
+    "speedLimitKmh": 132,
+    "torqueCurve": [[0, 0.5], [750, 0.55], [1500, 0.85], [2000, 1], [2500, 0.94], [3000, 0.79], [3500, 0.68], [4000, 0.57], [4400, 0.5]]
+  },
+  "transmission": {
+    "reverse": 4.935,
+    "axleRatio": 3.54,
+    "transferHigh": 1.211,
+    "transferLow": 3.269,
+    "clutchCapacity": 1.4,
+    "shiftTime": 0.25,
+    "shiftUpRpm": 3200,
+    "shiftDownRpm": 1400,
+    "gears": [5.443, 2.839, 1.721, 1.223, 1, 0.742]
+  },
+  "brakes": {
+    "front": 2500,
+    "rear": 1700,
+    "handBrake": 700
+  },
+  "aids": {
+    "absSlip": 0.1,
+    "absMinSpeed": 2,
+    "tcSlip": 0.15,
+    "tcMinSlip": 0.5
+  }
+}

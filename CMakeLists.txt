@@ -87,8 +87,9 @@ add_executable(offroad src/main.cpp src/audio.cpp src/course.cpp src/dust.cpp sr
 # Prebuilt imgui shaders from the bgfx examples, so we don't compile our own.
 target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
   ${bgfx_SOURCE_DIR}/bgfx/3rdparty ${miniaudio_SOURCE_DIR})
-# ponytail: params live in the source tree for hot reload while developing; ship next to the exe later.
-target_compile_definitions(offroad PRIVATE OFFROAD_PARAMS_FILE="${CMAKE_SOURCE_DIR}/params/defender.json"
+# ponytail: vehicles and params live in the source tree for hot reload while developing; ship next to the exe later.
+target_compile_definitions(offroad PRIVATE OFFROAD_VEHICLE_DIR="${CMAKE_SOURCE_DIR}/vehicles/"
+  OFFROAD_OLD_PARAMS_FILE="${CMAKE_SOURCE_DIR}/params/defender.json"
   OFFROAD_SETTINGS_FILE="${CMAKE_SOURCE_DIR}/params/settings.json"
   OFFROAD_MODEL_FILE="${CMAKE_SOURCE_DIR}/assets/models/defender110.glb"
   OFFROAD_TEXTURE_DIR="${CMAKE_SOURCE_DIR}/assets/textures/"
@@ -98,7 +99,8 @@ target_compile_definitions(offroad PRIVATE OFFROAD_PARAMS_FILE="${CMAKE_SOURCE_D
 target_link_libraries(offroad PRIVATE bgfx bimg_decode bimg bx glfw Jolt imgui)
 
 add_executable(vehicle_test tests/vehicle_test.cpp src/proving.cpp src/sim.cpp src/world.cpp)
-target_compile_definitions(vehicle_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/")
+target_compile_definitions(vehicle_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
+  OFFROAD_VEHICLE_DIR="${CMAKE_SOURCE_DIR}/vehicles/")
 target_link_libraries(vehicle_test PRIVATE Jolt)
 
 # Scenery checks need the models' loader and the renderer's types but never touch the GPU.

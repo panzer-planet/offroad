@@ -69,13 +69,21 @@ int main()
 	simParams().mass = 0.0f;
 	check(simLoadParams(path) && simParams().mass == 2345.0f, "params save/load round-trip (kg)", simParams().mass);
 	FILE* f = std::fopen(path, "w");
-	std::fputs("{ \"mass\": 99999, \"rideFrequency\": oops }", f);
+	std::fputs("{ \"body\": { \"mass\": 99999 }, \"suspension\": { \"rideFrequency\": \"oops\" } }", f);
 	std::fclose(f);
 	simLoadParams(path);
 	check(simParams().mass == 3500.0f, "out-of-range mass clamped (kg)", simParams().mass);
 	check(simParams().rideFrequency == defaults.rideFrequency, "bad number ignored (Hz)",
 		simParams().rideFrequency);
 	std::remove(path);
+
+	// The vehicle file is the source of truth for tuning, and the code defaults mirror it: loaded over
+	// a zeroed struct, every number has to be in the file and equal the default.
+	VehicleParams blank;
+	std::memset(&blank, 0, sizeof(blank));
+	simParams() = blank;
+	check(simLoadParams(OFFROAD_VEHICLE_DIR "defender110/vehicle.json") && simParams() == VehicleParams{},
+		"vehicles/defender110/vehicle.json == defaults", 0.0f);
 
 	// Rebuilding with stiffer springs in place: coil preload keeps the same ride height.
 	simParams() = defaults;
@@ -206,7 +214,7 @@ int main()
 	simToggleManual();
 	simShift(1);
 	run(6.0f, floor);
-	const float limiter = 4400.0f / (5.443f * 1.211f * 3.54f) * 2.0f * 3.14159f * kWheelRadius * 60.0f / 1000.0f;
+	const float limiter = 4400.0f / (5.443f * 1.211f * 3.54f) * 2.0f * 3.14159f * simParams().wheelRadius * 60.0f / 1000.0f;
 	check(simStatus().gear == 1 && std::abs(simStatus().speedKmh - limiter) < 0.06f * limiter,
 		"manual first at the limiter (km/h)", simStatus().speedKmh);
 	simToggleManual();
@@ -357,13 +365,13 @@ int main()
 		simBodyTransform(m);
 		return m[12] - start;
 	};
-	check(climb(kRock, kNominalTyrePressure) > 10.0f, "15 deg rock climb (m)", climb(kRock, kNominalTyrePressure));
-	check(climb(kMud, kNominalTyrePressure) < 1.0f, "15 deg mud climb (m)", climb(kMud, kNominalTyrePressure));
-	const float sandFull = climb(kSand, kNominalTyrePressure), sandAired = climb(kSand, 1.2f);
+	check(climb(kRock, simParams().nominalPressure) > 10.0f, "15 deg rock climb (m)", climb(kRock, simParams().nominalPressure));
+	check(climb(kMud, simParams().nominalPressure) < 1.0f, "15 deg mud climb (m)", climb(kMud, simParams().nominalPressure));
+	const float sandFull = climb(kSand, simParams().nominalPressure), sandAired = climb(kSand, 1.2f);
 	check(sandFull < 4.0f, "15 deg sand climb, 2.4 bar (m)", sandFull);
 	check(sandAired > 2.0f * sandFull, "15 deg sand climb, aired down to 1.2 bar (m)", sandAired);
 	simOverrideSurface(-1);
-	simSetTyrePressure(kNominalTyrePressure);
+	simSetTyrePressure(simParams().nominalPressure);
 	simToggleCentreDiffLock();
 	simToggleLowRange();
 
