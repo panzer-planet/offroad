@@ -12,12 +12,14 @@ struct GraphicsSettings
 	int foliageDetail = 1; // 0 low, 1 medium, 2 high
 	int viewDistance = 1;  // 0 near, 1 normal, 2 far
 	bool showStats = true; // the debug text lines at the top of the screen
+	int timeOfDay = 0;     // 0 real time, 1-24 a fixed hour (00:00-23:00) on today's date
 
 	bool operator==(const GraphicsSettings&) const = default;
 };
 
 GraphicsSettings& settings();
-// 0 low, 1 medium (both 60 fps at 1080p on this Mac), 2 high (30 fps, capped there); keeps showStats.
+// 0 low, 1 medium (both 60 fps at 1080p on this Mac), 2 high (30 fps, capped there); keeps showStats
+// and the time of day.
 void settingsPreset(int level);
 bool settingsLoad(const char* path);
 bool settingsSave(const char* path);

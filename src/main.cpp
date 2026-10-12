@@ -8,6 +8,7 @@
 #include "scenery.h"
 #include "settings.h"
 #include "sim.h"
+#include "sky.h"
 #include "terrain.h"
 #include "ui.h"
 #include "world.h"
@@ -625,7 +626,12 @@ int main(int argc, char** argv)
 			eye[i] += (desired[i] - eye[i]) * follow;
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
 
-		Lighting lighting; // midday until time of day fills it in
+		// The sun and moon over the map now (or at the pause menu's fixed hour, or OFFROAD_TIME="YYYY-MM-DD
+		// HH:MM" in the map's local time, for screenshots).
+		const SkyBodies sky = skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, map.lon), map.lat, map.lon);
+		Lighting lighting; // the midday colours until the sky model fills them in
+		if (sky.sunElevation > 0.0f)
+			std::copy(sky.sun, sky.sun + 3, lighting.sunDir);
 		lighting.fogDensity = settingsFogDensity();
 		renderSetLighting(lighting);
 		double tick = glfwGetTime();

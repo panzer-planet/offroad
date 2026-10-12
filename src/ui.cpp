@@ -601,6 +601,13 @@ static UiAction pauseMenu()
 		ImGui::Combo("Frame rate cap", &s.frameCap, kCaps, 3);
 		ImGui::PopItemWidth();
 		ImGui::Checkbox("Performance stats", &s.showStats);
+		// Real time follows the clock at the map (its sun, moon and night); a fixed hour holds that hour today.
+		static const char* const kHours[] = {"Real time", "00:00", "01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00",
+			"08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00",
+			"21:00", "22:00", "23:00"};
+		ImGui::PushItemWidth(200.0f);
+		ImGui::Combo("Time of day", &s.timeOfDay, kHours, 25);
+		ImGui::PopItemWidth();
 		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 		ImGui::TextWrapped("Changes apply now and are saved when you leave the menu.");
 		ImGui::PopStyleColor();

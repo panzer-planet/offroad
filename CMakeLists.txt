@@ -78,7 +78,7 @@ foreach(SHADER fs_lit fs_tex fs_sky fs_terrain fs_foliage fs_impostor fs_dust fs
 endforeach()
 
 add_executable(offroad src/main.cpp src/audio.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp
-  src/scenery.cpp src/settings.cpp src/sim.cpp src/terrain.cpp src/ui.cpp src/world.cpp
+  src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/vs_sky.sc shaders/fs_sky.sc
   shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/vs_foliage.sc shaders/fs_foliage.sc shaders/vs_shadow_inst.sc
@@ -113,7 +113,10 @@ target_compile_definitions(scenery_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_
 target_link_libraries(scenery_test PRIVATE bgfx bimg_decode bimg bx Jolt imgui)
 add_dependencies(scenery_test offroad) # the generated shader headers
 
+add_executable(sky_test tests/sky_test.cpp src/sky.cpp)
+
 enable_testing()
 # Writes a scratch params file into its working directory, so keep it in build/.
 add_test(NAME vehicle_test COMMAND vehicle_test WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME scenery_test COMMAND scenery_test WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME sky_test COMMAND sky_test)
