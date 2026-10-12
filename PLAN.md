@@ -417,6 +417,47 @@ the lighting is constants: `kSun` (render.cpp), sun colour / ambient / sky / fog
   streaming < 1 ms main thread per frame; physics never waits more than one step for a tile.
 - Memory: render node cache <= ~150 MB, physics tiles trivial.
 
+## Proving ground map (planned)
+
+Requested: "a new map which will be more like a contrived obstacle course. Think of the classic axle
+twister tests etc." A manufacturer-style test track (`--map proving`), the showcase for the solid
+axles, diffs, lockers/TC and surfaces.
+
+### How it's built
+- A procedural map like `testground` (a height function in `world.cpp`, ~512 m-1 km, flat
+  compacted gravel between stations) plus **obstacles as static meshes**, because a 1 m heightfield
+  can't do vertical steps, sharp crests or exact ramps. Obstacles are data: `assets/maps/proving/
+  obstacles.json`, each a type + position + heading + parameters, built into Jolt static bodies
+  (boxes, convex hulls, mesh shapes; `addStatic` in sim.cpp already does trunks/boulders) and
+  matching render meshes with a concrete/timber texture. Adding a station = adding JSON.
+- Every station has a sign, a start and end gate, and readouts on the HUD while you're in it.
+
+### Stations
+1. **Axle twister:** alternating humps and pits offset by the wheelbase and track (staggered ~400-
+   600 mm, concrete), so diagonally opposite wheels lift; a gentle and a severe version. Readout:
+   max articulation per axle, wheels off the ground, which aids/lockers were on.
+2. **RTI ramp:** a 20 degree ramp; drive one front wheel up until another wheel lifts. Readout:
+   the Ramp Travel Index score (distance up the ramp / wheelbase x 1000), as in the real test.
+3. **Side slope:** traverse lanes at 20, 25, 30 and 35 degrees with the tilt angle on the HUD and a
+   warning near the truck's static tip angle.
+4. **Climb and descent ramps:** 20/30/35/40/45 degree concrete ramps, one with a mid-slope stop
+   line (hill start, handbrake), and a long descent for low range/engine braking.
+5. **Breakover / approach / departure:** crests and ditches at set angles around the Defender's
+   (approach ~51, departure ~35, breakover ~25 degrees), so you find where it grounds. Needs a
+   "chassis touching" detector and HUD warning.
+6. **Steps and logs:** 200/300/400/500 mm square steps and log crossings (single, staggered).
+7. **Rock garden:** boulders placed by hand (existing boulder colliders) in a narrow lane.
+8. **V-gully and ditch crossing:** diagonal approach forces cross-axle.
+9. **Mud and sand troughs:** the M5 surfaces in marked lanes with depth markers (water waits
+   for a water system).
+10. **Later/fun:** a see-saw (dynamic plank), a tilting platform, a timed full course linking all
+    stations with a lap clock (reuses `course.cpp` gates).
+
+### Checks
+- vehicle_test gets a station test or two (RTI on the ramp gives a stable number; the truck lifts a
+  wheel on the twister with the centre diff open and crosses it with lockers/TC), screenshots per
+  station, Medium 60 fps.
+
 ## Time of day (planned, after M7)
 
 Requested: a real-time cycle (the sun follows the real clock) with night driving and headlights.
