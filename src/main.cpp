@@ -616,7 +616,8 @@ int main(int argc, char** argv)
 		if (airUpKey && !prevAirUp)
 			simSetTyrePressure(simStatus().tyrePressure + 0.2f);
 		if (muteKey && !prevMute)
-			audioToggleMute();
+			settings().sound = !settings().sound; // the menu's Sound setting, saved like the rest
+		audioSetMuted(!settings().sound);
 		prevMute = muteKey;
 		if (lightsKey && !prevLights)
 			headlights = (headlights + 1) % 3;
@@ -888,7 +889,7 @@ int main(int argc, char** argv)
 				simParams().absAid == VehicleParams::kAidNone ? "none" : !s.abs ? "off" : s.absActive ? "ACTIVE" : "on",
 				simParams().tcAid == VehicleParams::kAidNone ? "none" : !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 			bgfx::dbgTextPrintf(1, 2, 0x08,
-				"W/S drive  A/D steer  Space handbrake  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  H lights  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
+				"W/S drive  A/D steer  Space handbrake  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
 		}
 		const bgfx::Stats* gpu = bgfx::getStats();
 		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));

@@ -614,6 +614,8 @@ static UiAction pauseMenu()
 			action = UiAction::Restart;
 		if (menuButton("Graphics"))
 			s_page = 1;
+		if (menuButton("Sound"))
+			s_page = 3;
 		if (menuButton("Controls"))
 			s_page = 2;
 		ImGui::Separator();
@@ -664,13 +666,23 @@ static UiAction pauseMenu()
 		ImGui::Separator();
 		if (menuButton("Back"))
 			s_page = 0;
+	} else if (s_page == 3) {
+		ImGui::TextUnformatted("SOUND");
+		ImGui::Separator();
+		ImGui::Checkbox("Sound on", &settings().sound);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+		ImGui::TextWrapped("Engine and tyres. N toggles it while driving.");
+		ImGui::PopStyleColor();
+		ImGui::Separator();
+		if (menuButton("Back"))
+			s_page = 0;
 	} else {
 		static const char* const kControls[][2] = {
 			{"W / S", "throttle / brake, reverse when stopped"}, {"A / D", "steer"}, {"Space", "handbrake"},
 			{"L", "low range (part-time 4WD: stop first)"}, {"C", "centre diff lock; 2H / 4H on a part-time 4WD"},
 			{"X / Z", "rear / front diff lock, where fitted: in low range, rear first"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
 			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},
-			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "mute"}, {"H", "headlights: low beam, high beam, off"},
+			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "sound on / off"}, {"H", "headlights: low beam, high beam, off"},
 			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
 			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"Esc", "pause"},
 		};
@@ -853,6 +865,8 @@ UiAction uiTitle(std::string& map, std::string& vehicle)
 			choosing = true;
 		if (menuButton("Graphics"))
 			s_page = 1;
+		if (menuButton("Sound"))
+			s_page = 3;
 		if (menuButton("Controls"))
 			s_page = 2;
 		if (menuButton("Quit"))

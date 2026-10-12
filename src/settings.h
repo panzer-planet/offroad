@@ -13,6 +13,7 @@ struct GraphicsSettings
 	int viewDistance = 1;  // 0 near, 1 normal, 2 far
 	bool showStats = true; // the debug text lines at the top of the screen
 	int timeOfDay = 0;     // 0 real time, 1-24 a fixed hour (00:00-23:00) on today's date
+	bool sound = false;    // all game sound; off by default until the engine synth is sorted out
 
 	bool operator==(const GraphicsSettings&) const = default;
 };

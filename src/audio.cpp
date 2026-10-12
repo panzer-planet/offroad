@@ -231,9 +231,9 @@ void audioSetEngine(const EngineSound& sound)
 	g_engine.store(s_current.get(), std::memory_order_release);
 }
 
-void audioToggleMute()
+void audioSetMuted(bool muted)
 {
-	g_muted.store(!g_muted.load());
+	g_muted.store(muted, std::memory_order_relaxed);
 }
 
 void audioSetPaused(bool paused)

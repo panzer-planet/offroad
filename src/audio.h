@@ -51,6 +51,6 @@ void audioShutdown();
 void audioUpdate(float rpm, float throttle, float speed, float scrub, float gravel);
 // Hands the audio thread a copy (no locks: an atomic pointer swap). Call on every vehicle load.
 void audioSetEngine(const EngineSound& sound);
-void audioToggleMute();
+void audioSetMuted(bool muted);
 // Silent while the game is paused, separate from the player's mute.
 void audioSetPaused(bool paused);
