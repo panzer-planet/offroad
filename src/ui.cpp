@@ -814,35 +814,43 @@ UiAction uiTitle(std::string& map, std::string& vehicle)
 	const ImGuiIO& io = ImGui::GetIO();
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 60));
 	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-	ImGui::SetNextWindowSize(ImVec2(560.0f, 0.0f));
+	static bool choosing = false; // Play pressed: the map and vehicle picker
+	ImGui::SetNextWindowSize(ImVec2(choosing ? 560.0f : 300.0f, 0.0f));
 	ImGui::Begin("##title", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 	ImGui::SetWindowFontScale(2.4f);
 	ImGui::TextUnformatted("OFFROAD");
 	ImGui::SetWindowFontScale(1.3f);
 	ImGui::Separator();
-	ImGui::TextDisabled("Map");
-	for (const auto& m : kMaps) {
-		if (ImGui::Selectable(m[1], map == m[0]))
-			map = m[0];
-		if (map == m[0])
-			ImGui::TextWrapped("%s", m[2]);
-	}
-	ImGui::Spacing();
-	ImGui::TextDisabled("Vehicle");
-	for (size_t i = 0; i < s_vehicles.size(); ++i)
-		if (ImGui::Selectable(s_vehicleNames[i].c_str(), vehicle == s_vehicles[i]))
-			vehicle = s_vehicles[i];
-	ImGui::Spacing();
-	ImGui::Separator();
 	UiAction action = UiAction::None;
-	if (menuButton("Drive") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
-		action = UiAction::Drive;
-	if (menuButton("Graphics"))
-		s_page = 1;
-	if (menuButton("Controls"))
-		s_page = 2;
-	if (menuButton("Quit"))
-		action = UiAction::Quit;
+	if (!choosing) {
+		if (menuButton("Play") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+			choosing = true;
+		if (menuButton("Graphics"))
+			s_page = 1;
+		if (menuButton("Controls"))
+			s_page = 2;
+		if (menuButton("Quit"))
+			action = UiAction::Quit;
+	} else {
+		ImGui::TextDisabled("Map");
+		for (const auto& m : kMaps) {
+			if (ImGui::Selectable(m[1], map == m[0]))
+				map = m[0];
+			if (map == m[0])
+				ImGui::TextWrapped("%s", m[2]);
+		}
+		ImGui::Spacing();
+		ImGui::TextDisabled("Vehicle");
+		for (size_t i = 0; i < s_vehicles.size(); ++i)
+			if (ImGui::Selectable(s_vehicleNames[i].c_str(), vehicle == s_vehicles[i]))
+				vehicle = s_vehicles[i];
+		ImGui::Spacing();
+		ImGui::Separator();
+		if (menuButton("Drive") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+			action = UiAction::Drive;
+		if (menuButton("Back") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			choosing = false;
+	}
 	ImGui::End();
 	ImGui::Render();
 	renderImgui(ImGui::GetDrawData());
