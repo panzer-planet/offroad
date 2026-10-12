@@ -307,8 +307,42 @@ TreeFar < 250 m, boulders < 200 m, grass < 50 m) that pop.
   budget covers it), and a top view in the atlases.
 
 ### Stage 5: cascaded shadows
-- 3 cascades (e.g. 30 m, 150 m, 800 m) replacing the single truck-centred map; terrain casts into the
-  far cascade only.
+Today: one 2048 map covering 80 m around the truck (`render.cpp` kShadowArea), terrain casts within
+60 m, scenery within 45 m, `lighting.sh` hard-codes the texel size. User report: "a large square
+shadow appearing above the vehicle sometimes" — reproduce and root-cause first (suspects: terrain
+self-shadowing inside the map's square footprint; shadow pass drawing a node at a different LOD /
+morph / detail noise than the visible pass; light near/far clipping; the 1-texel "off" rect).
+
+- 3 cascades (e.g. 0-25 m, 25-120 m, 120-600 m, split by a log/linear blend), one atlas or array,
+  each fitted to its slice of the view frustum by a bounding sphere so it doesn't shimmer when the
+  camera turns, and snapped to whole texels.
+- Cascade chosen per pixel by view depth, blended over a short band at the splits; PCF sized per
+  cascade; bias scaled by cascade texel size and slope.
+- Casters per cascade: truck and near foliage LOD0 into cascade 0/1, trees and boulders into all,
+  terrain into the far cascade(s) only (it shadows itself through hills, not its own bumps).
+  Impostors cast a cheap card shadow into the far cascade or none. Same LOD/morph/noise in the
+  shadow pass as the visible pass for anything that casts.
+- Settings: Low off; Medium 2 cascades x 2048 to ~150 m; High 3 cascades x 2048 (or 4096 near) to
+  ~600 m with foliage casting. Pass texel sizes to the shader instead of the hard-coded 1/2048.
+- Checks: screenshots at the three distances and while turning the camera (no swimming, no seams
+  at splits, no square), fps on Medium (60) and High (30) at the spawn and the tree valley.
+
+### Stage 5b: foliage quality pass (spend High's spare GPU)
+Measured: High in the tree valley uses 11.7 of its 33 ms; trees are not budget-limited any more,
+placement and assets are. The valley reads as scattered trees and thin tufts on bare ground.
+
+1. Ground cover: dense, clumped grass near the camera (cheap cards/blades, noise- and
+   wetness-driven patches, per-instance colour variation), not evenly sprinkled thin tufts.
+2. Riparian vegetation: trees and shrubs concentrated along the D8 stream lines (already computed
+   for mud), thinning away from them; valleys should read as bush in the folds, open grass above.
+3. Assets: dense tussock clumps; Sani flora (Helichrysum everlastings, red-hot pokers, proteas
+   lower down); a syringa LOD0 of leaf cards (~5-8k tris, not 48k) so trees stay detailed to
+   ~100 m; impostor top view.
+4. Shading: wind sway in the vertex shader (per-instance phase, stronger at the tips), leaf
+   translucency when backlit, darkening at plant bases, alpha-to-coverage with MSAA for leaf edges.
+5. Foliage casts into the cascades from stage 5 on High.
+- Checks: before/after screenshots at the spawn and the valley on each preset; Medium stays at
+  60 fps, High at 30 with headroom; budgets and `!` flags in the HUD.
 
 ### Stage 6: the map in play
 - Default map becomes `sani`; map select in the ImGui panel; minimap/map overlay with the truck
