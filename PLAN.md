@@ -294,12 +294,103 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
 
 - **M7: vast real-world maps** — full plan in the next section.
 - Foliage: wild syringa trees, Karoo boulders (colliders, climbable), grass tufts.
-- **Per-vehicle engine sound** (requested, for future cars): the synth's numbers (cylinders,
-  resonances, pipe length, silencer, clatter, turbo) are hard-coded in `src/audio.cpp`; move them
-  into the vehicle's params JSON (`params/defender.json`) beside the drivetrain.
-  The synth has hit its realism ceiling ("unrealistic and unrefined"): the real upgrade is recorded
-  loops (diesel at a few rpm, on/off load, from freesound CC0/CC-BY) crossfaded and pitch-shifted by
-  rpm, with the synth turbo and clatter layered on top.
+- **Vehicle definitions** (requested, for future cars) — plan in the next section.
+- **Sample-based engine sound**: the synth has hit its realism ceiling ("unrealistic and unrefined").
+  Recorded loops (diesel at a few rpm, on/off load, freesound CC0/CC-BY) crossfaded and pitch-shifted
+  by rpm, synth turbo and clatter layered on top; selected by `sound.engine.type` in the vehicle file.
+
+## Vehicle definitions (plan)
+
+Requested: "the engine audio config would be saved along the rest of the config for the defender as
+we will be adding other cars", and the torque curve should live in the JSON too.
+
+### Where things stand
+- `params/defender.json` holds 28 flat numbers (`VehicleParams` in `sim.h`, listed in `kParams`
+  with min/max). `simLoadParams` is a key search, not a JSON parser ("nested values need a real
+  one"). F-key/ImGui edits a draft, saves, and the file hot-reloads; `simApplyParams` already
+  rebuilds the vehicle bodies where they stand, so geometry changes can hot-reload too.
+- Still hard-coded, and Defender-specific:
+  - `sim.cpp namespace defender`: track 1.486, front axle offset, body centre height, coil spacing,
+    idle 750 / cut 4400 rpm, 132 km/h limiter, six gear ratios, reverse 4.935.
+  - `sim.cpp engineTorque`: the torque curve (rpm, fraction of peak) and motoring drag (20 % of peak).
+  - `sim.cpp` ~512: clutch capacity, ABS/TC slip targets.
+  - `sim.h`: wheelbase 2.794, wheel radius 0.403, wheel width 0.235, body and axle box extents
+    (used by `main.cpp`, `course.cpp`, tests; ~25 uses).
+  - `audio.cpp`: every synth number (cylinders, firing order spread, block/pipe/silencer, clatter,
+    turbo spool and whistle).
+  - `main.cpp`: the model file and its node names (`Body`, `Wheel_FL`...), HUD label "Defender 110";
+    `ui.cpp`: tacho range and redline.
+
+### Decisions
+- **One folder per vehicle**: `vehicles/defender110/vehicle.json` (physics, drivetrain, aids, model,
+  dashboard, sound), the GLB next to it later. `params/defender.json` moves there; `--vehicle
+  defender110` picks one (default the Defender). A missing file falls back to the code defaults,
+  which stay the Defender so tests and first runs still work.
+- **Real JSON, grouped**: sections `body`, `suspension`, `tyres`, `engine`, `transmission`, `brakes`,
+  `aids`, `model`, `dashboard`, `sound`. Arrays for the torque curve and gears. Use a real parser
+  (nlohmann/json via FetchContent, header-only, already the de-facto choice) instead of growing the
+  key search; keep the existing behaviour: unknown keys warned, out-of-range values clamped and
+  warned, missing keys keep defaults.
+- **The file is the source of truth for tuning; code defaults mirror it.** A test loads
+  `vehicles/defender110/vehicle.json` and checks it equals the defaults, so they can't drift silently.
+- **No behaviour change in step 1**: every existing `vehicle_test` number must come out identical
+  after the move (same constants, just read from the file).
+
+### Proposed schema (Defender values)
+```json
+{
+  "name": "Land Rover Defender 110 Puma 2.4 TDCi",
+  "body": { "mass": 2040, "frontWeightShare": 0.53, "cogHeight": 0.72, "wheelbase": 2.794,
+            "track": 1.486, "frontAxleOffset": 1.52, "bodyCentreHeight": 1.25,
+            "bodyHalfExtents": [0.895, 0.75, 2.22], "dragArea": 1.8 },
+  "suspension": { "rideFrequency": 1.3, "dampingRatio": 0.35, "coilSpacing": 1.0,
+                  "front": { "bump": 0.085, "droop": 0.105, "antiRoll": 10000 },
+                  "rear":  { "bump": 0.096, "droop": 0.12,  "antiRoll": 8000 },
+                  "axleMass": 180, "axleHalfExtents": [0.6, 0.11, 0.11] },
+  "tyres": { "radius": 0.403, "width": 0.235, "stiffness": 250000, "relaxationLength": 0.3,
+             "wheelInertia": 4, "nominalPressure": 2.4 },
+  "steering": { "maxSteer": 35 },
+  "engine": { "peakTorque": 360, "idleRpm": 750, "cutRpm": 4400, "inertia": 0.4,
+              "motoringDrag": 0.2, "speedLimitKmh": 132,
+              "torqueCurve": [[0, 0.5], [750, 0.55], [1500, 0.85], [2000, 1.0], [2500, 0.94],
+                              [3000, 0.79], [3500, 0.68], [4000, 0.57], [4400, 0.5]] },
+  "transmission": { "gears": [5.443, 2.839, 1.721, 1.223, 1.0, 0.742], "reverse": 4.935,
+                    "axleRatio": 3.54, "transferHigh": 1.211, "transferLow": 3.269,
+                    "clutchCapacity": 1.4, "shiftUpRpm": 3200, "shiftDownRpm": 1400 },
+  "brakes": { "front": 2500, "rear": 1700, "handBrake": 700 },
+  "aids": { "abs": true, "tractionControl": true, "absSlip": 0.1, "tcSlip": 0.15 },
+  "model": { "file": "assets/models/defender110.glb", "body": "Body",
+             "wheels": ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"] },
+  "dashboard": { "tachoMax": 5000, "redline": 4400, "speedoMax": 160 },
+  "sound": { "engine": { "type": "synth", "cylinders": 4, "...": "every audio.cpp number" } }
+}
+```
+(Body extents and other values not shown above are copied from the code when implementing.)
+
+### Steps
+1. **Parser and grouped file, no behaviour change.** Add nlohmann/json; `VehicleParams` grows the
+   new fields (gears as a small fixed array + count, curve as a fixed array of points, max ~16);
+   `kParams` becomes a table of JSON paths (`"engine.idleRpm"`) for scalars; arrays handled by hand
+   with validation (curve rpm strictly rising, fractions 0..1.5, gears positive and falling, 1-10
+   gears, cut > idle). Save writes the grouped form. Replace the `defender` namespace and the
+   `sim.h` geometry constants with `simParams()` reads (the ~25 outside uses too); the auto box's
+   `s_gear < 6` becomes the gear count. Move `params/defender.json` to
+   `vehicles/defender110/vehicle.json` (keep reading the old path once, with a warning).
+   Check: all vehicle_test numbers identical; file == defaults test.
+2. **Sound settings.** An `EngineSound` struct for every `audio.cpp` constant, filled from
+   `sound.engine`; handed to the audio thread as an immutable copy swapped through an atomic pointer
+   (no locks in the callback). `synthcheck` output identical before/after.
+3. **Model and dashboard.** Model path and node names from the file; HUD title from `name`; tacho
+   range/redline from `dashboard`.
+4. **ImGui editor.** Groups as collapsing headers; the torque curve as an ImPlot plot with draggable
+   points and a live power curve (kW) beside it; gears as a list. Same draft/save/hot-reload flow.
+5. **`--vehicle <id>`** and a vehicle list in the panel (switching rebuilds the truck where it is).
+   Second car comes when there is one; the folder layout is the whole contract.
+
+### Not now
+- Per-vehicle tyre model coefficients (Magic Formula B/C, surface table): shared until a car needs
+  different tyres. Multiple engines/variants per vehicle: a second file. Sample-based engine sound:
+  `sound.engine.type = "samples"` slot reserved, implemented with the recorded-loops item.
 
 ## Deliberately deferred
 
