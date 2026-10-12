@@ -624,6 +624,8 @@ int main(int argc, char** argv)
 				meshDraw(axle, axleMtx);
 			}
 		}
+		// The truck is 174k triangles: it casts only into the cascades its shadow (~5 m) can land in.
+		const int truckShadow = renderShadowMask(pos, 5.0f);
 		for (int i = 0; i < kNumWheels; ++i) {
 			float wheelMtx[16];
 			simWheelTransform(i, wheelMtx);
@@ -631,12 +633,12 @@ int main(int argc, char** argv)
 			if (physicsView)
 				meshDraw(wheel, wheelMtx);
 			else
-				modelDraw(defender, kWheelNodes[i], wheelMtx);
+				modelDraw(defender, kWheelNodes[i], wheelMtx, truckShadow);
 		}
 		if (physicsView)
 			meshDraw(body, bodyMtx, 0.35f); // see-through, so the axles and wheels show
 		else
-			modelDraw(defender, "Body", bodyMtx);
+			modelDraw(defender, "Body", bodyMtx, truckShadow);
 
 		{
 			// Sound follows the sim: engine rpm and pedal, speed, and how much the tyres are scrubbing.

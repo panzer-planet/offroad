@@ -170,6 +170,7 @@ static int s_cascades = 2;                  // 0: shadows off
 static float s_lightMtx[kMaxCascades][16];  // world -> shadow texture space
 static float s_cascadeParams[kMaxCascades][4]; // end distance, texel (m), 1 / depth range, cascade count
 static float s_cascadeCentre[kMaxCascades][3], s_cascadeRadius[kMaxCascades];
+static float s_eye[3];
 static uint32_t s_reset = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
 static bgfx::VertexLayout s_billboardLayout;
 static bgfx::ProgramHandle s_billboardProgram;
@@ -460,6 +461,7 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	// the sphere, so a hill outside the view can still shadow what's in it.
 	const bx::Vec3 sun = bx::normalize(bx::Vec3{s_light.sunDir[0], s_light.sunDir[1], s_light.sunDir[2]});
 	const bx::Vec3 eyeV = {eye[0], eye[1], eye[2]};
+	std::copy(eye, eye + 3, s_eye);
 	const bx::Vec3 forward = bx::normalize(bx::sub(bx::Vec3{at[0], at[1], at[2]}, eyeV));
 	const bx::Vec3 right = bx::normalize(bx::cross(forward, {0.0f, 1.0f, 0.0f}));
 	const bx::Vec3 upV = bx::cross(right, forward);
@@ -619,6 +621,20 @@ void meshDestroy(const Mesh& mesh)
 int renderShadowCascades()
 {
 	return s_cascades;
+}
+
+int renderShadowMask(const float centre[3], float radius)
+{
+	const float d = std::sqrt((centre[0] - s_eye[0]) * (centre[0] - s_eye[0]) + (centre[1] - s_eye[1]) * (centre[1] - s_eye[1])
+		+ (centre[2] - s_eye[2]) * (centre[2] - s_eye[2]));
+	int mask = 0;
+	for (int i = 0; i < s_cascades; ++i) {
+		// Cascade i serves receivers from where the previous one starts blending into it (90 %) to its end.
+		const float start = i == 0 ? 0.0f : 0.9f * kSplits[s_cascades][i - 1], end = kSplits[s_cascades][i];
+		if (d + radius > start && d - radius < end)
+			mask |= 1 << i;
+	}
+	return mask;
 }
 
 void renderShadowSphere(int cascade, float centre[3], float& radius)

@@ -55,6 +55,10 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 constexpr int kMaxCascades = 3;
 constexpr int kShadowNear = 0x3, kShadowAll = 0x7;
 int renderShadowCascades();
+// The cascades a caster within radius of centre can shadow anything in. Receivers pick their cascade
+// by distance from the eye, so a caster only goes into those whose distance band its reach overlaps:
+// the truck seen from the chase camera needs only the first.
+int renderShadowMask(const float centre[3], float radius);
 void renderShadowSphere(int cascade, float centre[3], float& radius);
 void renderEndFrame();
 // Writes the next frame to path as a TGA (for measuring scripts).
