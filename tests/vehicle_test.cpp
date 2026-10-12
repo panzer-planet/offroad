@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 static int s_failures = 0;
 
@@ -375,6 +376,82 @@ int main()
 	simToggleCentreDiffLock();
 	simToggleLowRange();
 
+	simShutdown();
+
+	// Land Cruiser 79 single cab 4.5 V8 against Toyota South Africa's spec sheet (2025): 2200 kg, 160 km/h.
+	// Toyota publishes no 0-100; VBox runs: The Auto 13.37 s (V8, 5-speed manual), EFTM 14.5 s (V8 single cab).
+	simInit();
+	check(simLoadParams(OFFROAD_VEHICLE_DIR "landcruiser70/vehicle.json"), "LC79: vehicle file loads", 0.0f);
+	simApplyParams();
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	t100 = 0;
+	while (simStatus().speedKmh < 100.0f && t100 < 30.0f) {
+		simStep(floor);
+		t100 += kSimStep;
+	}
+	// ponytail: no turbo lag or drivetrain losses, so it runs quicker than the tests; widen when they're in.
+	check(t100 > 10.9f && t100 < 15.0f, "LC79: 0-100 km/h (s), tests: 13.4-14.5", t100);
+	// 100-0 km/h with ABS on dirt (mu 0.75): ~0.7 g and drag make about 55 m; no published figure.
+	auto stopFrom100 = [&] {
+		simPlace(0.0f, -240.0f, 0.0f);
+		run(1.0f, {});
+		while (simStatus().speedKmh < 100.0f)
+			simStep(floor);
+		simBodyTransform(m);
+		const float x = m[12], z = m[14];
+		for (float t = 0.0f; simStatus().speedKmh > 0.5f && t < 20.0f; t += kSimStep)
+			simStep(stop);
+		simBodyTransform(m);
+		return std::hypot(m[12] - x, m[14] - z);
+	};
+	const float stop100 = stopFrom100();
+	check(stop100 > 48.0f && stop100 < 62.0f, "LC79: 100-0 km/h braking, ABS (m)", stop100);
+	// Low range: the 15 degree rock slope, centre locked, flat out from a standstill. Then manual low
+	// first (4.529 x 2.488 x 3.909 = 44:1) pulls up it at the 4000 rpm limiter, ~15 km/h.
+	simToggleLowRange();
+	simToggleCentreDiffLock();
+	simOverrideSurface(kRock);
+	simPlace(surfaceX, 45.0f, 90.0f);
+	run(1.5f, hold);
+	simBodyTransform(m);
+	const float start = m[12];
+	run(12.0f, floor);
+	simBodyTransform(m);
+	check(m[12] - start > 10.0f, "LC79: 15 deg rock climb, low range (m)", m[12] - start);
+	simPlace(surfaceX, 45.0f, 90.0f);
+	run(1.5f, hold);
+	simToggleManual();
+	simShift(1);
+	run(3.0f, floor);
+	const float lowFirst = simParams().cutRpm / (4.529f * 2.488f * 3.909f) * 2.0f * 3.14159f * simParams().wheelRadius * 60.0f / 1000.0f;
+	check(simStatus().gear == 1 && simStatus().speedKmh > 0.9f * lowFirst, "LC79: manual low first up 15 deg (km/h)", simStatus().speedKmh);
+	simToggleManual();
+	simOverrideSurface(-1);
+	simToggleCentreDiffLock();
+	simToggleLowRange();
+	// Top speed: Toyota quotes 160 km/h. The map is 512 m, so a 5 km flat dirt strip runs south off its
+	// edge, above the terrain's waves (<= 0.98 m there), with a ramp up from where the truck starts.
+	std::vector<float> strip = {10.0f, 0.45f, -252.0f, -10.0f, 0.45f, -252.0f};
+	std::vector<uint32_t> tris;
+	for (int i = 0; i <= 50; ++i) {
+		const float z = -266.0f - 100.0f * float(i);
+		strip.insert(strip.end(), {10.0f, 1.05f, z, -10.0f, 1.05f, z});
+		const uint32_t a = 2 * uint32_t(i);
+		tris.insert(tris.end(), {a, a + 2, a + 1, a + 1, a + 2, a + 3});
+	}
+	const uint32_t road = simAddMesh(strip.data(), int(strip.size() / 3), tris.data(), int(tris.size() / 3), kDirt);
+	simPlace(0.0f, -246.0f, 180.0f);
+	run(1.0f, {});
+	float vmax = 0;
+	for (float t = 0.0f; t < 90.0f; t += kSimStep) {
+		simStep(floor);
+		vmax = std::max(vmax, simStatus().speedKmh);
+	}
+	simBodyTransform(m);
+	simRemoveStatic(road);
+	check(simStatus().gear == simParams().gearCount && std::abs(vmax - 160.0f) < 10.0f && m[13] > 1.0f,
+		"LC79: top speed in 5th (km/h), Toyota: 160", vmax);
 	simShutdown();
 
 	// Determinism: same inputs from a fresh world give a bit-identical result.

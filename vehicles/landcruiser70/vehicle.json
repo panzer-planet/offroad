@@ -1,11 +1,11 @@
 {
-  "name": "Toyota Land Cruiser 79 Single Cab",
+  "name": "Toyota Land Cruiser 79 Single Cab 4.5 V8",
   "model": "landcruiser70.glb",
   "body": {
-    "mass": 2040,
-    "frontWeightShare": 0.53,
-    "cogHeight": 0.72,
-    "dragArea": 1.8,
+    "mass": 2200,
+    "frontWeightShare": 0.6,
+    "cogHeight": 0.78,
+    "dragArea": 2,
     "wheelbase": 3.027,
     "track": 1.482,
     "frontAxleOffset": 1.6,
@@ -19,20 +19,20 @@
     ]
   },
   "suspension": {
-    "rideFrequency": 1.3,
-    "dampingRatio": 0.35,
+    "rideFrequency": 1.4,
+    "dampingRatio": 0.4,
     "coilSpacing": 1,
     "front": {
       "bump": 0.085,
       "droop": 0.105,
-      "antiRoll": 10000
+      "antiRoll": 12000
     },
     "rear": {
       "bump": 0.096,
       "droop": 0.12,
-      "antiRoll": 8000
+      "antiRoll": 22000
     },
-    "axleMass": 180,
+    "axleMass": 200,
     "stopRate": 300000,
     "stopRamp": 0.02,
     "stopDamping": 5000,
@@ -40,7 +40,7 @@
   },
   "tyres": {
     "radius": 0.445,
-    "width": 0.235,
+    "width": 0.265,
     "stiffness": 250000,
     "relaxationLength": 0.3,
     "wheelInertia": 4,
@@ -56,31 +56,31 @@
     "verticalDamping": 1000
   },
   "steering": {
-    "maxSteer": 35
+    "maxSteer": 31
   },
   "engine": {
-    "peakTorque": 360,
-    "idleRpm": 750,
-    "cutRpm": 4400,
-    "inertia": 0.4,
+    "peakTorque": 430,
+    "idleRpm": 650,
+    "cutRpm": 4000,
+    "inertia": 0.6,
     "motoringDrag": 0.2,
-    "speedLimitKmh": 132,
-    "torqueCurve": [[0, 0.5], [750, 0.55], [1500, 0.85], [2000, 1], [2500, 0.94], [3000, 0.79], [3500, 0.68], [4000, 0.57], [4400, 0.5]]
+    "speedLimitKmh": 300,
+    "torqueCurve": [[0, 0.45], [650, 0.55], [1000, 0.82], [1200, 1], [3200, 1], [3400, 0.986], [3700, 0.88], [4000, 0.65]]
   },
   "transmission": {
-    "reverse": 4.935,
-    "axleRatio": 3.54,
-    "transferHigh": 1.211,
-    "transferLow": 3.269,
+    "reverse": 4.313,
+    "axleRatio": 3.909,
+    "transferHigh": 1,
+    "transferLow": 2.488,
     "clutchCapacity": 1.4,
-    "shiftTime": 0.25,
-    "shiftUpRpm": 3200,
-    "shiftDownRpm": 1400,
-    "gears": [5.443, 2.839, 1.721, 1.223, 1, 0.742]
+    "shiftTime": 0.5,
+    "shiftUpRpm": 3400,
+    "shiftDownRpm": 1300,
+    "gears": [4.529, 2.464, 1.49, 1, 0.881]
   },
   "brakes": {
-    "front": 2500,
-    "rear": 1700,
+    "front": 3400,
+    "rear": 1800,
     "handBrake": 700
   },
   "aids": {

@@ -778,6 +778,21 @@ User: "let's turn it into a real cruiser", engine choice the 4.5 V8 turbo diesel
   plausible ranges if none); climbs and crawl at low range on the proving ground; vehicle_test has a
   Land Cruiser block like the Defender's benchmarks; the Defender's numbers unchanged.
 
+### Sources
+- Toyota South Africa, *Land Cruiser 79 Single Cab specifications* (issued 2025-03-14,
+  https://cms.motuscorp.co.za/api/assets/toyota/c9b81a70-4d65-4351-b598-1e5e9d1428c2), column
+  "LC79 4.5 V8 S/C": kerb 2200 kg (with load box), GVM 3300; wheelbase 3180, tread 1555 / 1460 mm;
+  1VD-FTV 4461 cc, 16.8:1, 151 kW @ 3400, 430 Nm @ 1200-3200; 5-speed 4.529 / 2.464 / 1.490 / 1.000 /
+  0.881, reverse 4.313, diff 3.909; 265/70R16; ventilated front discs, rear drums, ABS, no TRC;
+  coil front, leaf rear, front stabiliser only; turning circle 7.2 m (tyres, radius); top speed
+  160 km/h; approach / departure 33 / 27 deg.
+- Wikipedia, *Toyota VD engine*: single turbo 150 kW @ 3400, 430 Nm @ 1200-3200 (151 on Toyota's sheet).
+- 0-100 km/h (Toyota publishes none): The Auto (theauto.page, 2024 LC76 2.8 road test) 13.37 s VBox for a
+  V8 five-speed manual; EFTM (2024 LC70 Workmate 2.8 test) 14.5 s for its last V8 single cab.
+- (verify), not found published: transfer high/low 1.000 / 2.488 (the 70 series' figure from enthusiast
+  sources), weight split, CoG, drag area, idle 650 / cut 4000 rpm, the curve outside 1200-3400 rpm,
+  engine inertia, brake torques, suspension rates, axle mass, tyre stiffness and pressure.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
