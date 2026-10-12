@@ -330,6 +330,8 @@ int main(int argc, char** argv)
 		for (std::sscanf(shots, "%255s%n", shotPrefix, &used); std::sscanf(shots += used, "%f%n", &t, &used) == 1;)
 			shotTimes.push_back(t);
 	}
+	// OFFROAD_EVENTS="t:r t:p2 t:x,z ...": at wall time t respawn, pick preset n, or teleport to (x, z).
+	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
 	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
 	GraphicsSettings applied, saved = settings();
@@ -423,6 +425,18 @@ int main(int argc, char** argv)
 			if (down && !prevStation[i] && provingStationStart(i, x, z, heading))
 				simPlace(x, z, heading);
 			prevStation[i] = down;
+		}
+		if (float t, a, b; events && *events && std::sscanf(events, "%f:", &t) == 1 && wall >= t) {
+			int used = 0;
+			char what = 0;
+			std::sscanf(events, "%*f:%c%n", &what, &used);
+			if (what == 'r')
+				respawn();
+			else if (what == 'p' && std::sscanf(events + used, "%f", &a) == 1)
+				settingsPreset(int(a));
+			else if (std::sscanf(events + used - 1, "%f,%f", &a, &b) == 2)
+				simPlace(a, b, 0.0f);
+			events = std::strchr(events, ' ') ? std::strchr(events, ' ') + 1 : "";
 		}
 		if (recoverKey && !prevRecover) {
 			if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)
@@ -701,7 +715,7 @@ int main(int argc, char** argv)
 		case UiAction::None: break;
 		}
 		audioSetPaused(paused);
-		if (!paused && !(settings() == saved)) {
+		if (!paused && !(settings() == saved) && !std::getenv("OFFROAD_PRESET")) { // measuring runs leave the file alone
 			settingsSave(OFFROAD_SETTINGS_FILE);
 			saved = settings();
 		}
