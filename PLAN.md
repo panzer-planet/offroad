@@ -266,12 +266,39 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
   positions; HUD line with nodes drawn, resident, pending, stalls (`OFFROAD_STATS=1` prints it to
   stderr once a second, with bgfx's GPU time).
 
-### Stage 4: streamed, instanced scenery
-- Placement per 64 m cell from a hash of the cell coordinates (same result every visit), density
-  from `worldSurface`, slope and altitude. Generated with the cell, dropped when far.
-- Instanced draws per kind and LOD (bgfx instance data buffers): grass < 60 m, Tree < 70 m,
-  TreeFar < 300 m, billboard impostors (pre-rendered in Blender) out to ~2 km; boulders by size.
-- Colliders for trees and boulders created with the physics tile they sit in.
+### Stage 4: streamed scenery with dynamic LOD
+Requested: "proper dynamic LOD for foliage". Today (`scenery.cpp`) only the testground has scenery:
+placed over the whole map at startup, one draw call each, fixed metre cut-offs (Tree < 70 m,
+TreeFar < 250 m, boulders < 200 m, grass < 50 m) that pop.
+
+- **Streaming:** placement per 64 m cell from a hash of the cell coordinates (same result every
+  visit), built on the worker pool with the cell, dropped when far. Colliders for trees and
+  boulders created with the physics tile they sit in (main thread, between steps).
+- **Ecology, not one list:** density and species from `worldSurface`, slope, altitude and the DEM
+  hollow/wetness term. Sani: tussock grass and rock above ~2500 m, shrubs on the slopes, syringa
+  and other trees only in the lower valleys; nothing on steep rock or in mud. Species table in
+  data (`assets/scenery/biome.json`), so maps can differ.
+- **LOD by projected screen size, not metres:** each kind has LOD meshes with a target size in
+  pixels; the level is chosen from object radius / distance, scaled by FOV and viewport height. A
+  big tree keeps detail further than a shrub; zooming the camera does the right thing.
+- **No pops:** a ~10 % hysteresis band plus a short dithered cross-fade (screen-door alpha in the
+  fragment shader, both levels drawn during the fade, ~0.3 s), which also works with shadows.
+- **Distance thinning:** small things (grass, pebbles, small shrubs) get sparser with distance by
+  a per-instance random threshold against a density curve, and shrink/fade out before their end
+  distance, so there is no grass line.
+- **Impostors for the far field:** each tree/shrub species pre-rendered in Blender from 8 azimuths
+  (plus top) into an atlas with colour + normal; the shader picks/blends the two nearest views
+  and lights them like the terrain, so a far tree doesn't swivel to face you. Out to ~2-3 km,
+  then fog takes over.
+- **Instanced draws:** per kind and LOD one bgfx instance buffer per frame (transform + fade +
+  tint); frustum culling per cell first, then per instance.
+- **Budget:** per-kind caps on instances and triangles; if exceeded, the screen-size thresholds
+  are scaled up for the next frame (a simple feedback loop) instead of dropping frames. HUD line
+  with instances and triangles per kind.
+- **Shadows:** only the nearest LODs cast (cascade 0/1 once stage 5 lands); impostors don't.
+- Checks: a test that cell placement is deterministic and stable across reloads; the LOD choice
+  is monotonic in distance with hysteresis (no flapping at a fixed distance); screenshots of a
+  dense valley at three camera distances; fps at the densest spot within budget.
 
 ### Stage 5: cascaded shadows
 - 3 cascades (e.g. 30 m, 150 m, 800 m) replacing the single truck-centred map; terrain casts into the
