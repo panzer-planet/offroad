@@ -378,8 +378,8 @@ void renderResize(int width, int height)
 
 void renderSetOptions(bool vsync, int msaa, bool shadows, float fogDensity)
 {
-	static constexpr uint32_t kMsaa[] = {0, BGFX_RESET_MSAA_X2, BGFX_RESET_MSAA_X4};
-	const uint32_t reset = (vsync ? BGFX_RESET_VSYNC : 0) | kMsaa[std::clamp(msaa, 0, 2)];
+	static constexpr uint32_t kMsaa[] = {0, BGFX_RESET_MSAA_X2, BGFX_RESET_MSAA_X4, BGFX_RESET_MSAA_X8};
+	const uint32_t reset = (vsync ? BGFX_RESET_VSYNC : 0) | kMsaa[std::clamp(msaa, 0, 3)];
 	if (reset != s_reset) {
 		s_reset = reset;
 		bgfx::reset(s_reset, &s_swapChain);

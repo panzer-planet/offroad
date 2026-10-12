@@ -18,9 +18,10 @@ void settingsPreset(int level)
 	GraphicsSettings preset;
 	preset.showStats = s_settings.showStats;
 	preset.resolution = level == 0 ? 0 : 2;
-	preset.antiAliasing = level;
+	preset.antiAliasing = level == 2 ? 3 : level;
 	preset.shadows = level > 0;
 	preset.terrainDetail = preset.foliageDetail = preset.viewDistance = level;
+	preset.frameCap = level == 2 ? 0 : 1;
 	s_settings = preset;
 }
 
@@ -35,8 +36,9 @@ bool settingsLoad(const char* path)
 	GraphicsSettings& s = s_settings;
 	auto level = [&](const char* key, int value, int max) { return std::clamp(int(j[key].num(float(value))), 0, max); };
 	s.resolution = level("resolution", s.resolution, 2);
-	s.antiAliasing = level("antiAliasing", s.antiAliasing, 2);
+	s.antiAliasing = level("antiAliasing", s.antiAliasing, 3);
 	s.vsync = j["vsync"].num(s.vsync) != 0.0f;
+	s.frameCap = level("frameCap", s.frameCap, 2);
 	s.shadows = j["shadows"].num(s.shadows) != 0.0f;
 	s.terrainDetail = level("terrainDetail", s.terrainDetail, 2);
 	s.foliageDetail = level("foliageDetail", s.foliageDetail, 2);
@@ -52,9 +54,9 @@ bool settingsSave(const char* path)
 		return false;
 	const GraphicsSettings& s = s_settings;
 	std::fprintf(f,
-		"{\n  \"resolution\": %d,\n  \"antiAliasing\": %d,\n  \"vsync\": %s,\n  \"shadows\": %s,\n"
+		"{\n  \"resolution\": %d,\n  \"antiAliasing\": %d,\n  \"vsync\": %s,\n  \"frameCap\": %d,\n  \"shadows\": %s,\n"
 		"  \"terrainDetail\": %d,\n  \"foliageDetail\": %d,\n  \"viewDistance\": %d,\n  \"showStats\": %s\n}\n",
-		s.resolution, s.antiAliasing, s.vsync ? "true" : "false", s.shadows ? "true" : "false", s.terrainDetail,
+		s.resolution, s.antiAliasing, s.vsync ? "true" : "false", s.frameCap, s.shadows ? "true" : "false", s.terrainDetail,
 		s.foliageDetail, s.viewDistance, s.showStats ? "true" : "false");
 	return std::fclose(f) == 0;
 }
@@ -68,19 +70,25 @@ void settingsRenderSize(int& maxWidth, int& maxHeight)
 
 float settingsTerrainRange()
 {
-	static constexpr float kRanges[] = {1.5f, 2.0f, 3.0f};
+	static constexpr float kRanges[] = {1.5f, 2.0f, 4.0f};
 	return kRanges[s_settings.terrainDetail];
 }
 
 float settingsFoliageScale()
 {
-	static constexpr float kScales[] = {1.6f, 1.0f, 0.7f};
+	static constexpr float kScales[] = {1.6f, 1.0f, 0.3f};
 	return kScales[s_settings.foliageDetail];
 }
 
 float settingsFogDensity()
 {
-	// exp(-d x density): half the colour gone at 1.5 / 2.8 / 5 km.
-	static constexpr float kDensities[] = {0.00046f, 0.00025f, 0.00014f};
+	// exp(-d x density): half the colour gone at 1.5 / 2.8 / 7 km.
+	static constexpr float kDensities[] = {0.00046f, 0.00025f, 0.0001f};
 	return kDensities[s_settings.viewDistance];
+}
+
+double settingsFramePeriod()
+{
+	static constexpr double kPeriods[] = {1.0 / 30.0, 1.0 / 60.0, 0.0};
+	return kPeriods[s_settings.frameCap];
 }

@@ -320,7 +320,9 @@ TreeFar < 250 m, boulders < 200 m, grass < 50 m) that pop.
   resolve), floating origin for maps bigger than 16 km, disk-baked hand-edited tiles.
 
 ### Budgets
-- 60 fps on this Mac at the current window size with the truck at speed; terrain < 4 ms GPU,
+- Render at most 1920x1080. Low/Medium presets: 60 fps on this Mac (Radeon Pro Vega 20); High: 30 fps,
+  capped there, and its spare GPU time goes to foliage (user: "use the budget for better foliage").
+- Terrain < 4 ms GPU on Medium,
   streaming < 1 ms main thread per frame; physics never waits more than one step for a tile.
 - Memory: render node cache <= ~150 MB, physics tiles trivial.
 

@@ -24,10 +24,12 @@
 #include <GLFW/glfw3native.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 
 static void* nativeWindow(GLFWwindow* w)
 {
@@ -245,6 +247,7 @@ int main(int argc, char** argv)
 	double lastFrame = simTime;
 	// Esc pauses: the sim clock (wall time minus time spent paused) stands still, so lap times and
 	// the physics catch-up don't see the pause.
+	double nextFrame = glfwGetTime(); // frame cap deadline
 	bool paused = false;
 	double pausedTime = 0.0;
 	GraphicsSettings applied, saved = settings();
@@ -557,6 +560,13 @@ int main(int argc, char** argv)
 			saved = settings();
 		}
 		renderEndFrame();
+		// Frame cap: a steady 30 feels better than 30-45 wandering. With vsync on, 30 lands on every
+		// other refresh. ponytail: sleep-based, ~1 ms jitter; the swap interval isn't exposed by bgfx.
+		if (const double period = settingsFramePeriod(); period > 0.0) {
+			nextFrame = std::max(nextFrame + period, glfwGetTime() - period);
+			while (glfwGetTime() < nextFrame)
+				std::this_thread::sleep_for(std::chrono::microseconds(500));
+		}
 	}
 
 	sceneryShutdown();
