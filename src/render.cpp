@@ -163,7 +163,7 @@ static bgfx::VertexLayout s_texLayout;
 static bgfx::ProgramHandle s_texProgram;
 static bgfx::UniformHandle s_albedo, s_material;
 static bgfx::ProgramHandle s_shadowProgram;
-static bgfx::FrameBufferHandle s_shadowMaps[kMaxCascades];
+static bgfx::FrameBufferHandle s_shadowMaps[kMaxCascades] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 static bgfx::UniformHandle s_shadowSamplers[kMaxCascades], s_lightUniform, s_lightMtxUniform, s_cascadeUniform;
 static Lighting s_light; // this frame's; the shadow cascades follow its sun
 static int s_cascades = 2;                  // 0: shadows off
@@ -237,6 +237,22 @@ void renderScreenshot(const char* path)
 	bgfx::requestScreenShot(BGFX_INVALID_HANDLE, path);
 }
 
+// The cascades' depth maps. Recreated after every bgfx::reset: on Metal a reset (MSAA, vsync or
+// window size change) leaves render targets made before it never written again, so the lookups
+// read zero and the whole shadow range went black (the "MSAA 8x" bug of stage 5 was this: any
+// mode other than the one bgfx started with).
+static void createShadowMaps()
+{
+	for (int i = 0; i < kMaxCascades; ++i) {
+		if (bgfx::isValid(s_shadowMaps[i]))
+			bgfx::destroy(s_shadowMaps[i]);
+		const bgfx::TextureHandle depth = bgfx::createTexture2D(kShadowSize, kShadowSize, false, 1, bgfx::TextureFormat::D16,
+			BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_UVW_CLAMP);
+		s_shadowMaps[i] = bgfx::createFrameBuffer(1, &depth, true);
+		bgfx::setViewFrameBuffer(bgfx::ViewId(kShadowView + i), s_shadowMaps[i]);
+	}
+}
+
 bool renderInit(void* nwh, void* ndt, int width, int height)
 {
 	// Calling renderFrame before init keeps bgfx single-threaded, which macOS needs.
@@ -302,14 +318,11 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		true);
 	static const char* const kShadowSamplerNames[kMaxCascades] = {"s_shadowMap0", "s_shadowMap1", "s_shadowMap2"};
 	for (int i = 0; i < kMaxCascades; ++i) {
-		const bgfx::TextureHandle depth = bgfx::createTexture2D(kShadowSize, kShadowSize, false, 1, bgfx::TextureFormat::D16,
-			BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_UVW_CLAMP);
-		s_shadowMaps[i] = bgfx::createFrameBuffer(1, &depth, true);
 		s_shadowSamplers[i] = bgfx::createUniform(kShadowSamplerNames[i], bgfx::UniformType::Sampler);
-		bgfx::setViewFrameBuffer(bgfx::ViewId(kShadowView + i), s_shadowMaps[i]);
 		bgfx::setViewRect(bgfx::ViewId(kShadowView + i), 0, 0, kShadowSize, kShadowSize);
 		bgfx::setViewClear(bgfx::ViewId(kShadowView + i), BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
 	}
+	createShadowMaps();
 	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 8);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
 	s_cascadeUniform = bgfx::createUniform("u_cascade", bgfx::UniformType::Vec4, kMaxCascades);
@@ -429,6 +442,7 @@ void renderResize(int width, int height)
 	s_swapChain.width = uint32_t(width);
 	s_swapChain.height = uint32_t(height);
 	bgfx::reset(s_reset, &s_swapChain);
+	createShadowMaps();
 }
 
 void renderSetLighting(const Lighting& lighting)
@@ -443,6 +457,7 @@ void renderSetOptions(bool vsync, int msaa, int cascades)
 	if (reset != s_reset) {
 		s_reset = reset;
 		bgfx::reset(s_reset, &s_swapChain);
+		createShadowMaps();
 	}
 	// Unused cascades (and all of them with shadows off) rasterise into one texel; the shaders skip them.
 	s_cascades = std::clamp(cascades, 0, kMaxCascades);

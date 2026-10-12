@@ -18,7 +18,7 @@ void settingsPreset(int level)
 	GraphicsSettings preset;
 	preset.showStats = s_settings.showStats;
 	preset.resolution = level == 0 ? 0 : 2;
-	preset.antiAliasing = std::min(level, 2); // ponytail: MSAA 8x blacks out the shadow lookups on this Metal/bgfx (see PLAN.md stage 5)
+	preset.antiAliasing = std::min(level, 2); // ponytail: 8x capped since stage 5; its shadow blackout was the reset bug (render.cpp createShadowMaps), lift after measuring its cost
 	preset.shadows = level > 0;
 	preset.terrainDetail = preset.foliageDetail = preset.viewDistance = level;
 	preset.frameCap = level == 2 ? 0 : 1;
