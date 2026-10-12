@@ -266,7 +266,7 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
   positions; HUD line with nodes drawn, resident, pending, stalls (`OFFROAD_STATS=1` prints it to
   stderr once a second, with bgfx's GPU time).
 
-### Stage 4: streamed scenery with dynamic LOD
+### Stage 4: streamed scenery with dynamic LOD ✅
 Requested: "proper dynamic LOD for foliage". Today (`scenery.cpp`) only the testground has scenery:
 placed over the whole map at startup, one draw call each, fixed metre cut-offs (Tree < 70 m,
 TreeFar < 250 m, boulders < 200 m, grass < 50 m) that pop.
@@ -299,6 +299,12 @@ TreeFar < 250 m, boulders < 200 m, grass < 50 m) that pop.
 - Checks: a test that cell placement is deterministic and stable across reloads; the LOD choice
   is monotonic in distance with hysteresis (no flapping at a fixed distance); screenshots of a
   dense valley at three camera distances; fps at the densest spot within budget.
+- Done 2026-10-12 (`scenery_test` covers the first two). Notes: budget feedback is a sqrt step
+  capped at 3 %/frame (a 10 % multiplicative step oscillated); `--spawn x z` to look at other
+  parts of the map; impostors are one more LOD level so hysteresis/cross-fade/thinning apply
+  unchanged; the syringa Tree LOD0 is 48k triangles, so its budget keeps only ~8 at full detail.
+  Not done: the terrain-cast shadow for scenery (stage 5), per-kind instance caps (the triangle
+  budget covers it), and a top view in the atlases.
 
 ### Stage 5: cascaded shadows
 - 3 cascades (e.g. 30 m, 150 m, 800 m) replacing the single truck-centred map; terrain casts into the

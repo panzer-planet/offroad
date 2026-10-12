@@ -98,6 +98,17 @@ add_executable(vehicle_test tests/vehicle_test.cpp src/sim.cpp src/world.cpp)
 target_compile_definitions(vehicle_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/")
 target_link_libraries(vehicle_test PRIVATE Jolt)
 
+# Scenery checks need the models' loader and the renderer's types but never touch the GPU.
+add_executable(scenery_test tests/scenery_test.cpp src/scenery.cpp src/course.cpp src/model.cpp src/render.cpp src/sim.cpp
+  src/world.cpp)
+target_include_directories(scenery_test PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
+  ${bgfx_SOURCE_DIR}/bgfx/3rdparty)
+target_compile_definitions(scenery_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
+  OFFROAD_BIOME_FILE="${CMAKE_SOURCE_DIR}/assets/scenery/biome.json")
+target_link_libraries(scenery_test PRIVATE bgfx bimg_decode bimg bx Jolt imgui)
+add_dependencies(scenery_test offroad) # the generated shader headers
+
 enable_testing()
 # Writes a scratch params file into its working directory, so keep it in build/.
 add_test(NAME vehicle_test COMMAND vehicle_test WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME scenery_test COMMAND scenery_test WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

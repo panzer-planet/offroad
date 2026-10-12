@@ -5,6 +5,7 @@
 // projected size, hysteresis, a dithered cross-fade and distance thinning. Trees and boulders get
 // physics colliders while their cell is near the truck. See PLAN.md, M7 stage 4.
 // Call after simInit (and courseInit on the testground: it keeps clear of the course).
+// modelDir null loads the biome table only (no models or atlases, no bgfx): for the tests.
 void sceneryInit(const char* modelDir, const char* biomeFile);
 void sceneryShutdown();
 // Streams cells around focus (the truck) and draws what the camera at eye sees; now is wall time.
@@ -14,5 +15,6 @@ const char* sceneryStats();
 
 // Test hooks: the instances a cell would hold (x, z, yaw, scale per instance, flattened), and the
 // LOD level picked for a projected size with hysteresis from the current level.
+int sceneryKinds();
 int sceneryCellInstances(int cx, int cz, int kind, float* out, int max);
 int sceneryLodFor(int kind, float pixels, int current);

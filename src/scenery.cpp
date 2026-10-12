@@ -266,6 +266,11 @@ static void updateRings(const float focus[3])
 	}
 }
 
+int sceneryKinds()
+{
+	return int(s_kinds.size());
+}
+
 int sceneryLodFor(int k, float pixels, int current)
 {
 	const Kind& kind = s_kinds[size_t(k)];
@@ -471,21 +476,23 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 		Kind kind;
 		kind.name = j["name"].str();
 		kind.file = j["file"].str();
-		if (!modelLoad((std::string(modelDir) + kind.file).c_str(), kind.model)) {
+		if (modelDir && !modelLoad((std::string(modelDir) + kind.file).c_str(), kind.model)) {
 			std::fprintf(stderr, "can't load %s%s\n", modelDir, kind.file.c_str());
 			continue;
 		}
 		for (const Json& l : j["lods"].items) {
-			const int index = modelNode(kind.model, l[0].str());
+			const int index = modelDir ? modelNode(kind.model, l[0].str()) : 0;
 			if (index < 0) {
 				std::fprintf(stderr, "%s: no node %s\n", kind.file.c_str(), l[0].str());
 				continue;
 			}
-			kind.lods.push_back({l[0].str(), l[1].num(1.0f), index, kind.model.triangles[size_t(index)]});
+			kind.lods.push_back({l[0].str(), l[1].num(1.0f), index, modelDir ? kind.model.triangles[size_t(index)] : 0});
 		}
 		if (kind.lods.empty())
 			continue;
-		if (j["impostor"].type == Json::kString) {
+		if (!modelDir && j["impostor"].type == Json::kString) {
+			kind.lods.push_back({"impostor", j["impostorPixels"].num(2.0f), -1, 2});
+		} else if (j["impostor"].type == Json::kString) {
 			const std::string dir(biomeFile, std::string(biomeFile).find_last_of('/') + 1);
 			kind.atlas = textureLoadFile((dir + j["impostor"].str()).c_str());
 			if (bgfx::isValid(kind.atlas)) {
