@@ -1,0 +1,18 @@
+{
+ "name": "cape",
+ "lat": -34.07,
+ "lon": 18.65,
+ "size": 65536,
+ "spacing": 32.0,
+ "samples": 2049,
+ "heightOffset": -30.0,
+ "heightScale": 0.03,
+ "spawn": [
+  18442.5,
+  -25603.6
+ ],
+ "heading": 180.0,
+ "seaLevel": 0.0,
+ "rainfall": "winter",
+ "attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA"
+}

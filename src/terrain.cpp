@@ -119,7 +119,8 @@ static void buildNode(Node& n)
 				: (i & 1) ? 0.5f * (p(pi, pj) + p(pi + 1, pj))
 				: (j & 1) ? 0.5f * (p(pi, pj) + p(pi, pj + 1))
 				: p(pi, pj);
-			verts->push_back({x, hb(i, j), z, -dx / len, 1.0f / len, -dz / len, packed, packed2, parentY, 0.0f});
+			// Relative to the node's corner (drawn with it as the model translation): small numbers on the GPU.
+			verts->push_back({x - x0, hb(i, j), z - z0, -dx / len, 1.0f / len, -dz / len, packed, packed2, parentY, 0.0f});
 		}
 	}
 	// Skirt: the edge vertices again, dropped by a couple of cells, hiding cracks while a neighbour
@@ -264,8 +265,9 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		float min[3], max[3];
 		worldNodeBox(id, min, max);
 		const float range = worldNodeRange(id.level), start = worldMorphStart() * range;
-		const float lod[8] = {eye[0], eye[1], eye[2], 0.0f, start, 1.0f / (range - start), 0.0f, 0.0f};
-		meshDrawTerrainNode(n.vb, s_ib, textures, lod, renderTerrainShadowMask(min, max));
+		const float corner[3] = {min[0], 0.0f, min[2]};
+		const float lod[8] = {eye[0] - corner[0], eye[1], eye[2] - corner[2], 0.0f, start, 1.0f / (range - start), 0.0f, 0.0f};
+		meshDrawTerrainNode(n.vb, s_ib, corner, textures, lod, renderTerrainShadowMask(min, max));
 		++stats.drawn;
 	}
 	stats.triangles = stats.drawn * (kGrid - 1) * (kGrid - 1) * 2;

@@ -267,6 +267,10 @@ Surface worldSurface(float x, float z)
 		return kRock;
 	if (slope > 0.4f)
 		return kGravel;
+	// Beach and seabed: sand from a few m above the sea down. ponytail: by height only, so a low vlei
+	// shore inland is sand too, and rocky shores are sand unless steep; land cover data if it matters.
+	if (s_map.sea && altitude < s_demOffset + s_map.seaLevel + 3.0f)
+		return kSand;
 	// Mud is where water collects: stream lines (D8 flow accumulation, in 32 m cells, so 400 is a
 	// ~0.4 km2 catchment) on gentle ground, and bogs on near-flat hollows that have some inflow.
 	// Plain "flat and hollow" made whole basins, the summit plateau included, into mud.
@@ -537,6 +541,8 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.winterRain = meta["rainfall"].is("winter");
 	s_map.spawnX = meta["spawn"][0].num(0.0f);
 	s_map.spawnZ = meta["spawn"][1].num(0.0f);
+	s_map.sea = meta["seaLevel"].type == Json::kNumber;
+	s_map.seaLevel = meta["seaLevel"].num(0.0f) - s_demOffset; // altitude to worldHeight's scale
 	s_levels = int(std::lround(std::log2(s_map.size / kLeafSize)));
 
 	std::vector<uint16_t> raw(size_t(s_demN) * s_demN);

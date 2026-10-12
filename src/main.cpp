@@ -301,6 +301,7 @@ int main(int argc, char** argv)
 	sceneryInit(OFFROAD_SCENERY_DIR, access(mapBiome.c_str(), R_OK) == 0 ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
 	terrainInit(); // after the biome, which sets how much of the ground is grass
 	grassInit();
+	renderSetSea(worldMap().sea, worldMap().seaLevel, 0.5f * worldMap().size);
 	respawn();
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
 	// and a start/finish gate with a red crossbar.
@@ -451,7 +452,7 @@ int main(int argc, char** argv)
 			shotTimes.push_back(t);
 	}
 	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 t:l ...": at wall time t respawn, pick preset
-	// n, teleport to (x, z), switch vehicle, cycle the headlights, set the time of day (0 real, 1-24
+	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, set the time of day (0 real, 1-24
 	// the hours 00:00-23:00, as in the pause menu), or press L, C, X or Z.
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
@@ -590,8 +591,8 @@ int main(int argc, char** argv)
 				settingsPreset(int(a));
 			else if (char id[64]; what == 'v' && std::sscanf(events + used, "%63[^ ]", id) == 1)
 				uiLoadVehicle((OFFROAD_VEHICLE_DIR + std::string(id) + "/vehicle.json").c_str());
-			else if (std::sscanf(events + used - 1, "%f,%f", &a, &b) == 2)
-				simPlace(a, b, 0.0f);
+			else if (float heading = 0.0f; std::sscanf(events + used - 1, "%f,%f,%f", &a, &b, &heading) >= 2)
+				simPlace(a, b, heading);
 			events = std::strchr(events, ' ') ? std::strchr(events, ' ') + 1 : "";
 		}
 		if (recoverKey && !prevRecover) {
@@ -739,6 +740,8 @@ int main(int argc, char** argv)
 		float desired[3] = {pos[0] + horizontal * bx, pos[1] + 0.8f + camDistance * std::sin(camPitch),
 			pos[2] + horizontal * bz};
 		desired[1] = std::max(desired[1], simTerrainHeight(desired[0], desired[2]) + 1.5f);
+		if (map.sea)
+			desired[1] = std::max(desired[1], map.seaLevel + 1.0f); // never under the water plane
 		// Smooth chase, but the camera tracks a drag directly so orbiting doesn't feel laggy.
 		const float follow = dragging || stickOrbit ? 1.0f : 1.0f - std::exp(-4.0f * frameDt);
 		for (int i = 0; i < 3; ++i)
@@ -871,6 +874,7 @@ int main(int argc, char** argv)
 			const float firing = st.engineRunning ? 1.0f : st.engineOn ? 0.3f : 0.0f; // cranking: compression only
 			audioUpdate(st.rpm, st.throttle * firing, firing, st.speedKmh / 3.6f, scrub, gravel);
 		}
+		renderSea();
 		dustUpdate(frameDt);
 		dustDraw();
 		const float truckMs = float(1000.0 * (glfwGetTime() - tick)); // truck, audio, dust

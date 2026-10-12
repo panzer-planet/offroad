@@ -143,8 +143,9 @@ static void buildTile(Tile& t)
 	for (int j = 0; j < kTileSamples; ++j)
 		for (int i = 0; i < kTileSamples; ++i)
 			t.heights[size_t(j) * kTileSamples + i] = worldHeight(x0 + float(i), z0 + float(j));
-	// Jolt rounds 65 samples up to its block size and pads with no-collision samples.
-	HeightFieldShapeSettings settings(t.heights.data(), Vec3(x0, 0.0f, z0), Vec3::sOne(), uint32(kTileSamples));
+	// Jolt rounds 65 samples up to its block size and pads with no-collision samples. The shape is
+	// local to its corner (the body sits there, in doubles), so collision math stays near zero on a 64 km map.
+	HeightFieldShapeSettings settings(t.heights.data(), Vec3::sZero(), Vec3::sOne(), uint32(kTileSamples));
 	t.shape = settings.Create().Get();
 	t.state.store(2, std::memory_order_release);
 }
@@ -214,7 +215,8 @@ static void updateTiles()
 	for (auto& [key, t] : s_tiles) {
 		if (!t->body.IsInvalid() || t->state.load(std::memory_order_acquire) != 2)
 			continue;
-		BodyCreationSettings body(t->shape, RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, Layers::kStatic);
+		BodyCreationSettings body(t->shape, RVec3(Real(t->tx) * kLeafSize, 0.0, Real(t->tz) * kLeafSize), Quat::sIdentity(),
+			EMotionType::Static, Layers::kStatic);
 		body.mFriction = s_params.surfaceMu;
 		t->body = bodies.CreateAndAddBody(body, EActivation::DontActivate);
 	}
@@ -289,7 +291,7 @@ static void createVehicle()
 
 		const Vec3 centre(0.0f, axle.rideY, axle.z);
 		BodyCreationSettings housing(new BoxShape(Vec3(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2])),
-			centre, Quat::sIdentity(), EMotionType::Dynamic, Layers::kAxle);
+			RVec3(centre), Quat::sIdentity(), EMotionType::Dynamic, Layers::kAxle);
 		// Inertia of housing plus wheels: a solid block as wide as the axle and as tall as the tyres.
 		housing.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
 		housing.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(
@@ -303,7 +305,7 @@ static void createVehicle()
 		// ponytail: radius arms / trailing links / panhard reduced to their result, axle heave + roll
 		// on the chassis. Link geometry (caster change, roll steer, anti-squat) needs the real links.
 		SixDOFConstraintSettings joint;
-		joint.mPosition1 = joint.mPosition2 = centre;
+		joint.mPosition1 = joint.mPosition2 = RVec3(centre);
 		joint.mAxisX1 = joint.mAxisX2 = Vec3::sAxisZ(); // roll about the truck's length
 		joint.mAxisY1 = joint.mAxisY2 = Vec3::sAxisY(); // heave along chassis up
 		joint.MakeFixedAxis(SixDOFConstraintSettings::TranslationX);
@@ -417,10 +419,11 @@ static float tyreForces(int i)
 	Body& axle = *s_axles[i / 2].body;
 	const RMat44 frame = wheelFrame(i);
 
-	// Cylinder, not a ray: a ray drops the wheel into gaps between rocks.
+	// Cylinder, not a ray: a ray drops the wheel into gaps between rocks. Hits come back relative to
+	// the hub, so the contact maths is float-exact however far out on the map.
 	ClosestHitCollisionCollector<CollideShapeCollector> hit;
 	s_physics->GetNarrowPhaseQueryNoLock().CollideShape(s_wheelShape, Vec3::sOne(),
-		frame * Mat44::sRotationZ(0.5f * JPH_PI), CollideShapeSettings(), RVec3::sZero(), hit, {},
+		frame * Mat44::sRotationZ(0.5f * JPH_PI), CollideShapeSettings(), frame.GetTranslation(), hit, {},
 		SpecifiedObjectLayerFilter(Layers::kStatic));
 	const Vec3 heading = frame.GetAxisZ();
 	const Vec3 vel = axle.GetPointVelocity(frame.GetTranslation());
@@ -441,7 +444,7 @@ static float tyreForces(int i)
 	const float depth = hit.mHit.mPenetrationDepth;
 	const float fz = std::max(0.0f, stiffness * depth - p.verticalDamping * vel.Dot(n));
 	const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * p.wheelRadius * std::min(depth, p.wheelRadius)));
-	const RVec3 contact(hit.mHit.mContactPointOn2);
+	const RVec3 contact = frame.GetTranslation() + hit.mHit.mContactPointOn2;
 	// Static scenery carries its surface in the user data (see addStatic); ground tiles have none.
 	const uint64 tag = s_physics->GetBodyInterfaceNoLock().GetUserData(hit.mHit.mBodyID2);
 	w.surface = tag && s_surfaceOverride < 0 ? int(tag - 1) : simSurfaceAt(float(contact.GetX()), float(contact.GetZ()));
@@ -833,6 +836,91 @@ static float forwardSpeed()
 	return s_chassis->GetWorldTransform().GetAxisZ().Dot(s_chassis->GetLinearVelocity());
 }
 
+// Wading (map.json seaLevel). Every box below the surface (body shapes, axle housings, tyres as boxes
+// round them) is buoyed by the water it keeps out and dragged by what it pushes through; the engine
+// floods once the air intake goes under.
+constexpr float kWaterDensity = 1025.0f; // kg/m^3, sea water
+constexpr float kWaterDrag = 1.0f;       // Cd of a bluff box (verify)
+// ponytail: one share of each body box's volume that keeps water out (a cabin leaks, the chassis and
+// engine are solid), no flooding over time and no floating away; per-box shares if it matters.
+constexpr float kBodyDisplacement = 0.25f;
+static bool s_flooded;
+static float s_waterDepth;
+
+// The box half extents `half` in `frame` (world), pushing on `body`; displacement is the share of its
+// volume that is air or solid.
+static void wadeBox(Body& body, RMat44Arg frame, Vec3Arg half, float displacement)
+{
+	const Vec3 axes[3] = {frame.GetAxisX(), frame.GetAxisY(), frame.GetAxisZ()};
+	const float reach = std::abs(axes[0].GetY()) * half.GetX() + std::abs(axes[1].GetY()) * half.GetY()
+		+ std::abs(axes[2].GetY()) * half.GetZ(); // half its height, as it's turned
+	const RVec3 centre = frame.GetTranslation();
+	const float depth = std::clamp(float(Real(worldMap().seaLevel) - (centre.GetY() - reach)), 0.0f, 2.0f * reach);
+	if (depth <= 0.0f)
+		return;
+	const float wet = depth / (2.0f * reach); // share of the box under
+	const RVec3 at(centre.GetX(), centre.GetY() - reach + 0.5f * depth, centre.GetZ());
+	Vec3 force(0.0f, kWaterDensity * kGravity * 8.0f * half.GetX() * half.GetY() * half.GetZ() * wet * displacement, 0.0f);
+	// Drag on the box's wet part seen along its motion: each face's area times how square-on it meets the water.
+	const Vec3 v = body.GetPointVelocity(at);
+	const float speed = v.Length();
+	if (speed > 1e-4f) {
+		const Vec3 u = v / speed;
+		const float area = 4.0f * wet * (std::abs(u.Dot(axes[0])) * half.GetY() * half.GetZ()
+			+ std::abs(u.Dot(axes[1])) * half.GetX() * half.GetZ() + std::abs(u.Dot(axes[2])) * half.GetX() * half.GetY());
+		force -= 0.5f * kWaterDensity * kWaterDrag * area * speed * v;
+	}
+	body.AddForce(force, at);
+}
+
+// The map's edge (M7 stage 6): an invisible soft wall 100 m inside it on a real map, so the land cut at
+// the edge isn't a cliff to fall off. A spring that stops 140 km/h in ~10 m, critically damped.
+static void edgeWall()
+{
+	const MapInfo& map = worldMap();
+	if (!map.real)
+		return;
+	const float wall = 0.5f * map.size - 100.0f, k = 20000.0f, c = 2.0f * std::sqrt(k * s_params.mass);
+	const RVec3 pos = s_chassis->GetCenterOfMassPosition();
+	const Vec3 vel = s_chassis->GetLinearVelocity();
+	Vec3 force = Vec3::sZero();
+	for (int axis : {0, 2}) {
+		const float p = float(pos[axis]), over = std::abs(p) - wall;
+		if (over > 0.0f)
+			force.SetComponent(axis, -std::copysign(k * over + c * std::copysign(1.0f, p) * vel[axis], p));
+	}
+	s_chassis->AddForce(force);
+}
+
+static void wade()
+{
+	const MapInfo& map = worldMap();
+	s_waterDepth = 0.0f;
+	if (!map.sea) {
+		s_flooded = false;
+		return;
+	}
+	const VehicleParams& p = s_params;
+	const RMat44 chassis = s_chassis->GetWorldTransform();
+	for (int i = 0; i < p.shapeCount; ++i) {
+		const BodyShape& b = p.shapes[i];
+		const Mat44 local = Mat44::sRotationTranslation(
+			Quat::sEulerAngles(Vec3(b.rotation[0], b.rotation[1], b.rotation[2]) * (JPH_PI / 180.0f)), Vec3(b.centre[0], b.centre[1], b.centre[2]));
+		wadeBox(*s_chassis, chassis * local, Vec3(b.halfExtents[0], b.halfExtents[1], b.halfExtents[2]), kBodyDisplacement);
+	}
+	for (Axle& axle : s_axles)
+		wadeBox(*axle.body, axle.body->GetWorldTransform(), Vec3(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2]), 1.0f);
+	for (int i = 0; i < kNumWheels; ++i) // the tyre's air: a cylinder is pi/4 of its box
+		wadeBox(*s_axles[i / 2].body, wheelFrame(i), Vec3(0.5f * p.wheelWidth, p.wheelRadius, p.wheelRadius), 0.785f);
+	const RVec3 centre = chassis.GetTranslation();
+	s_waterDepth = std::max(0.0f, map.seaLevel - simTerrainHeight(float(centre.GetX()), float(centre.GetZ())));
+	// The intake over the front axle; under water, the cylinders fill and it stops dead.
+	const RVec3 intake = chassis * Vec3(0.0f, p.intakeHeight - p.bodyCentreHeight, p.frontAxleOffset);
+	s_flooded = intake.GetY() < Real(map.seaLevel);
+	if (s_flooded && s_engineOn)
+		s_engineOn = s_engineRunning = false;
+}
+
 void simStep(const DriverInput& input)
 {
 	float forward = input.forward, brake = input.brake;
@@ -856,6 +944,8 @@ void simStep(const DriverInput& input)
 	}
 
 	updateTiles();
+	edgeWall();
+	wade();
 	steer(input.steer);
 	suspension(0);
 	suspension(1);
@@ -929,6 +1019,8 @@ void simToggleTractionControl()
 
 void simToggleEngine()
 {
+	if (s_flooded && !s_engineOn)
+		return; // water in the intake: it won't turn over
 	s_engineOn = !s_engineOn;
 	s_engineRunning = false;
 	s_crankTime = 0.0f;
@@ -1441,7 +1533,7 @@ SimStatus simStatus()
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
 		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
-		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning};
+		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_waterDepth};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)
@@ -1451,17 +1543,27 @@ WheelTelemetry simWheelTelemetry(int wheel)
 		w.omega * s_params.wheelRadius, w.hubSpeed, w.surface, w.sinkage};
 }
 
+// Float out: 1-2 mm steps at 30 km from the centre, below a pixel; the renderer draws relative to the eye.
+static void storeTransform(RMat44Arg m, float out[16])
+{
+	m.GetRotation().StoreFloat4x4(reinterpret_cast<Float4*>(out));
+	const RVec3 t = m.GetTranslation();
+	out[12] = float(t.GetX());
+	out[13] = float(t.GetY());
+	out[14] = float(t.GetZ());
+}
+
 void simBodyTransform(float out[16])
 {
-	s_chassis->GetWorldTransform().StoreFloat4x4(reinterpret_cast<Float4*>(out));
+	storeTransform(s_chassis->GetWorldTransform(), out);
 }
 
 void simWheelTransform(int wheel, float out[16])
 {
-	(wheelFrame(wheel) * Mat44::sRotationX(s_wheels[wheel].angle)).StoreFloat4x4(reinterpret_cast<Float4*>(out));
+	storeTransform(wheelFrame(wheel) * Mat44::sRotationX(s_wheels[wheel].angle), out);
 }
 
 void simAxleTransform(int axle, float out[16])
 {
-	s_axles[axle].body->GetWorldTransform().StoreFloat4x4(reinterpret_cast<Float4*>(out));
+	storeTransform(s_axles[axle].body->GetWorldTransform(), out);
 }

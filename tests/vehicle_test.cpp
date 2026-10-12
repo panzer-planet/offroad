@@ -680,6 +680,128 @@ int main()
 		check(false, "Sani map present (tools/import_dem.py)", 0.0f);
 	}
 
+	// The Cape Peninsula, 64 km: the spawn in the Cape Point reserve is ~31 km from the centre. Physics in
+	// doubles (JPH_DOUBLE_PRECISION) must behave there as at the origin: parked, no jitter or creep, loads
+	// summing to the weight, a replay bit-identical; the tile seams exact; LOD covering the bigger tree.
+	if (worldLoad("cape", OFFROAD_MAP_DIR)) {
+		const MapInfo& map = worldMap();
+		check(map.size == 65536.0f && worldLevels() == 10 && map.sea, "cape: 64 km, 10 levels, sea", float(worldLevels()));
+		check(worldHeight(map.spawnX, map.spawnZ) > map.seaLevel + 50.0f, "cape: spawn on land (m above sea)",
+			worldHeight(map.spawnX, map.spawnZ) - map.seaLevel);
+		auto parked = [&](float out[16], float& jitter) {
+			simInit();
+			simPlace(map.spawnX, map.spawnZ, map.spawnHeading);
+			DriverInput hold;
+			hold.handBrake = 1.0f;
+			hold.brake = 1.0f;
+			run(3.0f, hold);
+			jitter = 0.0f;
+			for (int i = 0; i < 1000; ++i) {
+				simStep(hold);
+				jitter = std::max(jitter, std::abs(simStatus().speedKmh) / 3.6f);
+			}
+			simBodyTransform(out);
+		};
+		float far[16], again[16], jitter, jitter2;
+		parked(far, jitter);
+		float total = 0.0f;
+		for (int i = 0; i < kNumWheels; ++i)
+			total += simWheelTelemetry(i).loadN;
+		const float weight = simParams().mass * 9.81f;
+		check(jitter < 0.001f, "cape: parked 31 km out, speed jitter (m/s)", jitter);
+		check(std::abs(total - weight) < 0.03f * weight, "  ...wheel loads sum to weight (N)", total);
+		const float seam = std::abs(simTerrainHeight(18431.999f, -25600.0f) - simTerrainHeight(18432.001f, -25600.0f));
+		check(seam < 0.01f, "  ...height continuous across a tile seam (m)", seam);
+		DriverInput in;
+		in.forward = 1.0f;
+		run(5.0f, in);
+		simBodyTransform(m);
+		const float moved = std::hypot(m[12] - far[12], m[14] - far[14]);
+		check(moved > 15.0f && m[5] > 0.95f, "  ...drives off, 5 s full throttle (m)", moved);
+		simShutdown();
+		parked(again, jitter2);
+		simShutdown();
+		check(std::memcmp(far, again, sizeof(far)) == 0, "  ...deterministic (x)", again[12]);
+
+		// Wading off the Strandfontein beach (False Bay): crawl south into the sea in low range until the
+		// engine floods. Returns the water depth at the truck when it stalled (or the deepest it got,
+		// negative, if it never did) and the deepest it went with the engine running.
+		auto wadeIn = [&](const char* vehicle, float& runningDepth) {
+			simInit();
+			simParams() = VehicleParams{};
+			if (vehicle)
+				simLoadParams(vehicle);
+			simApplyParams();
+			simPlace(4000.0f, -690.0f, 180.0f);
+			run(1.0f, {});
+			simToggleLowRange();
+			if (simStatus().partTime && !simStatus().centreDiffLocked)
+				simToggleCentreDiffLock();
+			runningDepth = 0.0f;
+			DriverInput in;
+			for (int i = 0; i < 120000; ++i) {
+				in.forward = simStatus().speedKmh < 5.0f ? 0.6f : 0.0f;
+				simStep(in);
+				const SimStatus s = simStatus();
+				if (s.flooded)
+					return s.waterDepth;
+				runningDepth = std::max(runningDepth, s.waterDepth);
+			}
+			return -runningDepth;
+		};
+		float defRunning, lcRunning;
+		const float defStall = wadeIn(nullptr, defRunning);
+		check(defStall > 0.6f && defStall < 1.0f && !simStatus().engineOn, "cape: Defender floods wading at (m deep)", defStall);
+		check(defRunning > 0.5f, "  ...still running through the 0.5 m it's rated for (m)", defRunning);
+		simToggleEngine();
+		check(!simStatus().engineOn, "  ...won't start with the intake under", 0.0f);
+		simPlace(map.spawnX, map.spawnZ, map.spawnHeading); // R: back on dry land
+		run(1.0f, {});
+		check(simStatus().engineRunning && !simStatus().flooded, "  ...runs again after R", simStatus().rpm);
+		simShutdown();
+		const float lcStall = wadeIn(OFFROAD_VEHICLE_DIR "landcruiser70/vehicle.json", lcRunning);
+		check(lcRunning > defStall, "cape: LC79 on its snorkel wades deeper than the Defender (m)", lcRunning);
+		std::printf("     LC79 stall depth %.2f m (negative: never stalled)\n", lcStall);
+		simShutdown();
+
+		// The north edge (the land is cut there): flat out at it, the soft wall holds the truck off the
+		// last ground tile (it slides along it).
+		simInit();
+		simPlace(-10000.0f, 31900.0f, 0.0f);
+		in = {};
+		in.forward = 1.0f;
+		float furthest = 0.0f;
+		for (int i = 0; i < 40000; ++i) {
+			simStep(in);
+			simBodyTransform(m);
+			furthest = std::max(furthest, m[14]);
+		}
+		check(furthest > 32600.0f && furthest < 32768.0f - 32.0f && m[5] > 0.8f, "cape: flat out at the north edge, furthest (z)",
+			furthest);
+		simShutdown();
+
+		int bad = 0;
+		uint32_t seed = 777u;
+		auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24); };
+		for (int trial = 0; trial < 10 && bad == 0; ++trial) {
+			const float eye[3] = {(rnd() - 0.5f) * 65536.0f, 100.0f + 1000.0f * rnd(), (rnd() - 0.5f) * 65536.0f};
+			std::vector<WorldNode> nodes;
+			worldSelect(eye, nullptr, [](const WorldNode&, float) { return true; }, nodes);
+			std::vector<int> cover(1024 * 1024, 0);
+			for (const WorldNode& n : nodes) {
+				const int span = 1 << n.level;
+				for (int j = 0; j < span; ++j)
+					for (int i = 0; i < span; ++i)
+						++cover[size_t(n.iz * span + j) * 1024 + size_t(n.ix * span + i)];
+			}
+			for (int c : cover)
+				bad += c != 1;
+		}
+		check(bad == 0, "cape: LOD selection covers every leaf exactly once", float(bad));
+	} else {
+		check(false, "cape map present (tools/import_dem.py)", 0.0f);
+	}
+
 	// Proving ground (assets/maps/proving/obstacles.json). RTI: crawl the left front wheel up the 20 deg
 	// ramp and stop when another wheel lifts, as in the real test; the score shouldn't depend on the speed.
 	// The Defender 110's published scores are in the high 400s.

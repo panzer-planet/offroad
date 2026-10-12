@@ -349,7 +349,8 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   white at night.
 - **Title and loading:** terrain behind the title screen; the loading bar sits at 0 through the ~4 s
   synchronous part of loading.
-- **Maps:** Cape Point.
+- **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
+- **Dust:** blended billboards are costly on the MSAA float target (see Cape Peninsula gaps).
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
 
@@ -362,31 +363,42 @@ Atlantic off the peninsula, north to about Bloubergstrand, east to Sir Lowry's P
 (~160 MB in .cache/, gitignored; disk is tight, ~7 GB free). The city is bare terrain: no OSM, buildings
 or roads yet (stage 7).
 
-### Steps (engine side, one agent, in order)
-1. **Floating origin.** Floats resolve ~4 mm at 32 km from the centre. Physics and rendering work in
-   a local frame whose origin jumps (in whole tiles, e.g. 1024 m) to stay near the truck; world
-   functions (`worldHeight/Surface`, scenery hashes, grass cells, quadtree) keep absolute map
-   coordinates (doubles or integer cell + float offset where it matters). Camera-relative rendering
-   for terrain, scenery, grass, shadows, dust, truck. Alternative to weigh: Jolt's
-   JPH_DOUBLE_PRECISION for physics + camera-relative rendering. Check: a test drive at x = z = 30 km
-   behaves as at the origin (chassis jitter, tyre forces, determinism); no shadow crawl or vertex
-   wobble in a screenshot there.
-2. **Import with a seabed.** GLO-30 has the sea at a flat ~0 m. `import_dem.py` makes depth from the
-   distance to land: a beach shelf (~1:30) then steeper, capped at a few tens of m; heights may go
-   negative (the offset handles it). `map.json` gains `"seaLevel": 0` (no sea = absent). Quadtree
-   root and levels from the map size (check 65536 m works: levels, node cache, far plane, fog).
-3. **Sea and shore.** A water plane at sea level to the horizon (beyond the map edge too): sky
-   reflection with fresnel, small normal-mapped waves, depth tint/foam line where shallow, fog. Sand
-   below a few m above sea level near the shore; no grass or scenery under water.
-4. **Wading.** Buoyancy and drag on the chassis boxes and axles below the water line, drag on the
-   tyres; per-vehicle `engine.intakeHeight` (m above ground: stock Puma ~0.5 m wading depth; the SA
-   LC79 V8 has a snorkel - look up both). Intake under water: the engine floods and stalls (ignition
-   off) and won't restart while the intake is under. R recovers. Splash optional.
-5. **Map edge** (stage 6): a soft wall or turn-back at the map edge, so the land cut at the north and
-   east edges isn't a cliff to fall off.
-6. **In the game:** `cape` in the title screen's map list (ui.cpp kMaps), spawn somewhere drivable
-   in the Cape Point reserve, CREDITS.md. Tests: map loads, seams, spawn lands, wading stalls the
-   engine at depth and not in a shallow ford.
+### Engine side ✅ (steps 1-6, 2026-10-13)
+- **Floating origin:** Jolt in doubles (`JPH_DOUBLE_PRECISION`); ground tiles sit at their corner with a
+  local heightfield, wheel casts report hits relative to the hub. The renderer draws relative to an
+  origin snapped to 1 km near the eye (exact for floats: a multiple of 1024 subtracts without loss);
+  terrain nodes and grass cells hold corner-relative vertices; textures, wind and shadow texel snap use
+  map position (`u_origin`), so an origin jump changes nothing. Everything outside the renderer and Jolt
+  stays float map coordinates (1-2 mm steps 30 km out, under a pixel).
+- **Import:** `import_dem.py --sea --rainfall winter`: seabed from the distance to land (1:30 shelf for
+  150 m, then 1:10, capped at 30 m), `"seaLevel": 0`; 2049^2 samples, 8 MB. Sand below 3 m above sea.
+- **Sea:** a grid round the eye to 30 km, seven Airy waves faded under a pixel, sky reflection and glint,
+  alpha to coverage over the seabed (real blending of a screenful into the 4x MSAA float target cost
+  50-70 ms on the Vega 20), opaque past the map edge; fs_terrain tints the seabed by depth, darkens wet
+  sand, draws a broken foam line. No scenery, grass or dust under water (or dust on the wet sand).
+- **Wading:** body boxes (25 % of their volume keeps water out), axles and tyres buoyed and dragged
+  (Cd 1, sea water). `engine.intakeHeight`: Defender 0.9 m (stock wing intake, owners' figure; rated to
+  wade 0.5 m), LC79 1.8 m (factory A-pillar snorkel; LC79 rated 0.7 m without it) - both (verify). Under
+  water the engine stops and won't crank; R recovers. Dashboard "ENGINE FLOODED".
+- **Edge:** an invisible critically damped wall 100 m inside a real map's edge; you slide along it.
+- **In the game:** `cape` on the title screen, spawn on the Cape Point reserve plateau (31 km out),
+  CREDITS. `t:x,z,heading` event. vehicle_test: parked 31 km out (no jitter, loads, replay, seams),
+  LOD cover, Defender floods at 0.88 m after running through 0.5 m, LC79 to 1.75 m, the edge holds.
+- Headline (1080p, spawn): Medium 60 fps, GPU 7.5 ms; High 30 fps capped, GPU 12.8 ms; wading 8.5 / 14 ms.
+
+Gaps:
+- Seabed is made up (no bathymetry; False Bay is really 30-80 m); inland zero-height pans become little
+  seas; vleis at sea level near the coast are sand.
+- No visual at the map edge (the land just stops at the skyline); the edge wall is invisible.
+- Water: 24-bit depth, so distant low shores can fight the sea; no shadows or refraction on it, no
+  waves on the physics, no splash, no camera under water (it's kept above). Alpha to coverage dithers
+  (2x on Medium), opaque without MSAA.
+- Wading: no flooding of the cab over time, no current or floating away (the LC79 holds the bottom at
+  1.75 m), one displacement share for every body box. Intake heights unverified.
+- Texture coordinates are float map position: ~1 mm steps 30 km out (fine for 1-2 m repeats).
+- Found on the way: dust billboards blend into the same MSAA float target; heavy sand dust (TC spinning)
+  dropped Medium to 30 fps and High to 11 fps. Not fixed for dry ground (alpha to coverage or a
+  half-resolution particle target would).
 
 ### Fynbos (content, a second agent in parallel)
 - Per-map biome: `assets/maps/<name>/biome.json` overriding `assets/scenery/biome.json` (Sani keeps

@@ -60,7 +60,8 @@ void renderSetLighting(const Lighting& lighting);
 // truck's up; mode 0 off, 1 low beam (aimed down, cut off above the lamps), 2 high beam. Every lit
 // shader adds them (lighting.sh headlights). Set once a frame, before the draws.
 void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[3], const float up[3]);
-// Right-handed, y-up, matching Jolt.
+// Right-handed, y-up, matching Jolt. Positions given to the renderer are map coordinates; it draws
+// relative to a floating origin near the eye (render.cpp s_origin).
 // focus: where the sun's shadow map is centred (the truck); it covers 40 m either side.
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);
 // Sun shadows: up to 3 cascades fitted to slices of the view frustum (see renderSetOptions).
@@ -106,8 +107,9 @@ struct TerrainVertex
 const bgfx::VertexLayout& terrainVertexLayout();
 // JPEG/PNG from disk, mipmapped. Invalid handle if it can't be read.
 bgfx::TextureHandle textureLoadFile(const char* path);
-// One terrain node, in world space. lod: eye xyz, then morph start and 1 / morph length (m).
-void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib,
+// One terrain node, its vertices relative to corner (map coordinates). lod: eye xyz relative to the
+// corner, then morph start and 1 / morph length (m).
+void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib, const float corner[3],
 	const bgfx::TextureHandle textures[kGroundTextures], const float lod[8], int shadowMask);
 // This frame's view-projection (column-major), for culling.
 void renderViewProj(float out[16]);
@@ -133,7 +135,8 @@ void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Ins
 // density, and up to 8 spheres (x, y, z, radius) the blades lean away from.
 const bgfx::VertexLayout& grassInstanceLayout();
 void renderSetGrass(float season, float fadeStart, float fadeEnd, float density, const float push[8][4]);
-void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count);
+// The instances' positions are relative to corner (map coordinates).
+void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count, const float corner[3]);
 
 struct Billboard
 {
@@ -141,6 +144,11 @@ struct Billboard
 	float size;    // m across
 	uint32_t abgr; // alpha is opacity at the centre
 };
+// The sea (map.json seaLevel): level in worldHeight's scale, halfSize where the map (and its seabed)
+// ends. renderSea draws it round the eye, after everything solid and before the billboards.
+void renderSetSea(bool sea, float level, float halfSize);
+void renderSea();
+
 // Soft round sprites facing the camera, blended over the scene. Draw after everything solid.
 void renderBillboards(const Billboard* billboards, int count);
 
