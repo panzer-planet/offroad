@@ -12,6 +12,7 @@ SAMPLER2D(s_sand, 3);
 SAMPLER2D(s_mud, 4);
 SAMPLER2D(s_gravel, 5);
 uniform vec4 u_origin; // the floating origin (render.cpp): v_worldPos is relative to it
+uniform vec4 u_sea;    // x: sea level (worldHeight's scale), y: 1 with a sea, z: half map size, w: time (s)
 
 float hash(vec2 p)
 {
@@ -58,6 +59,19 @@ void main()
 	// Large, soft colour variation so the ground doesn't look printed.
 	float patches = valueNoise(xz * 0.03) * 0.6 + valueNoise(xz * 0.11) * 0.4;
 	albedo *= 0.8 + 0.4 * patches;
+
+	// The shore: wet sand darker for a metre above the water, the swash's foam line rising and falling
+	// on it, and the seabed fading into the sea's colour with depth (the water drawn over it is
+	// partly see-through, fs_water).
+	if (u_sea.y > 0.0) {
+		float depth = u_sea.x - mapPos.y;
+		float swash = 0.12 * sin(u_sea.w * 0.7 + dot(xz, vec2(0.031, 0.047))) + 0.05 * sin(u_sea.w * 1.9 + xz.x * 0.11);
+		albedo *= mix(0.55, 1.0, smoothstep(-0.1, -1.0, depth - swash));
+		float foam = smoothstep(0.07, 0.0, abs(depth - swash)) * smoothstep(0.3, 0.8, valueNoise(xz * vec2(0.6, 2.3) + u_sea.w * 0.3));
+		albedo = mix(albedo, vec3(0.85, 0.88, 0.88), foam * step(-0.3, depth));
+		if (depth > 0.0)
+			albedo = mix(albedo * vec3(0.6, 0.85, 0.8), vec3(0.01, 0.05, 0.06), 1.0 - exp(-depth * 0.3));
+	}
 
 	gl_FragColor = vec4(shade(albedo, n, v_worldPos), 1.0);
 }

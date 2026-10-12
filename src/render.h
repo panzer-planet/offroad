@@ -143,6 +143,11 @@ struct Billboard
 	float size;    // m across
 	uint32_t abgr; // alpha is opacity at the centre
 };
+// The sea (map.json seaLevel): level in worldHeight's scale, halfSize where the map (and its seabed)
+// ends. renderSea draws it round the eye, after everything solid and before the billboards.
+void renderSetSea(bool sea, float level, float halfSize);
+void renderSea();
+
 // Soft round sprites facing the camera, blended over the scene. Draw after everything solid.
 void renderBillboards(const Billboard* billboards, int count);
 

@@ -29,6 +29,8 @@
 #include <generated/shaders/spirv/vs_grass.sc.bin.h>
 #include <generated/shaders/spirv/fs_grass.sc.bin.h>
 #include <generated/shaders/spirv/fs_tonemap.sc.bin.h>
+#include <generated/shaders/spirv/vs_water.sc.bin.h>
+#include <generated/shaders/spirv/fs_water.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -49,6 +51,8 @@
 #include <generated/shaders/glsl/vs_grass.sc.bin.h>
 #include <generated/shaders/glsl/fs_grass.sc.bin.h>
 #include <generated/shaders/glsl/fs_tonemap.sc.bin.h>
+#include <generated/shaders/glsl/vs_water.sc.bin.h>
+#include <generated/shaders/glsl/fs_water.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -69,6 +73,8 @@
 #include <generated/shaders/essl/vs_grass.sc.bin.h>
 #include <generated/shaders/essl/fs_grass.sc.bin.h>
 #include <generated/shaders/essl/fs_tonemap.sc.bin.h>
+#include <generated/shaders/essl/vs_water.sc.bin.h>
+#include <generated/shaders/essl/fs_water.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -90,6 +96,8 @@
 #	include <generated/shaders/metal/vs_grass.sc.bin.h>
 #	include <generated/shaders/metal/fs_grass.sc.bin.h>
 #	include <generated/shaders/metal/fs_tonemap.sc.bin.h>
+#	include <generated/shaders/metal/vs_water.sc.bin.h>
+#	include <generated/shaders/metal/fs_water.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -111,6 +119,8 @@
 #	include <generated/shaders/dxbc/vs_grass.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_grass.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_tonemap.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_water.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_water.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -131,6 +141,8 @@
 #	include <generated/shaders/dxil/vs_grass.sc.bin.h>
 #	include <generated/shaders/dxil/fs_grass.sc.bin.h>
 #	include <generated/shaders/dxil/fs_tonemap.sc.bin.h>
+#	include <generated/shaders/dxil/vs_water.sc.bin.h>
+#	include <generated/shaders/dxil/fs_water.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -166,6 +178,8 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(vs_grass),
 	BGFX_EMBEDDED_SHADER(fs_grass),
 	BGFX_EMBEDDED_SHADER(fs_tonemap),
+	BGFX_EMBEDDED_SHADER(vs_water),
+	BGFX_EMBEDDED_SHADER(fs_water),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -201,6 +215,10 @@ static float s_eye[3];
 constexpr float kOriginStep = 1024.0f;
 static float s_origin[3];
 static bgfx::UniformHandle s_originUniform;
+static bgfx::ProgramHandle s_waterProgram;
+static bgfx::UniformHandle s_seaUniform;
+static float s_sea[4]; // level, on, half map size, time (fs_water, fs_terrain)
+static Mesh s_waterGrid;
 static uint32_t s_reset = BGFX_RESET_VSYNC;
 static int s_msaa = 2; // 0 off, 1 2x, 2 4x, 3 8x, on the scene's float target
 static bgfx::FrameBufferHandle s_hdr = BGFX_INVALID_HANDLE;
@@ -465,6 +483,30 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_impostorUniform = bgfx::createUniform("u_impostor", bgfx::UniformType::Vec4);
 	s_windUniform = bgfx::createUniform("u_wind", bgfx::UniformType::Vec4);
 	s_originUniform = bgfx::createUniform("u_origin", bgfx::UniformType::Vec4);
+	s_seaUniform = bgfx::createUniform("u_sea", bgfx::UniformType::Vec4);
+	s_waterProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_water"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_water"),
+		true);
+	{
+		// The sea round the eye out past the far plane: a 33 x 33 grid, cells growing with the square of
+		// the distance (~120 m by the eye), so the interpolated positions stay fine where it's looked at.
+		constexpr int kN = 32;
+		constexpr float kReach = 30000.0f;
+		std::vector<Vertex> verts;
+		std::vector<uint32_t> indices;
+		for (int j = 0; j <= kN; ++j)
+			for (int i = 0; i <= kN; ++i) {
+				const float u = 2.0f * float(i) / kN - 1.0f, v = 2.0f * float(j) / kN - 1.0f;
+				verts.push_back({std::copysign(u * u, u) * kReach, 0.0f, std::copysign(v * v, v) * kReach, 0, 1, 0, 0});
+			}
+		for (int j = 0; j < kN; ++j)
+			for (int i = 0; i < kN; ++i) {
+				const uint32_t a = uint32_t(j * (kN + 1) + i), b = a + 1, c = a + kN + 1, d = c + 1;
+				indices.insert(indices.end(), {a, c, d, a, d, b});
+			}
+		s_waterGrid = meshCreate(verts, indices);
+	}
 	{
 		// v flipped: atlas row 0 is the top of the tree.
 		const std::vector<TexturedVertex> card = {{-0.5f, 0.0f, 0.0f, 0, 1, 0, 0.0f, 1.0f}, {0.5f, 0.0f, 0.0f, 0, 1, 0, 1.0f, 1.0f},
@@ -493,6 +535,9 @@ void renderShutdown()
 	bgfx::destroy(s_impostorUniform);
 	bgfx::destroy(s_windUniform);
 	bgfx::destroy(s_originUniform);
+	bgfx::destroy(s_seaUniform);
+	bgfx::destroy(s_waterProgram);
+	meshDestroy(s_waterGrid);
 	meshDestroy(s_card);
 	bgfx::destroy(s_pbr);
 	bgfx::destroy(s_metalRough);
@@ -862,6 +907,8 @@ static void bindLighting()
 	}
 	bgfx::setUniform(s_spotUniform, spot, 4);
 	bgfx::setUniform(s_originUniform, s_origin);
+	s_sea[3] = s_time;
+	bgfx::setUniform(s_seaUniform, s_sea);
 	for (int i = 0; i < kMaxCascades; ++i)
 		bgfx::setTexture(uint8_t(7 + i), s_shadowSamplers[i], bgfx::getTexture(s_shadowMaps[i]));
 }
@@ -1213,4 +1260,27 @@ void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
 		| BGFX_STATE_MSAA);
 	bgfx::submit(0, s_grassProgram);
+}
+
+void renderSetSea(bool sea, float level, float halfSize)
+{
+	s_sea[0] = level;
+	s_sea[1] = sea ? 1.0f : 0.0f;
+	s_sea[2] = halfSize;
+}
+
+void renderSea()
+{
+	if (s_sea[1] == 0.0f)
+		return;
+	float model[16];
+	bx::mtxTranslate(model, s_eye[0] - s_origin[0], s_sea[0], s_eye[2] - s_origin[2]);
+	bgfx::setTransform(model);
+	bgfx::setVertexBuffer(0, s_waterGrid.vb);
+	bgfx::setIndexBuffer(s_waterGrid.ib);
+	bindLighting();
+	// Blended over the seabed, depth-tested against it but not written. ponytail: 24-bit depth, so a few
+	// km out a low shore and the sea can fight (~0.1 m of error at 1 km, see renderBeginFrame).
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
+	bgfx::submit(0, s_waterProgram);
 }
