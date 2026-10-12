@@ -317,7 +317,9 @@ static void buildDeck(const Json& j, const Frame& f)
 	}
 	const float length = pv.back();
 	const float bank = std::tan(j["bank"].num() * kPi / 180.0f), bankRamp = j["bankRamp"].num(6.0f);
-	const float amp = j["twist"][0].num(), from = j["twist"][1].num(), to = from + j["twist"][2].num() * 2.0f * kWheelbase;
+	// The twister is built for the Defender 110's wheelbase and track, whatever drives on it.
+	constexpr float kTwisterWheelbase = 2.794f, kTwisterTrack = 1.486f;
+	const float amp = j["twist"][0].num(), from = j["twist"][1].num(), to = from + j["twist"][2].num() * 2.0f * kTwisterWheelbase;
 	auto profile = [&](float v) {
 		size_t k = 1;
 		while (k + 1 < pv.size() && pv[k] < v)
@@ -332,8 +334,8 @@ static void buildDeck(const Json& j, const Frame& f)
 		if (bank != 0.0f)
 			y += bank * (u + 0.5f * width) * smoothstep(0.0f, bankRamp, v) * smoothstep(0.0f, bankRamp, length - v);
 		if (amp != 0.0f && v > from && v < to)
-			y += amp * std::sin(kPi * std::clamp(u, -0.5f * kTrack, 0.5f * kTrack) / kTrack) * std::cos(kPi * (v - from) / kWheelbase)
-				* smoothstep(0.0f, 0.5f * kWheelbase, v - from) * smoothstep(0.0f, 0.5f * kWheelbase, to - v);
+			y += amp * std::sin(kPi * std::clamp(u, -0.5f * kTwisterTrack, 0.5f * kTwisterTrack) / kTwisterTrack) * std::cos(kPi * (v - from) / kTwisterWheelbase)
+				* smoothstep(0.0f, 0.5f * kTwisterWheelbase, v - from) * smoothstep(0.0f, 0.5f * kTwisterWheelbase, to - v);
 		return y;
 	};
 	const bool curved = amp != 0.0f || bank != 0.0f;
@@ -512,7 +514,7 @@ const std::vector<ProvingLabel>& provingLabels()
 
 float provingTipAngle()
 {
-	return std::atan(0.5f * kTrack / simParams().cogHeight) * 180.0f / kPi;
+	return std::atan(0.5f * simParams().track / simParams().cogHeight) * 180.0f / kPi;
 }
 
 void provingUpdate(double simTime)
@@ -587,9 +589,9 @@ void provingUpdate(double simTime)
 		for (int i = 0; i < 2; ++i) {
 			float w[16];
 			simWheelTransform(i, w);
-			rise = std::max(rise, w[13] - kWheelRadius - simTerrainHeight(w[12], w[14]));
+			rise = std::max(rise, w[13] - simParams().wheelRadius - simTerrainHeight(w[12], w[14]));
 		}
-		s_r.rti = std::max(0.0f, rise) / std::sin(st.rampDeg * kPi / 180.0f) / kWheelbase * 1000.0f;
+		s_r.rti = std::max(0.0f, rise) / std::sin(st.rampDeg * kPi / 180.0f) / simParams().wheelbase * 1000.0f;
 		if (rise < 0.05f)
 			s_r.rtiLocked = false, s_r.rtiBest = 0.0f;
 		else if (!s_r.rtiLocked && all)

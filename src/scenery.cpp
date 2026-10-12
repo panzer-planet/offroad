@@ -617,3 +617,11 @@ void sceneryShutdown()
 	}
 	s_kinds.clear();
 }
+
+int sceneryPending()
+{
+	int n = 0;
+	for (const auto& [key, c] : s_cells)
+		n += c->state.load(std::memory_order_acquire) != 2;
+	return n;
+}

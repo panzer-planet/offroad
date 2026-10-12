@@ -265,16 +265,7 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		worldNodeBox(id, min, max);
 		const float range = worldNodeRange(id.level), start = worldMorphStart() * range;
 		const float lod[8] = {eye[0], eye[1], eye[2], 0.0f, start, 1.0f / (range - start), 0.0f, 0.0f};
-		// Terrain shadows terrain through hills, not its own bumps: it casts into the cascades
-		// beyond the first, where the texel is coarser than the 1 m grid and the bias covers it.
-		int mask = 0;
-		for (int c = 1; c < renderShadowCascades(); ++c) {
-			float centre[3], radius;
-			renderShadowSphere(c, centre, radius);
-			if (worldBoxDistance(centre, min, max) < radius)
-				mask |= 1 << c;
-		}
-		meshDrawTerrainNode(n.vb, s_ib, textures, lod, mask);
+		meshDrawTerrainNode(n.vb, s_ib, textures, lod, renderTerrainShadowMask(min, max));
 		++stats.drawn;
 	}
 	stats.triangles = stats.drawn * (kGrid - 1) * (kGrid - 1) * 2;

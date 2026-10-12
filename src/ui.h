@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 struct DriverInput;
 struct GLFWwindow;
 
@@ -11,13 +13,17 @@ struct FrameStats
 	float droppedMs; // sim time cut by the 50 ms catch-up cap
 };
 
-// Telemetry plots and the params panel. F1 toggles them.
-void uiInit(GLFWwindow* window, const char* paramsPath);
+// Telemetry plots and the params panel. F1 toggles them. The panel edits vehicles/<id>/vehicle.json
+// (hot reloaded when it changes on disk) and switches to the other vehicles next to it.
+void uiInit(GLFWwindow* window, const char* vehicleFile);
+// Switches to another vehicle file: the truck is rebuilt where it stands.
+void uiLoadVehicle(const char* vehicleFile);
 void uiShutdown();
-enum class UiAction { None, Pause, Resume, Restart, Quit };
+enum class UiAction { None, Pause, Resume, Restart, Drive, Title, Quit };
 // Builds and draws the UI; call between renderBeginFrame and renderEndFrame. Esc pauses; while
 // paused it draws the pause menu (graphics settings edit settings() live) and returns its choice.
-UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused);
+// headlights: 0 off, 1 low beam, 2 high beam, for the dashboard lamps.
+UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights);
 // The backbuffer size in pixels, whenever it changes (ImGui works in window points).
 void uiSetRenderSize(int width, int height);
 // Call after every simStep: feeds the 30 s recorder that F2 writes to recordings/*.csv.
@@ -30,3 +36,8 @@ bool uiWantsMouse();
 // sign), and the station panel (lines) with a warning banner (empty for none).
 void uiLabel(const float pos[3], const char* text, bool big);
 void uiPanel(const char* text, const char* warning);
+// The title screen, one frame: pick a map and a vehicle (ids in, the chosen ids out). Returns Drive
+// or Quit when chosen. Call between renderBeginFrame and renderEndFrame, after uiInit.
+UiAction uiTitle(std::string& map, std::string& vehicle);
+// The loading screen, one frame: the map's name and a bar (0..1) over everything.
+void uiLoading(const std::string& map, float progress);

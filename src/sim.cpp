@@ -1,4 +1,5 @@
 #include "sim.h"
+#include "json.h"
 #include "world.h"
 
 #include <Jolt/Jolt.h>
@@ -19,6 +20,7 @@
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -29,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -38,39 +41,6 @@
 
 using namespace JPH;
 
-// Land Rover Defender 110 Puma geometry and ratios. Tunables are in VehicleParams (sim.h).
-// See PLAN.md for sources; "verify" = not yet confirmed from a workshop manual or brochure.
-namespace defender
-{
-	constexpr float kFrontAxleZ = 1.52f;       // m from body box centre, ~0.7 m front overhang
-	constexpr float kBodyCentreHeight = 1.25f; // box spans 0.5 m .. 2.0 m above ground at ride height
-	constexpr float kCoilSpacing = 1.0f;       // m between the coils on one axle (verify)
-
-	constexpr float kIdleRpm = 750.0f;
-	constexpr float kMaxRpm = 4400.0f;    // fuel cut; brochure has >= 90% power to 4350 rpm (exact cut unverified)
-	constexpr float kSpeedLimitKmh = 132.0f; // ECU road-speed limiter
-
-	constexpr float kGears[] = {5.443f, 2.839f, 1.721f, 1.223f, 1.000f, 0.742f}; // MT82 (verify)
-	constexpr float kReverse = 4.935f; // Puma 6-speed, per enthusiast/spec sources (no official source found)
-}
-
-// Magic Formula shape for an all-terrain tyre on dirt, no E term (verify against test data).
-// Peak at ~14% slip ratio and ~12 degrees slip angle.
-namespace tyre
-{
-	constexpr float kBx = 10.0f, kCx = 1.65f;
-	constexpr float kBy = 12.0f, kCy = 1.3f;
-	constexpr float kMaxSlip = 1.0f;      // carcass deflection limit, as combined slip
-	constexpr float kLowSpeed = 2.0f;     // m/s below which the carcass spring gets damping
-	constexpr float kLowSpeedDamping = 0.5f; // fraction of critical
-	constexpr float kDamping = 1000.0f;   // N s/m, vertical
-}
-
-// Bump stop rubbers and limit straps: rate builds over the first few cm, and they soak up energy
-// rather than bouncing the axle back (verify rates against a real stop's load curve).
-constexpr float kStopRate = 300000.0f; // N/m once fully engaged
-constexpr float kStopRamp = 0.02f;     // m to reach full rate
-constexpr float kStopDamping = 5000.0f; // N s/m, ~half critical on the unsprung corner
 constexpr float kGravity = 9.81f;
 constexpr float kAirDensity = 1.225f; // kg/m^3
 
@@ -118,10 +88,12 @@ static Axle s_axles[2];
 static WheelState s_wheels[kNumWheels];
 static RefConst<Shape> s_wheelShape;
 static int s_gear; // -1 reverse, 0 neutral, 1..6
-static float s_engineOmega = defender::kIdleRpm * 2.0f * JPH_PI / 60.0f; // rad/s
+static float s_engineOmega = VehicleParams{}.idleRpm * 2.0f * JPH_PI / 60.0f; // rad/s
+static float s_boost = 0.0f; // turbo, 0..1 of full boost
 static float s_grip[kNumWheels] = {1.0f, 1.0f, 1.0f, 1.0f};
 static bool s_lowRange;
-static bool s_centreDiffLocked;
+static bool s_centreDiffLocked; // part-time: 4H/4L, the front prop tied to the rear; open = 2H
+static bool s_frontLocked, s_rearLocked;
 
 static float smoothstep(float e0, float e1, float x)
 {
@@ -264,21 +236,34 @@ static Touches s_touches;
 
 static void createVehicle()
 {
-	using namespace defender;
 	const VehicleParams& p = s_params;
 	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
 
 	// Jolt vehicle frame: +Z forward, +Y up, +X left. Built at the origin; simPlace moves it.
-	const float rearAxleZ = kFrontAxleZ - kWheelbase;
+	const float rearAxleZ = p.frontAxleOffset - p.wheelbase;
 	const float chassisMass = p.mass - 2.0f * p.axleMass;
 	// Chassis CoG placed so chassis + axles match the whole-truck CoG and weight split.
-	const float comZ = rearAxleZ + kWheelbase * (p.frontWeightShare * p.mass - p.axleMass) / chassisMass;
-	const float comY = (p.cogHeight * p.mass - 2.0f * p.axleMass * kWheelRadius) / chassisMass - kBodyCentreHeight;
-	RefConst<Shape> shape = OffsetCenterOfMassShapeSettings(Vec3(0.0f, comY, comZ),
-		new BoxShape(Vec3(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2]))).Create().Get();
+	const float comZ = rearAxleZ + p.wheelbase * (p.frontWeightShare * p.mass - p.axleMass) / chassisMass;
+	const float comY = (p.cogHeight * p.mass - 2.0f * p.axleMass * p.wheelRadius) / chassisMass - p.bodyCentreHeight;
+	const Vec3 com(0.0f, comY, comZ);
+	RefConst<Shape> box = OffsetCenterOfMassShapeSettings(com,
+		new BoxShape(Vec3(p.halfExtents[0], p.halfExtents[1], p.halfExtents[2]))).Create().Get();
+	// Collides as its boxes (tub, chassis, crossmember...); weighs and turns like the box above.
+	StaticCompoundShapeSettings boxes;
+	for (int i = 0; i < p.shapeCount; ++i) {
+		const BodyShape& b = p.shapes[i];
+		boxes.AddShape(Vec3(b.centre[0], b.centre[1], b.centre[2]),
+			Quat::sEulerAngles(Vec3(b.rotation[0], b.rotation[1], b.rotation[2]) * (JPH_PI / 180.0f)),
+			new BoxShape(Vec3(b.halfExtents[0], b.halfExtents[1], b.halfExtents[2])));
+	}
+	RefConst<Shape> shape = p.shapeCount ? boxes.Create().Get() : box;
+	// The compound's own CoG is where its volume is; move it onto the truck's.
+	shape = OffsetCenterOfMassShapeSettings(com - shape->GetCenterOfMass(), shape).Create().Get();
 	BodyCreationSettings chassis(shape, RVec3::sZero(), Quat::sIdentity(), EMotionType::Dynamic, Layers::kChassis);
-	chassis.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
-	chassis.mMassPropertiesOverride.mMass = chassisMass;
+	chassis.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+	chassis.mMassPropertiesOverride = box->GetMassProperties();
+	chassis.mMassPropertiesOverride.ScaleToMass(chassisMass);
+	chassis.mMassPropertiesOverride.mInertia(3, 3) = 1.0f;
 	chassis.mAllowSleeping = false;
 	// Jolt's default damping is a hidden ~2.4 kN brake at 80 km/h; drag and losses are modelled instead.
 	chassis.mLinearDamping = chassis.mAngularDamping = 0.0f;
@@ -290,9 +275,9 @@ static void createVehicle()
 		Axle& axle = s_axles[a];
 		const bool front = a == 0;
 		const float cornerLoad = 0.5f * kGravity * p.mass * (front ? p.frontWeightShare : 1.0f - p.frontWeightShare);
-		axle.z = front ? kFrontAxleZ : rearAxleZ;
+		axle.z = front ? p.frontAxleOffset : rearAxleZ;
 		// Body box centre lands at ride height once the tyres squash under the corner load.
-		axle.rideY = kWheelRadius - cornerLoad / p.tyreStiffness - kBodyCentreHeight;
+		axle.rideY = p.wheelRadius - cornerLoad / p.tyreStiffness - p.bodyCentreHeight;
 		axle.coilPreload = cornerLoad - 0.5f * kGravity * p.axleMass;
 		axle.coilRate = axle.coilPreload / kGravity * omega * omega;
 		axle.coilDamping = 2.0f * p.dampingRatio * std::sqrt(axle.coilRate * axle.coilPreload / kGravity);
@@ -300,12 +285,12 @@ static void createVehicle()
 		axle.droop = front ? p.frontDroop : p.rearDroop;
 
 		const Vec3 centre(0.0f, axle.rideY, axle.z);
-		BodyCreationSettings housing(new BoxShape(Vec3(kAxleHalfExtents[0], kAxleHalfExtents[1], kAxleHalfExtents[2])),
+		BodyCreationSettings housing(new BoxShape(Vec3(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2])),
 			centre, Quat::sIdentity(), EMotionType::Dynamic, Layers::kAxle);
 		// Inertia of housing plus wheels: a solid block as wide as the axle and as tall as the tyres.
 		housing.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
 		housing.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(
-			Vec3(kTrack + kWheelWidth, 2.0f * kWheelRadius, 2.0f * kWheelRadius), 1.0f);
+			Vec3(p.track + p.wheelWidth, 2.0f * p.wheelRadius, 2.0f * p.wheelRadius), 1.0f);
 		housing.mMassPropertiesOverride.ScaleToMass(p.axleMass);
 		housing.mAllowSleeping = false;
 		housing.mLinearDamping = housing.mAngularDamping = 0.0f;
@@ -329,7 +314,7 @@ static void createVehicle()
 		s_physics->AddConstraint(axle.joint);
 	}
 
-	s_wheelShape = new CylinderShape(0.5f * kWheelWidth, kWheelRadius);
+	s_wheelShape = new CylinderShape(0.5f * p.wheelWidth, p.wheelRadius);
 	for (WheelState& w : s_wheels)
 		w = {};
 }
@@ -362,11 +347,12 @@ static float articulation(int a);
 
 static void suspension(int a)
 {
+	const VehicleParams& p = s_params;
 	Axle& axle = s_axles[a];
 	const Vec3 up = s_chassis->GetWorldTransform().GetAxisY();
 	// Anti-roll bar: a torsion spring between the axle and the body, resisting their relative roll.
 	// It's what stops the body leaning ~20 deg/g on its coils alone, at some cost to articulation.
-	const float antiRoll = a == 0 ? s_params.frontAntiRoll : s_params.rearAntiRoll;
+	const float antiRoll = a == 0 ? p.frontAntiRoll : p.rearAntiRoll;
 	const Vec3 rollTorque = s_chassis->GetWorldTransform().GetAxisZ() * (antiRoll * DegreesToRadians(articulation(a)));
 	axle.body->AddTorque(-rollTorque);
 	s_chassis->AddTorque(rollTorque);
@@ -377,19 +363,19 @@ static void suspension(int a)
 	for (int side = 0; side < 2; ++side) {
 		const float sign = side == 0 ? 1.0f : -1.0f; // left, right
 		float d, rate;
-		RVec3 point = travel(axle, sign * 0.5f * defender::kCoilSpacing, d, rate);
+		RVec3 point = travel(axle, sign * 0.5f * p.coilSpacing, d, rate);
 		// Coils sit in seats: they push, never pull.
 		push(point, std::max(0.0f, axle.coilPreload + axle.coilRate * d + axle.coilDamping * rate));
 
-		point = travel(axle, sign * 0.5f * kTrack, d, rate);
+		point = travel(axle, sign * 0.5f * p.track, d, rate);
 		s_wheels[2 * a + side].travel = d;
 		// A stop only pushes and a strap only pulls, damping included.
 		if (d > axle.bump) {
 			const float x = d - axle.bump;
-			push(point, std::max(0.0f, kStopRate * x * std::min(1.0f, x / kStopRamp) + kStopDamping * rate));
+			push(point, std::max(0.0f, p.stopRate * x * std::min(1.0f, x / p.stopRamp) + p.stopDamping * rate));
 		} else if (d < -axle.droop) {
 			const float x = -axle.droop - d;
-			push(point, std::min(0.0f, -kStopRate * x * std::min(1.0f, x / kStopRamp) + kStopDamping * rate));
+			push(point, std::min(0.0f, -p.stopRate * x * std::min(1.0f, x / p.stopRamp) + p.stopDamping * rate));
 		}
 	}
 }
@@ -397,13 +383,13 @@ static void suspension(int a)
 // Wheel centre frame, steered, not spinning.
 static RMat44 wheelFrame(int i)
 {
-	const float x = (i % 2 == 0 ? 0.5f : -0.5f) * kTrack;
+	const float x = (i % 2 == 0 ? 0.5f : -0.5f) * s_params.track;
 	return s_axles[i / 2].body->GetWorldTransform() * Mat44::sTranslation(Vec3(x, 0.0f, 0.0f))
 		* Mat44::sRotationY(s_wheels[i].steer);
 }
 
 static int s_surfaceOverride = -1;
-static float s_tyrePressure = kNominalTyrePressure;
+static float s_tyrePressure = VehicleParams{}.nominalPressure;
 
 Surface simSurfaceAt(float x, float z)
 {
@@ -420,7 +406,6 @@ static float magicFormula(float slip, float b, float c)
 // Contact and tyre forces for one wheel, applied to its axle. Returns the tyre's torque on the wheel.
 static float tyreForces(int i)
 {
-	using namespace tyre;
 	const VehicleParams& p = s_params;
 	WheelState& w = s_wheels[i];
 	Body& axle = *s_axles[i / 2].body;
@@ -445,17 +430,17 @@ static float tyreForces(int i)
 	const float vx = vel.Dot(lon), vy = vel.Dot(lat);
 	// Tyre pressure: carcass stiffness is part construction, mostly inflation. A softer tyre
 	// squashes further, so its contact patch (the chord at that deflection) gets longer.
-	const float inflation = s_tyrePressure / kNominalTyrePressure;
+	const float inflation = s_tyrePressure / p.nominalPressure;
 	const float stiffness = p.tyreStiffness * (0.3f + 0.7f * inflation);
 	const float depth = hit.mHit.mPenetrationDepth;
-	const float fz = std::max(0.0f, stiffness * depth - kDamping * vel.Dot(n));
-	const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * kWheelRadius * std::min(depth, kWheelRadius)));
+	const float fz = std::max(0.0f, stiffness * depth - p.verticalDamping * vel.Dot(n));
+	const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * p.wheelRadius * std::min(depth, p.wheelRadius)));
 	const RVec3 contact(hit.mHit.mContactPointOn2);
 	// Static scenery carries its surface in the user data (see addStatic); ground tiles have none.
 	const uint64 tag = s_physics->GetBodyInterfaceNoLock().GetUserData(hit.mHit.mBodyID2);
 	w.surface = tag && s_surfaceOverride < 0 ? int(tag - 1) : simSurfaceAt(float(contact.GetX()), float(contact.GetZ()));
 	const SurfaceInfo& ground = kSurfaces[w.surface];
-	const float vsx = w.omega * kWheelRadius - vx;
+	const float vsx = w.omega * p.wheelRadius - vx;
 
 	// Carcass deflection lags slip by the relaxation length. At speed it settles to the usual
 	// slip ratio / angle; at standstill it is a spring, so a braked truck holds instead of creeping.
@@ -464,10 +449,10 @@ static float tyreForces(int i)
 	w.u += kSimStep * (vsx - decay * w.u);
 	w.v += kSimStep * (-vy - decay * w.v);
 	float slip = std::sqrt(w.u * w.u + w.v * w.v) / sigma;
-	if (slip > kMaxSlip) {
-		w.u *= kMaxSlip / slip;
-		w.v *= kMaxSlip / slip;
-		slip = kMaxSlip;
+	if (slip > p.maxSlip) {
+		w.u *= p.maxSlip / slip;
+		w.v *= p.maxSlip / slip;
+		slip = p.maxSlip;
 	}
 	const float kappa = w.u / sigma, tanAlpha = w.v / sigma;
 
@@ -478,15 +463,15 @@ static float tyreForces(int i)
 	const float peak = mu * s_grip[i] * fz;
 	float fx = 0.0f, fy = 0.0f;
 	if (slip > 1e-6f) {
-		fx = peak * magicFormula(slip, kBx, kCx) * kappa / slip;
-		fy = peak * magicFormula(slip, kBy, kCy) * tanAlpha / slip;
+		fx = peak * magicFormula(slip, p.bx, p.cx) * kappa / slip;
+		fy = peak * magicFormula(slip, p.by, p.cy) * tanAlpha / slip;
 	}
 	// The carcass spring alone would rock a parked truck forever; damp it at crawling speed.
-	const float fade = std::max(0.0f, 1.0f - std::abs(vx) / kLowSpeed);
+	const float fade = std::max(0.0f, 1.0f - std::abs(vx) / p.lowSpeed);
 	if (fade > 0.0f) {
-		const float wheelMass = p.wheelInertia / (kWheelRadius * kWheelRadius);
-		fx += fade * kLowSpeedDamping * 2.0f * std::sqrt(peak * kBx * kCx / sigma * wheelMass) * vsx;
-		fy -= fade * kLowSpeedDamping * 2.0f * std::sqrt(peak * kBy * kCy / sigma * fz / kGravity) * vy;
+		const float wheelMass = p.wheelInertia / (p.wheelRadius * p.wheelRadius);
+		fx += fade * p.lowSpeedDamping * 2.0f * std::sqrt(peak * p.bx * p.cx / sigma * wheelMass) * vsx;
+		fy -= fade * p.lowSpeedDamping * 2.0f * std::sqrt(peak * p.by * p.cy / sigma * fz / kGravity) * vy;
 		const float f = std::sqrt(fx * fx + fy * fy);
 		if (f > peak) {
 			fx *= peak / f;
@@ -499,8 +484,8 @@ static float tyreForces(int i)
 	float compaction = 0.0f;
 	w.sinkage = 0.0f;
 	if (ground.soilStiffness > 0.0f) {
-		w.sinkage = fz / (kWheelWidth * patch * ground.soilStiffness);
-		compaction = 0.5f * kWheelWidth * ground.soilStiffness * w.sinkage * w.sinkage
+		w.sinkage = fz / (p.wheelWidth * patch * ground.soilStiffness);
+		compaction = 0.5f * p.wheelWidth * ground.soilStiffness * w.sinkage * w.sinkage
 			* std::clamp(vx / 0.3f, -1.0f, 1.0f); // faded in so a parked truck isn't pushed
 	}
 	axle.AddForce(n * fz + lon * (fx - compaction) + lat * fy, contact);
@@ -511,56 +496,42 @@ static float tyreForces(int i)
 	w.fx = fx;
 	// Rolling resistance (tyre hysteresis; more for a soft tyre) resists the wheel's spin, faded in over
 	// the first 0.1 m/s so it can't chatter.
-	const float rolling = ground.rollingResistance / std::sqrt(inflation) * fz * kWheelRadius
-		* std::clamp(w.omega * kWheelRadius / 0.1f, -1.0f, 1.0f);
-	return fx * kWheelRadius + rolling;
+	const float rolling = ground.rollingResistance / std::sqrt(inflation) * fz * p.wheelRadius
+		* std::clamp(w.omega * p.wheelRadius / 0.1f, -1.0f, 1.0f);
+	return fx * p.wheelRadius + rolling;
 }
 
 static float totalRatio()
 {
-	using namespace defender;
-	const float gear = s_gear > 0 ? kGears[s_gear - 1] : s_gear < 0 ? -kReverse : 0.0f;
+	const float gear = s_gear > 0 ? s_params.gears[s_gear - 1] : s_gear < 0 ? -s_params.reverse : 0.0f;
 	return gear * s_params.axleRatio * (s_lowRange ? s_params.transferLow : s_params.transferHigh);
 }
 
 static float engineTorque(float rpm, float throttle)
 {
-	using namespace defender;
-	// rpm, fraction of peak. Land Rover figures: 360 Nm at 2000 rpm, 90 kW (122 PS) at 3500, >= 85 % torque
-	// from 1500 and >= 90 % power from 2200 to 4350 rpm. 90 kW caps torque past 2000: it can't hold 360 Nm
-	// to 2500 (that's 94 kW), so power plateaus at 88-90 kW from 2500 to 3500. Below 1500 is a guess.
-	static constexpr float kCurve[][2] = {{0.0f, 0.5f}, {750.0f, 0.55f}, {1500.0f, 0.85f}, {2000.0f, 1.0f},
-		{2500.0f, 0.94f}, {3000.0f, 0.79f}, {3500.0f, 0.68f}, {4000.0f, 0.57f}, {4400.0f, 0.5f}};
-	constexpr int kPoints = sizeof(kCurve) / sizeof(kCurve[0]);
-	const float x = std::clamp(rpm, 0.0f, kMaxRpm);
+	const VehicleParams& p = s_params;
+	const float x = std::clamp(rpm, 0.0f, p.cutRpm);
 	int k = 1;
-	while (k < kPoints - 1 && kCurve[k][0] < x)
+	while (k < p.curvePoints - 1 && p.torqueCurve[k][0] < x)
 		++k;
-	const float t = (x - kCurve[k - 1][0]) / (kCurve[k][0] - kCurve[k - 1][0]);
-	const float curve = kCurve[k - 1][1] + t * (kCurve[k][1] - kCurve[k - 1][1]);
-	if (rpm >= kMaxRpm)
+	const float t = (x - p.torqueCurve[k - 1][0]) / (p.torqueCurve[k][0] - p.torqueCurve[k - 1][0]);
+	const float curve = p.torqueCurve[k - 1][1] + t * (p.torqueCurve[k][1] - p.torqueCurve[k - 1][1]);
+	if (rpm >= p.cutRpm)
 		throttle = 0.0f; // fuel cut at the limiter
-	// Motoring friction of the diesel: ~20% of peak torque at the limiter (verify).
-	const float drag = 0.2f * s_params.maxTorque * std::clamp((rpm - kIdleRpm) / (kMaxRpm - kIdleRpm), 0.0f, 1.0f);
-	return throttle * s_params.maxTorque * curve - (1.0f - throttle) * drag;
+	// Motoring friction of the diesel, rising to its share of peak torque at the limiter.
+	const float drag = p.motoringDrag * p.maxTorque * std::clamp((rpm - p.idleRpm) / (p.cutRpm - p.idleRpm), 0.0f, 1.0f);
+	return throttle * p.maxTorque * curve - (1.0f - throttle) * drag;
 }
 
-// Drivetrain: engine -> clutch -> MT82 -> LT230 centre diff -> open axle diffs -> wheels.
+// Drivetrain: engine -> clutch -> gearbox -> transfer (centre diff, or part-time) -> axle diffs -> wheels.
 // States are engine and wheel speeds; everything between is massless. The couplings are velocity
 // constraints solved with bounded impulses each step (projected Gauss-Seidel), so a locked centre
 // diff is rigid, and a slipping clutch or brake simply caps its impulse at its torque capacity.
 // Open diffs need no row of their own: the clutch row spreads its impulse equally to all four
-// wheels, which is exactly an open centre diff feeding two open axle diffs.
-constexpr float kClutchCapacity = 1.4f; // x max engine torque
-constexpr float kShiftTime = 0.25f;     // s with the clutch out for a gear change
+// wheels, which is exactly an open centre diff feeding two open axle diffs. A part-time box in 2H
+// spreads it over the rear wheels only; in 4H/4L the centre lock row ties the front prop to the
+// rear, which is the same thing as no centre diff. Axle diff locks tie left to right the same way.
 constexpr int kSolverIterations = 30;
-
-// Puma driver aids. ABS keeps braked wheels near peak grip; traction control (Land Rover's ETC)
-// brakes a spinning wheel. Thresholds are guesses at the real system's (verify).
-constexpr float kAbsSlip = 0.1f;      // target slip under ABS
-constexpr float kAbsMinSpeed = 2.0f;  // m/s; below this ABS lets the wheels lock to stop
-constexpr float kTcSlip = 0.15f;      // allowed spin over ground speed
-constexpr float kTcMinSlip = 0.5f;    // m/s of tread speed always allowed, so it can dig in
 
 static bool s_abs = true, s_tractionControl = true;
 static bool s_absActive, s_tcActive;
@@ -575,22 +546,27 @@ static float forwardSpeed();
 
 static void changeGear(int gear)
 {
-	gear = std::clamp(gear, -1, 6);
+	gear = std::clamp(gear, -1, s_params.gearCount);
 	if (gear != s_gear) {
 		s_gear = gear;
-		s_shiftTimer = kShiftTime;
+		s_shiftTimer = s_params.shiftTime;
 	}
 }
 
 static void drivetrain(float throttle, float brake, float handBrake, const float tyreTorque[kNumWheels])
 {
-	using namespace defender;
 	const VehicleParams& p = s_params;
 	constexpr float kRpm = 60.0f / (2.0f * JPH_PI);
 	const float ratio = totalRatio();
+	// 2H: the front axle turns free. ponytail: the hubs are treated as locked and the front diff,
+	// shafts and prop spun by the wheels add no drag (the SA V8 has auto hubs that free them in 2H).
+	const bool twoWheel = p.partTime && !s_centreDiffLocked;
 	float meanOmega = 0.0f;
-	for (const WheelState& w : s_wheels)
-		meanOmega += 0.25f * w.omega;
+	if (twoWheel)
+		meanOmega = 0.5f * (s_wheels[2].omega + s_wheels[3].omega);
+	else
+		for (const WheelState& w : s_wheels)
+			meanOmega += 0.25f * w.omega;
 	const float drivelineRpm = meanOmega * ratio * kRpm; // what the engine would turn with the clutch in
 	s_drivelineRpm = drivelineRpm;
 
@@ -600,22 +576,30 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// shift points works without hunting. Upshift a little under the limiter, which holds rpm below it.
 	s_shiftTimer = std::max(0.0f, s_shiftTimer - kSimStep);
 	if (!s_manual && s_shiftTimer == 0.0f && s_gear > 0) {
-		const float roadRpm = forwardSpeed() / kWheelRadius * ratio * kRpm;
-		const float upAt = std::min(p.shiftUpRpm, kMaxRpm - 150.0f);
-		if (s_gear < 6 && roadRpm > upAt && roadRpm * kGears[s_gear] / kGears[s_gear - 1] > p.shiftDownRpm + 100.0f)
+		const float roadRpm = forwardSpeed() / p.wheelRadius * ratio * kRpm;
+		const float upAt = std::min(p.shiftUpRpm, p.cutRpm - 150.0f);
+		if (s_gear < p.gearCount && roadRpm > upAt && roadRpm * p.gears[s_gear] / p.gears[s_gear - 1] > p.shiftDownRpm + 100.0f)
 			changeGear(s_gear + 1);
 		else if (s_gear > 1 && roadRpm < p.shiftDownRpm
-			&& roadRpm * kGears[s_gear - 2] / kGears[s_gear - 1] < upAt - 100.0f)
+			&& roadRpm * p.gears[s_gear - 2] / p.gears[s_gear - 1] < upAt - 100.0f)
 			changeGear(s_gear - 1);
 	}
 	const bool shifting = s_shiftTimer > 0.0f;
 
 	// Engine: torque curve, the driver lifts during a shift, and an idle governor keeps it running.
 	const float rpm = s_engineOmega * kRpm;
-	const float governor = std::clamp((kIdleRpm - rpm) / 100.0f, 0.0f, 1.0f);
+	const float governor = std::clamp((p.idleRpm - rpm) / 100.0f, 0.0f, 1.0f);
 	// The road-speed limiter eases the throttle off over the last 2 km/h.
-	const float limited = std::min(throttle, std::clamp((kSpeedLimitKmh - 3.6f * forwardSpeed()) / 2.0f, 0.0f, 1.0f));
-	const float te = engineTorque(rpm, std::max(shifting ? 0.0f : limited, governor));
+	const float limited = std::min(throttle, std::clamp((p.speedLimitKmh - 3.6f * forwardSpeed()) / 2.0f, 0.0f, 1.0f));
+	const float pedal = std::max(shifting ? 0.0f : limited, governor);
+	// Turbo lag: boost eases towards what this rpm and throttle hold steady; until it's there, the
+	// boost's share of the torque is missing.
+	const float steadyBoost = pedal * std::clamp(rpm / p.fullBoostRpm, 0.0f, 1.0f);
+	const float spool = steadyBoost > s_boost ? p.sound.spoolUp : p.sound.spoolDown;
+	s_boost += (steadyBoost - s_boost) * (1.0f - std::exp(-kSimStep / spool));
+	float te = engineTorque(rpm, pedal);
+	if (te > 0.0f)
+		te *= 1.0f - p.boostTorque * std::max(steadyBoost - s_boost, 0.0f);
 
 	// Unconstrained step: engine torque on the engine, tyre torque on the wheels.
 	float v[5] = {s_engineOmega + kSimStep * te / p.engineInertia};
@@ -631,7 +615,7 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		float target;  // velocity the row drives J v towards
 		float lambda;
 	};
-	Row rows[3 + kNumWheels];
+	Row rows[5 + kNumWheels];
 	int count = 0;
 
 	// Auto clutch: bites as the engine comes off idle, so it launches without stalling and a
@@ -639,15 +623,22 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// faster, for engine braking downhill; like a real manual left in gear, that idles along at
 	// idle speed once rolling. Out while shifting, in neutral, and near a stop.
 	s_clutch = ratio == 0.0f || shifting ? 0.0f
-		: std::max(smoothstep(kIdleRpm + 50.0f, kIdleRpm + 600.0f, rpm),
-			smoothstep(kIdleRpm - 200.0f, kIdleRpm + 50.0f, std::abs(drivelineRpm)));
+		: std::max(smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
+			smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm)));
 	if (s_clutch > 0.0f) {
-		const float q = -0.25f * ratio;
-		const float cap = s_clutch * kClutchCapacity * p.maxTorque * kSimStep;
-		rows[count++] = {{1.0f, q, q, q, q}, -cap, cap, 0.0f, 0.0f};
+		const float q = -0.25f * ratio, front = twoWheel ? 0.0f : q, rear = twoWheel ? 2.0f * q : q;
+		const float cap = s_clutch * p.clutchCapacity * p.maxTorque * kSimStep;
+		rows[count++] = {{1.0f, front, front, rear, rear}, -cap, cap, 0.0f, 0.0f};
 	}
 	if (s_centreDiffLocked) // front axle mean speed = rear axle mean speed
 		rows[count++] = {{0.0f, 0.5f, 0.5f, -0.5f, -0.5f}, -FLT_MAX, FLT_MAX, 0.0f, 0.0f};
+	if (s_frontLocked) // left wheel speed = right wheel speed
+		rows[count++] = {{0.0f, 1.0f, -1.0f, 0.0f, 0.0f}, -FLT_MAX, FLT_MAX, 0.0f, 0.0f};
+	if (s_rearLocked)
+		rows[count++] = {{0.0f, 0.0f, 0.0f, 1.0f, -1.0f}, -FLT_MAX, FLT_MAX, 0.0f, 0.0f};
+	// Toyota's diff locks switch ABS (and the traction control of the models that have it) off.
+	const bool locked = s_frontLocked || s_rearLocked;
+	const bool absOn = s_abs && !locked, tcOn = s_tractionControl && !locked;
 
 	// Wheel brakes. Plain: hold the wheel still up to the brake's torque. ABS and traction control
 	// work through the same brakes, as on the Puma: they only ever slow a wheel's spin, down to a
@@ -657,7 +648,7 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		aidRow[i] = -1;
 		const float maxImpulse = (i < 2 ? p.frontBrakeTorque : p.rearBrakeTorque) * kSimStep;
 		const float omega = v[i + 1];
-		const float rolling = s_wheels[i].hubSpeed / kWheelRadius; // spin with no slip
+		const float rolling = s_wheels[i].hubSpeed / p.wheelRadius; // spin with no slip
 		const float spin = omega >= 0.0f ? 1.0f : -1.0f;
 		auto slowTo = [&](float target, float limit) { // one-sided: against the spin, never past target
 			target = spin * std::max(0.0f, spin * target); // brakes stop a wheel, they can't reverse it
@@ -666,18 +657,18 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 			aidRow[i] = count++;
 		};
 		if (brake > 0.0f) {
-			if (s_abs && std::abs(s_wheels[i].hubSpeed) > kAbsMinSpeed) {
-				slowTo((1.0f - kAbsSlip) * rolling, brake * maxImpulse); // ABS: never below ~10% slip
+			if (absOn && std::abs(s_wheels[i].hubSpeed) > p.absMinSpeed) {
+				slowTo((1.0f - p.absSlip) * rolling, brake * maxImpulse); // ABS: never below ~10% slip
 			} else {
 				rows[count] = {{}, -brake * maxImpulse, brake * maxImpulse, 0.0f, 0.0f};
 				rows[count++].j[i + 1] = 1.0f;
 			}
-		} else if (s_tractionControl) {
+		} else if (tcOn) {
 			// Traction control: brake a wheel spinning well past the ground, so its open diff sends
 			// the torque to the other side instead. Allows enough slip to dig in when crawling.
 			// A wheel spinning against the ground's motion (rolling back on a hill start) still gets
 			// its minimum slip, rather than a target of zero that would brake it to a standstill.
-			slowTo(spin * (std::max(0.0f, spin * rolling) * (1.0f + kTcSlip) + kTcMinSlip / kWheelRadius), maxImpulse);
+			slowTo(spin * (std::max(0.0f, spin * rolling) * (1.0f + p.tcSlip) + p.tcMinSlip / p.wheelRadius), maxImpulse);
 		}
 	}
 	// The Defender handbrake is one drum on the transfer box's rear output: it stops the rear prop,
@@ -727,23 +718,37 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 
 static void steer(float input)
 {
-	using namespace defender;
 	// Ackermann: the inner wheel gets the full lock, the outer follows the same turn centre.
 	const float inner = std::abs(input) * DegreesToRadians(s_params.maxSteer);
-	const float outer = inner > 1e-4f ? std::atan(1.0f / (1.0f / std::tan(inner) + kTrack / kWheelbase)) : 0.0f;
+	const float outer = inner > 1e-4f ? std::atan(1.0f / (1.0f / std::tan(inner) + s_params.track / s_params.wheelbase)) : 0.0f;
 	// Steering right (+input) is a negative rotation about +Y; the right wheel (index 1) is inner.
 	const float left = input > 0.0f ? outer : inner, right = input > 0.0f ? inner : outer;
 	s_wheels[0].steer = -std::copysign(left, input);
 	s_wheels[1].steer = -std::copysign(right, input);
 }
 
+// The switches as the vehicle comes: high range, centre open (2H), lockers off, aids on where fitted.
+static int s_controlsFor; // the drivetrain and aids they were set for
+static int controlsKey(const VehicleParams& p)
+{
+	return p.partTime | p.frontLocker << 1 | p.rearLocker << 2 | p.absAid << 3 | p.tcAid << 5;
+}
+
+static void resetControls()
+{
+	s_lowRange = s_centreDiffLocked = s_frontLocked = s_rearLocked = false;
+	s_abs = s_params.absAid == VehicleParams::kAidOn;
+	s_tractionControl = s_params.tcAid == VehicleParams::kAidOn;
+	s_controlsFor = controlsKey(s_params);
+}
+
 void simInit()
 {
 	// A fresh world: default params and controls, whatever the last run left behind.
 	s_params = {};
-	s_manual = s_lowRange = s_centreDiffLocked = false;
-	s_abs = s_tractionControl = true;
-	s_tyrePressure = kNominalTyrePressure;
+	s_manual = false;
+	resetControls();
+	s_tyrePressure = s_params.nominalPressure;
 	s_surfaceOverride = -1;
 	std::fill(std::begin(s_grip), std::end(s_grip), 1.0f);
 
@@ -843,22 +848,52 @@ void simStep(const DriverInput& input)
 
 void simToggleLowRange()
 {
+	if (s_params.partTime) {
+		// Toyota: stop to shift into or out of L4 (approximated as under 2 km/h). The lever goes from 2H
+		// or 4H to 4L, and from 4L back to 4H.
+		if (std::abs(forwardSpeed()) * 3.6f > 2.0f)
+			return;
+		s_centreDiffLocked = true;
+	}
+	if (s_lowRange) // the diff locks only work in low
+		s_frontLocked = s_rearLocked = false;
 	s_lowRange = !s_lowRange;
 }
 
 void simToggleCentreDiffLock()
 {
+	// Part-time: 2H <-> 4H on the move with the hubs locked, up to 100 km/h (a 79 fleet driving guide's figure
+	// for it); 4L comes out through the range lever, not this.
+	if (s_params.partTime && (s_lowRange || std::abs(forwardSpeed()) * 3.6f > 100.0f))
+		return;
 	s_centreDiffLocked = !s_centreDiffLocked;
+}
+
+// ponytail: engaging is instant below 8 km/h; the real actuator waits for the dog teeth to line up.
+void simToggleRearLocker()
+{
+	if (s_rearLocked)
+		s_rearLocked = s_frontLocked = false;
+	else if (s_params.rearLocker && s_lowRange && std::abs(forwardSpeed()) * 3.6f < 8.0f)
+		s_rearLocked = true;
+}
+
+void simToggleFrontLocker()
+{
+	if (s_frontLocked)
+		s_frontLocked = false;
+	else if (s_params.frontLocker && s_rearLocked && std::abs(forwardSpeed()) * 3.6f < 8.0f)
+		s_frontLocked = true;
 }
 
 void simToggleAbs()
 {
-	s_abs = !s_abs;
+	s_abs = !s_abs && s_params.absAid != VehicleParams::kAidNone;
 }
 
 void simToggleTractionControl()
 {
-	s_tractionControl = !s_tractionControl;
+	s_tractionControl = !s_tractionControl && s_params.tcAid != VehicleParams::kAidNone;
 }
 
 void simToggleManual()
@@ -938,7 +973,7 @@ void simRemoveStatic(uint32_t handle)
 
 void simPlace(float x, float z, float yawDeg)
 {
-	using namespace defender;
+	const VehicleParams& p = s_params;
 	// Sit the chassis on the slope under the four wheels, so the tyres land together.
 	const float yaw = DegreesToRadians(yawDeg);
 	const float fx = std::sin(yaw), fz = std::cos(yaw); // forward on the ground plane
@@ -946,19 +981,19 @@ void simPlace(float x, float z, float yawDeg)
 	auto ground = [&](float along, float across) {
 		return simTerrainHeight(x + fx * along + lx * across, z + fz * along + lz * across);
 	};
-	const float rearAxleZ = kFrontAxleZ - kWheelbase, half = 0.5f * kTrack;
-	const float fl = ground(kFrontAxleZ, half), fr = ground(kFrontAxleZ, -half);
+	const float rearAxleZ = p.frontAxleOffset - p.wheelbase, half = 0.5f * p.track;
+	const float fl = ground(p.frontAxleOffset, half), fr = ground(p.frontAxleOffset, -half);
 	const float rl = ground(rearAxleZ, half), rr = ground(rearAxleZ, -half);
-	const Vec3 forwardAxis = Vec3(fx * kWheelbase, 0.5f * (fl + fr - rl - rr), fz * kWheelbase).Normalized();
-	const Vec3 leftAxis0 = Vec3(lx * kTrack, 0.5f * (fl + rl - fr - rr), lz * kTrack).Normalized();
+	const Vec3 forwardAxis = Vec3(fx * p.wheelbase, 0.5f * (fl + fr - rl - rr), fz * p.wheelbase).Normalized();
+	const Vec3 leftAxis0 = Vec3(lx * p.track, 0.5f * (fl + rl - fr - rr), lz * p.track).Normalized();
 	const Vec3 up = forwardAxis.Cross(leftAxis0).Normalized();
 	const Vec3 left = up.Cross(forwardAxis);
 	const Quat rot = Mat44(Vec4(left, 0), Vec4(up, 0), Vec4(forwardAxis, 0), Vec4(0, 0, 0, 1)).GetQuaternion();
 	// The wheels' plane passes through their mean height midway between the axles; the body
 	// centre sits ride height above that plane, plus a little drop.
-	const float midAlong = 0.5f * (kFrontAxleZ + rearAxleZ);
+	const float midAlong = 0.5f * (p.frontAxleOffset + rearAxleZ);
 	const RVec3 mid(x + fx * midAlong, 0.25f * (fl + fr + rl + rr), z + fz * midAlong);
-	const RVec3 pos = mid - forwardAxis * midAlong + up * (kBodyCentreHeight + 0.1f);
+	const RVec3 pos = mid - forwardAxis * midAlong + up * (p.bodyCentreHeight + 0.1f);
 
 	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
 	const RMat44 frame = RMat44::sRotationTranslation(rot, pos);
@@ -972,7 +1007,8 @@ void simPlace(float x, float z, float yawDeg)
 	// Stop the drivetrain too, or spinning wheels drive the truck off after the reset.
 	for (WheelState& w : s_wheels)
 		w.omega = w.u = w.v = 0.0f;
-	s_engineOmega = kIdleRpm * 2.0f * JPH_PI / 60.0f;
+	s_engineOmega = p.idleRpm * 2.0f * JPH_PI / 60.0f;
+	s_boost = 0.0f;
 	s_gear = 0; // neutral, so it lands without driving off
 	s_shiftTimer = 0.0f;
 }
@@ -998,10 +1034,65 @@ void simApplyParams()
 	const RVec3 pos = chassis.GetTranslation();
 	destroyVehicle();
 	createVehicle();
+	if (controlsKey(s_params) != s_controlsFor) // another drivetrain or other aids: start it as it comes
+		resetControls();
 	for (auto& [key, t] : s_tiles)
 		if (!t->body.IsInvalid())
 			s_physics->GetBodyInterfaceNoLock().SetFriction(t->body, s_params.surfaceMu);
 	simPlace(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())));
+}
+
+// The vehicle file: kParams' scalars at their dotted paths, plus the arrays and words below.
+static constexpr const char* kArrays[] = {"body.inertiaHalfExtents", "body.shapes", "suspension.axleHalfExtents", "engine.torqueCurve",
+	"transmission.gears", "sound.engine.cylinders", "sound.engine.type", "drivetrain.type", "drivetrain.frontLocker",
+	"drivetrain.rearLocker", "aids.abs", "aids.tractionControl"};
+static constexpr const char* kAidWords[] = {"none", "off", "on"}; // VehicleParams::Aid
+
+static const Json& lookup(const Json& root, const char* path)
+{
+	const Json* j = &root;
+	for (const char* dot; (dot = std::strchr(path, '.')); path = dot + 1)
+		j = &(*j)[std::string(path, dot).c_str()];
+	return (*j)[path];
+}
+
+static void warnUnknown(const Json& object, const std::string& prefix, const char* file)
+{
+	for (const Json& item : object.items) {
+		const std::string at = prefix + item.key;
+		bool known = at == "name" || at == "model";
+		for (const ParamInfo& info : kParams)
+			known |= at == info.path || (prefix.empty() && info.legacy && at == info.legacy);
+		for (const char* array : kArrays)
+			known |= at == array;
+		if (!known && item.type == Json::kObject)
+			warnUnknown(item, at + ".", file);
+		else if (!known)
+			std::fprintf(stderr, "%s: unknown key %s\n", file, at.c_str());
+	}
+}
+
+// Numbers only, all present; false (and a warning) otherwise.
+static bool readNumbers(const Json& j, float* out, size_t count, const char* file, const char* what)
+{
+	bool ok = j.type == Json::kArray && j.items.size() == count;
+	for (size_t i = 0; ok && i < count; ++i)
+		ok = j[i].type == Json::kNumber && std::isfinite(j[i].number);
+	if (!ok) {
+		std::fprintf(stderr, "%s: %s wants %zu numbers\n", file, what, count);
+		return false;
+	}
+	for (size_t i = 0; i < count; ++i)
+		out[i] = float(j[i].number);
+	return true;
+}
+
+static void readBox(const Json& root, const char* path, float out[3], const char* file)
+{
+	float box[3];
+	if (lookup(root, path).type != Json::kNull && readNumbers(lookup(root, path), box, 3, file, path))
+		for (int i = 0; i < 3; ++i)
+			out[i] = std::clamp(box[i], 0.01f, 5.0f);
 }
 
 bool simLoadParams(const char* path)
@@ -1011,44 +1102,272 @@ bool simLoadParams(const char* path)
 		return false;
 	std::stringstream buffer;
 	buffer << file.rdbuf();
-	const std::string text = buffer.str();
-
-	// ponytail: key search over a flat object, not a JSON parser; nested values need a real one.
+	const Json root = Json::parse(buffer.str());
+	if (root.type != Json::kObject) {
+		std::fprintf(stderr, "%s: not a JSON object, ignored\n", path);
+		return false;
+	}
+	warnUnknown(root, "", path);
+	VehicleParams& p = s_params;
+	if (root["name"].type == Json::kString)
+		std::strncpy(p.name, root["name"].str(), sizeof(p.name) - 1);
+	if (root["model"].type == Json::kString)
+		std::strncpy(p.model, root["model"].str(), sizeof(p.model) - 1);
+	bool legacy = false;
 	for (const ParamInfo& info : kParams) {
-		const std::string key = std::string("\"") + info.name + "\"";
-		size_t at = text.find(key);
-		if (at == std::string::npos || (at = text.find(':', at + key.size())) == std::string::npos)
+		const Json* j = &lookup(root, info.path);
+		if (j->type == Json::kNull && info.legacy && root[info.legacy].type != Json::kNull) {
+			j = &root[info.legacy];
+			legacy = true;
+		}
+		if (j->type == Json::kNull)
 			continue;
-		const char* start = text.c_str() + at + 1;
-		char* end;
-		const float value = std::strtof(start, &end);
-		if (end == start || !std::isfinite(value)) {
-			std::fprintf(stderr, "%s: %s is not a number\n", path, info.name);
+		const float value = j->type == Json::kNumber ? float(j->number) : NAN;
+		if (!std::isfinite(value)) {
+			std::fprintf(stderr, "%s: %s is not a number\n", path, info.path);
 			continue;
 		}
 		if (value < info.min || value > info.max)
-			std::fprintf(stderr, "%s: %s = %g clamped to [%g, %g]\n", path, info.name, value, info.min, info.max);
-		s_params.*info.field = std::clamp(value, info.min, info.max);
+			std::fprintf(stderr, "%s: %s = %g clamped to [%g, %g]\n", path, info.path, value, info.min, info.max);
+		paramRef(p, info) = std::clamp(value, info.min, info.max);
+	}
+	if (legacy)
+		std::fprintf(stderr, "%s: old flat params file, read anyway; saving writes the grouped form\n", path);
+	readBox(root, "body.inertiaHalfExtents", p.halfExtents, path);
+	readBox(root, "suspension.axleHalfExtents", p.axleHalfExtents, path);
+	// Collider boxes: centre, halfExtents and an optional rotation each. All of them or none.
+	if (const Json& shapes = root["body"]["shapes"]; shapes.type != Json::kNull) {
+		BodyShape boxes[VehicleParams::kMaxShapes] = {};
+		const int n = int(shapes.items.size());
+		bool ok = n >= 1 && n <= VehicleParams::kMaxShapes;
+		for (int i = 0; ok && i < n; ++i) {
+			BodyShape& b = boxes[i];
+			ok = readNumbers(shapes[i]["centre"], b.centre, 3, path, "body.shapes centre")
+				&& readNumbers(shapes[i]["halfExtents"], b.halfExtents, 3, path, "body.shapes halfExtents")
+				&& (shapes[i]["rotation"].type == Json::kNull
+					|| readNumbers(shapes[i]["rotation"], b.rotation, 3, path, "body.shapes rotation"));
+			for (int k = 0; ok && k < 3; ++k)
+				ok = b.halfExtents[k] > 0.0f && std::abs(b.centre[k]) < 10.0f;
+		}
+		if (ok) {
+			std::copy(std::begin(boxes), std::end(boxes), p.shapes);
+			p.shapeCount = n;
+		} else {
+			std::fprintf(stderr, "%s: body.shapes wants 1-%d boxes of centre, positive halfExtents and an optional"
+				" rotation; ignored\n", path, VehicleParams::kMaxShapes);
+		}
+	}
+
+	// Torque curve: [rpm, fraction of peak] pairs, rpm rising. All of it or none.
+	if (const Json& curve = root["engine"]["torqueCurve"]; curve.type != Json::kNull) {
+		float points[VehicleParams::kMaxCurvePoints][2];
+		const int n = int(curve.items.size());
+		bool ok = curve.type == Json::kArray && n >= 2 && n <= VehicleParams::kMaxCurvePoints;
+		for (int i = 0; ok && i < n; ++i)
+			ok = readNumbers(curve[i], points[i], 2, path, "engine.torqueCurve point") && points[i][1] >= 0.0f
+				&& points[i][1] <= 1.5f && (i == 0 || points[i][0] > points[i - 1][0]);
+		if (ok) {
+			std::copy(&points[0][0], &points[0][0] + 2 * n, &p.torqueCurve[0][0]);
+			std::fill(&p.torqueCurve[0][0] + 2 * n, &p.torqueCurve[0][0] + 2 * VehicleParams::kMaxCurvePoints, 0.0f);
+			p.curvePoints = n;
+		} else {
+			std::fprintf(stderr, "%s: engine.torqueCurve wants 2-%d [rpm, 0..1.5] points, rpm rising; ignored\n", path,
+				VehicleParams::kMaxCurvePoints);
+		}
+	}
+	// Gears: 1-10 forward ratios, positive and falling.
+	if (const Json& gears = root["transmission"]["gears"]; gears.type != Json::kNull) {
+		float ratios[VehicleParams::kMaxGears] = {};
+		const int n = int(gears.items.size());
+		bool ok = n >= 1 && n <= VehicleParams::kMaxGears && readNumbers(gears, ratios, size_t(n), path, "transmission.gears");
+		for (int i = 0; ok && i < n; ++i)
+			ok = ratios[i] > 0.0f && (i == 0 || ratios[i] < ratios[i - 1]);
+		if (ok) {
+			std::copy(std::begin(ratios), std::end(ratios), p.gears);
+			p.gearCount = n;
+		} else {
+			std::fprintf(stderr, "%s: transmission.gears wants 1-%d ratios, positive and falling; ignored\n", path,
+				VehicleParams::kMaxGears);
+		}
+	}
+	// Engine sound: "cylinders" holds each one's strike level, so its length is the cylinder count.
+	if (!lookup(root, "sound.engine.type").is("synth") && lookup(root, "sound.engine.type").type != Json::kNull)
+		std::fprintf(stderr, "%s: sound.engine.type: only \"synth\" so far\n", path);
+	if (const Json& cylinders = lookup(root, "sound.engine.cylinders"); cylinders.type != Json::kNull) {
+		float levels[EngineSound::kMaxCylinders] = {};
+		const int n = int(cylinders.items.size());
+		if (n >= 1 && n <= EngineSound::kMaxCylinders && readNumbers(cylinders, levels, size_t(n), path, "sound.engine.cylinders")) {
+			for (float& level : levels)
+				level = std::clamp(level, 0.0f, 3.0f);
+			std::copy(std::begin(levels), std::end(levels), p.sound.cylinderLevels);
+			p.sound.cylinders = n;
+		} else {
+			std::fprintf(stderr, "%s: sound.engine.cylinders wants 1-%d strike levels; ignored\n", path, EngineSound::kMaxCylinders);
+		}
+	}
+	// Drivetrain type, lockers fitted, and the aids as words.
+	if (const Json& type = lookup(root, "drivetrain.type"); type.is("permanent") || type.is("partTime"))
+		p.partTime = type.is("partTime");
+	else if (type.type != Json::kNull)
+		std::fprintf(stderr, "%s: drivetrain.type wants \"permanent\" or \"partTime\"; ignored\n", path);
+	for (auto [key, fitted] : {std::pair{"drivetrain.frontLocker", &p.frontLocker}, {"drivetrain.rearLocker", &p.rearLocker}}) {
+		if (const Json& j = lookup(root, key); j.type == Json::kBool)
+			*fitted = j.number != 0.0;
+		else if (j.type != Json::kNull)
+			std::fprintf(stderr, "%s: %s wants true or false; ignored\n", path, key);
+	}
+	for (auto [key, aid] : {std::pair{"aids.abs", &p.absAid}, {"aids.tractionControl", &p.tcAid}}) {
+		const Json& j = lookup(root, key);
+		int k = 0;
+		while (k < 3 && !j.is(kAidWords[k]))
+			++k;
+		if (k < 3)
+			*aid = VehicleParams::Aid(k);
+		else if (j.type != Json::kNull)
+			std::fprintf(stderr, "%s: %s wants \"on\", \"off\" or \"none\"; ignored\n", path, key);
+	}
+	if (p.cutRpm < p.idleRpm + 500.0f) {
+		std::fprintf(stderr, "%s: engine.cutRpm %g too close to idleRpm %g, raised\n", path, p.cutRpm, p.idleRpm);
+		p.cutRpm = p.idleRpm + 500.0f;
 	}
 	return true;
 }
 
-bool simSaveParams(const char* path)
+static Json& member(Json& object, const char* path)
 {
-	FILE* f = std::fopen(path, "w");
-	if (!f)
-		return false;
-	std::fprintf(f, "{\n");
-	for (size_t i = 0; i < std::size(kParams); ++i) {
+	Json* j = &object;
+	for (const char* p = path;;) {
+		const char* dot = std::strchr(p, '.');
+		const std::string key = dot ? std::string(p, dot) : std::string(p);
+		j->type = Json::kObject;
+		auto it = std::find_if(j->items.begin(), j->items.end(), [&](const Json& item) { return item.key == key; });
+		if (it == j->items.end()) {
+			j->items.emplace_back();
+			j->items.back().key = key;
+			it = j->items.end() - 1;
+		}
+		j = &*it;
+		if (!dot)
+			return *j;
+		p = dot + 1;
+	}
+}
+
+static void setNumbers(Json& j, const float* values, int count)
+{
+	j.type = Json::kArray;
+	for (int i = 0; i < count; ++i) {
+		j.items.emplace_back();
+		j.items.back().type = Json::kNumber;
+		j.items.back().number = values[i];
+	}
+}
+
+// Objects one member a line, arrays on one line; an array of objects has one object a line.
+static void writeJson(FILE* f, const Json& j, int indent, bool oneLine = false)
+{
+	if (j.type == Json::kNumber) {
 		// Short for the values people type, but exact for slider values that need all 9 digits.
-		const float value = s_params.*kParams[i].field;
+		const float value = float(j.number);
 		char text[32];
 		std::snprintf(text, sizeof(text), "%.7g", value);
 		if (std::strtof(text, nullptr) != value)
 			std::snprintf(text, sizeof(text), "%.9g", value);
-		std::fprintf(f, "  \"%s\": %s%s\n", kParams[i].name, text, i + 1 < std::size(kParams) ? "," : "");
+		std::fputs(text, f);
+	} else if (j.type == Json::kString) {
+		std::fprintf(f, "\"%s\"", j.string.c_str());
+	} else if (j.type == Json::kBool) {
+		std::fputs(j.number != 0.0 ? "true" : "false", f);
+	} else if (j.type == Json::kArray && !j.items.empty() && j.items[0].type == Json::kObject) {
+		std::fputs("[\n", f);
+		for (size_t i = 0; i < j.items.size(); ++i) {
+			std::fprintf(f, "%*s", indent + 2, "");
+			writeJson(f, j.items[i], indent + 2, true);
+			std::fputs(i + 1 < j.items.size() ? ",\n" : "\n", f);
+		}
+		std::fprintf(f, "%*s]", indent, "");
+	} else if (j.type == Json::kArray) {
+		std::fputc('[', f);
+		for (size_t i = 0; i < j.items.size(); ++i) {
+			std::fputs(i ? ", " : "", f);
+			writeJson(f, j.items[i], indent);
+		}
+		std::fputc(']', f);
+	} else if (j.type == Json::kObject && oneLine) {
+		std::fputc('{', f);
+		for (size_t i = 0; i < j.items.size(); ++i) {
+			std::fprintf(f, "%s\"%s\": ", i ? ", " : "", j.items[i].key.c_str());
+			writeJson(f, j.items[i], indent, true);
+		}
+		std::fputc('}', f);
+	} else if (j.type == Json::kObject) {
+		std::fputs("{\n", f);
+		for (size_t i = 0; i < j.items.size(); ++i) {
+			std::fprintf(f, "%*s\"%s\": ", indent + 2, "", j.items[i].key.c_str());
+			writeJson(f, j.items[i], indent + 2);
+			std::fputs(i + 1 < j.items.size() ? ",\n" : "\n", f);
+		}
+		std::fprintf(f, "%*s}", indent, "");
 	}
-	std::fprintf(f, "}\n");
+}
+
+bool simSaveParams(const char* path)
+{
+	VehicleParams& p = s_params;
+	Json root;
+	member(root, "name").type = Json::kString;
+	member(root, "name").string = p.name;
+	member(root, "model").type = Json::kString;
+	member(root, "model").string = p.model;
+	for (const ParamInfo& info : kParams) {
+		Json& j = member(root, info.path);
+		j.type = Json::kNumber;
+		j.number = paramRef(p, info);
+	}
+	setNumbers(member(root, "body.inertiaHalfExtents"), p.halfExtents, 3);
+	Json& shapes = member(root, "body.shapes");
+	shapes.type = Json::kArray;
+	shapes.items.resize(size_t(p.shapeCount));
+	for (int i = 0; i < p.shapeCount; ++i) {
+		const BodyShape& b = p.shapes[i];
+		setNumbers(member(shapes.items[size_t(i)], "centre"), b.centre, 3);
+		setNumbers(member(shapes.items[size_t(i)], "halfExtents"), b.halfExtents, 3);
+		if (b.rotation[0] != 0.0f || b.rotation[1] != 0.0f || b.rotation[2] != 0.0f)
+			setNumbers(member(shapes.items[size_t(i)], "rotation"), b.rotation, 3);
+	}
+	setNumbers(member(root, "suspension.axleHalfExtents"), p.axleHalfExtents, 3);
+	Json& curve = member(root, "engine.torqueCurve");
+	curve.type = Json::kArray;
+	curve.items.resize(size_t(p.curvePoints));
+	for (int i = 0; i < p.curvePoints; ++i)
+		setNumbers(curve.items[size_t(i)], p.torqueCurve[i], 2);
+	setNumbers(member(root, "transmission.gears"), p.gears, p.gearCount);
+	setNumbers(member(root, "sound.engine.cylinders"), p.sound.cylinderLevels, p.sound.cylinders);
+	Json& engine = member(root, "sound.engine");
+	member(engine, "type").type = Json::kString;
+	member(engine, "type").string = "synth"; // the only kind so far
+	std::rotate(engine.items.begin(), engine.items.end() - 1, engine.items.end()); // type first
+	Json& aids = member(root, "aids");
+	member(aids, "abs").type = Json::kString;
+	member(aids, "abs").string = kAidWords[p.absAid];
+	member(aids, "tractionControl").type = Json::kString;
+	member(aids, "tractionControl").string = kAidWords[p.tcAid];
+	std::rotate(aids.items.begin(), aids.items.end() - 2, aids.items.end()); // switches first
+	Json& drivetrain = member(root, "drivetrain");
+	member(drivetrain, "type").type = Json::kString;
+	member(drivetrain, "type").string = p.partTime ? "partTime" : "permanent";
+	member(drivetrain, "frontLocker").type = Json::kBool;
+	member(drivetrain, "frontLocker").number = p.frontLocker;
+	member(drivetrain, "rearLocker").type = Json::kBool;
+	member(drivetrain, "rearLocker").number = p.rearLocker;
+	const auto brakes = std::find_if(root.items.begin(), root.items.end(), [](const Json& j) { return j.key == "brakes"; });
+	std::rotate(brakes, root.items.end() - 1, root.items.end()); // after the transmission
+
+	FILE* f = std::fopen(path, "w");
+	if (!f)
+		return false;
+	writeJson(f, root, 0);
+	std::fputc('\n', f);
 	return std::fclose(f) == 0;
 }
 
@@ -1078,16 +1397,18 @@ static float articulation(int a)
 
 SimStatus simStatus()
 {
+	const bool locked = s_frontLocked || s_rearLocked; // switches ABS and TC off
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
-		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs, s_tractionControl, s_absActive,
-		s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts, s_axleContacts};
+		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
+		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
+		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)
 {
 	const WheelState& w = s_wheels[wheel];
-	return {w.contact, w.fz, w.kappa, RadiansToDegrees(w.alpha), w.fx * kWheelRadius, w.travel,
-		w.omega * kWheelRadius, w.hubSpeed, w.surface, w.sinkage};
+	return {w.contact, w.fz, w.kappa, RadiansToDegrees(w.alpha), w.fx * s_params.wheelRadius, w.travel,
+		w.omega * s_params.wheelRadius, w.hubSpeed, w.surface, w.sinkage};
 }
 
 void simBodyTransform(float out[16])

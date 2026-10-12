@@ -17,6 +17,8 @@ void settingsPreset(int level)
 {
 	GraphicsSettings preset;
 	preset.showStats = s_settings.showStats;
+	preset.timeOfDay = s_settings.timeOfDay;
+	preset.sound = s_settings.sound;
 	preset.resolution = level == 0 ? 0 : 2;
 	preset.antiAliasing = std::min(level, 2); // 8x is menu-only: ~+9 ms GPU on High in the valley, too much for any preset
 	preset.shadows = level > 0;
@@ -44,6 +46,8 @@ bool settingsLoad(const char* path)
 	s.foliageDetail = level("foliageDetail", s.foliageDetail, 2);
 	s.viewDistance = level("viewDistance", s.viewDistance, 2);
 	s.showStats = j["showStats"].num(s.showStats) != 0.0f;
+	s.timeOfDay = level("timeOfDay", s.timeOfDay, 24);
+	s.sound = j["sound"].num(s.sound) != 0.0f;
 	return true;
 }
 
@@ -55,9 +59,9 @@ bool settingsSave(const char* path)
 	const GraphicsSettings& s = s_settings;
 	std::fprintf(f,
 		"{\n  \"resolution\": %d,\n  \"antiAliasing\": %d,\n  \"vsync\": %s,\n  \"frameCap\": %d,\n  \"shadows\": %s,\n"
-		"  \"terrainDetail\": %d,\n  \"foliageDetail\": %d,\n  \"viewDistance\": %d,\n  \"showStats\": %s\n}\n",
+		"  \"terrainDetail\": %d,\n  \"foliageDetail\": %d,\n  \"viewDistance\": %d,\n  \"showStats\": %s,\n  \"timeOfDay\": %d,\n  \"sound\": %s\n}\n",
 		s.resolution, s.antiAliasing, s.vsync ? "true" : "false", s.frameCap, s.shadows ? "true" : "false", s.terrainDetail,
-		s.foliageDetail, s.viewDistance, s.showStats ? "true" : "false");
+		s.foliageDetail, s.viewDistance, s.showStats ? "true" : "false", s.timeOfDay, s.sound ? "true" : "false");
 	return std::fclose(f) == 0;
 }
 

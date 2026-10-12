@@ -18,10 +18,13 @@ void main()
 	albedo *= mix(0.35, 1.0, smoothstep(0.0, 0.7, t)); // darker towards the root: the clump shades itself
 	// Lit through the lighting state only: a soft normal halfway to up (a clump, not a card), the
 	// sun with cascaded shadows, the sky/ground ambient, and light through the blades when the sun
-	// is behind them (strongest at a low sun). Headlights will add their spot terms to `light` here.
+	// is behind them (strongest at a low sun). And the headlights.
 	vec3 soft = normalize(n + vec3(0.0, 1.0, 0.0));
 	float visible = sunVisibility(v_worldPos, vec3(0.0, 1.0, 0.0));
 	vec3 light = u_sunColor * max(dot(soft, u_sun.xyz), 0.0) * visible + ambientLight(soft);
 	light += u_sunColor * visible * pow(max(dot(-toEye, u_sun.xyz), 0.0), 4.0) * t * 0.8;
+	// The headlights as on flat ground: the terrain beyond the blades is lit that way, so the beam
+	// has no edge where the field thins out.
+	light += headlights(vec3(0.0, 1.0, 0.0), v_worldPos);
 	gl_FragColor = vec4(applyFog(albedo * light, v_worldPos), 1.0);
 }

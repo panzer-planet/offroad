@@ -461,7 +461,7 @@ static void buildBounds()
 	}
 }
 
-// ponytail: key search over a flat object (as simLoadParams); nested values need a real parser.
+// ponytail: key search over a flat object; nested values need a real parser (json.h).
 static const char* jsonValue(const std::string& text, const char* key)
 {
 	const std::string quoted = std::string("\"") + key + "\"";
@@ -548,6 +548,8 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_demOffset = jsonNumber(text, "heightOffset", 0.0f);
 	const float scale = jsonNumber(text, "heightScale", 1.0f);
 	s_map.spawnHeading = jsonNumber(text, "heading", 0.0f);
+	s_map.lat = jsonNumber(text, "lat", s_map.lat);
+	s_map.lon = jsonNumber(text, "lon", s_map.lon);
 	if (const char* spawn = jsonValue(text, "spawn")) {
 		char* end;
 		spawn = std::strchr(spawn, '[');

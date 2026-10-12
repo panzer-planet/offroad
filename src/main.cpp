@@ -8,10 +8,12 @@
 #include "scenery.h"
 #include "settings.h"
 #include "sim.h"
+#include "sky.h"
 #include "terrain.h"
 #include "ui.h"
 #include "world.h"
 
+#include <bx/math.h>
 #include <bx/platform.h>
 
 #define GLFW_INCLUDE_NONE
@@ -33,6 +35,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 static void* nativeWindow(GLFWwindow* w)
@@ -81,29 +84,27 @@ static float approach(float value, float target, float maxDelta)
 
 int main(int argc, char** argv)
 {
-	// --map <name>: a folder in assets/maps, or the procedural testground (default until stage 6).
+	// No --map: the title screen picks the map and vehicle.
+	// --map <name>: a folder in assets/maps, or the procedural testground.
 	// --spawn <x> <z>: start somewhere else on the map (metres from its centre), for looking around.
-	const char* mapName = "testground";
+	// --vehicle <id>: vehicles/<id>/vehicle.json (default the Defender).
+	std::string mapName = "sani";
+	bool title = true;
+	std::string vehicle = "defender110";
 	bool customSpawn = false;
 	float spawnX = 0.0f, spawnZ = 0.0f;
 	for (int i = 1; i + 1 < argc; ++i) {
-		if (std::string(argv[i]) == "--map")
+		if (std::string(argv[i]) == "--map") {
 			mapName = argv[++i];
+			title = false;
+		}
+		else if (std::string(argv[i]) == "--vehicle")
+			vehicle = argv[++i];
 		else if (std::string(argv[i]) == "--spawn" && i + 2 < argc) {
 			customSpawn = true;
 			spawnX = std::strtof(argv[++i], nullptr);
 			spawnZ = std::strtof(argv[++i], nullptr);
 		}
-	}
-	if (!worldLoad(mapName, OFFROAD_MAP_DIR))
-		return 1;
-	MapInfo map = worldMap();
-	const bool proving = std::strcmp(map.name, "proving") == 0;
-	bool course = !map.real && !proving; // the testground circuit, its markers and the autopilot
-	if (customSpawn) {
-		map.spawnX = spawnX;
-		map.spawnZ = spawnZ;
-		course = false; // no course here either way
 	}
 	if (!glfwInit()) {
 		std::fprintf(stderr, "glfwInit failed\n");
@@ -154,9 +155,76 @@ int main(int argc, char** argv)
 	}
 
 	simInit();
+	// Before vehicles/, the Defender's numbers lived in a flat params/defender.json: read it once.
+	if (simLoadParams(OFFROAD_OLD_PARAMS_FILE)) {
+		std::fprintf(stderr, "%s is now %s: moved it there\n", OFFROAD_OLD_PARAMS_FILE, OFFROAD_VEHICLE_DIR "defender110/vehicle.json");
+		simSaveParams(OFFROAD_VEHICLE_DIR "defender110/vehicle.json");
+		std::rename(OFFROAD_OLD_PARAMS_FILE, OFFROAD_OLD_PARAMS_FILE ".old");
+	}
 	glfwSetScrollCallback(window, onScroll);
-	uiInit(window, OFFROAD_PARAMS_FILE);
+	uiInit(window, (OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
 	uiSetRenderSize(width, height);
+
+	// The title screen: the sky over Sani right now behind a map and vehicle picker.
+	if (title) {
+		const std::string startVehicle = vehicle;
+		UiAction chosen = UiAction::None;
+		GraphicsSettings saved = settings();
+		while (chosen == UiAction::None && !glfwWindowShouldClose(window)) {
+			const double frameStart = glfwGetTime();
+			glfwPollEvents();
+			// The Graphics page works here too: resolution, MSAA and vsync apply live, and are saved.
+			int w, h;
+			renderSize(w, h);
+			if (w > 0 && h > 0 && (w != width || h != height)) {
+				width = w;
+				height = h;
+				renderResize(width, height);
+				uiSetRenderSize(width, height);
+			}
+			renderSetOptions(settings().vsync, settings().antiAliasing, 0);
+			Lighting lighting;
+			skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), lighting);
+			renderSetLighting(lighting);
+			const float eye[3] = {0.0f, 0.0f, 0.0f}, at[3] = {1.0f, 0.25f, 0.0f};
+			renderBeginFrame(width, height, eye, at, eye);
+			chosen = uiTitle(mapName, vehicle);
+			renderEndFrame();
+			if (!(settings() == saved) && !std::getenv("OFFROAD_PRESET")) {
+				settingsSave(OFFROAD_SETTINGS_FILE);
+				saved = settings();
+			}
+			// ponytail: a plain 60 fps sleep, so the menu doesn't spin the GPU with vsync off.
+			while (glfwGetTime() < frameStart + 1.0 / 60.0)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		if (chosen != UiAction::Drive) {
+			uiShutdown();
+			renderShutdown();
+			glfwDestroyWindow(window);
+			glfwTerminate();
+			return 0;
+		}
+		if (vehicle != startVehicle)
+			uiLoadVehicle((OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
+	}
+	// The loading screen at once: the synchronous part below (map, textures, models) blocks for a while.
+	for (int i = 0; i < 2; ++i) { // the second frame makes sure the first reached the screen
+		const float origin[3] = {0.0f, 0.0f, 0.0f}, ahead[3] = {1.0f, 0.0f, 0.0f};
+		renderBeginFrame(width, height, origin, ahead, origin);
+		uiLoading(mapName, 0.0f);
+		renderEndFrame();
+	}
+	if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
+		return 1;
+	MapInfo map = worldMap();
+	const bool proving = std::strcmp(map.name, "proving") == 0;
+	bool course = !map.real && !proving; // the testground circuit, its markers and the autopilot
+	if (customSpawn) {
+		map.spawnX = spawnX;
+		map.spawnZ = spawnZ;
+		course = false; // no course here either way
+	}
 
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
 	bgfx::TextureHandle ground[kGroundTextures];
@@ -172,9 +240,9 @@ int main(int argc, char** argv)
 	}
 	terrainInit();
 	grassInit();
-	const Mesh body = meshBox(kBodyHalfExtents[0], kBodyHalfExtents[1], kBodyHalfExtents[2], 0xff3d5a2e);
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
+	audioSetPaused(true); // until the loading screen is done
 	// The course, its markers and the scenery are built for the testground; a real map just spawns
 	// the truck where map.json says (scenery streams in stage 4, a course needs real tracks, stage 7).
 	auto respawn = [&] {
@@ -286,24 +354,72 @@ int main(int argc, char** argv)
 	}
 
 	// The Defender (see CREDITS.md). Without it, or with F3, the physics shapes are drawn instead.
-	Model defender;
-	if (!modelLoad(OFFROAD_MODEL_FILE, defender))
-		std::fprintf(stderr, "can't load %s, drawing the physics shapes\n", OFFROAD_MODEL_FILE);
-	bool physicsView = defender.names.empty(), prevPhysicsView = false;
+	// The vehicle's model (vehicle.json "model", see CREDITS.md), loaded again when another vehicle
+	// is picked. Without one, or with F3, the physics shapes are drawn instead.
+	Model truck;
+	std::string truckFile;
+	float lampLocal[2][3]; // headlamps in the body's frame
+	auto loadTruckModel = [&] {
+		modelDestroy(truck);
+		truck = {};
+		truckFile = simParams().model;
+		const std::string path = OFFROAD_MODEL_DIR + truckFile;
+		if (!modelLoad(path.c_str(), truck))
+			std::fprintf(stderr, "can't load %s, drawing the physics shapes\n", path.c_str());
+		// The round main lamps (material Main_Headlights, both in one primitive) are as tall as they
+		// are wide, so each centre is a half-height in from the outer edge.
+		const float fallback[2][3] = {{0.58f, -0.45f, 2.14f}, {-0.58f, -0.45f, 2.14f}};
+		std::copy(&fallback[0][0], &fallback[0][0] + 6, &lampLocal[0][0]);
+		if (const int body = modelNode(truck, "Body"); body >= 0)
+			for (const ModelPart& part : truck.nodes[size_t(body)])
+				if (part.materialName == "Main_Headlights")
+					for (int side = 0; side < 2; ++side) {
+						const float half = 0.5f * (part.max[1] - part.min[1]);
+						lampLocal[side][0] = side == 0 ? part.max[0] - half : part.min[0] + half;
+						lampLocal[side][1] = 0.5f * (part.min[1] + part.max[1]);
+						lampLocal[side][2] = part.max[2];
+					}
+	};
+	loadTruckModel();
+	bool physicsView = truck.names.empty(), prevPhysicsView = false;
+	int headlights = 0; // 0 off, 1 low beam, 2 high beam (H cycles)
 	static const char* const kWheelNodes[kNumWheels] = {"Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"};
 
-	const Mesh axle = meshBox(kAxleHalfExtents[0], kAxleHalfExtents[1], kAxleHalfExtents[2], 0xff1e1e1e);
-	const Mesh wheel = meshCylinder(kWheelRadius, 0.5f * kWheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
+	// Physics view meshes, rebuilt when the vehicle's numbers change (hot reload, another vehicle).
+	const Mesh none{BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+	Mesh body[VehicleParams::kMaxShapes], axle = none, wheel = none;
+	std::fill(std::begin(body), std::end(body), none);
+	float shapeMtx[VehicleParams::kMaxShapes][16]; // each collider box in the body frame
+	VehicleParams meshParams;
+	auto buildTruckMeshes = [&] {
+		for (const Mesh& m : body)
+			if (bgfx::isValid(m.vb))
+				meshDestroy(m);
+		for (const Mesh* m : {&axle, &wheel})
+			if (bgfx::isValid(m->vb))
+				meshDestroy(*m);
+		const VehicleParams& p = meshParams = simParams();
+		for (int i = 0; i < VehicleParams::kMaxShapes; ++i) {
+			const BodyShape& s = p.shapes[i];
+			body[i] = i < p.shapeCount ? meshBox(s.halfExtents[0], s.halfExtents[1], s.halfExtents[2], 0xff3d5a2e) : none;
+			bx::mtxSRT(shapeMtx[i], 1.0f, 1.0f, 1.0f, bx::toRad(s.rotation[0]), bx::toRad(s.rotation[1]), bx::toRad(s.rotation[2]),
+				s.centre[0], s.centre[1], s.centre[2]);
+		}
+		axle = meshBox(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2], 0xff1e1e1e);
+		wheel = meshCylinder(p.wheelRadius, 0.5f * p.wheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
+	};
+	buildTruckMeshes();
 
 	DriverInput input;
 	float keySteer = 0.0f;
-	bool prevLow = false, prevLock = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
+	bool prevLow = false, prevLock = false, prevRearLocker = false, prevFrontLocker = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
 		prevAbs = false, prevTc = false, prevAuto = false,
-		prevAirDown = false, prevAirUp = false, prevMute = false;
+		prevAirDown = false, prevAirUp = false, prevMute = false, prevLights = false;
 	bool prevStation[9] = {};
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	float drawnSink = 0.0f; // m the truck is drawn into soft ground
+	float exposure = 0.0f;  // the eye's adaptation (0 until the first frame)
 	// Orbit camera, relative to the truck's heading: yaw 0 is straight behind. Defaults are the chase view.
 	constexpr float kChaseYaw = 0.0f, kChasePitch = 0.29f, kChaseDistance = 9.4f; // ~9 m behind, 3.5 m up
 	float camYaw = kChaseYaw, camPitch = kChasePitch, camDistance = kChaseDistance;
@@ -316,7 +432,12 @@ int main(int argc, char** argv)
 	// Esc pauses: the sim clock (wall time minus time spent paused) stands still, so lap times and
 	// the physics catch-up don't see the pause.
 	double nextFrame = glfwGetTime(); // frame cap deadline
-	bool paused = false;
+	bool paused = false, backToTitle = false;
+	// Loading: the scene streams in behind the loading screen with the sim and sound held, as if
+	// paused, until the terrain, scenery and grass around the truck are all there.
+	bool loading = true;
+	int loadingFrames = 0, loadingMost = 1;
+	const double loadingStart = glfwGetTime();
 	double pausedTime = 0.0;
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
@@ -332,7 +453,9 @@ int main(int argc, char** argv)
 		for (std::sscanf(shots, "%255s%n", shotPrefix, &used); std::sscanf(shots += used, "%f%n", &t, &used) == 1;)
 			shotTimes.push_back(t);
 	}
-	// OFFROAD_EVENTS="t:r t:p2 t:x,z ...": at wall time t respawn, pick preset n, or teleport to (x, z).
+	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 t:l ...": at wall time t respawn, pick preset
+	// n, teleport to (x, z), switch vehicle, cycle the headlights, set the time of day (0 real, 1-24
+	// the hours 00:00-23:00, as in the pause menu), or press L, C, X or Z.
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
 	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
@@ -366,17 +489,20 @@ int main(int argc, char** argv)
 		const double wall = glfwGetTime();
 		const float frameDt = float(wall - lastFrame);
 		lastFrame = wall;
-		if (paused)
+		const bool frozen = paused || loading;
+		if (frozen)
 			pausedTime += frameDt;
 		const double now = wall - pausedTime;
 
 		// Typing in a UI field, or the pause menu, shouldn't drive the truck.
-		const bool keys = !uiWantsKeyboard() && !paused;
+		const bool keys = !uiWantsKeyboard() && !frozen;
 		float throttle = axis(window, GLFW_KEY_W, GLFW_KEY_S) + axis(window, GLFW_KEY_UP, GLFW_KEY_DOWN);
 		float steer = axis(window, GLFW_KEY_D, GLFW_KEY_A) + axis(window, GLFW_KEY_RIGHT, GLFW_KEY_LEFT);
 		float handBrake = float(glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
 		bool lowKey = glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS;
 		bool lockKey = glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
+		bool rearLockerKey = glfwGetKey(window, GLFW_KEY_X) == GLFW_PRESS;
+		bool frontLockerKey = glfwGetKey(window, GLFW_KEY_Z) == GLFW_PRESS;
 		bool recoverKey = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
 		bool manualKey = glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS;
 		bool upKey = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
@@ -387,14 +513,16 @@ int main(int argc, char** argv)
 		bool airUpKey = glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS;
 		bool autoKey = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
 		bool muteKey = glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS;
+		bool lightsKey = glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
 		if (!keys) {
 			throttle = steer = handBrake = 0.0f;
-			lowKey = lockKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = muteKey = false;
+			lowKey = lockKey = rearLockerKey = frontLockerKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = muteKey = false;
+			lightsKey = false;
 		}
 
 		float padSteer = 0.0f;
 		GLFWgamepadstate pad;
-		if (!paused && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
+		if (!frozen && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
 			// Triggers rest at -1.
 			throttle += 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
 				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
@@ -404,13 +532,15 @@ int main(int argc, char** argv)
 			handBrake = std::max(handBrake, float(pad.buttons[GLFW_GAMEPAD_BUTTON_A]));
 			lowKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_Y] != 0;
 			lockKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_X] != 0;
+			rearLockerKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] != 0;
+			frontLockerKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] != 0;
 			recoverKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_BACK] != 0;
 			manualKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_START] != 0;
 			upKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER] != 0;
 			downKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_LEFT_BUMPER] != 0;
 		}
 
-		if (drive && !paused) {
+		if (drive && !frozen) {
 			throttle += driveThrottle;
 			steer += driveSteer;
 		}
@@ -423,6 +553,12 @@ int main(int argc, char** argv)
 			simToggleLowRange();
 		if (lockKey && !prevLock)
 			simToggleCentreDiffLock();
+		if (rearLockerKey && !prevRearLocker)
+			simToggleRearLocker();
+		if (frontLockerKey && !prevFrontLocker)
+			simToggleFrontLocker();
+		prevRearLocker = rearLockerKey;
+		prevFrontLocker = frontLockerKey;
 		// Proving ground: 1-9 drop the truck at a station's start.
 		for (int i = 0; i < 9; ++i) {
 			const bool down = keys && proving && glfwGetKey(window, GLFW_KEY_1 + i) == GLFW_PRESS;
@@ -437,8 +573,17 @@ int main(int argc, char** argv)
 			std::sscanf(events, "%*f:%c%n", &what, &used);
 			if (what == 'r')
 				respawn();
+			else if (what == 'h')
+				headlights = (headlights + 1) % 3;
+			else if (what == 'l' || what == 'c' || what == 'x' || what == 'z') // the drivetrain keys
+				(what == 'l' ? simToggleLowRange : what == 'c' ? simToggleCentreDiffLock : what == 'x' ? simToggleRearLocker
+					: simToggleFrontLocker)();
+			else if (what == 'o' && std::sscanf(events + used, "%f", &a) == 1)
+				settings().timeOfDay = std::clamp(int(a), 0, 24);
 			else if (what == 'p' && std::sscanf(events + used, "%f", &a) == 1)
 				settingsPreset(int(a));
+			else if (char id[64]; what == 'v' && std::sscanf(events + used, "%63[^ ]", id) == 1)
+				uiLoadVehicle((OFFROAD_VEHICLE_DIR + std::string(id) + "/vehicle.json").c_str());
 			else if (std::sscanf(events + used - 1, "%f,%f", &a, &b) == 2)
 				simPlace(a, b, 0.0f);
 			events = std::strchr(events, ' ') ? std::strchr(events, ' ') + 1 : "";
@@ -471,8 +616,12 @@ int main(int argc, char** argv)
 		if (airUpKey && !prevAirUp)
 			simSetTyrePressure(simStatus().tyrePressure + 0.2f);
 		if (muteKey && !prevMute)
-			audioToggleMute();
+			settings().sound = !settings().sound; // the menu's Sound setting, saved like the rest
+		audioSetMuted(!settings().sound);
 		prevMute = muteKey;
+		if (lightsKey && !prevLights)
+			headlights = (headlights + 1) % 3;
+		prevLights = lightsKey;
 		prevAirDown = airDownKey;
 		prevAirUp = airUpKey;
 		prevAbs = absKey;
@@ -590,9 +739,28 @@ int main(int argc, char** argv)
 			eye[i] += (desired[i] - eye[i]) * follow;
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
 
-		Lighting lighting; // midday until time of day fills it in
+		// The sun and moon over the map now (or at the pause menu's fixed hour, or OFFROAD_TIME="YYYY-MM-DD
+		// HH:MM" in the map's local time, for screenshots).
+		const SkyBodies sky = skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, map.lon), map.lat, map.lon);
+		Lighting lighting;
+		skyLighting(sky, lighting);
+		// Eye adaptation: exposure eases towards the sky model's in log space, quickly when it gets
+		// brighter (the eye stops down in a second or so), slowly into the dark.
+		// ponytail: metered from the sky model, not the image, so it ignores the headlights and a
+		// shadowed valley; a luminance downsample of the float target if that matters.
+		exposure = exposure > 0.0f ? exposure * std::pow(lighting.exposure / exposure, 1.0f - std::exp(-frameDt
+			/ (lighting.exposure < exposure ? 0.7f : 3.0f))) : lighting.exposure;
+		lighting.exposure = exposure;
 		lighting.fogDensity = settingsFogDensity();
 		renderSetLighting(lighting);
+		{
+			float lamps[2][3];
+			for (int side = 0; side < 2; ++side)
+				for (int k = 0; k < 3; ++k)
+					lamps[side][k] = bodyMtx[k] * lampLocal[side][0] + bodyMtx[4 + k] * lampLocal[side][1] + bodyMtx[8 + k] * lampLocal[side][2]
+						+ bodyMtx[12 + k];
+			renderSetHeadlights(headlights, lamps, &bodyMtx[8], &bodyMtx[4]);
+		}
 		double tick = glfwGetTime();
 		renderBeginFrame(width, height, eye, at, pos);
 		const float beginMs = float(1000.0 * (glfwGetTime() - tick));
@@ -605,7 +773,7 @@ int main(int argc, char** argv)
 			for (int i = 0; i < kNumWheels; ++i) {
 				float wheelMtx[16];
 				simWheelTransform(i, wheelMtx);
-				const float p[4] = {wheelMtx[12], wheelMtx[13] - drawnSink, wheelMtx[14], kWheelRadius + 0.25f};
+				const float p[4] = {wheelMtx[12], wheelMtx[13] - drawnSink, wheelMtx[14], simParams().wheelRadius + 0.25f};
 				std::copy(p, p + 4, pushers[i]);
 			}
 			const float b[4] = {bodyMtx[12], bodyMtx[13], bodyMtx[14], 1.9f};
@@ -632,9 +800,26 @@ int main(int argc, char** argv)
 		tick = glfwGetTime();
 		sceneryDraw(eye, pos, now);
 		const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
+		int pending = 0;
+		if (loading) {
+			pending = terrain.pending + sceneryPending() + grassPending();
+			loadingMost = std::max(loadingMost, pending);
+			// ponytail: a 20 s timeout in case something never settles (a cell that keeps re-queuing).
+			loading = ++loadingFrames < 5 || (pending > 0 && glfwGetTime() - loadingStart < 20.0);
+			if (!loading)
+				std::fprintf(stderr, "loaded in %.1f s (%d frames, %d still pending)\n", glfwGetTime() - loadingStart, loadingFrames, pending);
+		}
 		tick = glfwGetTime();
+		if (!(simParams() == meshParams))
+			buildTruckMeshes();
+		// ponytail: loads on the main thread (a few hundred ms); only the params panel's switcher gets
+		// here mid-drive, the title screen picks the vehicle before the loading screen.
+		if (truckFile != simParams().model) {
+			loadTruckModel();
+			physicsView = truck.names.empty();
+		}
 		const bool physicsKey = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
-		if (physicsKey && !prevPhysicsView && !defender.names.empty())
+		if (physicsKey && !prevPhysicsView && !truck.names.empty())
 			physicsView = !physicsView;
 		prevPhysicsView = physicsKey;
 		if (physicsView) {
@@ -654,12 +839,17 @@ int main(int argc, char** argv)
 			if (physicsView)
 				meshDraw(wheel, wheelMtx);
 			else
-				modelDraw(defender, kWheelNodes[i], wheelMtx, truckShadow);
+				modelDraw(truck, kWheelNodes[i], wheelMtx, truckShadow);
 		}
-		if (physicsView)
-			meshDraw(body, bodyMtx, 0.35f); // see-through, so the axles and wheels show
+		if (physicsView) {
+			for (int i = 0; i < meshParams.shapeCount; ++i) {
+				float mtx[16];
+				bx::mtxMul(mtx, shapeMtx[i], bodyMtx);
+				meshDraw(body[i], mtx, 0.35f); // see-through, so the axles and wheels show
+			}
+		}
 		else
-			modelDraw(defender, "Body", bodyMtx, truckShadow);
+			modelDraw(truck, "Body", bodyMtx, truckShadow);
 
 		{
 			// Sound follows the sim: engine rpm and pedal, speed, and how much the tyres are scrubbing.
@@ -683,15 +873,23 @@ int main(int argc, char** argv)
 		std::snprintf(gear, sizeof(gear), "%s", s.gear < 0 ? "R" : s.gear == 0 ? "N" : "");
 		if (s.gear > 0)
 			std::snprintf(gear, sizeof(gear), "%d", s.gear);
-		const bool showStats = settings().showStats; // graphics setting: the debug text lines
+		const bool showStats = settings().showStats && !loading; // graphics setting: the debug text lines
 		if (showStats) {
+			char drive[48]; // the transfer and diffs
+			if (s.partTime)
+				std::snprintf(drive, sizeof(drive), "%s  diff locks %s", s.lowRange ? "4L" : s.centreDiffLocked ? "4H" : "2H",
+					s.frontLocked ? "F+R" : s.rearLocked ? "R" : "off");
+			else
+				std::snprintf(drive, sizeof(drive), "%s range  centre diff %s", s.lowRange ? "LOW" : "HIGH",
+					s.centreDiffLocked ? "LOCKED" : "open");
 			bgfx::dbgTextPrintf(1, 1, 0x0f,
-				"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
-				s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
-				s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
-				!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
+				"%s  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
+				simParams().name, s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, drive,
+				s.articulationDeg[0], s.articulationDeg[1],
+				simParams().absAid == VehicleParams::kAidNone ? "none" : !s.abs ? "off" : s.absActive ? "ACTIVE" : "on",
+				simParams().tcAid == VehicleParams::kAidNone ? "none" : !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 			bgfx::dbgTextPrintf(1, 2, 0x08,
-				"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
+				"W/S drive  A/D steer  Space handbrake  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
 		}
 		const bgfx::Stats* gpu = bgfx::getStats();
 		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));
@@ -734,14 +932,17 @@ int main(int argc, char** argv)
 			uiPanel(provingPanel().c_str(), provingWarning().c_str());
 		}
 		tick = glfwGetTime();
-		switch (uiFrame(simTime, stats, autopilot, paused)) {
+		if (loading)
+			uiLoading(mapName, 1.0f - float(pending) / float(loadingMost));
+		else switch (uiFrame(simTime, stats, autopilot, paused, headlights)) {
 		case UiAction::Pause: paused = true; break;
 		case UiAction::Resume: paused = false; break;
 		case UiAction::Restart: respawn(); paused = false; break;
+		case UiAction::Title: backToTitle = true; [[fallthrough]];
 		case UiAction::Quit: glfwSetWindowShouldClose(window, GLFW_TRUE); break;
-		case UiAction::None: break;
+		default: break;
 		}
-		audioSetPaused(paused);
+		audioSetPaused(paused || loading);
 		if (!paused && !(settings() == saved) && !std::getenv("OFFROAD_PRESET")) { // measuring runs leave the file alone
 			settingsSave(OFFROAD_SETTINGS_FILE);
 			saved = settings();
@@ -794,10 +995,11 @@ int main(int argc, char** argv)
 	uiShutdown();
 	for (const Mesh* m : {&poleOrange, &poleWhite, &gatePole, &gateBar})
 		meshDestroy(*m);
-	modelDestroy(defender);
+	modelDestroy(truck);
 	meshDestroy(wheel);
 	meshDestroy(axle);
-	meshDestroy(body);
+	for (int i = 0; i < meshParams.shapeCount; ++i)
+		meshDestroy(body[i]);
 	for (bgfx::TextureHandle t : ground)
 		bgfx::destroy(t);
 	terrainShutdown();
@@ -806,5 +1008,14 @@ int main(int argc, char** argv)
 	renderShutdown();
 	glfwDestroyWindow(window);
 	glfwTerminate();
+	// Back to the title screen: start over. ponytail: a re-exec instead of tearing the world down and
+	// building another in place; costs a window close/reopen.
+	if (backToTitle) {
+		if (!std::getenv("OFFROAD_PRESET"))
+			settingsSave(OFFROAD_SETTINGS_FILE); // changed in the pause menu, not saved yet (that's on resume)
+		char* const args[] = {argv[0], nullptr};
+		execv(argv[0], args);
+		std::perror("execv");
+	}
 	return 0;
 }

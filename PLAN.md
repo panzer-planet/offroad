@@ -518,7 +518,7 @@ axles, diffs, lockers/TC and surfaces.
   handbrake (4 x 700 Nm) can't hold the truck on 30 deg, so the hill start is on the 20 deg ramp.
   No water in the troughs.
 
-## Time of day (planned, after M7)
+## Time of day ✅ (first pass, branch time-of-day)
 
 Requested: a real-time cycle (the sun follows the real clock) with night driving and headlights.
 - **Sun and moon from the real clock:** solar position (NOAA algorithm) from the system date/time
@@ -537,12 +537,73 @@ Requested: a real-time cycle (the sun follows the real clock) with night driving
   light positions, in every lit shader including terrain, grass and foliage; light cones on dust;
   one spot shadow map for the headlights if affordable on High.
 - Check: screenshots at dawn/noon/dusk/night via the override; fps per preset at night with lights.
+- User decisions (2026-10-12): **realistic moonlight** (full moon shows hills and the track, new
+  moon is near black beyond the headlights, stars; eye adaptation lifts it only a little). **Real
+  time plus a pause-menu override**: Graphics/World gets "Time of day: Real time / fixed hour"
+  (saved in settings.json like the graphics options), no speed-up. The grass season stays on the
+  real date (it's only the grass colour).
+- Headlights: a key to toggle (low beam / high beam / off); the dashboard shows it.
+- Budgets as everywhere: Low/Medium 60, High 30 at 1080p, no new spikes when the hour changes or
+  lights toggle.
+- Done 2026-10-12 (not yet looked at by the user):
+  - `src/sky.*`: sun from NOAA's ecliptic longitude/obliquity, moon from the Astronomical Almanac's
+    low-precision series (~0.3 deg, no parallax), both through GMST to the map (+X west, +Z north),
+    refraction included; lit fraction from the elongation. `MapInfo.lat/lon` from map.json
+    (procedural maps default to Sani's). Time: the clock, the pause menu's "Time of day" (Real time
+    / 00:00-23:00 today, saved as `timeOfDay`, kept by presets) or `OFFROAD_TIME="YYYY-MM-DD HH:MM"`,
+    both in the map's standard time (UTC + round(lon/15) h; Sani = SAST). `sky_test`: solstice noon
+    elevations at Sani within 0.2 deg, solar noon and the June sunrise within 3 min, moon full/new
+    at the 2026 eclipses, half at last quarter, the midday sky = the old fixed look.
+  - Sky model (`skyLighting`): sun colour by Kasten-Young air mass with per-channel extinction
+    fitted to the old colour at the old fixed sun (58 deg); sky level (log table, twilight
+    compressed so civil dusk is dim but readable) and zenith/horizon/glow colours by elevation; a
+    broad warm glow round a low sun; ambient from sky + ground bounce; fog and clear colour = the
+    horizon. At night the moon is the key light (lit fraction cubed, bluish, 0.035 of midday sun
+    when full and high, i.e. compressed from 1/400000) and casts the cascades; an airglow floor
+    makes a new moon near black. The dome draws the sun disc, the moon with its phase, stars.
+    Dust puffs are lit (they were daylight-coloured).
+  - HDR: RGBA16F + D24S8 target carrying the MSAA (Metal resolves at the pass end), tonemap pass =
+    exposure, identity to 0.7 then a soft shoulder, dither; ImGui/HUD after it in LDR. The swap
+    chain has no MSAA now, so an MSAA change only recreates the target; resets and resizes recreate
+    every target (`createTargets`). Found on the way: OR-ing BGFX_TEXTURE_RT onto an MSAA mode
+    changes the mode (RT | X2 = X4), which mismatched colour and depth and rendered black on 2x.
+    Exposure: from the sky model (the light on the ground vs midday, ^0.8, at most 3 stops up),
+    eased in log space (0.7 s brighter, 3 s darker).
+  - Low sun: the terrain only cast into cascades 1+, so at a low sun a ring of light (or a
+    straight edge) followed the camera at cascade 0's end where the hills' shadows stopped. Now
+    the terrain also casts into cascade 0 below ~20 deg, and a node casts when the cascade sphere
+    swept up-sun by the caster reach touches it (was: the sphere only). Sun shadows fade with the
+    sun's colour as it sets; the moon's come in as the dusk dims.
+  - Headlights: H cycles low / high / off (dashboard LIGHTS + blue MAIN BEAM; `OFFROAD_EVENTS`
+    t:h, and t:o<n> sets the time of day). Lamps from the model's Main_Headlights bounds (the loader
+    keeps part material names and bounds). Spot term in shade/shadeGlossy (terrain, truck,
+    scenery, impostors, foliage), grass (as flat ground, so no beam edge where the blades end) and
+    dust; beam pattern shaped so 5-30 m of ground is lit about evenly, low beam cut off at the
+    lamps' horizon.
+  - Measured 1920x1080 (Low 1280x720), 30 s parked, the user's game closed, before = the vehicle-defs
+    build. GPU ms before -> noon -> new-moon night with low beam: Low valley 3.7 -> 4.3 -> 4.4,
+    plateau 3.2 -> 3.4 -> 3.5; Medium valley 8.9 -> 9.8 -> 10.3, plateau 8.0 -> 8.1 -> 8.7; High
+    valley 17.4 -> 18.9 -> 19.8, plateau 14.4 -> 14.5 -> 15.1; all at their cap (60/60/30), 0
+    spikes after warm-up, worst frame 19 ms (Low/Medium) / 34 ms (High) in every after-run (the
+    before runs had 10 and 2 spikes on Low, worst 40 ms, noise). 48 s drives per preset with
+    lights on/high/off, the hour set to 23:00, 12:00, 05:00, back to real time and a preset change
+    and back: 0 spikes after warm-up before and after (min fps 30 = the High preset's cap while in it).
+  - Screenshots via OFFROAD_TIME: dawn, noon, dusk, full moon and new moon with low beam, new moon
+    with high beam in the valley.
+  - Not done / known gaps: exposure is metered from the sky model, not the image (no adaptation to
+    the headlights or to looking into a shadowed valley; a luminance chain if that matters); no
+    headlight shadow map (lights pass through rocks; High has ~13 ms spare, untried); no headlight
+    specular on the truck/grass; stars don't wheel with the sidereal time and have no twinkle; no
+    moon parallax; no hill shadows beyond the last cascade (600 m on High), so a valley at sunset
+    stays sunlit past that; the sky is a fitted gradient, not Preetham/Hosek; dawn/dusk look is
+    tuned by eye on one valley; no lens flare or headlight glow sprites; gamepad has no lights
+    button.
 
 ## Next up
 
 - **M7: vast real-world maps** — full plan in the next section.
 - Foliage: wild syringa trees, Karoo boulders (colliders, climbable), grass tufts.
-- **Vehicle definitions** (requested, for future cars) — plan in the next section.
+- **Vehicle definitions** — done on `vehicle-defs` except the model/dashboard part (see the section).
 - **Sample-based engine sound**: the synth has hit its realism ceiling ("unrealistic and unrefined").
   Recorded loops (diesel at a few rpm, on/off load, freesound CC0/CC-BY) crossfaded and pitch-shifted
   by rpm, synth turbo and clatter layered on top; selected by `sound.engine.type` in the vehicle file.
@@ -556,7 +617,42 @@ Don't worry about the model, just all the engine, suspension etc." So: every veh
 number in the physics, drivetrain, aids, tyres and sound moves to the file; the 3D model, dashboard
 and HUD title stay Defender-only for now (steps 3 and the model part of the schema wait).
 
-### Where things stand
+### Done (2026-10-12, branch vehicle-defs)
+- **Steps 1, 2, 5 and the body shape are in; step 4 mostly; step 3 only the HUD title.**
+- `vehicles/<id>/vehicle.json`, grouped (`name`, `body`, `suspension`, `tyres`, `steering`, `engine`,
+  `transmission`, `brakes`, `aids`, `sound.engine`), read with `json.h`, written by a Json-tree
+  printer in `sim.cpp`. `kParams` is a table of dotted paths over every scalar (~110, sound included);
+  arrays by hand: `body.inertiaHalfExtents`, `body.shapes`, `suspension.axleHalfExtents`,
+  `engine.torqueCurve`, `transmission.gears`, `sound.engine.cylinders` (strike level per cylinder; the
+  count is the cylinder count). Unknown keys warned, out-of-range clamped, bad arrays ignored whole,
+  unparseable files leave the truck as it was. Loads start from the code defaults. The old flat
+  `params/defender.json` is read once if present and moved (`.old`).
+- No Defender number left in `sim.cpp`/`audio.cpp`: the `defender` and `tyre` namespaces, stops, clutch,
+  shift time, ABS/TC, the sim.h geometry constants and `kNominalTyrePressure` are all `simParams()`
+  fields. Physical constants (gravity, air density) and the surface table stay in code. The
+  twister obstacle keeps the Defender's wheelbase/track as its own constants (it's concrete).
+- Test: `vehicles/defender110/vehicle.json` loaded over a zeroed struct == the code defaults.
+- Sound: `EngineSound` (audio.h) inside `VehicleParams`; the audio thread gets an immutable copy via an
+  atomic pointer, read once per callback (ponytail: the replaced copy is freed one swap later). Synth
+  output bit-identical before/after (hash of steady cases and a sweep, game flags `-O3 -mfma`).
+- `--vehicle <id>`; the params panel has a vehicle combo (rebuilds where it stands, ~0.3 ms, no frame
+  spike), headers per group, gears as sliders and the torque curve as draggable points on a
+  torque/power plot (step 4, the cheap version). `OFFROAD_EVENTS` `t:v<id>` switches in measuring runs.
+  `vehicles/landcruiser70` = the Defender's numbers named "Toyota Land Cruiser 70", Defender model.
+- Body shape: tub from 0.64 m, rails/sills/floor between the axles from 0.32 m, rear crossmember from
+  0.58 m. Ramp sweeps (crawling, 1 deg steps): breakover / approach / departure first contact 40 / 40 /
+  30 deg before, 25 / 49 / 34 after. Proving ground crawled headless (stations 4-6): crests 20 clear,
+  30 grounds, 40/50 high-centre; the 30 deg climb grounds on its top crest, 35-45 high-centre; logs
+  300/450 brush the rails; the 400 step high-centres once the front wheels are up. vehicle_test: only
+  the moguls crossing changes (chassis contact there) and two later checks by carry-over; a 20 deg crest
+  stays clear and a 26 deg one grounds.
+- **Not done:** model/dashboard from the file (step 3: model path, node names, tacho range, redline);
+  `aids` on/off defaults (`abs`/`tractionControl` booleans) not in the file; `sound.engine.type` only
+  accepts "synth"; the panel can't add/remove gears or curve points (edit the file); the vehicle
+  list is scanned once at start; real LC70 numbers and model. Shapes' heights are fitted to the quoted
+  angles, not measured off a chassis.
+
+### Where things stood before
 - `params/defender.json` holds 28 flat numbers (`VehicleParams` in `sim.h`, listed in `kParams`
   with min/max). `simLoadParams` is a key search, not a JSON parser ("nested values need a real
   one"). F-key/ImGui edits a draft, saves, and the file hot-reloads; `simApplyParams` already
@@ -639,6 +735,22 @@ and HUD title stay Defender-only for now (steps 3 and the model part of the sche
 5. **`--vehicle <id>`** and a vehicle list in the panel (switching rebuilds the truck where it is).
    Second car comes when there is one; the folder layout is the whole contract.
 
+### User decisions (2026-10-12)
+- Do steps 1, 2 and 5 now (file, sound, `--vehicle` + switching in the panel); step 3 stays later
+  except the HUD title from `name`. Step 4 (ImGui editor) only if cheap; the flat params panel must
+  keep working on the new fields.
+- **Second vehicle now: Toyota Land Cruiser 70** (`vehicles/landcruiser70/vehicle.json`), a copy of
+  the Defender's numbers with its own `name`, using the Defender model until it gets one. Real LC70
+  numbers come later.
+- **Body shape folded in:** the chassis collider becomes a per-vehicle list of boxes in the file
+  (`body.shapes`: centre, half extents, optional rotation), e.g. main tub, front bumper, sills/floor
+  between the axles, rear crossmember/tail, so the Defender grounds at its real angles (approach
+  ~49 deg, breakover ~25 deg, departure ~34 deg at ~0.25-0.3 m chassis clearance) instead of the
+  single 0.5 m-clearance box's 40-50 deg breakover. Mass/inertia stay from `mass` + `cogHeight`, not
+  from the shapes. This is the one deliberate behaviour change: vehicle_test numbers must stay
+  identical except checks the new shape legitimately changes (say which and why); the proving ground
+  should then read true at stations 4-6.
+
 ### Scope notes
 - The surface table (ground properties) stays shared: it describes the ground, not the car.
 - Tyres ARE per vehicle (in scope): Magic Formula B/C (kBx/kCx/kBy/kCy), carcass slip limit and
@@ -647,6 +759,186 @@ and HUD title stay Defender-only for now (steps 3 and the model part of the sche
   constants (gravity, air density) stay in code.
 - Not now: multiple engines/variants per vehicle (a second file covers it); sample-based engine
   sound (`sound.engine.type = "samples"` slot reserved, implemented with the recorded-loops item).
+
+## Land Cruiser 79 single cab, 4.5 V8 ✅ (2026-10-12, branch time-of-day)
+User: "let's turn it into a real cruiser", engine choice the 4.5 V8 turbo diesel (1VD-FTV).
+- Model done (`assets/models/landcruiser70.glb`, `tools/prepare_landcruiser_model.py`); geometry in
+  `vehicles/landcruiser70/vehicle.json` follows the model (3.027 m wheelbase, 1.482 m track, 0.445 m
+  tyres: a bit short, narrow and big-tyred against a real 79's 3.18 / ~1.55 / ~0.40) and stays.
+- Everything else from published LC79 figures, each with a source or a "(verify)" note like the
+  Defender's: mass and weight split (single cab, empty bin: front-heavy), CoG, drag area; 1VD-FTV
+  torque curve in absolute rpm (~430 Nm plateau, ~151 kW peak), idle/cut rpm, inertia; R151F 5-speed
+  ratios, reverse, transfer high/low, diff ratio; brakes; suspension (front coils, rear leaf springs:
+  stiffer rear rate, more rear damping; the model has coils only, so tune rate/damping to match);
+  tyres (7.50R16 or 265/70R16 class: stiffness, pressure); top speed (no electronic limiter, check
+  what gearing gives). ABS/TC slip targets like the Defender's.
+- Sound: 8 cylinders (V8 firing, cross-plane spacing as far as the synth allows), bigger displacement
+  feel, single turbo; keep the synth, just its numbers.
+- Checks: headless 0-100 km/h, 80-120, top speed, braking 100-0 against published figures (or
+  plausible ranges if none); climbs and crawl at low range on the proving ground; vehicle_test has a
+  Land Cruiser block like the Defender's benchmarks; the Defender's numbers unchanged.
+
+### Done
+- `vehicles/landcruiser70/vehicle.json`: model geometry kept (3.027 / 1.482 / 0.445); 2200 kg, 60 % front,
+  CoG 0.78, drag area 2.0; 1VD-FTV 430 Nm, idle 650, cut 4000, inertia 0.6, curve 0.45 / 0.55 @ 650 /
+  0.82 @ 1000 / 1.0 @ 1200-3200 / 0.986 @ 3400 (= 151 kW) / 0.88 @ 3700 (146 kW) / 0.65 @ 4000;
+  4.529 / 2.464 / 1.490 / 1.000 / 0.881, R 4.313, diff 3.909, transfer 1.0 / 2.488, auto shifts
+  3400 / 1300, shift 0.5 s (a long truck gate, verify); 265 mm tyres; brakes 3400 front (vented
+  discs, the front carries ~80 % under hard braking) / 1800 rear drums; lock 31 deg (Toyota's 7.2 m
+  turning radius on the model's wheelbase and track); no limiter (300 km/h, gearing and drag stop it).
+- Leaf rear on the coil model: one ride frequency for both axles (1.4 Hz, damping 0.4), so the leaves'
+  extra rate goes in as roll stiffness: rear 22000 Nm/rad (~40 kN/m more per side x 1 m spacing / 2),
+  front bar 12000. Heavier axles (200 kg).
+- Sound: 8 cylinders, strike levels by bank for the 1-8-4-3-6-5-7-2 order (L R R L R L L R), block
+  40 Hz, pipe 80 Hz (longer ute exhaust), silencer 180, rumble 0.7, single VNT turbo from 1100 rpm.
+  The synth fires evenly, which a cross-plane V8 does at the crank; the per-bank burble is only the
+  strike pattern and the rumble (a bit of energy at half order, ~4-5 % in the pull). Renders: idle
+  peak 44 Hz (4th order of 650 rpm), 228 Hz at 3400.
+- vehicle_test LC79 block (Defender output byte-identical): measured vs source
+
+  | check | sim | source |
+  |---|---|---|
+  | 0-100 km/h | 12.3 s | 13.37 (The Auto) / 14.5 (EFTM) VBox; check 10.9-15 |
+  | top speed, 5th | 165 km/h @ 3425 rpm | 160 (Toyota); on a 5 km strip off the map |
+  | 100-0, ABS, dirt mu 0.75 | 51.8 m | none published; check 48-62 m |
+  | 15 deg rock, low range, 12 s | 18.2 m | climbs |
+  | manual low first up 15 deg | 14.7 km/h | 15.2 at the cut (44:1) |
+
+  Also measured (scratch harness): ride height 1.200, front share 0.600, roll 6.3 deg/g at 0.31 g
+  (Defender 8.9), full-lock body-centre circle 11.9 m = 7.19 m outer front wheel radius (Toyota 7.2).
+- **Gaps:** the model's 0.445 m tyres vs the real 265/70R16's 0.389 make the overall gearing 14 % tall
+  (160 km/h at 3330 rpm instead of ~3810; low first crawls faster). 0-100 was 1-2 s quick; turbo lag
+  (engine.boostTorque 0.45, full boost from 1200 rpm, the sound's spool times) brought 12.3 s to 13.0 s;
+  no drivetrain losses yet. The Defender has boostTorque 0 so far (its benchmarks unchanged). The
+  table predates the part-time box: in 2H the numbers are 0-100 13.6 s (rock as tarmac), 100-0 50.3 m,
+  top speed 164 km/h, 15 deg climb in 4L 19.5 m (see Drivetrain types). Separate front/rear ride rates
+  need a per-axle frequency.
+  Tacho range and redline are still the Defender's (step 3 of the vehicle definitions).
+
+### Sources
+- Toyota South Africa, *Land Cruiser 79 Single Cab specifications* (issued 2025-03-14,
+  https://cms.motuscorp.co.za/api/assets/toyota/c9b81a70-4d65-4351-b598-1e5e9d1428c2), column
+  "LC79 4.5 V8 S/C": kerb 2200 kg (with load box), GVM 3300; wheelbase 3180, tread 1555 / 1460 mm;
+  1VD-FTV 4461 cc, 16.8:1, 151 kW @ 3400, 430 Nm @ 1200-3200; 5-speed 4.529 / 2.464 / 1.490 / 1.000 /
+  0.881, reverse 4.313, diff 3.909; 265/70R16; ventilated front discs, rear drums, ABS, no TRC;
+  coil front, leaf rear, front stabiliser only; turning circle 7.2 m (tyres, radius); top speed
+  160 km/h; approach / departure 33 / 27 deg.
+- Wikipedia, *Toyota VD engine*: single turbo 150 kW @ 3400, 430 Nm @ 1200-3200 (151 on Toyota's sheet).
+- 0-100 km/h (Toyota publishes none): The Auto (theauto.page, 2024 LC76 2.8 road test) 13.37 s VBox for a
+  V8 five-speed manual; EFTM (2024 LC70 Workmate 2.8 test) 14.5 s for its last V8 single cab.
+- (verify), not found published: transfer high/low 1.000 / 2.488 (the 70 series' figure from enthusiast
+  sources), weight split, CoG, drag area, idle 650 / cut 4000 rpm, the curve outside 1200-3400 rpm,
+  engine inertia, brake torques, suspension rates, axle mass, tyre stiffness and pressure.
+
+## Drivetrain types: part-time 4WD and axle lockers ✅ (2026-10-12, branch time-of-day)
+User: "adjust the cruiser's 4WD system to be accurate".
+
+### What the real LC79 4.5 V8 single cab (SA) has
+- **Part-time 4WD**, transfer lever 2H / 4H / 4L ("4WD Selector: Standard Lever", "Transfer Case" fitted,
+  Toyota SA spec sheet). 2H <-> 4H on the move: a 79 fleet guide says up to 100 km/h (80 on dirt is
+  safer) with the hubs locked; with the hubs on AUTO, the sun-visor label says under 8 km/h or stopped.
+  4L: stop first (both sources); from 4L back out through 4H.
+- **Free-wheel hubs**: fitted (spec sheet); auto-locking (AUTO / LOCK) on the V8 since the 2014 update
+  (Motoring, Wheels24; Australia from 2018, the fleet guide).
+- **Diff locks front and rear**, electric, on every SA single cab including the V8 (spec sheet, "Differential
+  Lock: Front and Rear"). Rules from 70-series operating guides (owner-written, not Toyota text): in L4
+  only, rear first, the front only with the rear ("you cannot engage the front locker only"), stopped,
+  keep under 8 km/h. ABS works in H2 and H4 "except when differential locks are engaged" (Drive.com.au
+  on the 70's ABS update).
+- **Aids**: ABS only. BA, EBD, HAC, TRC/A-TRC, VSC and DAC are fitted to the 2.8 GD-6 single cabs and not
+  the V8 (spec sheet). The parking brake is a drum behind the transfer, like the Defender's (not checked
+  in a source; the handbrake row is unchanged).
+
+### Done
+- Vehicle file: `drivetrain` { `type` "permanent" | "partTime", `frontLocker`, `rearLocker` (fitted) },
+  and `aids.abs` / `aids.tractionControl` "on" | "off" | "none" (fitted and on at the start / fitted,
+  starts off / not fitted). Bad values warned and ignored; the writer puts `drivetrain` after
+  `transmission` and the two switches first in `aids`; file == defaults test covers them. Defender:
+  permanent, no lockers, both aids on. LC79: partTime, both lockers, ABS on, TC none.
+- Solver (`drivetrain()` in sim.cpp): 2H puts the clutch row on the rear wheels only (front axle free;
+  ponytail: hubs treated as locked, the front diff/shafts' drag ignored). 4H/4L is the existing centre
+  lock row (front prop = rear prop, no centre diff). Lockers are unbounded rows left = right on an axle.
+  Either locker switches ABS and TC off (status shows them off). Unfitted aids can't be toggled on.
+  Driver switches reset to the vehicle's defaults (2H/centre open, high, lockers off, aids as fitted)
+  when the drivetrain or aids config changes (vehicle switch, Apply), not on other param edits.
+- Shift rules (approximated): part-time L only under 2 km/h ("stopped"), 2H/4H -> 4L, 4L -> 4H; C is
+  2H <-> 4H under 100 km/h and not in 4L; lockers engage under 8 km/h in low range, front only with the
+  rear locked; releasing the rear releases both; leaving low releases both. Permanent 4WD keeps
+  today's free L and C.
+- Keys: C centre lock / 2H-4H, L range, X rear locker, Z front locker; gamepad d-pad up / down for the
+  lockers. Dashboard: a 2H/4H/4L lamp replaces DIFF LOCK on part-time trucks, a DIFF LOCK / REAR LOCK /
+  F+R LOCK lamp replaces LOW where lockers are fitted, no TC lamp where none is fitted. HUD line shows
+  "4L  diff locks F+R" and "ABS off / TC none"; help line and controls page updated; params panel has the
+  drivetrain combo and locker checkboxes under transmission, abs/tractionControl combos under aids.
+  `OFFROAD_EVENTS` t:l / t:c / t:x / t:z press those keys for measuring runs (checked: screenshot in 4L
+  with both lockers shows the lamps and the HUD line).
+- vehicle_test (Defender output byte-identical; LC79 block changed):
+
+  | check | LC79 |
+  |---|---|
+  | 2H, left rear on ice, 10 deg, manual high first, 5 s | rolls back 11.2 m, icy wheel at 23.8 m/s |
+  | 4H, same | climbs 8.4 m |
+  | full lock on rock at 5 km/h, mean tyre scrub | 4H 0.096 m/s, 2H 0.012 (8x: wind-up) |
+  | twister, 4L, open diffs, diagonal pair on ice, no TC | stuck at z -200.6 |
+  | twister, 4L, rear + front lockers | across, z -164.9 (Defender with TC: -162.2) |
+  | refused: front locker alone, rear locker in 2H, leaving 4L at 14.7 km/h, TC on (not fitted) | yes |
+  | 0-100 km/h, 2H, rock as tarmac | 13.6 s (was 13.0 in permanent 4WD on dirt) |
+  | 100-0 km/h, ABS, dirt | 50.3 m (was 54.7; run-up on rock, braking spot differs) |
+  | top speed (launch in 4H, 2H from 80 km/h) | 164 km/h |
+  | 15 deg rock climb, 4L, 12 s | 19.5 m |
+
+### Gaps
+- The proving ground's twister is built to the Defender's 2.79 m wheelbase: the LC79 (3.03 m) lifts two
+  wheels on it but rolls across on open diffs, so ice on the diagonal pair stands in for the hang-up.
+- Flat out from rest in 2H on dirt (and even rock) the light rear axle (40 %) spins a wheel through its
+  open diff and doesn't recover (Magic Formula past peak), slewing the truck; the 0-100 run uses rock and
+  the top-speed run launches in 4H. A real driver feathers it; the tyre curve past peak may be too steep.
+- Shift rules are thresholds, not mechanics: no synchro/dog-clutch timing, no wind-up preventing the
+  4H -> 2H shift on grip (real levers stick until you reverse a little), auto hubs not modelled (always
+  locked), no 8 km/h cap while locked. Locker engagement rules come from owner guides, not Toyota's
+  manual (not found online); "leaving low releases the lockers" is assumed.
+- Wind-up shows as tyre scrub only; no driveline compliance or stored torque, and nothing breaks.
+
+### Sources
+- Toyota South Africa, *Land Cruiser 79 Single Cab specifications* (2025-03-14),
+  https://cms.motuscorp.co.za/api/assets/toyota/c9b81a70-4d65-4351-b598-1e5e9d1428c2: Transfer Case, Free
+  Wheel Hub fitted; Differential Lock Front and Rear (all single cabs); 4WD Selector Standard Lever; ABS on
+  all; BA, EBD, HAC, A-TRC, VSC, DAC on the 2.8 GD-6 only.
+- Motoring (IOL), *Toyota updates 70 Series workhorses* (2014), https://m.motoring.co.za/motoring/cars/toyota-updates-70-series-workhorses-1781340,
+  and Wheels24 (2014-11-17), https://www.wheels24.co.za/NewModels/Toyota-SA-upgrades-Land-Cruiser-70-range-20141117:
+  V8 single cabs gained auto-locking hubs. TopAuto, https://topauto.co.za/?p=97697: selectable 4x4 and
+  front and rear diff locks on all versions.
+- Adventure 4WD, *A basic guide to 4WD for fleet users of Toyota Hilux and 79 Land Cruiser*,
+  https://adventure4wd.com.au/uncategorized/a-basic-guide-to-4wd-and-tyre-use-for-fleet-users-of-commercial-toyota-hilux-and-79-lc/:
+  AUTO/LOCK hubs (2018 on in AU), high-range shifts on the move up to 100 km/h, stop for low.
+- 4x4 Community (SA forum), *Land Cruiser 79 2H to 4H shift*, https://www.4x4community.co.za/forum/showthread.php/341525-Land-Cruiser-79-2H-to-4H-shift:
+  sun-visor label, hubs on AUTO: under 8 km/h or stop for 2H -> 4H.
+- IH8MUD, *70 Series 4x4 operation*, https://forum.ih8mud.com/threads/70-series-4x4-operation-hubs-buttons-switches-etc.1051921/:
+  lockers in L4, stopped, rear first, never the front alone, under 8 km/h.
+- Drive.com.au, *Toyota LandCruiser 70 Series update adds ABS*, https://www.drive.com.au/news/toyota-landcruiser-70-series-update-brings-safety-equipment/
+  (via search snippet; the page refused the fetch): ABS works in H2 and H4 except with the diff locks engaged.
+
+### The plan as it was
+User: "adjust the cruiser's 4WD system to be accurate". Today every vehicle is the Defender's
+permanent 4WD (open centre diff, C locks it), open axle diffs, ABS and TC on by default.
+- **Vehicle file** gets `drivetrain`: `type` "permanent" (Defender) or "partTime" (LC79), `frontLocker`
+  / `rearLocker` (fitted or not), and the aids' defaults and availability (`abs`, `tractionControl`:
+  fitted / on by default). The Defender keeps exactly today's behaviour (its tests unchanged).
+- **Part-time (LC79):** 2H drives the rear axle only (front axle free; ponytail: hubs treated as
+  locked, drag ignored), 4H locks front and rear together (no centre diff: wind-up and scrub on grip
+  come out of the solver), 4L the same in low range. Shifts as Toyota allows (2H<->4H on the move
+  at low speed, 4L stopped or crawling).
+- **Lockers:** axle diff rows that tie the left and right wheels of an axle (like the centre lock ties
+  the axles). Toyota's rules (research the LC79 manual): rear first, front only with rear, 4L only for
+  the front, and what they switch off (ABS, traction control). Defender: none fitted.
+- **Aids:** what the SA LC79 V8 single cab actually has (ABS/EBD/BA; check for VSC/A-TRC on the current
+  SA spec sheet). Unfitted aids can't be switched on.
+- **Controls and display:** C cycles 2H/4H on a part-time truck (centre lock on a permanent one), L low
+  range as now, X rear locker, Z front locker; the dashboard shows 2H/4H/4L and the locker lamps;
+  the help line, controls page and gamepad mapping follow; the params panel shows the new fields.
+- **Checks:** vehicle_test: LC79 in 2H spins a rear wheel on ice where 4H moves; lockers take a
+  diagonally-unloaded LC79 across the proving-ground twister without TC; 4H on high grip shows
+  wind-up (tyre scrub) in a tight turn; Defender numbers unchanged.
 
 ## Deliberately deferred
 

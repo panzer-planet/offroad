@@ -1,5 +1,7 @@
 #include "ui.h"
+#include "audio.h"
 #include "course.h"
+#include "json.h"
 #include "render.h"
 #include "settings.h"
 #include "sim.h"
@@ -10,17 +12,23 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
 static std::string s_paramsPath;
 static std::filesystem::file_time_type s_paramsTime;
 static std::string s_paramsMessage;
+static std::vector<std::string> s_vehicles; // folder names in vehicles/
+static std::vector<std::string> s_vehicleNames; // and each one's "name", for the title screen
 // Sliders edit this; Apply/Save copy it into the live params so the truck never runs half-applied.
 static VehicleParams s_draft;
 static bool s_visible = !std::getenv("OFFROAD_SHOTS"); // F1; measuring screenshots want the view clear
@@ -56,12 +64,21 @@ static std::filesystem::file_time_type paramsFileTime()
 	return std::filesystem::last_write_time(s_paramsPath, ec);
 }
 
+// Loads over the defaults, so a key missing from this file doesn't keep another vehicle's value.
 static void loadParams(const char* verb)
 {
+	const auto start = std::chrono::steady_clock::now();
+	const VehicleParams before = simParams();
+	simParams() = VehicleParams{};
 	if (simLoadParams(s_paramsPath.c_str())) {
 		simApplyParams();
-		s_paramsMessage = std::string(verb) + " " + s_paramsPath;
+		audioSetEngine(simParams().sound);
+		char ms[32];
+		std::snprintf(ms, sizeof(ms), " (%.1f ms)", std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count());
+		s_paramsMessage = std::string(verb) + " " + s_paramsPath + ms;
+		std::fprintf(stderr, "%s\n", s_paramsMessage.c_str());
 	} else {
+		simParams() = before;
 		s_paramsMessage = "can't read " + s_paramsPath;
 	}
 	s_paramsTime = paramsFileTime();
@@ -72,6 +89,7 @@ static void applyDraft()
 {
 	simParams() = s_draft;
 	simApplyParams();
+	audioSetEngine(simParams().sound);
 }
 
 void uiInit(GLFWwindow* window, const char* paramsPath)
@@ -89,6 +107,24 @@ void uiInit(GLFWwindow* window, const char* paramsPath)
 		simSaveParams(s_paramsPath.c_str());
 	}
 	loadParams("loaded");
+	// Every vehicles/<id>/vehicle.json, for the switcher in the params panel.
+	std::error_code ec;
+	for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(s_paramsPath).parent_path().parent_path(), ec))
+		if (std::filesystem::exists(entry.path() / "vehicle.json"))
+			s_vehicles.push_back(entry.path().filename().string());
+	std::sort(s_vehicles.begin(), s_vehicles.end());
+	for (const std::string& id : s_vehicles) {
+		std::ifstream file(std::filesystem::path(s_paramsPath).parent_path().parent_path() / id / "vehicle.json");
+		std::stringstream text;
+		text << file.rdbuf();
+		s_vehicleNames.push_back(Json::parse(text.str())["name"].str(id.c_str()));
+	}
+}
+
+void uiLoadVehicle(const char* path)
+{
+	s_paramsPath = path;
+	loadParams("switched to");
 }
 
 void uiShutdown()
@@ -148,7 +184,8 @@ void uiRecordStep(double simTime, const DriverInput& input)
 // ponytail: formats ~30k rows on the main thread, a visible hitch; fine for a debug key.
 static void saveRecording()
 {
-	const std::filesystem::path dir = std::filesystem::path(s_paramsPath).parent_path().parent_path() / "recordings";
+	// vehicles/<id>/vehicle.json -> the repo's recordings/
+	const std::filesystem::path dir = std::filesystem::path(s_paramsPath).parent_path().parent_path().parent_path() / "recordings";
 	std::error_code ec;
 	std::filesystem::create_directories(dir, ec);
 	char name[64];
@@ -290,6 +327,37 @@ static void telemetryWindow(float t)
 	ImGui::End();
 }
 
+// The torque curve with its power curve; drag the points (rpm stays between its neighbours).
+static bool torqueCurveEditor()
+{
+	VehicleParams& p = s_draft;
+	bool changed = false;
+	if (!ImPlot::BeginPlot("Torque (Nm) and power (kW)", ImVec2(-1, 180)))
+		return false;
+	ImPlot::SetupAxes("rpm", nullptr);
+	ImPlot::SetupAxesLimits(0, p.cutRpm + 200.0, 0, 1.6 * p.maxTorque);
+	float rpm[VehicleParams::kMaxCurvePoints], torque[VehicleParams::kMaxCurvePoints], kw[VehicleParams::kMaxCurvePoints];
+	for (int i = 0; i < p.curvePoints; ++i) {
+		rpm[i] = p.torqueCurve[i][0];
+		torque[i] = p.torqueCurve[i][1] * p.maxTorque;
+		kw[i] = torque[i] * rpm[i] / 9549.3f;
+	}
+	ImPlot::PlotLine("torque", rpm, torque, p.curvePoints);
+	ImPlot::PlotLine("power", rpm, kw, p.curvePoints);
+	for (int i = 0; i < p.curvePoints; ++i) {
+		double x = rpm[i], y = torque[i];
+		if (ImPlot::DragPoint(i, &x, &y, ImVec4(1.0f, 0.6f, 0.2f, 1.0f))) {
+			const float lower = i > 0 ? p.torqueCurve[i - 1][0] + 10.0f : 0.0f;
+			const float upper = i + 1 < p.curvePoints ? p.torqueCurve[i + 1][0] - 10.0f : 9000.0f;
+			p.torqueCurve[i][0] = std::clamp(float(x), lower, upper);
+			p.torqueCurve[i][1] = std::clamp(float(y) / p.maxTorque, 0.0f, 1.5f);
+			changed = true;
+		}
+	}
+	ImPlot::EndPlot();
+	return changed;
+}
+
 static void paramsWindow()
 {
 	ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 370, 70), ImGuiCond_FirstUseEver);
@@ -298,10 +366,54 @@ static void paramsWindow()
 		ImGui::End();
 		return;
 	}
+	// Switching rebuilds the truck where it stands, like Apply.
+	const std::filesystem::path folder = std::filesystem::path(s_paramsPath).parent_path();
+	if (ImGui::BeginCombo("vehicle", folder.filename().string().c_str())) {
+		for (const std::string& id : s_vehicles)
+			if (ImGui::Selectable(id.c_str(), id == folder.filename().string()))
+				uiLoadVehicle((folder.parent_path() / id / "vehicle.json").string().c_str());
+		ImGui::EndCombo();
+	}
+	ImGui::TextUnformatted(s_draft.name);
+	// One header per group of the file; the sliders are labelled with the rest of their path.
 	bool changed = false;
-	for (const ParamInfo& info : kParams)
-		changed |= ImGui::SliderFloat(info.name, &(s_draft.*info.field), info.min, info.max, "%.4g",
-			ImGuiSliderFlags_AlwaysClamp);
+	std::string group;
+	bool open = false;
+	for (const ParamInfo& info : kParams) {
+		const char* dot = std::strchr(info.path, '.');
+		if (group != std::string(info.path, dot)) {
+			group.assign(info.path, dot);
+			open = ImGui::CollapsingHeader(group.c_str());
+			if (open && group == "engine")
+				changed |= torqueCurveEditor();
+			if (open && group == "transmission") {
+				// The drivetrain section of the file: transfer type and the axle diff locks fitted.
+				int partTime = s_draft.partTime;
+				changed |= ImGui::Combo("drivetrain", &partTime, "permanent\0partTime\0");
+				s_draft.partTime = partTime != 0;
+				changed |= ImGui::Checkbox("front locker", &s_draft.frontLocker);
+				ImGui::SameLine();
+				changed |= ImGui::Checkbox("rear locker", &s_draft.rearLocker);
+			}
+			if (open && group == "aids")
+				for (auto [label, aid] : {std::pair{"abs", &s_draft.absAid}, {"tractionControl", &s_draft.tcAid}}) {
+					int k = *aid;
+					changed |= ImGui::Combo(label, &k, "none\0off\0on\0");
+					*aid = VehicleParams::Aid(k);
+				}
+			if (open && group == "transmission")
+				for (int i = 0; i < s_draft.gearCount; ++i) { // falling, as the file wants
+					const float lower = i + 1 < s_draft.gearCount ? s_draft.gears[i + 1] + 0.01f : 0.3f;
+					const float upper = i > 0 ? s_draft.gears[i - 1] - 0.01f : 8.0f;
+					char label[16];
+					std::snprintf(label, sizeof(label), "gear %d", i + 1);
+					changed |= ImGui::SliderFloat(label, &s_draft.gears[i], lower, upper, "%.4g", ImGuiSliderFlags_AlwaysClamp);
+				}
+		}
+		if (open)
+			changed |= ImGui::SliderFloat(dot + 1, &paramRef(s_draft, info), info.min, info.max, "%.4g",
+				ImGuiSliderFlags_AlwaysClamp);
+	}
 	static bool live = false;
 	ImGui::Checkbox("apply while dragging", &live);
 	if (ImGui::Button("Apply") || (live && changed)) // button first, so it's drawn every frame
@@ -315,12 +427,8 @@ static void paramsWindow()
 	ImGui::SameLine();
 	if (ImGui::Button("Reload"))
 		loadParams("reloaded");
-	for (const ParamInfo& info : kParams) {
-		if (s_draft.*info.field != simParams().*info.field) {
-			ImGui::TextDisabled("unapplied changes");
-			break;
-		}
-	}
+	if (!(s_draft == simParams()))
+		ImGui::TextDisabled("unapplied changes");
 	ImGui::TextWrapped("%s", s_paramsMessage.c_str());
 	ImGui::End();
 }
@@ -382,7 +490,7 @@ static void lapTime(char* out, size_t size, float seconds)
 }
 
 // The Puma's instrument cluster, roughly: tacho and speedo with the warning lamps between them.
-static void dashboard(float t, bool autopilot)
+static void dashboard(float t, bool autopilot, int headlights)
 {
 	const SimStatus st = simStatus();
 	const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -432,7 +540,7 @@ static void dashboard(float t, bool autopilot)
 	std::snprintf(tyres, sizeof(tyres), "TYRES %.1f bar", st.tyrePressure);
 	const ImVec2 tyreSize = ImGui::CalcTextSize(tyres);
 	dl->AddText(ImVec2(cx - tyreSize.x * 0.5f, origin.y + 18.0f + big + modeSize.y),
-		st.tyrePressure < kNominalTyrePressure - 0.1f ? IM_COL32(245, 165, 20, 255) : IM_COL32(150, 155, 165, 255), tyres);
+		st.tyrePressure < simParams().nominalPressure - 0.1f ? IM_COL32(245, 165, 20, 255) : IM_COL32(150, 155, 165, 255), tyres);
 
 	const bool flash = std::fmod(t, 0.5f) < 0.25f; // the real ETC lamp flashes while it works
 	const ImVec2 lampSize(84.0f, 22.0f);
@@ -440,14 +548,26 @@ static void dashboard(float t, bool autopilot)
 	float y = origin.y + 92.0f;
 	const ImU32 red = IM_COL32(225, 45, 35, 255), amber = IM_COL32(245, 165, 20, 255), green = IM_COL32(60, 200, 80, 255);
 	lamp(dl, ImVec2(lx, y), lampSize, "BRAKE", st.handBrake > 0.0f, red);
-	lamp(dl, ImVec2(rx, y), lampSize, "DIFF LOCK", st.centreDiffLocked, amber);
+	const VehicleParams& p = simParams();
+	if (st.partTime) // the transfer lever's position
+		lamp(dl, ImVec2(rx, y), lampSize, st.lowRange ? "4L" : st.centreDiffLocked ? "4H" : "2H", st.centreDiffLocked, green);
+	else
+		lamp(dl, ImVec2(rx, y), lampSize, "DIFF LOCK", st.centreDiffLocked, amber);
 	y += lampSize.y + 6.0f;
-	lamp(dl, ImVec2(lx, y), lampSize, st.tractionControl ? "TC" : "TC OFF",
-		!st.tractionControl || (st.tcActive && flash), amber);
+	if (p.tcAid != VehicleParams::kAidNone)
+		lamp(dl, ImVec2(lx, y), lampSize, st.tractionControl ? "TC" : "TC OFF",
+			!st.tractionControl || (st.tcActive && flash), amber);
 	lamp(dl, ImVec2(rx, y), lampSize, "ABS", !st.abs, amber);
 	y += lampSize.y + 6.0f;
-	lamp(dl, ImVec2(lx, y), lampSize, "LOW", st.lowRange, green);
+	if (st.partTime && (p.frontLocker || p.rearLocker)) // 4L shows low range, so this slot shows the axle diff locks
+		lamp(dl, ImVec2(lx, y), lampSize, st.frontLocked ? "F+R LOCK" : st.rearLocked ? "REAR LOCK" : "DIFF LOCK",
+			st.rearLocked || st.frontLocked, amber);
+	else
+		lamp(dl, ImVec2(lx, y), lampSize, "LOW", st.lowRange, green);
 	lamp(dl, ImVec2(rx, y), lampSize, "ABS ACTIVE", st.absActive, amber);
+	y += lampSize.y + 6.0f;
+	lamp(dl, ImVec2(lx, y), lampSize, "LIGHTS", headlights > 0, green);
+	lamp(dl, ImVec2(rx, y), lampSize, "MAIN BEAM", headlights == 2, IM_COL32(40, 110, 255, 255));
 }
 
 // Pause menu: a main page plus graphics and controls pages.
@@ -458,6 +578,17 @@ void uiSetRenderSize(int width, int height)
 {
 	s_renderWidth = width;
 	s_renderHeight = height;
+}
+
+static void newFrame()
+{
+	ImGui_ImplGlfw_NewFrame();
+	// The backbuffer is the window's size in points, capped (main.cpp, graphics setting), not Retina
+	// pixels: scale ImGui's point coordinates onto it.
+	ImGuiIO& io = ImGui::GetIO();
+	if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+		io.DisplayFramebufferScale = ImVec2(float(s_renderWidth) / io.DisplaySize.x, float(s_renderHeight) / io.DisplaySize.y);
+	ImGui::NewFrame();
 }
 
 static bool menuButton(const char* label)
@@ -483,9 +614,13 @@ static UiAction pauseMenu()
 			action = UiAction::Restart;
 		if (menuButton("Graphics"))
 			s_page = 1;
+		if (menuButton("Sound"))
+			s_page = 3;
 		if (menuButton("Controls"))
 			s_page = 2;
 		ImGui::Separator();
+		if (menuButton("Main menu"))
+			action = UiAction::Title;
 		if (menuButton("Quit"))
 			action = UiAction::Quit;
 	} else if (s_page == 1) {
@@ -518,8 +653,25 @@ static UiAction pauseMenu()
 		ImGui::Combo("Frame rate cap", &s.frameCap, kCaps, 3);
 		ImGui::PopItemWidth();
 		ImGui::Checkbox("Performance stats", &s.showStats);
+		// Real time follows the clock at the map (its sun, moon and night); a fixed hour holds that hour today.
+		static const char* const kHours[] = {"Real time", "00:00", "01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00",
+			"08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00",
+			"21:00", "22:00", "23:00"};
+		ImGui::PushItemWidth(200.0f);
+		ImGui::Combo("Time of day", &s.timeOfDay, kHours, 25);
+		ImGui::PopItemWidth();
 		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 		ImGui::TextWrapped("Changes apply now and are saved when you leave the menu.");
+		ImGui::PopStyleColor();
+		ImGui::Separator();
+		if (menuButton("Back"))
+			s_page = 0;
+	} else if (s_page == 3) {
+		ImGui::TextUnformatted("SOUND");
+		ImGui::Separator();
+		ImGui::Checkbox("Sound on", &settings().sound);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+		ImGui::TextWrapped("Engine and tyres. N toggles it while driving.");
 		ImGui::PopStyleColor();
 		ImGui::Separator();
 		if (menuButton("Back"))
@@ -527,9 +679,10 @@ static UiAction pauseMenu()
 	} else {
 		static const char* const kControls[][2] = {
 			{"W / S", "throttle / brake, reverse when stopped"}, {"A / D", "steer"}, {"Space", "handbrake"},
-			{"L", "low range"}, {"C", "centre diff lock"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
+			{"L", "low range (part-time 4WD: stop first)"}, {"C", "centre diff lock; 2H / 4H on a part-time 4WD"},
+			{"X / Z", "rear / front diff lock, where fitted: in low range, rear first"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
 			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},
-			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "mute"},
+			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "sound on / off"}, {"H", "headlights: low beam, high beam, off"},
 			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
 			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"Esc", "pause"},
 		};
@@ -632,7 +785,7 @@ static void provingOverlay()
 	s_warning.clear();
 }
 
-UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused)
+UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
 	// ponytail: polls mtime every frame; one stat() is cheap next to 16 ms.
@@ -642,13 +795,7 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 	const float t = float(simTime);
 	record(t, stats);
 
-	ImGui_ImplGlfw_NewFrame();
-	// The backbuffer is the window's size in points, capped (main.cpp, graphics setting), not Retina
-	// pixels: scale ImGui's point coordinates onto it.
-	ImGuiIO& io = ImGui::GetIO();
-	if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
-		io.DisplayFramebufferScale = ImVec2(float(s_renderWidth) / io.DisplaySize.x, float(s_renderHeight) / io.DisplaySize.y);
-	ImGui::NewFrame();
+	newFrame();
 	UiAction action = UiAction::None;
 	// Esc pauses; in the menu it steps back a page, then resumes.
 	if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -670,7 +817,7 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 	if (!paused)
 		provingOverlay(); // first, so the dashboard covers labels behind it
 	s_labels.clear();
-	dashboard(t, autopilot);
+	dashboard(t, autopilot, headlights);
 	if (paused) {
 		const UiAction chosen = pauseMenu();
 		if (chosen != UiAction::None)
@@ -681,4 +828,92 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 	ImGui::Render();
 	renderImgui(ImGui::GetDrawData());
 	return action;
+}
+
+// ponytail: the maps are a fixed list; scan assets/maps once maps carry their own title and blurb.
+static constexpr const char* kMaps[][3] = {
+	{"sani", "Sani Pass", "16 km of the Drakensberg from satellite heights: grassland, streams, the escarpment."},
+	{"proving", "Proving ground", "Nine obstacle stations: twisters, ramps, side slopes, steps, rocks, mud. Keys 1-9 jump."},
+	{"testground", "Test ground", "The original 512 m test map, with the lap course and autopilot (P)."},
+};
+
+UiAction uiTitle(std::string& map, std::string& vehicle)
+{
+	newFrame();
+	// Graphics and Controls are the pause menu's pages; Esc or Back returns here.
+	if (s_page != 0) {
+		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			s_page = 0;
+		pauseMenu();
+		ImGui::Render();
+		renderImgui(ImGui::GetDrawData());
+		return UiAction::None;
+	}
+	const ImGuiIO& io = ImGui::GetIO();
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 60));
+	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	static bool choosing = false; // Play pressed: the map and vehicle picker
+	ImGui::SetNextWindowSize(ImVec2(choosing ? 560.0f : 300.0f, 0.0f));
+	ImGui::Begin("##title", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::SetWindowFontScale(2.4f);
+	ImGui::TextUnformatted("OFFROAD");
+	ImGui::SetWindowFontScale(1.3f);
+	ImGui::Separator();
+	UiAction action = UiAction::None;
+	if (!choosing) {
+		if (menuButton("Play") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+			choosing = true;
+		if (menuButton("Graphics"))
+			s_page = 1;
+		if (menuButton("Sound"))
+			s_page = 3;
+		if (menuButton("Controls"))
+			s_page = 2;
+		if (menuButton("Quit"))
+			action = UiAction::Quit;
+	} else {
+		ImGui::TextDisabled("Map");
+		for (const auto& m : kMaps) {
+			if (ImGui::Selectable(m[1], map == m[0]))
+				map = m[0];
+			if (map == m[0])
+				ImGui::TextWrapped("%s", m[2]);
+		}
+		ImGui::Spacing();
+		ImGui::TextDisabled("Vehicle");
+		for (size_t i = 0; i < s_vehicles.size(); ++i)
+			if (ImGui::Selectable(s_vehicleNames[i].c_str(), vehicle == s_vehicles[i]))
+				vehicle = s_vehicles[i];
+		ImGui::Spacing();
+		ImGui::Separator();
+		if (menuButton("Drive") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+			action = UiAction::Drive;
+		if (menuButton("Back") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			choosing = false;
+	}
+	ImGui::End();
+	ImGui::Render();
+	renderImgui(ImGui::GetDrawData());
+	return action;
+}
+
+void uiLoading(const std::string& map, float progress)
+{
+	const char* name = map.c_str();
+	for (const auto& m : kMaps)
+		if (map == m[0])
+			name = m[1];
+	newFrame();
+	const ImGuiIO& io = ImGui::GetIO();
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(18, 20, 24, 255));
+	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f));
+	ImGui::Begin("##loading", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
+		| ImGuiWindowFlags_NoBackground);
+	ImGui::SetWindowFontScale(1.6f);
+	ImGui::Text("Loading %s", name);
+	ImGui::ProgressBar(std::clamp(progress, 0.0f, 1.0f), ImVec2(-FLT_MIN, 0.0f), "");
+	ImGui::End();
+	ImGui::Render();
+	renderImgui(ImGui::GetDrawData());
 }

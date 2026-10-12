@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 static int s_failures = 0;
 
@@ -69,13 +70,21 @@ int main()
 	simParams().mass = 0.0f;
 	check(simLoadParams(path) && simParams().mass == 2345.0f, "params save/load round-trip (kg)", simParams().mass);
 	FILE* f = std::fopen(path, "w");
-	std::fputs("{ \"mass\": 99999, \"rideFrequency\": oops }", f);
+	std::fputs("{ \"body\": { \"mass\": 99999 }, \"suspension\": { \"rideFrequency\": \"oops\" } }", f);
 	std::fclose(f);
 	simLoadParams(path);
 	check(simParams().mass == 3500.0f, "out-of-range mass clamped (kg)", simParams().mass);
 	check(simParams().rideFrequency == defaults.rideFrequency, "bad number ignored (Hz)",
 		simParams().rideFrequency);
 	std::remove(path);
+
+	// The vehicle file is the source of truth for tuning, and the code defaults mirror it: loaded over
+	// a zeroed struct, every number has to be in the file and equal the default.
+	VehicleParams blank;
+	std::memset(&blank, 0, sizeof(blank));
+	simParams() = blank;
+	check(simLoadParams(OFFROAD_VEHICLE_DIR "defender110/vehicle.json") && simParams() == VehicleParams{},
+		"vehicles/defender110/vehicle.json == defaults", 0.0f);
 
 	// Rebuilding with stiffer springs in place: coil preload keeps the same ride height.
 	simParams() = defaults;
@@ -206,7 +215,7 @@ int main()
 	simToggleManual();
 	simShift(1);
 	run(6.0f, floor);
-	const float limiter = 4400.0f / (5.443f * 1.211f * 3.54f) * 2.0f * 3.14159f * kWheelRadius * 60.0f / 1000.0f;
+	const float limiter = 4400.0f / (5.443f * 1.211f * 3.54f) * 2.0f * 3.14159f * simParams().wheelRadius * 60.0f / 1000.0f;
 	check(simStatus().gear == 1 && std::abs(simStatus().speedKmh - limiter) < 0.06f * limiter,
 		"manual first at the limiter (km/h)", simStatus().speedKmh);
 	simToggleManual();
@@ -357,16 +366,161 @@ int main()
 		simBodyTransform(m);
 		return m[12] - start;
 	};
-	check(climb(kRock, kNominalTyrePressure) > 10.0f, "15 deg rock climb (m)", climb(kRock, kNominalTyrePressure));
-	check(climb(kMud, kNominalTyrePressure) < 1.0f, "15 deg mud climb (m)", climb(kMud, kNominalTyrePressure));
-	const float sandFull = climb(kSand, kNominalTyrePressure), sandAired = climb(kSand, 1.2f);
+	check(climb(kRock, simParams().nominalPressure) > 10.0f, "15 deg rock climb (m)", climb(kRock, simParams().nominalPressure));
+	check(climb(kMud, simParams().nominalPressure) < 1.0f, "15 deg mud climb (m)", climb(kMud, simParams().nominalPressure));
+	const float sandFull = climb(kSand, simParams().nominalPressure), sandAired = climb(kSand, 1.2f);
 	check(sandFull < 4.0f, "15 deg sand climb, 2.4 bar (m)", sandFull);
 	check(sandAired > 2.0f * sandFull, "15 deg sand climb, aired down to 1.2 bar (m)", sandAired);
 	simOverrideSurface(-1);
-	simSetTyrePressure(kNominalTyrePressure);
+	simSetTyrePressure(simParams().nominalPressure);
 	simToggleCentreDiffLock();
 	simToggleLowRange();
 
+	simShutdown();
+
+	// Land Cruiser 79 single cab 4.5 V8 against Toyota South Africa's spec sheet (2025): 2200 kg, 160 km/h.
+	// Toyota publishes no 0-100; VBox runs: The Auto 13.37 s (V8, 5-speed manual), EFTM 14.5 s (V8 single cab).
+	simInit();
+	check(simLoadParams(OFFROAD_VEHICLE_DIR "landcruiser70/vehicle.json"), "LC79: vehicle file loads", 0.0f);
+	simApplyParams();
+	check(simStatus().partTime && !simStatus().centreDiffLocked && simStatus().abs && !simStatus().tractionControl,
+		"LC79: starts in 2H, ABS on, no traction control", 0.0f);
+	simToggleTractionControl();
+	check(!simStatus().tractionControl, "LC79: traction control not fitted, stays off", 0.0f);
+	// In 2H on a sealed road, as the tests were run: rock (mu 0.9) stands in for tarmac. On dirt the
+	// light rear axle spins its wheels and it barely makes 100.
+	simOverrideSurface(kRock);
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	t100 = 0;
+	while (simStatus().speedKmh < 100.0f && t100 < 30.0f) {
+		simStep(floor);
+		t100 += kSimStep;
+	}
+	// ponytail: no drivetrain losses yet (turbo lag is in, engine.boostTorque), so still a touch quick.
+	check(t100 > 10.9f && t100 < 15.0f, "LC79: 0-100 km/h (s), tests: 13.4-14.5", t100);
+	// 100-0 km/h with ABS on dirt (mu 0.75): ~0.7 g and drag make about 55 m; no published figure.
+	auto stopFrom100 = [&] {
+		simOverrideSurface(kRock);
+		simPlace(0.0f, -240.0f, 0.0f);
+		run(1.0f, {});
+		for (float t = 0.0f; simStatus().speedKmh < 100.0f && t < 30.0f; t += kSimStep)
+			simStep(floor);
+		simOverrideSurface(-1);
+		simBodyTransform(m);
+		const float x = m[12], z = m[14];
+		for (float t = 0.0f; simStatus().speedKmh > 0.5f && t < 20.0f; t += kSimStep)
+			simStep(stop);
+		simBodyTransform(m);
+		return std::hypot(m[12] - x, m[14] - z);
+	};
+	const float stop100 = stopFrom100();
+	check(stop100 > 48.0f && stop100 < 62.0f, "LC79: 100-0 km/h braking, ABS (m)", stop100);
+	// Low range: the 15 degree rock slope in 4L, flat out from a standstill. Then manual low first
+	// (4.529 x 2.488 x 3.909 = 44:1) pulls up it at the 4000 rpm limiter, ~15 km/h.
+	simToggleLowRange(); // stopped: 2H -> 4L
+	check(simStatus().lowRange && simStatus().centreDiffLocked, "LC79: L from 2H at a stop gives 4L", 0.0f);
+	simOverrideSurface(kRock);
+	simPlace(surfaceX, 45.0f, 90.0f);
+	run(1.5f, hold);
+	simBodyTransform(m);
+	const float start = m[12];
+	run(12.0f, floor);
+	simBodyTransform(m);
+	check(m[12] - start > 10.0f, "LC79: 15 deg rock climb, low range (m)", m[12] - start);
+	simPlace(surfaceX, 45.0f, 90.0f);
+	run(1.5f, hold);
+	simToggleManual();
+	simShift(1);
+	run(3.0f, floor);
+	const float lowFirst = simParams().cutRpm / (4.529f * 2.488f * 3.909f) * 2.0f * 3.14159f * simParams().wheelRadius * 60.0f / 1000.0f;
+	check(simStatus().gear == 1 && simStatus().speedKmh > 0.9f * lowFirst, "LC79: manual low first up 15 deg (km/h)", simStatus().speedKmh);
+	simToggleLowRange(); // moving: Toyota wants a stop to leave 4L
+	check(simStatus().lowRange, "LC79: no shift out of 4L on the move", simStatus().speedKmh);
+	simToggleManual();
+	simOverrideSurface(-1);
+	simPlace(0.0f, 0.0f, 0.0f);
+	run(1.0f, {});
+	simToggleLowRange(); // 4L -> 4H
+	simToggleCentreDiffLock(); // 4H -> 2H
+	check(!simStatus().lowRange && !simStatus().centreDiffLocked, "LC79: back to 2H", 0.0f);
+
+	// Part-time 4WD on the 10 degree slope, left rear wheel on ice, manual high first. 2H drives the
+	// rear axle alone, so its open diff spins the icy wheel and the truck goes nowhere; 4H ties the
+	// front prop to the rear and the front axle pulls it up. No traction control on the V8 to help.
+	auto iceClimb = [&] {
+		simPlace(climbX, 45.0f, 90.0f);
+		simShift(1);
+		run(1.0f, hold);
+		simBodyTransform(m);
+		const float x = m[12];
+		run(5.0f, floor);
+		simBodyTransform(m);
+		return m[12] - x;
+	};
+	simSetWheelGrip(2, 0.0f);
+	simToggleManual();
+	const float ice2H = iceClimb();
+	check(ice2H < 0.1f, "LC79: 2H, rear wheel on ice: climb (m)", ice2H);
+	check(simWheelTelemetry(2).wheelSpeed > 10.0f, "  ...icy wheel spinning (m/s)", simWheelTelemetry(2).wheelSpeed);
+	simToggleCentreDiffLock(); // 4H
+	const float ice4H = iceClimb();
+	check(ice4H > 3.0f, "LC79: 4H, rear wheel on ice: climb (m)", ice4H);
+	simToggleManual();
+	simSetWheelGrip(2, 1.0f);
+
+	// Wind-up: crawling round at full lock on grippy rock, the front wheels run a bigger circle than
+	// the rear. 2H lets them; 4H holds both props to one speed, so the tyres scrub it out (and it
+	// would bind up a real transfer case). Mean |tread - ground speed| over the four wheels.
+	auto fullLock = [&] {
+		simPlace(0.0f, -200.0f, 0.0f);
+		run(1.0f, {});
+		DriverInput in;
+		in.steer = 1.0f;
+		float scrub = 0.0f;
+		for (int i = 0; i < 15000; ++i) {
+			in.forward = simStatus().speedKmh < 5.0f ? 0.6f : 0.0f;
+			simStep(in);
+			if (i >= 10000)
+				for (int w = 0; w < kNumWheels; ++w)
+					scrub += std::abs(simWheelTelemetry(w).wheelSpeed - simWheelTelemetry(w).groundSpeed) / (4.0f * 5000.0f);
+		}
+		return scrub;
+	};
+	simOverrideSurface(kRock);
+	const float scrub4H = fullLock();
+	simToggleCentreDiffLock(); // 2H
+	const float scrub2H = fullLock();
+	simOverrideSurface(-1);
+	check(scrub4H > 3.0f * scrub2H, "LC79: full lock on rock, 4H tyre scrub (m/s)", scrub4H);
+	check(scrub2H < 0.05f, "  ...2H (m/s)", scrub2H);
+	// Top speed: Toyota quotes 160 km/h. The map is 512 m, so a 5 km flat dirt strip runs south off its
+	// edge, above the terrain's waves (<= 0.98 m there), with a ramp up from where the truck starts.
+	std::vector<float> strip = {10.0f, 0.45f, -252.0f, -10.0f, 0.45f, -252.0f};
+	std::vector<uint32_t> tris;
+	for (int i = 0; i <= 50; ++i) {
+		const float z = -266.0f - 100.0f * float(i);
+		strip.insert(strip.end(), {10.0f, 1.05f, z, -10.0f, 1.05f, z});
+		const uint32_t a = 2 * uint32_t(i);
+		tris.insert(tris.end(), {a, a + 2, a + 1, a + 1, a + 2, a + 3});
+	}
+	const uint32_t road = simAddMesh(strip.data(), int(strip.size() / 3), tris.data(), int(tris.size() / 3), kDirt);
+	// It launches in 4H and shifts to 2H on the move at 80 km/h: flat out from rest in 2H, the light rear
+	// axle spins a wheel through its open diff and slews the truck off the 20 m strip.
+	simPlace(0.0f, -246.0f, 180.0f);
+	run(1.0f, {});
+	simToggleCentreDiffLock();
+	float vmax = 0;
+	for (float t = 0.0f; t < 90.0f; t += kSimStep) {
+		simStep(floor);
+		vmax = std::max(vmax, simStatus().speedKmh);
+		if (simStatus().centreDiffLocked && vmax > 80.0f)
+			simToggleCentreDiffLock();
+	}
+	simBodyTransform(m);
+	simRemoveStatic(road);
+	check(simStatus().gear == simParams().gearCount && std::abs(vmax - 160.0f) < 10.0f && m[13] > 1.0f,
+		"LC79: top speed in 5th (km/h), Toyota: 160", vmax);
 	simShutdown();
 
 	// Determinism: same inputs from a fresh world give a bit-identical result.
@@ -521,6 +675,61 @@ int main()
 		simToggleCentreDiffLock();
 		const float across = twister(45.0f, off);
 		check(across > -170.0f && m[5] > 0.9f, "proving: twister with traction control: across (z)", across);
+
+		// Breakover (body.shapes): the chassis between the axles grounds on a crest of about the real
+		// 110's 25 degrees, not on a 20 degree one. A rock ridge 4 m up and 4 m down, crawled over.
+		auto crest = [&](float deg) {
+			const float z0 = -60.0f, h0 = simTerrainHeight(0.0f, z0), rise = 4.0f * std::tan(0.5f * deg / 57.2958f);
+			const float xyz[] = {2.5f, h0, z0, -2.5f, h0, z0, 2.5f, h0 + rise, z0 + 4.0f, -2.5f, h0 + rise, z0 + 4.0f,
+				2.5f, h0, z0 + 8.0f, -2.5f, h0, z0 + 8.0f};
+			const uint32_t tris[] = {0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4};
+			const uint32_t ridge = simAddMesh(xyz, 6, tris, 4, kRock);
+			simPlace(0.0f, z0 - 6.0f, 0.0f);
+			for (int i = 0; i < 1000; ++i)
+				step({});
+			const int before = simStatus().chassisContacts;
+			DriverInput in;
+			simBodyTransform(m);
+			for (int i = 0; i < 40000 && m[14] < z0 + 10.5f; ++i) { // until the rear axle is off it
+				in.forward = simStatus().speedKmh < 2.0f ? 0.7f : 0.0f;
+				step(in);
+				simBodyTransform(m);
+			}
+			simRemoveStatic(ridge);
+			return float(simStatus().chassisContacts - before);
+		};
+		const float clear = crest(20.0f);
+		check(clear == 0.0f, "proving: 20 deg crest, chassis contacts (steps)", clear);
+		const float grounded = crest(26.0f);
+		check(grounded > 0.0f, "proving: 26 deg crest grounds (steps)", grounded);
+
+		// The LC79 on the twister in 4L. Its 3.03 m wheelbase doesn't match the humps (built to the
+		// Defender's 2.79), so it lifts wheels but rolls across on open diffs; ice on the diagonal pair
+		// (left front, right rear) stands in for hanging them in the air. Then open diffs and no
+		// traction control spin those two and it stops; the rear then front diff locks walk it across.
+		// They switch ABS off.
+		simParams() = VehicleParams{};
+		simLoadParams(OFFROAD_VEHICLE_DIR "landcruiser70/vehicle.json");
+		simApplyParams();
+		simPlace(46.5f, -203.0f, 0.0f);
+		for (int i = 0; i < 1000; ++i)
+			step({});
+		simToggleRearLocker();
+		check(!simStatus().rearLocked, "proving: LC79 rear locker refused in 2H", 0.0f);
+		simToggleLowRange();
+		simSetWheelGrip(0, 0.0f);
+		simSetWheelGrip(3, 0.0f);
+		const float lcStuck = twister(40.0f, off);
+		check(lcStuck < -180.0f, "proving: LC79 twister, 4L, open diffs: stuck at (z)", lcStuck);
+		simToggleFrontLocker(); // the front only goes in with the rear
+		check(!simStatus().frontLocked, "  ...front locker alone refused", 0.0f);
+		simToggleRearLocker();
+		simToggleFrontLocker();
+		check(simStatus().rearLocked && simStatus().frontLocked && !simStatus().abs, "  ...both locked, ABS off", 0.0f);
+		const float lcAcross = twister(45.0f, off);
+		check(lcAcross > -170.0f && m[5] > 0.9f, "proving: LC79 twister, 4L, both lockers: across (z)", lcAcross);
+		simSetWheelGrip(0, 1.0f);
+		simSetWheelGrip(3, 1.0f);
 		provingShutdown();
 		simShutdown();
 	} else {
