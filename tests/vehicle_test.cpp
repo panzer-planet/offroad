@@ -67,6 +67,45 @@ static Launch launchOnDirt()
 	return l;
 }
 
+// Flat out from rest on a flat strip, as a road test is run: the map is 512 m, so a 5 km strip runs south
+// off its edge, above the terrain's waves (<= 0.98 m there), with a ramp up from where the truck starts.
+// The driver steers to hold its centre line, gently, the more so the faster it goes. Returns the time
+// to `kmh` (or `seconds`); the top speed seen and the final transform go in `vmax` and `m`.
+struct StripRun
+{
+	float t, vmax, m[16];
+};
+static StripRun stripRun(Surface surface, float kmh, float seconds)
+{
+	std::vector<float> strip = {10.0f, 0.45f, -252.0f, -10.0f, 0.45f, -252.0f};
+	std::vector<uint32_t> tris;
+	for (int i = 0; i <= 50; ++i) {
+		const float z = -266.0f - 100.0f * float(i);
+		strip.insert(strip.end(), {10.0f, 1.05f, z, -10.0f, 1.05f, z});
+		const uint32_t a = 2 * uint32_t(i);
+		tris.insert(tris.end(), {a, a + 2, a + 1, a + 1, a + 2, a + 3});
+	}
+	const uint32_t road = simAddMesh(strip.data(), int(strip.size() / 3), tris.data(), int(tris.size() / 3), surface);
+	simOverrideSurface(surface); // the run-up onto it too
+	simPlace(0.0f, -246.0f, 180.0f);
+	run(1.0f, {});
+	StripRun r = {};
+	DriverInput in;
+	in.forward = 1.0f;
+	for (; r.t < seconds && simStatus().speedKmh < kmh; r.t += kSimStep) {
+		simBodyTransform(r.m);
+		const float off = std::remainder(std::atan2(r.m[8], r.m[10]) * 57.2958f - 180.0f - std::atan(r.m[12] / 20.0f) * 57.2958f, 360.0f);
+		const float v = simStatus().speedKmh / 3.6f;
+		in.steer = std::clamp(0.05f * off / (1.0f + v * v / 100.0f), -1.0f, 1.0f);
+		simStep(in);
+		r.vmax = std::max(r.vmax, simStatus().speedKmh);
+	}
+	simBodyTransform(r.m);
+	simRemoveStatic(road);
+	simOverrideSurface(-1);
+	return r;
+}
+
 int main()
 {
 	worldLoad("testground", nullptr);
@@ -299,14 +338,9 @@ int main()
 	simApplyParams();
 
 	// Against the real truck. Long runs start at the map's south edge and drive north across it.
-	// 0-100 km/h: Land Rover quotes 15.8 s for the 2.4 Puma 110.
-	simPlace(0.0f, -240.0f, 0.0f);
-	run(1.0f, {});
-	float t100 = 0;
-	while (simStatus().speedKmh < 100.0f && t100 < 30.0f) {
-		simStep(floor);
-		t100 += kSimStep;
-	}
+	// 0-100 km/h: Land Rover quotes 15.8 s for the 2.4 Puma 110. On a road: rock (mu 0.9, low rolling
+	// resistance) stands in for tarmac.
+	float t100 = stripRun(kRock, 100.0f, 30.0f).t;
 	check(std::abs(t100 - 15.8f) < 2.0f, "0-100 km/h (s), Defender 110 2.4: 15.8", t100);
 	// 80-0 km/h on dirt with ABS (~0.77 g): close to, but not past, peak grip (mu). Measured as the tyres'
 	// share of the stopping energy over the distance, so a slope where braking starts doesn't count.
@@ -327,8 +361,8 @@ int main()
 		return (0.5f * v * v + 9.81f * drop) / (9.81f * std::hypot(b[12] - a[12], b[14] - a[14]));
 	};
 	const float decel = brakeFrom80();
-	// Drag, rolling resistance and engine braking add ~0.04 g on top of the tyres.
-	check(decel > 0.65f && decel < simParams().surfaceMu + 0.05f, "80-0 km/h braking, ABS (g)", decel);
+	// Drag, rolling resistance, engine braking and drivetrain friction add ~0.05 g on top of the tyres.
+	check(decel > 0.65f && decel < simParams().surfaceMu + 0.06f, "80-0 km/h braking, ABS (g)", decel);
 	// Without ABS the wheels lock and slide, which stops shorter than nothing but longer than ABS.
 	simToggleAbs();
 	const float locked = brakeFrom80();
@@ -424,15 +458,7 @@ int main()
 	check(!simStatus().tractionControl, "LC79: traction control not fitted, stays off", 0.0f);
 	// In 2H on a sealed road, as the tests were run: rock (mu 0.9) stands in for tarmac. On dirt the
 	// light rear axle spins its wheels and it barely makes 100.
-	simOverrideSurface(kRock);
-	simPlace(0.0f, -240.0f, 0.0f);
-	run(1.0f, {});
-	t100 = 0;
-	while (simStatus().speedKmh < 100.0f && t100 < 30.0f) {
-		simStep(floor);
-		t100 += kSimStep;
-	}
-	// ponytail: no drivetrain losses yet (turbo lag is in, engine.boostTorque), so still a touch quick.
+	t100 = stripRun(kRock, 100.0f, 30.0f).t;
 	check(t100 > 10.9f && t100 < 15.0f, "LC79: 0-100 km/h (s), tests: 13.4-14.5", t100);
 	// 100-0 km/h with ABS on dirt (mu 0.75): ~0.7 g and drag make about 55 m; no published figure.
 	auto stopFrom100 = [&] {
@@ -535,33 +561,11 @@ int main()
 	check(lc.spin > 0.5f && lc.kmh > 35.0f, "LC79: 2H launch on dirt, wheelspin: km/h after 6 s", lc.kmh);
 	check(lc.yawDeg < 10.0f, "  ...heading change hands off (deg)", lc.yawDeg);
 	check(lc.lifted < 0.05f, "  ...rear slip after lifting off", lc.lifted);
-	// Top speed: Toyota quotes 160 km/h. The map is 512 m, so a 5 km flat dirt strip runs south off its
-	// edge, above the terrain's waves (<= 0.98 m there), with a ramp up from where the truck starts.
-	std::vector<float> strip = {10.0f, 0.45f, -252.0f, -10.0f, 0.45f, -252.0f};
-	std::vector<uint32_t> tris;
-	for (int i = 0; i <= 50; ++i) {
-		const float z = -266.0f - 100.0f * float(i);
-		strip.insert(strip.end(), {10.0f, 1.05f, z, -10.0f, 1.05f, z});
-		const uint32_t a = 2 * uint32_t(i);
-		tris.insert(tris.end(), {a, a + 2, a + 1, a + 1, a + 2, a + 3});
-	}
-	const uint32_t road = simAddMesh(strip.data(), int(strip.size() / 3), tris.data(), int(tris.size() / 3), kDirt);
-	// Flat out from rest in 2H: the light rear axle spins a wheel through its open diff, so the driver
-	// steers to hold the strip's centre line, gently, the more so the faster it goes.
-	simPlace(0.0f, -246.0f, 180.0f);
-	run(1.0f, {});
-	float vmax = 0;
-	DriverInput flat = floor;
-	for (float t = 0.0f; t < 90.0f; t += kSimStep) {
-		simBodyTransform(m);
-		const float off = std::remainder(std::atan2(m[8], m[10]) * 57.2958f - 180.0f - std::atan(m[12] / 20.0f) * 57.2958f, 360.0f);
-		const float v = simStatus().speedKmh / 3.6f;
-		flat.steer = std::clamp(0.05f * off / (1.0f + v * v / 100.0f), -1.0f, 1.0f);
-		simStep(flat);
-		vmax = std::max(vmax, simStatus().speedKmh);
-	}
-	simBodyTransform(m);
-	simRemoveStatic(road);
+	// Top speed: Toyota quotes 160 km/h. Flat out from rest in 2H on dirt: the light rear axle spins a
+	// wheel through its open diff, so the driver has to steer.
+	const StripRun top = stripRun(kDirt, 1000.0f, 90.0f);
+	const float vmax = top.vmax;
+	std::memcpy(m, top.m, sizeof(m));
 	check(simStatus().gear == simParams().gearCount && std::abs(vmax - 160.0f) < 10.0f && m[13] > 1.0f,
 		"LC79: top speed in 5th (km/h), Toyota: 160", vmax);
 	simShutdown();

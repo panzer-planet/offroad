@@ -75,6 +75,7 @@
     "transferHigh": 1,
     "transferLow": 2.488,
     "clutchCapacity": 1.4,
+    "efficiency": 0.92,
     "shiftTime": 0.5,
     "shiftUpRpm": 3400,
     "shiftDownRpm": 1300,

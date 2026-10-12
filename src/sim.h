@@ -168,6 +168,7 @@ struct VehicleParams
 	float transferHigh = 1.211f;
 	float transferLow = 3.269f;     // 2007+ LT230 per enthusiast/spec sources; 3.32 was the older box
 	float clutchCapacity = 1.4f;    // x max engine torque
+	float efficiency = 0.92f;       // gearbox, transfer box and axles together, of the torque through the clutch (verify)
 	float shiftTime = 0.25f;        // s with the clutch out for a gear change
 	float shiftUpRpm = 3200.0f, shiftDownRpm = 1400.0f; // auto mode shift points
 	// drivetrain. Permanent (the Defender's LT230): open centre diff, C locks it. Part-time: 2H drives the
@@ -258,6 +259,7 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("transmission.transferHigh", transferHigh, 0.8f, 2.0f, "transferHigh"),
 	VEHICLE_PARAM("transmission.transferLow", transferLow, 1.5f, 5.0f, "transferLow"),
 	VEHICLE_PARAM("transmission.clutchCapacity", clutchCapacity, 1.0f, 4.0f),
+	VEHICLE_PARAM("transmission.efficiency", efficiency, 0.5f, 1.0f),
 	VEHICLE_PARAM("transmission.shiftTime", shiftTime, 0.0f, 1.5f),
 	VEHICLE_PARAM("transmission.shiftUpRpm", shiftUpRpm, 1500.0f, 8000.0f, "shiftUpRpm"),
 	VEHICLE_PARAM("transmission.shiftDownRpm", shiftDownRpm, 800.0f, 5000.0f, "shiftDownRpm"),

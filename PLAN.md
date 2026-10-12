@@ -1044,6 +1044,24 @@ Everything else within 1%.
   seen, so the 71% asymptote is unused. LC79 0-100 on rock is now 0.75 s quicker than the quickest
   test (no drivetrain losses, already a ponytail).
 
+## Drivetrain losses ✅ (2026-10-12)
+
+`transmission.efficiency` (0.92 for both trucks): gear, bearing and oil friction behind the clutch,
+as a share of the torque through it, taken off the engine (last step's clutch torque, 1 ms late). It
+costs both ways, pulling or on the overrun. ponytail: one number, not per gear or speed-dependent churn.
+
+The "LC79 too quick" premise was mostly the test route: both 0-100 runs drove north across the
+testground's ~1 m terrain waves, which flattered the LC79 (12.65 s) and held the Defender back at a
+crest near 95 km/h. They now run on the flat 5 km strip the top-speed run uses, rock standing in for
+tarmac. Flat, no losses: Defender 14.9 s, LC79 14.0 s, 164 km/h. With 0.92:
+
+| | before (waves, no losses) | after (flat, 0.92) | real |
+|---|---|---|---|
+| Defender 0-100 | 17.55 s | 16.13 s | 15.8 s (Land Rover) |
+| LC79 0-100 | 12.65 s | 14.71 s | 13.4-14.5 s (VBox) |
+| LC79 top speed | 154 km/h (on dirt) | 156.5 km/h | 160 km/h |
+| 80-0 ABS (g) | 0.78 | 0.80 | bound raised to mu + 0.06: drivetrain friction adds to engine braking |
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add

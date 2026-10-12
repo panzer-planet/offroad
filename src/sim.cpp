@@ -90,6 +90,7 @@ static RefConst<Shape> s_wheelShape;
 static int s_gear; // -1 reverse, 0 neutral, 1..6
 static float s_engineOmega = VehicleParams{}.idleRpm * 2.0f * JPH_PI / 60.0f; // rad/s
 static float s_boost = 0.0f; // turbo, 0..1 of full boost
+static float s_clutchTorque;  // through the clutch last step, Nm
 static float s_grip[kNumWheels] = {1.0f, 1.0f, 1.0f, 1.0f};
 static bool s_lowRange;
 static bool s_centreDiffLocked; // part-time: 4H/4L, the front prop tied to the rear; open = 2H
@@ -605,6 +606,9 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	float te = engineTorque(rpm, pedal);
 	if (te > 0.0f)
 		te *= 1.0f - p.boostTorque * std::max(steadyBoost - s_boost, 0.0f);
+	// Gear and bearing friction behind the clutch, as a share of the torque through it: it costs the
+	// engine both ways, pulling or being dragged. Last step's torque, 1 ms late.
+	te -= (1.0f - p.efficiency) * s_clutchTorque * (s_engineOmega >= 0.0f ? 1.0f : -1.0f);
 
 	// Unconstrained step: engine torque on the engine, tyre torque on the wheels.
 	float v[5] = {s_engineOmega + kSimStep * te / p.engineInertia};
@@ -703,6 +707,7 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 
 	// An aid is intervening when it holds a wheel at its target: ABS with less than the driver's
 	// brake, traction control with any brake at all.
+	s_clutchTorque = s_clutch > 0.0f ? std::abs(rows[0].lambda) / kSimStep : 0.0f;
 	s_absActive = s_tcActive = false;
 	for (int i = 0; i < kNumWheels; ++i) {
 		if (aidRow[i] < 0)
@@ -1014,6 +1019,7 @@ void simPlace(float x, float z, float yawDeg)
 		w.omega = w.u = w.v = 0.0f;
 	s_engineOmega = p.idleRpm * 2.0f * JPH_PI / 60.0f;
 	s_boost = 0.0f;
+	s_clutchTorque = 0.0f;
 	s_gear = 0; // neutral, so it lands without driving off
 	s_shiftTimer = 0.0f;
 }
