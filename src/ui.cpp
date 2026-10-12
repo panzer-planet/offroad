@@ -405,7 +405,7 @@ static void dashboard(float t, bool autopilot)
 	const float r = 88.0f;
 	char text[32];
 	std::snprintf(text, sizeof(text), "%4.0f rpm", st.rpm);
-	gauge(dl, ImVec2(origin.x + 100.0f, origin.y + 100.0f), r, st.rpm, 5000.0f, 1000.0f, 4, 4000.0f, 1000.0f,
+	gauge(dl, ImVec2(origin.x + 100.0f, origin.y + 100.0f), r, st.rpm, 5000.0f, 1000.0f, 4, 4400.0f, 1000.0f,
 		"x1000 r/min", text);
 	std::snprintf(text, sizeof(text), "%3.0f km/h", std::abs(st.speedKmh));
 	gauge(dl, ImVec2(origin.x + size.x - 100.0f, origin.y + 100.0f), r, std::abs(st.speedKmh), 160.0f, 20.0f, 2,

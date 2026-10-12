@@ -173,7 +173,7 @@ int main()
 	run(5.0f, floor);
 	simBodyTransform(m);
 	check(m[12] - startX < 0.1f, "one wheel on ice, centre open: climb (m)", m[12] - startX);
-	check(simWheelTelemetry(0).contact && std::abs(simStatus().rpm - 4000.0f) < 100.0f,
+	check(simWheelTelemetry(0).contact && std::abs(simStatus().rpm - 4400.0f) < 100.0f,
 		"  ...icy wheel spinning to the limiter (rpm)", simStatus().rpm);
 	// Lock the centre diff and the rear axle pulls it up.
 	simToggleCentreDiffLock();
@@ -196,14 +196,14 @@ int main()
 	simToggleManual();
 	simSetWheelGrip(0, 1.0f);
 
-	// Manual box: first-gear limiter speed matches the ratios. 4000 rpm in high first is
-	// 4000 / (5.443 * 1.211 * 3.54) rpm at the wheel, x tyre circumference.
+	// Manual box: first-gear limiter speed matches the ratios. 4400 rpm in high first is
+	// 4400 / (5.443 * 1.211 * 3.54) rpm at the wheel, x tyre circumference.
 	simPlace(0.0f, 0.0f, 0.0f);
 	run(1.0f, {});
 	simToggleManual();
 	simShift(1);
 	run(6.0f, floor);
-	const float limiter = 4000.0f / (5.443f * 1.211f * 3.54f) * 2.0f * 3.14159f * kWheelRadius * 60.0f / 1000.0f;
+	const float limiter = 4400.0f / (5.443f * 1.211f * 3.54f) * 2.0f * 3.14159f * kWheelRadius * 60.0f / 1000.0f;
 	check(simStatus().gear == 1 && std::abs(simStatus().speedKmh - limiter) < 0.06f * limiter,
 		"manual first at the limiter (km/h)", simStatus().speedKmh);
 	simToggleManual();
@@ -266,33 +266,31 @@ int main()
 		t100 += kSimStep;
 	}
 	check(std::abs(t100 - 15.8f) < 2.0f, "0-100 km/h (s), Defender 110 2.4: 15.8", t100);
-	// 80-0 km/h on dirt with ABS (~0.74 g): close to, but not past, peak grip (mu).
-	simPlace(0.0f, -240.0f, 0.0f);
-	run(1.0f, {});
-	while (simStatus().speedKmh < 80.0f)
-		simStep(floor);
+	// 80-0 km/h on dirt with ABS (~0.77 g): close to, but not past, peak grip (mu). Measured as the tyres'
+	// share of the stopping energy over the distance, so a slope where braking starts doesn't count.
 	DriverInput stop;
 	stop.brake = 1.0f;
-	float tStop = 0;
-	while (simStatus().speedKmh > 0.5f && tStop < 20.0f) {
-		simStep(stop);
-		tStop += kSimStep;
-	}
-	const float decel = 80.0f / 3.6f / tStop / 9.81f;
-	check(decel > 0.65f && decel < simParams().surfaceMu, "80-0 km/h braking, ABS (g)", decel);
+	auto brakeFrom80 = [&] {
+		simPlace(0.0f, -240.0f, 0.0f);
+		run(1.0f, {});
+		while (simStatus().speedKmh < 80.0f)
+			simStep(floor);
+		const float v = simStatus().speedKmh / 3.6f;
+		float a[16], b[16];
+		simBodyTransform(a);
+		for (float t = 0.0f; simStatus().speedKmh > 0.5f && t < 20.0f; t += kSimStep)
+			simStep(stop);
+		simBodyTransform(b);
+		const float drop = simTerrainHeight(a[12], a[14]) - simTerrainHeight(b[12], b[14]);
+		return (0.5f * v * v + 9.81f * drop) / (9.81f * std::hypot(b[12] - a[12], b[14] - a[14]));
+	};
+	const float decel = brakeFrom80();
+	// Drag, rolling resistance and engine braking add ~0.04 g on top of the tyres.
+	check(decel > 0.65f && decel < simParams().surfaceMu + 0.05f, "80-0 km/h braking, ABS (g)", decel);
 	// Without ABS the wheels lock and slide, which stops shorter than nothing but longer than ABS.
 	simToggleAbs();
-	simPlace(0.0f, -240.0f, 0.0f);
-	run(1.0f, {});
-	while (simStatus().speedKmh < 80.0f)
-		simStep(floor);
-	tStop = 0;
-	while (simStatus().speedKmh > 0.5f && tStop < 20.0f) {
-		simStep(stop);
-		tStop += kSimStep;
-	}
-	check(80.0f / 3.6f / tStop / 9.81f < decel - 0.05f, "80-0 km/h braking, wheels locking (g)",
-		80.0f / 3.6f / tStop / 9.81f);
+	const float locked = brakeFrom80();
+	check(locked < decel - 0.05f, "80-0 km/h braking, wheels locking (g)", locked);
 	simToggleAbs();
 	// Full lock at walking pace: the body centre's circle follows from 35 degrees inner lock
 	// and the 2.794 m wheelbase (the outer front wheel's circle is the quoted 12.8 m).

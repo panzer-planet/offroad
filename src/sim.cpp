@@ -41,7 +41,8 @@ namespace defender
 	constexpr float kCoilSpacing = 1.0f;       // m between the coils on one axle (verify)
 
 	constexpr float kIdleRpm = 750.0f;
-	constexpr float kMaxRpm = 4000.0f;
+	constexpr float kMaxRpm = 4400.0f;    // fuel cut; brochure has >= 90% power to 4350 rpm (exact cut unverified)
+	constexpr float kSpeedLimitKmh = 132.0f; // ECU road-speed limiter
 
 	constexpr float kGears[] = {5.443f, 2.839f, 1.721f, 1.223f, 1.000f, 0.742f}; // MT82 (verify)
 	constexpr float kReverse = 4.935f; // Puma 6-speed, per enthusiast/spec sources (no official source found)
@@ -483,12 +484,15 @@ static float totalRatio()
 static float engineTorque(float rpm, float throttle)
 {
 	using namespace defender;
-	// X = rpm / max rpm. Peak 360 Nm 2000-2500 rpm, ~245 Nm (90 kW) at 3500 rpm.
-	static constexpr float kCurve[][2] = {
-		{0.0f, 0.5f}, {0.19f, 0.55f}, {0.375f, 0.85f}, {0.5f, 1.0f}, {0.625f, 1.0f}, {0.875f, 0.68f}, {1.0f, 0.5f}};
-	const float x = std::clamp(rpm / kMaxRpm, 0.0f, 1.0f);
+	// rpm, fraction of peak. Land Rover figures: 360 Nm at 2000 rpm, 90 kW (122 PS) at 3500, >= 85 % torque
+	// from 1500 and >= 90 % power from 2200 to 4350 rpm. 90 kW caps torque past 2000: it can't hold 360 Nm
+	// to 2500 (that's 94 kW), so power plateaus at 88-90 kW from 2500 to 3500. Below 1500 is a guess.
+	static constexpr float kCurve[][2] = {{0.0f, 0.5f}, {750.0f, 0.55f}, {1500.0f, 0.85f}, {2000.0f, 1.0f},
+		{2500.0f, 0.94f}, {3000.0f, 0.79f}, {3500.0f, 0.68f}, {4000.0f, 0.57f}, {4400.0f, 0.5f}};
+	constexpr int kPoints = sizeof(kCurve) / sizeof(kCurve[0]);
+	const float x = std::clamp(rpm, 0.0f, kMaxRpm);
 	int k = 1;
-	while (k < 6 && kCurve[k][0] < x)
+	while (k < kPoints - 1 && kCurve[k][0] < x)
 		++k;
 	const float t = (x - kCurve[k - 1][0]) / (kCurve[k][0] - kCurve[k - 1][0]);
 	const float curve = kCurve[k - 1][1] + t * (kCurve[k][1] - kCurve[k - 1][1]);
@@ -567,7 +571,9 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// Engine: torque curve, the driver lifts during a shift, and an idle governor keeps it running.
 	const float rpm = s_engineOmega * kRpm;
 	const float governor = std::clamp((kIdleRpm - rpm) / 100.0f, 0.0f, 1.0f);
-	const float te = engineTorque(rpm, std::max(shifting ? 0.0f : throttle, governor));
+	// The road-speed limiter eases the throttle off over the last 2 km/h.
+	const float limited = std::min(throttle, std::clamp((kSpeedLimitKmh - 3.6f * forwardSpeed()) / 2.0f, 0.0f, 1.0f));
+	const float te = engineTorque(rpm, std::max(shifting ? 0.0f : limited, governor));
 
 	// Unconstrained step: engine torque on the engine, tyre torque on the wheels.
 	float v[5] = {s_engineOmega + kSimStep * te / p.engineInertia};
