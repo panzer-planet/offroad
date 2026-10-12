@@ -341,7 +341,7 @@ morph / detail noise than the visible pass; light near/far clipping; the 1-texel
   Metal/bgfx, also on the build before the cascades; the option is capped at 4x until that's
   understood. High preset now 4x.
 
-### Stage 5b: foliage quality pass (spend High's spare GPU)
+### Stage 5b: foliage quality pass (spend High's spare GPU) ✅ (first pass)
 Measured: High in the tree valley uses 11.7 of its 33 ms; trees are not budget-limited any more,
 placement and assets are. The valley reads as scattered trees and thin tufts on bare ground.
 
@@ -357,6 +357,14 @@ placement and assets are. The valley reads as scattered trees and thin tufts on 
 5. Foliage casts into the cascades from stage 5 on High.
 - Checks: before/after screenshots at the spawn and the valley on each preset; Medium stays at
   60 fps, High at 30 with headroom; budgets and `!` flags in the HUD.
+- Done 2026-10-12, first pass: leaf-card syringa LOD0 (7.5k tris from 28.5k, 1 in 4 leaf islands
+  scaled 1.9x, wood decimated) and a 2.9k TreeFar, so High holds ~475 full-detail trees in the
+  valley (1.6 M tris, GPU 18 ms of 33); an aloe (Quiver Tree 02 decimated) on dry rocky slopes;
+  riparian density (wet-loving kinds thin out with distance from the stream lines, dry ones
+  towards them); per-plant colour variation, base darkening, backlight through leaves, wind sway
+  in the vertex shader, alpha-to-coverage edges. Not done: dense clumped ground-cover cards
+  (the tussock/tuft assets are still thin), everlastings/proteas (none on Poly Haven), impostor
+  top view, foliage casting on Medium (High casts from the shadow kinds' finest LOD).
 
 ### Stage 6: the map in play
 - Default map becomes `sani`; map select in the ImGui panel; minimap/map overlay with the truck

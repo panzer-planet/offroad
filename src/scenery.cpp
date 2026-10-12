@@ -134,8 +134,11 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 			const float altitude = worldAltitude(x, z);
 			if (altitude < kind.altMin || altitude > kind.altMax)
 				continue;
+			// Riparian: wet-loving kinds thin out away from the stream lines, dry ones towards them.
 			const float wet = worldWetness(x, z);
-			if ((kind.wet > 0 && wet < 0.45f) || (kind.wet < 0 && wet > 0.55f))
+			if (kind.wet > 0 && cellRandom(sx, sz, salt + 7u) > std::clamp((wet - 0.25f) / 0.4f, 0.0f, 1.0f))
+				continue;
+			if (kind.wet < 0 && cellRandom(sx, sz, salt + 7u) > std::clamp((0.75f - wet) / 0.4f, 0.0f, 1.0f))
 				continue;
 			const float dsx = x - map.spawnX, dsz = z - map.spawnZ;
 			if (dsx * dsx + dsz * dsz < std::max(8.0f, kind.keepClear) * std::max(8.0f, kind.keepClear))

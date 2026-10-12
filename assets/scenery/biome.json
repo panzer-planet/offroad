@@ -18,7 +18,7 @@
   "  keepClear: metres from the course line and the spawn to leave empty."
  ],
  "testground": [
-  {"name": "tree", "file": "tree_syringa.glb", "lods": [["Tree", 140], ["TreeFar", 4]], "height": 4.6,
+  {"name": "tree", "file": "tree_syringa.glb", "lods": [["Tree", 40], ["TreeFar", 5]], "height": 4.6,
    "scale": [0.8, 1.6], "cell": 14, "chance": 0.22, "surfaces": ["dirt"], "slope": 0.4, "altitude": [-1000, 9000],
    "far": true, "collider": "trunk", "trunk": [0.12, 2.5], "shadow": true, "keepClear": 10,
    "exclude": [[-95, -30, -30, 30]]},
@@ -41,10 +41,13 @@
    "impostor": "shrub_rooibos_impostor.png", "impostorPixels": 3, "impostorSize": 0.98, "impostorBase": -0.045,
    "scale": [0.9, 1.8], "cell": 9, "chance": 0.3, "surfaces": ["dirt", "gravel"], "slope": 0.75, "altitude": [1700, 2750],
    "wet": -1, "far": true, "thin": true, "keepClear": 6},
-  {"name": "tree", "file": "tree_syringa.glb", "lods": [["Tree", 140], ["TreeFar", 4]], "height": 4.6,
+  {"name": "tree", "file": "tree_syringa.glb", "lods": [["Tree", 40], ["TreeFar", 5]], "height": 4.6,
    "impostor": "tree_syringa_impostor.png", "impostorPixels": 2, "impostorSize": 5.86, "impostorBase": -0.6,
    "scale": [0.8, 1.6], "cell": 16, "chance": 0.25, "surfaces": ["dirt"], "slope": 0.5, "altitude": [1700, 2250],
    "wet": 1, "far": true, "collider": "trunk", "trunk": [0.12, 2.5], "shadow": true, "keepClear": 10},
+  {"name": "aloe", "file": "aloe_quiver.glb", "lods": [["Aloe", 8]], "height": 1.4,
+   "scale": [0.7, 1.3], "cell": 20, "chance": 0.12, "chanceOnRock": 0.3, "surfaces": ["dirt", "rock", "gravel"],
+   "slope": 0.9, "altitude": [1700, 2400], "wet": -1, "far": true, "shadow": true, "keepClear": 6},
   {"name": "rock", "file": "rock_namaqua.glb", "lods": [["Rock", 3]], "height": 0.9,
    "scale": [0.4, 1.3], "cell": 12, "chance": 0.1, "chanceOnRock": 0.5, "surfaces": ["dirt", "rock", "gravel"],
    "slope": 9, "altitude": [2300, 9000], "far": true, "collider": "hull", "sink": 0.2, "shadow": true, "keepClear": 8},

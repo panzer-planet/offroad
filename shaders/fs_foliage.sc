@@ -16,7 +16,9 @@ float gradientNoise(vec2 p)
 void main()
 {
 	vec4 texel = texture2D(s_albedo, v_texcoord0);
-	if (texel.a < u_material.a)
+	// Alpha to coverage takes the edge; sharpen the alpha round the cut-off so it stays crisp.
+	float coverage = clamp((texel.a - u_material.a) * 4.0 + 0.5, 0.0, 1.0);
+	if (coverage <= 0.0)
 		discard;
 	float fade = v_color0.x;
 	float noise = gradientNoise(gl_FragCoord.xy);
@@ -24,7 +26,15 @@ void main()
 		discard;
 	vec3 n = normalize(v_normal);
 	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-	if (dot(n, eye - v_worldPos) < 0.0)
+	vec3 toEye = normalize(eye - v_worldPos);
+	if (dot(n, toEye) < 0.0)
 		n = -n; // leaf cards are two-sided
-	gl_FragColor = vec4(shade(texel.rgb * u_material.rgb, n, v_worldPos), 1.0);
+	// Per-plant colour variation (greener / strawier), darker towards the base where plants shade
+	// themselves, and a little light through the leaves when the sun is behind them.
+	vec3 albedo = texel.rgb * u_material.rgb * mix(vec3(0.85, 0.9, 0.8), vec3(1.15, 1.08, 0.95), v_color0.y);
+	albedo *= 0.6 + 0.4 * clamp(v_color0.z / 0.4, 0.0, 1.0);
+	vec3 color = shade(albedo, n, v_worldPos);
+	float backlit = pow(max(dot(-toEye, u_sun.xyz), 0.0), 6.0) * max(0.0, 1.0 - abs(dot(n, u_sun.xyz)));
+	color += albedo * vec3(1.0, 0.95, 0.7) * backlit * 0.35;
+	gl_FragColor = vec4(color, coverage);
 }

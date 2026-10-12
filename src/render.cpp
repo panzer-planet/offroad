@@ -183,6 +183,8 @@ static bgfx::ProgramHandle s_terrainProgram;
 static bgfx::UniformHandle s_groundSamplers[kGroundTextures];
 static bgfx::UniformHandle s_lodUniform;
 static bgfx::ProgramHandle s_foliageProgram, s_shadowInstProgram, s_impostorProgram;
+static bgfx::UniformHandle s_windUniform;
+static float s_time;
 static bgfx::UniformHandle s_impostorUniform;
 static Mesh s_card; // unit quad for impostors: x -0.5..0.5, y 0..1
 static bgfx::VertexLayout s_instanceLayout;
@@ -334,6 +336,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_impostor"),
 		true);
 	s_impostorUniform = bgfx::createUniform("u_impostor", bgfx::UniformType::Vec4);
+	s_windUniform = bgfx::createUniform("u_wind", bgfx::UniformType::Vec4);
 	{
 		// v flipped: atlas row 0 is the top of the tree.
 		const std::vector<TexturedVertex> card = {{-0.5f, 0.0f, 0.0f, 0, 1, 0, 0.0f, 1.0f}, {0.5f, 0.0f, 0.0f, 0, 1, 0, 1.0f, 1.0f},
@@ -357,6 +360,7 @@ void renderShutdown()
 	bgfx::destroy(s_shadowInstProgram);
 	bgfx::destroy(s_impostorProgram);
 	bgfx::destroy(s_impostorUniform);
+	bgfx::destroy(s_windUniform);
 	meshDestroy(s_card);
 	bgfx::destroy(s_pbr);
 	bgfx::destroy(s_metalRough);
@@ -406,6 +410,7 @@ void renderSetOptions(bool vsync, int msaa, int cascades, float fogDensity)
 
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3])
 {
+	s_time += 1.0f / 60.0f; // wind clock; ponytail: assumes ~60 fps, only the sway speed depends on it
 	// Sun cascades: each an orthographic camera down the sun's rays, sized to the bounding sphere
 	// of its slice of the view frustum (so turning the camera doesn't change the texel grid) and
 	// snapped to whole texels so edges don't crawl. The depth range reaches kCasterReach up-sun of
@@ -792,9 +797,11 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 	bindLighting();
 	bgfx::setTexture(0, s_albedo, texture);
 	bgfx::setUniform(s_material, material);
-	// No culling: leaf cards are two-sided.
+	const float wind[4] = {s_time, 0.04f, 0.0f, 0.0f};
+	bgfx::setUniform(s_windUniform, wind);
+	// No culling: leaf cards are two-sided. Alpha to coverage softens the cut-out edges with MSAA.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
-		| BGFX_STATE_MSAA);
+		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
 	bgfx::submit(0, s_foliageProgram);
 }
 

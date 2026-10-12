@@ -34,6 +34,7 @@ and exported to `assets/models/foliage/`:
 | tussock.glb | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (three tall tufts, mixed with its dry map) | Rico Cilliers, Rob Tuytel |
 | shrub_rooibos.glb | [Wild Rooibos Bush](https://polyhaven.com/a/wild_rooibos_bush) (variant c, plus a decimated far version) | James Ray Cock, Jenelle van Heerden |
 | rock_namaqua.glb | [Namaqualand Boulder 02](https://polyhaven.com/a/namaqualand_boulder_02) (decimated to 1.5k faces) | Greg Zaal, Rico Cilliers |
+| aloe_quiver.glb | [Quiver Tree 02](https://polyhaven.com/a/quiver_tree_02) (decimated to 2.5k triangles, stands in for the pass's aloes) | Dario Barresi, Rico Cilliers |
 
 Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb and shrub_rooibos.glb.
 
