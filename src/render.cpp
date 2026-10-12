@@ -185,7 +185,7 @@ static float s_lightMtx[kMaxCascades][16];  // world -> shadow texture space
 static float s_cascadeParams[kMaxCascades][4]; // end distance, texel (m), 1 / depth range, cascade count
 static float s_cascadeCentre[kMaxCascades][3], s_cascadeRadius[kMaxCascades];
 static float s_eye[3];
-static uint32_t s_reset = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
+static uint32_t s_reset = BGFX_RESET_VSYNC;
 static bgfx::VertexLayout s_billboardLayout;
 static bgfx::ProgramHandle s_billboardProgram;
 static float s_view[16]; // this frame's camera, for facing billboards at it
@@ -282,6 +282,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	init.swapChain.width = uint32_t(width);
 	init.swapChain.height = uint32_t(height);
 	init.reset = s_reset;
+	init.swapChain.flags = BGFX_SWAP_CHAIN_MSAA_X4; // MSAA lives on the swap chain: bgfx::reset ignores BGFX_RESET_MSAA_*
 	init.callback = &s_callback;
 	if (!bgfx::init(init))
 		return false;
@@ -483,10 +484,11 @@ void renderSetLighting(const Lighting& lighting)
 
 void renderSetOptions(bool vsync, int msaa, int cascades)
 {
-	static constexpr uint32_t kMsaa[] = {0, BGFX_RESET_MSAA_X2, BGFX_RESET_MSAA_X4, BGFX_RESET_MSAA_X8};
-	const uint32_t reset = (vsync ? BGFX_RESET_VSYNC : 0) | kMsaa[std::clamp(msaa, 0, 3)];
-	if (reset != s_reset) {
+	static constexpr uint32_t kMsaa[] = {0, BGFX_SWAP_CHAIN_MSAA_X2, BGFX_SWAP_CHAIN_MSAA_X4, BGFX_SWAP_CHAIN_MSAA_X8};
+	const uint32_t reset = vsync ? BGFX_RESET_VSYNC : 0, flags = kMsaa[std::clamp(msaa, 0, 3)];
+	if (reset != s_reset || flags != s_swapChain.flags) {
 		s_reset = reset;
+		s_swapChain.flags = flags;
 		bgfx::reset(s_reset, &s_swapChain);
 		createShadowMaps();
 	}
