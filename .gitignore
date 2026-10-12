@@ -4,3 +4,4 @@ build/
 recordings/
 # Original Sketchfab download (see CREDITS.md); tools/prepare_defender_model.py turns it into defender110.glb
 assets/models/1996_land_rover_defender_110.glb
+tools/.venv/

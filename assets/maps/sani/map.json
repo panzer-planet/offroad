@@ -1,0 +1,16 @@
+{
+ "name": "sani",
+ "lat": -29.5856,
+ "lon": 29.2871,
+ "size": 16384,
+ "spacing": 32.0,
+ "samples": 513,
+ "heightOffset": 1790.0,
+ "heightScale": 0.03,
+ "spawn": [
+  0.0,
+  0.0
+ ],
+ "heading": 90.0,
+ "attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA"
+}

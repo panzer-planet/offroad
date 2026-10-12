@@ -31,3 +31,10 @@ and exported to `assets/models/foliage/`:
 | tree_syringa.glb | [Tree Small 02](https://polyhaven.com/a/tree_small_02) (*Burkea africana*, wild syringa) | Rico Cilliers |
 | boulder_karoo.glb | [Namaqualand Boulder 03](https://polyhaven.com/a/namaqualand_boulder_03) | Dario Barresi, Jenelle van Heerden |
 | grass_tuft.glb | [Grass Medium 02](https://polyhaven.com/a/grass_medium_02) (one tuft) | Rico Cilliers |
+
+## Elevation data
+
+- **Sani Pass** (`assets/maps/sani/`): Copernicus DEM GLO-30, resampled by `tools/import_dem.py`.
+  Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH
+  2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved. Fetched from
+  the public [AWS Open Data bucket](https://registry.opendata.aws/copernicus-dem/).
