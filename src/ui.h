@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 struct DriverInput;
 struct GLFWwindow;
 
@@ -17,7 +19,7 @@ void uiInit(GLFWwindow* window, const char* vehicleFile);
 // Switches to another vehicle file: the truck is rebuilt where it stands.
 void uiLoadVehicle(const char* vehicleFile);
 void uiShutdown();
-enum class UiAction { None, Pause, Resume, Restart, Quit };
+enum class UiAction { None, Pause, Resume, Restart, Drive, Title, Quit };
 // Builds and draws the UI; call between renderBeginFrame and renderEndFrame. Esc pauses; while
 // paused it draws the pause menu (graphics settings edit settings() live) and returns its choice.
 // headlights: 0 off, 1 low beam, 2 high beam, for the dashboard lamps.
@@ -34,3 +36,6 @@ bool uiWantsMouse();
 // sign), and the station panel (lines) with a warning banner (empty for none).
 void uiLabel(const float pos[3], const char* text, bool big);
 void uiPanel(const char* text, const char* warning);
+// The title screen, one frame: pick a map and a vehicle (ids in, the chosen ids out). Returns Drive
+// or Quit when chosen. Call between renderBeginFrame and renderEndFrame, after uiInit.
+UiAction uiTitle(std::string& map, std::string& vehicle);

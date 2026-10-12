@@ -35,6 +35,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 static void* nativeWindow(GLFWwindow* w)
@@ -83,16 +84,20 @@ static float approach(float value, float target, float maxDelta)
 
 int main(int argc, char** argv)
 {
-	// --map <name>: a folder in assets/maps, or the procedural testground (default until stage 6).
+	// No --map: the title screen picks the map and vehicle.
+	// --map <name>: a folder in assets/maps, or the procedural testground.
 	// --spawn <x> <z>: start somewhere else on the map (metres from its centre), for looking around.
 	// --vehicle <id>: vehicles/<id>/vehicle.json (default the Defender).
-	const char* mapName = "testground";
+	std::string mapName = "sani";
+	bool title = true;
 	std::string vehicle = "defender110";
 	bool customSpawn = false;
 	float spawnX = 0.0f, spawnZ = 0.0f;
 	for (int i = 1; i + 1 < argc; ++i) {
-		if (std::string(argv[i]) == "--map")
+		if (std::string(argv[i]) == "--map") {
 			mapName = argv[++i];
+			title = false;
+		}
 		else if (std::string(argv[i]) == "--vehicle")
 			vehicle = argv[++i];
 		else if (std::string(argv[i]) == "--spawn" && i + 2 < argc) {
@@ -100,16 +105,6 @@ int main(int argc, char** argv)
 			spawnX = std::strtof(argv[++i], nullptr);
 			spawnZ = std::strtof(argv[++i], nullptr);
 		}
-	}
-	if (!worldLoad(mapName, OFFROAD_MAP_DIR))
-		return 1;
-	MapInfo map = worldMap();
-	const bool proving = std::strcmp(map.name, "proving") == 0;
-	bool course = !map.real && !proving; // the testground circuit, its markers and the autopilot
-	if (customSpawn) {
-		map.spawnX = spawnX;
-		map.spawnZ = spawnZ;
-		course = false; // no course here either way
 	}
 	if (!glfwInit()) {
 		std::fprintf(stderr, "glfwInit failed\n");
@@ -169,6 +164,41 @@ int main(int argc, char** argv)
 	glfwSetScrollCallback(window, onScroll);
 	uiInit(window, (OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
 	uiSetRenderSize(width, height);
+
+	// The title screen: the sky over Sani right now behind a map and vehicle picker.
+	if (title) {
+		const std::string startVehicle = vehicle;
+		UiAction chosen = UiAction::None;
+		while (chosen == UiAction::None && !glfwWindowShouldClose(window)) {
+			glfwPollEvents();
+			Lighting lighting;
+			skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), lighting);
+			renderSetLighting(lighting);
+			const float eye[3] = {0.0f, 0.0f, 0.0f}, at[3] = {1.0f, 0.25f, 0.0f};
+			renderBeginFrame(width, height, eye, at, eye);
+			chosen = uiTitle(mapName, vehicle);
+			renderEndFrame();
+		}
+		if (chosen != UiAction::Drive) {
+			uiShutdown();
+			renderShutdown();
+			glfwDestroyWindow(window);
+			glfwTerminate();
+			return 0;
+		}
+		if (vehicle != startVehicle)
+			uiLoadVehicle((OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
+	}
+	if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
+		return 1;
+	MapInfo map = worldMap();
+	const bool proving = std::strcmp(map.name, "proving") == 0;
+	bool course = !map.real && !proving; // the testground circuit, its markers and the autopilot
+	if (customSpawn) {
+		map.spawnX = spawnX;
+		map.spawnZ = spawnZ;
+		course = false; // no course here either way
+	}
 
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
 	bgfx::TextureHandle ground[kGroundTextures];
@@ -363,7 +393,7 @@ int main(int argc, char** argv)
 	// Esc pauses: the sim clock (wall time minus time spent paused) stands still, so lap times and
 	// the physics catch-up don't see the pause.
 	double nextFrame = glfwGetTime(); // frame cap deadline
-	bool paused = false;
+	bool paused = false, backToTitle = false;
 	double pausedTime = 0.0;
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
@@ -824,8 +854,9 @@ int main(int argc, char** argv)
 		case UiAction::Pause: paused = true; break;
 		case UiAction::Resume: paused = false; break;
 		case UiAction::Restart: respawn(); paused = false; break;
+		case UiAction::Title: backToTitle = true; [[fallthrough]];
 		case UiAction::Quit: glfwSetWindowShouldClose(window, GLFW_TRUE); break;
-		case UiAction::None: break;
+		default: break;
 		}
 		audioSetPaused(paused);
 		if (!paused && !(settings() == saved) && !std::getenv("OFFROAD_PRESET")) { // measuring runs leave the file alone
@@ -893,5 +924,14 @@ int main(int argc, char** argv)
 	renderShutdown();
 	glfwDestroyWindow(window);
 	glfwTerminate();
+	// Back to the title screen: start over. ponytail: a re-exec instead of tearing the world down and
+	// building another in place; costs a window close/reopen.
+	if (backToTitle) {
+		if (!std::getenv("OFFROAD_PRESET"))
+			settingsSave(OFFROAD_SETTINGS_FILE); // changed in the pause menu, not saved yet (that's on resume)
+		char* const args[] = {argv[0], nullptr};
+		execv(argv[0], args);
+		std::perror("execv");
+	}
 	return 0;
 }

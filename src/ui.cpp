@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "audio.h"
 #include "course.h"
+#include "json.h"
 #include "render.h"
 #include "settings.h"
 #include "sim.h"
@@ -18,6 +19,8 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -25,6 +28,7 @@ static std::string s_paramsPath;
 static std::filesystem::file_time_type s_paramsTime;
 static std::string s_paramsMessage;
 static std::vector<std::string> s_vehicles; // folder names in vehicles/
+static std::vector<std::string> s_vehicleNames; // and each one's "name", for the title screen
 // Sliders edit this; Apply/Save copy it into the live params so the truck never runs half-applied.
 static VehicleParams s_draft;
 static bool s_visible = !std::getenv("OFFROAD_SHOTS"); // F1; measuring screenshots want the view clear
@@ -109,6 +113,12 @@ void uiInit(GLFWwindow* window, const char* paramsPath)
 		if (std::filesystem::exists(entry.path() / "vehicle.json"))
 			s_vehicles.push_back(entry.path().filename().string());
 	std::sort(s_vehicles.begin(), s_vehicles.end());
+	for (const std::string& id : s_vehicles) {
+		std::ifstream file(std::filesystem::path(s_paramsPath).parent_path().parent_path() / id / "vehicle.json");
+		std::stringstream text;
+		text << file.rdbuf();
+		s_vehicleNames.push_back(Json::parse(text.str())["name"].str(id.c_str()));
+	}
 }
 
 void uiLoadVehicle(const char* path)
@@ -546,6 +556,17 @@ void uiSetRenderSize(int width, int height)
 	s_renderHeight = height;
 }
 
+static void newFrame()
+{
+	ImGui_ImplGlfw_NewFrame();
+	// The backbuffer is the window's size in points, capped (main.cpp, graphics setting), not Retina
+	// pixels: scale ImGui's point coordinates onto it.
+	ImGuiIO& io = ImGui::GetIO();
+	if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+		io.DisplayFramebufferScale = ImVec2(float(s_renderWidth) / io.DisplaySize.x, float(s_renderHeight) / io.DisplaySize.y);
+	ImGui::NewFrame();
+}
+
 static bool menuButton(const char* label)
 {
 	return ImGui::Button(label, ImVec2(-FLT_MIN, 0.0f));
@@ -572,6 +593,8 @@ static UiAction pauseMenu()
 		if (menuButton("Controls"))
 			s_page = 2;
 		ImGui::Separator();
+		if (menuButton("Main menu"))
+			action = UiAction::Title;
 		if (menuButton("Quit"))
 			action = UiAction::Quit;
 	} else if (s_page == 1) {
@@ -735,13 +758,7 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 	const float t = float(simTime);
 	record(t, stats);
 
-	ImGui_ImplGlfw_NewFrame();
-	// The backbuffer is the window's size in points, capped (main.cpp, graphics setting), not Retina
-	// pixels: scale ImGui's point coordinates onto it.
-	ImGuiIO& io = ImGui::GetIO();
-	if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
-		io.DisplayFramebufferScale = ImVec2(float(s_renderWidth) / io.DisplaySize.x, float(s_renderHeight) / io.DisplaySize.y);
-	ImGui::NewFrame();
+	newFrame();
 	UiAction action = UiAction::None;
 	// Esc pauses; in the menu it steps back a page, then resumes.
 	if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -771,6 +788,49 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 	} else {
 		s_page = 0;
 	}
+	ImGui::Render();
+	renderImgui(ImGui::GetDrawData());
+	return action;
+}
+
+UiAction uiTitle(std::string& map, std::string& vehicle)
+{
+	// ponytail: the maps are a fixed list; scan assets/maps once maps carry their own title and blurb.
+	static constexpr const char* kMaps[][3] = {
+		{"sani", "Sani Pass", "16 km of the Drakensberg from satellite heights: grassland, streams, the escarpment."},
+		{"proving", "Proving ground", "Nine obstacle stations: twisters, ramps, side slopes, steps, rocks, mud. Keys 1-9 jump."},
+		{"testground", "Test ground", "The original 512 m test map, with the lap course and autopilot (P)."},
+	};
+	newFrame();
+	const ImGuiIO& io = ImGui::GetIO();
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 60));
+	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(ImVec2(560.0f, 0.0f));
+	ImGui::Begin("##title", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::SetWindowFontScale(2.4f);
+	ImGui::TextUnformatted("OFFROAD");
+	ImGui::SetWindowFontScale(1.3f);
+	ImGui::Separator();
+	ImGui::TextDisabled("Map");
+	for (const auto& m : kMaps) {
+		if (ImGui::Selectable(m[1], map == m[0]))
+			map = m[0];
+		if (map == m[0])
+			ImGui::TextWrapped("%s", m[2]);
+	}
+	ImGui::Spacing();
+	ImGui::TextDisabled("Vehicle");
+	for (size_t i = 0; i < s_vehicles.size(); ++i)
+		if (ImGui::Selectable(s_vehicleNames[i].c_str(), vehicle == s_vehicles[i]))
+			vehicle = s_vehicles[i];
+	ImGui::Spacing();
+	ImGui::Separator();
+	UiAction action = UiAction::None;
+	if (menuButton("Drive") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+		action = UiAction::Drive;
+	if (menuButton("Quit"))
+		action = UiAction::Quit;
+	ImGui::End();
 	ImGui::Render();
 	renderImgui(ImGui::GetDrawData());
 	return action;
