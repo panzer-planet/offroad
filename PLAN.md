@@ -366,6 +366,41 @@ placement and assets are. The valley reads as scattered trees and thin tufts on 
   (the tussock/tuft assets are still thin), everlastings/proteas (none on Poly Haven), impostor
   top view, foliage casting on Medium (High casts from the shadow kinds' finest LOD).
 
+### Stage 5c: lighting state, dense clumped grass
+Requested: "dense, clumped grass", keeping the coming time of day in mind (real-time cycle, night
+driving with headlights). Today the ground cover is thin tufts sprinkled evenly on bare ground, and
+the lighting is constants: `kSun` (render.cpp), sun colour / ambient / sky / fog colours in
+`lighting.sh`, the fog colour again in `fs_dust.sc`, the clear colour 0x9ab8d4.
+
+0. **Prerequisites.**
+   - One lighting state, set per frame: sun direction + colour, sky zenith/horizon colours,
+     ambient sky/ground, fog colour + density, clear colour; uniforms read by every lit shader
+     (incl. dust, sky, impostors, foliage). Default values = today's look, so nothing changes yet.
+     Nothing may bake lighting into textures or vertex colours from here on.
+   - Trim Medium back to a steady 60 fps in the tree valley (55-60 since the cascades).
+1. **Grass field:** a camera-centred ring of small cells (e.g. 4-8 m) filled on the worker pool
+   with grass clumps; clump meshes of crossed blade cards (a Blender-made clump in 2-3 LODs, ~60-200
+   tris near, one card far) drawn instanced, thousands to tens of thousands per frame by preset.
+2. **Clumping:** density = surface/slope/wetness x a two-scale noise (patches of tens of metres,
+   tufts within them) so it reads as meadow, bare patches and dense swathes, not a sprinkle; denser
+   near streams; none on rock, gravel bands, mud or steep slopes. Per-clump height, lean, colour
+   (green <-> straw, by altitude/wetness + noise), so it isn't uniform.
+3. **No grass line:** density and height fade out with distance; the terrain under and beyond the
+   grass gets the same grass colour/texture weighting, so the far field reads as grass, not dirt.
+4. **Wind:** shared with foliage (gusts travelling across the field, per-blade phase, bend ~ height^2).
+5. **Bends as the truck passes:** wheels and body as a few spheres/capsules in a uniform; blades
+   within reach lean away, smoothly springing back. Lasting flattened tracks come later with
+   ruts (deferred list).
+6. **Lighting:** lit only through the lighting state; translucency when backlit (strong at
+   dawn/dusk); shaded darker towards the root; shader written so a few spot lights (headlights)
+   can be added to the same loop later. Receives the cascaded shadows; casts only in cascade 0 on
+   High (or not at all).
+- Budgets: Medium 60 fps, High 30 fps at 1080p in the valley and on the plateau, spike count 0
+  while driving. HUD shows grass clumps/triangles.
+- Checks: before/after screenshots (spawn, valley, plateau) per preset, close-up of the truck
+  pushing through grass, a far shot showing no grass line; a headless test that clump placement is
+  deterministic per cell.
+
 ### Stage 6: the map in play
 - Default map becomes `sani`; map select in the ImGui panel; minimap/map overlay with the truck
   position. (Spawn, R and `--map` arrived in stage 1.)
@@ -381,6 +416,26 @@ placement and assets are. The valley reads as scattered trees and thin tufts on 
 - Terrain < 4 ms GPU on Medium,
   streaming < 1 ms main thread per frame; physics never waits more than one step for a tile.
 - Memory: render node cache <= ~150 MB, physics tiles trivial.
+
+## Time of day (planned, after M7)
+
+Requested: a real-time cycle (the sun follows the real clock) with night driving and headlights.
+- **Sun and moon from the real clock:** solar position (NOAA algorithm) from the system date/time
+  and the map's centre lat/lon (`map.json`), so Sani Top gets its real sunrise; moon position and
+  phase for night light. No speed-up or chosen time (the user picked real time only); a debug
+  override for testing.
+- **Sky:** analytic sky (e.g. Preetham/Hosek-Wilkie-style, or a cheap gradient fit) driving the
+  lighting state from stage 5c: sun colour and strength through the atmosphere, ambient sky/ground,
+  fog colour, clear colour; stars at night.
+- **HDR + exposure:** render to a float target, auto exposure (eye adaptation) and a tonemapper, so
+  noon and moonlight both work; the HUD/UI stay LDR.
+- **Shadows at low sun:** long shadows stress the cascades (ranges, bias at grazing light — the
+  square-shadow class of bug); fade sun shadows out below the horizon, switch to moon shadows (or
+  none) at night.
+- **Headlights:** two low-beam spot lights (plus high beam / spots as a toggle) from the truck's
+  light positions, in every lit shader including terrain, grass and foliage; light cones on dust;
+  one spot shadow map for the headlights if affordable on High.
+- Check: screenshots at dawn/noon/dusk/night via the override; fps per preset at night with lights.
 
 ## Next up
 
