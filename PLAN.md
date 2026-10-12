@@ -135,6 +135,7 @@ tests/vehicle_test.cpp  # headless, no bgfx
 | M4 ✅ | Full drivetrain: MT82, LT230 with low range + centre diff lock, axle diffs | Lifted wheel spins with centre diff open, truck climbs once locked. |
 | M5 ✅ | Surface materials (rock/gravel/mud/sand), tire pressure | Same hill: easy on rock, hard in mud, airing down helps in sand. |
 | M6 ✅ | Visuals pass: real truck mesh, shadows, dust particles, sound | Looks like a game, not a debug view. |
+| M7 | Vast real-world maps: DEM terrain, streaming, variable LOD (see below) | Drive 8 km across Sani Pass at 60 fps with no holes, pops or hitches. |
 
 ## Validating "accurate"
 
@@ -154,13 +155,115 @@ Accuracy claims need checks. `tests/vehicle_test.cpp` runs headless (no bgfx) an
 
 Plus a sanity rig in-game: record input traces, replay them, diff telemetry after changes.
 
+## M7: vast real-world maps (plan)
+
+Requested: "pretty vast maps", real elevation data, streaming is a must, a proper variable LOD system.
+
+### Where things stand (what M7 replaces)
+- `sim.cpp createTerrain`: one 512 x 512 heightfield at 1 m from `generateHeight()`, one Jolt
+  `HeightFieldShape`, a per-sample `Surface` byte array. `simTerrainHeight` / `simSurfaceAt` read it.
+- `main.cpp meshTerrain`: the whole grid as one mesh (`TerrainVertex`: position, normal, 6 texture
+  weights), drawn by `meshDrawTerrain` / `vs_terrain` + `fs_terrain`.
+- `scenery.cpp`: items placed over the whole 512 m on a grid, drawn one call each, Tree/TreeFar LOD
+  at 70 m; trees and boulders get static Jolt colliders in `sim.cpp` (~line 840).
+- Projection far plane 1000 m (`render.cpp` ~336), one shadow map following the truck, no fog.
+- `course.cpp` and `tests/vehicle_test.cpp` assume the procedural test ground (hills at fixed spots).
+
+### Decisions
+- **Heights come from a function, not a baked grid.** A map is a small elevation crop shipped in git
+  (Copernicus GLO-30, ~30 m spacing, ~1 MB for 16 km) plus deterministic detail noise for the 1 m
+  bumps tyres feel. Every consumer (physics tiles, render nodes, scenery) samples
+  `worldHeight(x, z)` / `worldSurface(x, z)` on worker threads. Why: disk is nearly full and a 16 km
+  map baked at 1 m is ~0.5-0.8 GB; a function gives 1 m detail everywhere for free. "Streaming" means
+  tiles and nodes are built on demand off the main thread and evicted when far; switching a source to
+  disk tiles later only changes the sampler.
+- **The procedural test ground stays** as the `testground` map (same `generateHeight` /
+  `generateSurface`), so `vehicle_test` and the course keep working unchanged. Real maps are
+  `assets/maps/<name>/`.
+- **First real map: Sani Pass**, 16 km x 16 km (power of two for the quadtree), centred near the
+  pass (about 29.59 S, 29.29 E). One argument to the import tool picks another place.
+- **Coordinates:** local metres around the map centre, right-handed with +Y up: +Z north, +X west
+  (check against a known landmark), heights in metres above the crop's minimum. Single-precision floats are fine to +/-8 km (~1 mm);
+  a floating origin is only needed for bigger maps (stage 7).
+
+### Stage 1: map data and the height/surface function
+- `tools/import_dem.py <name> <lat> <lon> <size_km>`: fetch the Copernicus GLO-30 COG tile(s) from the
+  public AWS bucket (`copernicus-dem-30m`) into a gitignored cache, crop a square around the centre,
+  resample from degrees onto a metric grid (local equirectangular is fine at 16 km), write
+  `assets/maps/<name>/height.r16` (uint16, little endian) and `map.json` (centre lat/lon, size,
+  spacing, height offset/scale, spawn point and heading, attribution). Python venv with numpy,
+  tifffile, imagecodecs; document the command at the top of the script like
+  `prepare_defender_model.py`.
+- `src/world.{h,cpp}`: load a map; `worldHeight(x, z)` = bicubic DEM + detail noise (a few octaves,
+  ~0.3 m at 10 m wavelength down to ~5 cm at 1-2 m, scaled by local roughness so flat valley floors
+  stay drivable); `worldSurface(x, z)` from slope, altitude and curvature (rock on steep or high,
+  grass/dirt on gentle, gravel on scree, mud in wet hollows). Pure and thread-safe.
+  `testground` routes to the existing functions.
+- `CREDITS.md`: Copernicus attribution ("Contains modified Copernicus DEM data ... (c) DLR e.V. /
+  Airbus, provided under COPERNICUS by the European Union and ESA").
+- Check: a unit test that the function is continuous (no steps across the 30 m DEM cells) and a
+  quick image dump of the height + surface map for eyeballing.
+
+### Stage 2: streamed physics tiles
+- 64 m physics tiles at 1 m spacing (65 x 65 samples, sharing edge samples so seams are exact),
+  each its own static `HeightFieldShape` body. Keep a 5 x 5 ring (320 m) around the truck; build
+  missing tiles on the worker pool, add/remove bodies on the main thread between steps.
+- Prefetch along the velocity vector so 30 m/s never outruns it; if a needed tile is not ready,
+  block for it (correctness beats a hitch) and count it in the HUD.
+- `simTerrainHeight` / `simSurfaceAt` call the world function (bilinear on the 1 m grid so they
+  match the collision mesh). Scenery colliders move into the tiles (stage 4).
+- Check: a test drives a straight 2 km line at 30 m/s with no missing-tile stalls and no bumps at
+  tile seams (wheel load trace stays smooth).
+
+### Stage 3: variable-LOD terrain rendering (chunked quadtree, CDLOD-style)
+- Quadtree over the map: root 16384 m, leaves 64 m; every node is a 65 x 65 vertex grid (so leaves are
+  1 m, each level doubles spacing) plus a skirt to hide cracks.
+- Selection each frame by distance to the camera against a per-level range (CDLOD ranges, tuned by
+  screen-space error), frustum-culled. A node is drawn split only if all 4 children are resident;
+  otherwise the parent draws. Never a hole.
+- Geomorphing: each vertex also stores the height its parent level would give; the vertex shader
+  blends to it across the last ~30 % of the node's range, so LOD changes don't pop.
+- Nodes built on the worker pool (heights, normals, texture weights from `worldSurface`), uploaded on
+  the main thread with a per-frame budget, kept in an LRU cache with a memory cap; requests
+  prioritised by distance.
+- Reuse `TerrainVertex` / `fs_terrain`; extend `vs_terrain` for the morph. Add the new shader inputs
+  to the `lighting.sh` dependency list in CMake if they include it.
+- Far plane out to the map edge (~12 km); fix depth precision (reversed-Z float depth, or a near
+  plane pushed out with a separate near pass, whichever bgfx/Metal makes simplest).
+- Distance fog / aerial perspective towards the sky colour in `lighting.sh`: hides far LOD and the
+  map edge.
+- Check: a test that selected nodes tile the map exactly with no gaps or overlaps at random camera
+  positions; HUD line with nodes drawn, resident, pending, upload ms.
+
+### Stage 4: streamed, instanced scenery
+- Placement per 64 m cell from a hash of the cell coordinates (same result every visit), density
+  from `worldSurface`, slope and altitude. Generated with the cell, dropped when far.
+- Instanced draws per kind and LOD (bgfx instance data buffers): grass < 60 m, Tree < 70 m,
+  TreeFar < 300 m, billboard impostors (pre-rendered in Blender) out to ~2 km; boulders by size.
+- Colliders for trees and boulders created with the physics tile they sit in.
+
+### Stage 5: cascaded shadows
+- 3 cascades (e.g. 30 m, 150 m, 800 m) replacing the single truck-centred map; terrain casts into the
+  far cascade only.
+
+### Stage 6: the map in play
+- Spawn from `map.json`; R/Shift-R/autopilot still work; course only on `testground` for now.
+- Map select on the command line (`--map sani`) and in the ImGui panel; minimap/map overlay with
+  the truck position.
+- World-edge handling: a soft wall or turn-back at the map edge.
+
+### Stage 7 (stretch, separate approval)
+- Carve real tracks from OpenStreetMap (the Sani Pass road as gravel, switchbacks the 30 m DEM can't
+  resolve), floating origin for maps bigger than 16 km, disk-baked hand-edited tiles.
+
+### Budgets
+- 60 fps on this Mac at the current window size with the truck at speed; terrain < 4 ms GPU,
+  streaming < 1 ms main thread per frame; physics never waits more than one step for a tile.
+- Memory: render node cache <= ~150 MB, physics tiles trivial.
+
 ## Next up
 
-- **Large maps and a LOD system** (requested): the 512 m single-mesh terrain and per-object draws
-  won't scale. Terrain in chunks with distance LOD (geomipmapping or clipmaps) and skirts; physics
-  heightfield per chunk, loaded around the truck; object LODs (mesh LODs, then billboard impostors
-  for distant trees) chosen by screen size; instanced drawing for scenery; streaming chunks of
-  terrain + scenery in and out; shadow cascades so near shadows stay sharp over a big map.
+- **M7: vast real-world maps** — full plan in the next section.
 - Foliage: wild syringa trees, Karoo boulders (colliders, climbable), grass tufts.
 - **Per-vehicle engine sound** (requested, for future cars): the synth's numbers (cylinders,
   resonances, pipe length, silencer, clatter, turbo) are hard-coded in `src/audio.cpp`; move them
