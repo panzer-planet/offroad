@@ -35,6 +35,6 @@ void main()
 	albedo *= 0.6 + 0.4 * clamp(v_color0.z / 0.4, 0.0, 1.0);
 	vec3 color = shade(albedo, n, v_worldPos);
 	float backlit = pow(max(dot(-toEye, u_sun.xyz), 0.0), 6.0) * max(0.0, 1.0 - abs(dot(n, u_sun.xyz)));
-	color += albedo * vec3(1.0, 0.95, 0.7) * backlit * 0.35;
+	color += albedo * u_sunColor * vec3(1.0, 1.0, 0.82) * backlit * 0.35; // light through leaves, yellowed by them
 	gl_FragColor = vec4(color, coverage);
 }

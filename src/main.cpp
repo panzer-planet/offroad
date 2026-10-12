@@ -341,7 +341,7 @@ int main(int argc, char** argv)
 		int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
 		if (const char* forced = std::getenv("OFFROAD_CASCADES")) // for measuring
 			cascades = std::clamp(std::atoi(forced), 0, kMaxCascades);
-		renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFogDensity());
+		renderSetOptions(gs.vsync, gs.antiAliasing, cascades);
 		worldSetRangeFactor(settingsTerrainRange());
 		scenerySetDetail(settingsFoliageScale());
 		applied = gs;
@@ -585,6 +585,9 @@ int main(int argc, char** argv)
 			eye[i] += (desired[i] - eye[i]) * follow;
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
 
+		Lighting lighting; // midday until time of day fills it in
+		lighting.fogDensity = settingsFogDensity();
+		renderSetLighting(lighting);
 		double tick = glfwGetTime();
 		renderBeginFrame(width, height, eye, at, pos);
 		const float beginMs = float(1000.0 * (glfwGetTime() - tick));

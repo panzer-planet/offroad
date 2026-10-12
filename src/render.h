@@ -27,8 +27,25 @@ struct Mesh
 bool renderInit(void* nwh, void* ndt, int width, int height);
 void renderShutdown();
 void renderResize(int width, int height);
-// Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x; fog density per metre.
-void renderSetOptions(bool vsync, int msaa, int cascades, float fogDensity);
+// Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x.
+void renderSetOptions(bool vsync, int msaa, int cascades);
+// Everything the lit shaders know about the light, set once a frame (before renderBeginFrame) and
+// read by every lit shader through u_light (lighting.sh). The defaults are the fixed midday look;
+// time of day will fill it from the sun's position. Nothing else may hard-code a light colour.
+struct Lighting
+{
+	float sunDir[3] = {0.4f, 0.8f, 0.3f};          // towards the sun, normalised on use
+	float sunColor[3] = {1.0f, 0.95f, 0.85f};
+	float sunGlow[3] = {0.35f, 0.315f, 0.245f};    // sky brightening round the sun
+	float skyZenith[3] = {0.30f, 0.50f, 0.80f};
+	float skyHorizon[3] = {0.604f, 0.722f, 0.831f};
+	float ambientSky[3] = {0.42f, 0.5f, 0.6f};     // hemisphere ambient from above
+	float ambientGround[3] = {0.22f, 0.2f, 0.17f}; // and from below
+	float fogColor[3] = {0.604f, 0.722f, 0.831f};
+	float fogDensity = 0.00025f;                    // per metre (graphics setting)
+	float clearColor[3] = {0.604f, 0.722f, 0.831f};
+};
+void renderSetLighting(const Lighting& lighting);
 // Right-handed, y-up, matching Jolt.
 // focus: where the sun's shadow map is centred (the truck); it covers 40 m either side.
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);

@@ -155,8 +155,6 @@ constexpr uint16_t kShadowSize = 2048;  // texels per cascade
 // Cascade ends (m from the eye) per cascade count; each blends into the next over its last 10 %.
 constexpr float kSplits[kMaxCascades + 1][kMaxCascades] = {{}, {150.0f}, {30.0f, 150.0f}, {25.0f, 120.0f, 600.0f}};
 constexpr float kCasterReach = 300.0f;  // m up-sun of a cascade's sphere that can still cast into it (hills)
-// Towards the sun. Shared with the shaders through u_sun so lighting and shadows agree.
-constexpr float kSun[3] = {0.4f, 0.8f, 0.3f};
 
 static bgfx::VertexLayout s_layout;
 static bgfx::ProgramHandle s_program;
@@ -166,13 +164,13 @@ static bgfx::ProgramHandle s_texProgram;
 static bgfx::UniformHandle s_albedo, s_material;
 static bgfx::ProgramHandle s_shadowProgram;
 static bgfx::FrameBufferHandle s_shadowMaps[kMaxCascades];
-static bgfx::UniformHandle s_shadowSamplers[kMaxCascades], s_sunUniform, s_lightMtxUniform, s_fogUniform, s_cascadeUniform;
+static bgfx::UniformHandle s_shadowSamplers[kMaxCascades], s_lightUniform, s_lightMtxUniform, s_cascadeUniform;
+static Lighting s_light; // this frame's; the shadow cascades follow its sun
 static int s_cascades = 2;                  // 0: shadows off
 static float s_lightMtx[kMaxCascades][16];  // world -> shadow texture space
 static float s_cascadeParams[kMaxCascades][4]; // end distance, texel (m), 1 / depth range, cascade count
 static float s_cascadeCentre[kMaxCascades][3], s_cascadeRadius[kMaxCascades];
 static uint32_t s_reset = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
-static float s_fogDensity = 0.00025f;
 static bgfx::VertexLayout s_billboardLayout;
 static bgfx::ProgramHandle s_billboardProgram;
 static float s_view[16]; // this frame's camera, for facing billboards at it
@@ -255,7 +253,6 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_swapChain = init.swapChain;
 
 	bgfx::setDebug(BGFX_DEBUG_TEXT);
-	bgfx::setViewClear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x9ab8d4ff, 1.0f, 0);
 
 	s_layout.begin()
 		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
@@ -312,8 +309,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::setViewRect(bgfx::ViewId(kShadowView + i), 0, 0, kShadowSize, kShadowSize);
 		bgfx::setViewClear(bgfx::ViewId(kShadowView + i), BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
 	}
-	s_sunUniform = bgfx::createUniform("u_sun", bgfx::UniformType::Vec4);
-	s_fogUniform = bgfx::createUniform("u_fog", bgfx::UniformType::Vec4);
+	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 8);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
 	s_cascadeUniform = bgfx::createUniform("u_cascade", bgfx::UniformType::Vec4, kMaxCascades);
 	s_billboardLayout.begin()
@@ -412,8 +408,7 @@ void renderShutdown()
 	bgfx::destroy(s_skyProgram);
 	bgfx::destroy(s_billboardProgram);
 	bgfx::destroy(s_lightMtxUniform);
-	bgfx::destroy(s_sunUniform);
-	bgfx::destroy(s_fogUniform);
+	bgfx::destroy(s_lightUniform);
 	for (int i = 0; i < kMaxCascades; ++i) {
 		bgfx::destroy(s_shadowSamplers[i]);
 		bgfx::destroy(s_shadowMaps[i]);
@@ -435,7 +430,12 @@ void renderResize(int width, int height)
 	bgfx::reset(s_reset, &s_swapChain);
 }
 
-void renderSetOptions(bool vsync, int msaa, int cascades, float fogDensity)
+void renderSetLighting(const Lighting& lighting)
+{
+	s_light = lighting;
+}
+
+void renderSetOptions(bool vsync, int msaa, int cascades)
 {
 	static constexpr uint32_t kMsaa[] = {0, BGFX_RESET_MSAA_X2, BGFX_RESET_MSAA_X4, BGFX_RESET_MSAA_X8};
 	const uint32_t reset = (vsync ? BGFX_RESET_VSYNC : 0) | kMsaa[std::clamp(msaa, 0, 3)];
@@ -449,7 +449,6 @@ void renderSetOptions(bool vsync, int msaa, int cascades, float fogDensity)
 		const uint16_t size = i < s_cascades ? kShadowSize : 1;
 		bgfx::setViewRect(bgfx::ViewId(kShadowView + i), 0, 0, size, size);
 	}
-	s_fogDensity = fogDensity;
 }
 
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3])
@@ -459,7 +458,7 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	// of its slice of the view frustum (so turning the camera doesn't change the texel grid) and
 	// snapped to whole texels so edges don't crawl. The depth range reaches kCasterReach up-sun of
 	// the sphere, so a hill outside the view can still shadow what's in it.
-	const bx::Vec3 sun = bx::normalize(bx::Vec3{kSun[0], kSun[1], kSun[2]});
+	const bx::Vec3 sun = bx::normalize(bx::Vec3{s_light.sunDir[0], s_light.sunDir[1], s_light.sunDir[2]});
 	const bx::Vec3 eyeV = {eye[0], eye[1], eye[2]};
 	const bx::Vec3 forward = bx::normalize(bx::sub(bx::Vec3{at[0], at[1], at[2]}, eyeV));
 	const bx::Vec3 right = bx::normalize(bx::cross(forward, {0.0f, 1.0f, 0.0f}));
@@ -512,6 +511,9 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	(void)focus;
 
 	bgfx::setViewRect(0, 0, 0, uint16_t(width), uint16_t(height));
+	auto byte = [](float c) { return uint32_t(std::lround(std::clamp(c, 0.0f, 1.0f) * 255.0f)); };
+	bgfx::setViewClear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH,
+		byte(s_light.clearColor[0]) << 24 | byte(s_light.clearColor[1]) << 16 | byte(s_light.clearColor[2]) << 8 | 0xff, 1.0f, 0);
 	float view[16], proj[16];
 	bx::mtxLookAt(view, {eye[0], eye[1], eye[2]}, {at[0], at[1], at[2]}, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
 	// 24-bit depth from 0.5 m: ~0.1 m of error at 1 km, ~20 m at 10 km, under the fog by then.
@@ -643,15 +645,21 @@ static void castShadow(const Mesh& mesh, const float model[16], int mask)
 	bgfx::setIndexBuffer(mesh.ib);
 }
 
-// Sun direction, cascade matrices and shadow maps for the lit shaders.
+// The lighting state (layout in lighting.sh), cascade matrices and shadow maps for the lit shaders.
 static void bindLighting()
 {
-	const float sun[4] = {kSun[0], kSun[1], kSun[2], 0.0f};
-	const float len = std::sqrt(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
-	const float unit[4] = {sun[0] / len, sun[1] / len, sun[2] / len, s_cascades > 0 ? 1.0f : 0.0f};
-	const float fog[4] = {s_fogDensity, 0.0f, 0.0f, 0.0f};
-	bgfx::setUniform(s_sunUniform, unit);
-	bgfx::setUniform(s_fogUniform, fog);
+	const Lighting& l = s_light;
+	const float len = std::sqrt(l.sunDir[0] * l.sunDir[0] + l.sunDir[1] * l.sunDir[1] + l.sunDir[2] * l.sunDir[2]);
+	const float light[8][4] = {
+		{l.sunDir[0] / len, l.sunDir[1] / len, l.sunDir[2] / len, s_cascades > 0 ? 1.0f : 0.0f},
+		{l.sunColor[0], l.sunColor[1], l.sunColor[2], 0.0f},
+		{l.sunGlow[0], l.sunGlow[1], l.sunGlow[2], 0.0f},
+		{l.skyZenith[0], l.skyZenith[1], l.skyZenith[2], 0.0f},
+		{l.skyHorizon[0], l.skyHorizon[1], l.skyHorizon[2], 0.0f},
+		{l.ambientSky[0], l.ambientSky[1], l.ambientSky[2], 0.0f},
+		{l.ambientGround[0], l.ambientGround[1], l.ambientGround[2], 0.0f},
+		{l.fogColor[0], l.fogColor[1], l.fogColor[2], l.fogDensity}};
+	bgfx::setUniform(s_lightUniform, light, 8);
 	bgfx::setUniform(s_lightMtxUniform, s_lightMtx, kMaxCascades);
 	bgfx::setUniform(s_cascadeUniform, s_cascadeParams, kMaxCascades);
 	for (int i = 0; i < kMaxCascades; ++i)
@@ -903,6 +911,7 @@ void renderBillboards(const Billboard* billboards, int count)
 	bgfx::setVertexBuffer(0, &tvb);
 	bgfx::setIndexBuffer(&tib);
 	// Blended over the scene, depth-tested but not written, so puffs overlap softly.
+	bindLighting();
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
 	bgfx::submit(0, s_billboardProgram);
 }

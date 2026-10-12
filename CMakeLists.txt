@@ -72,7 +72,7 @@ bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc s
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src ${CMAKE_SOURCE_DIR}/shaders)
 # bgfx only tracks the .sc file itself; rebuild the lit shaders when their shared include changes.
 # ponytail: assumes spirv is the first profile bgfx_compile_shaders emits (true on macOS).
-foreach(SHADER fs_lit fs_tex fs_sky fs_terrain fs_foliage fs_impostor)
+foreach(SHADER fs_lit fs_tex fs_sky fs_terrain fs_foliage fs_impostor fs_dust)
   add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/lighting.sh)
 endforeach()
 
