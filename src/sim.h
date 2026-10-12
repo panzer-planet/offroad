@@ -53,6 +53,7 @@ struct SurfaceInfo
 {
 	const char* name;
 	float mu;                // peak grip (dirt: from VehicleParams)
+	float drop;              // share of the tyre curve's fall past peak slip: 1 firm, less where it ploughs
 	float rollingResistance; // x load, at nominal tyre pressure
 	float soilStiffness;     // N/m^3, how hard the tyre has to press to sink in; 0 = doesn't give
 	uint32_t abgr;           // terrain colour
@@ -60,11 +61,11 @@ struct SurfaceInfo
 
 // ponytail: one value per surface, no moisture or layering (verify against terramechanics data).
 inline constexpr SurfaceInfo kSurfaces[kSurfaceCount] = {
-	{"dirt", 0.75f, 0.03f, 0.0f, 0xff467d56},
-	{"rock", 0.9f, 0.015f, 0.0f, 0xff707678},
-	{"gravel", 0.6f, 0.04f, 3.0e6f, 0xff80919a},
-	{"mud", 0.3f, 0.05f, 7.0e5f, 0xff283a4a},
-	{"sand", 0.55f, 0.04f, 6.0e5f, 0xff8cc4d8},
+	{"dirt", 0.75f, 1.0f, 0.03f, 0.0f, 0xff467d56},
+	{"rock", 0.9f, 1.0f, 0.015f, 0.0f, 0xff707678},
+	{"gravel", 0.6f, 0.6f, 0.04f, 3.0e6f, 0xff80919a},
+	{"mud", 0.3f, 0.3f, 0.05f, 7.0e5f, 0xff283a4a},
+	{"sand", 0.55f, 0.3f, 0.04f, 6.0e5f, 0xff8cc4d8},
 };
 
 // One box of the chassis collider, in the body frame: origin bodyCentreHeight above the ground at
@@ -130,9 +131,9 @@ struct VehicleParams
 	float wheelInertia = 4.0f;      // kg m^2, ~38 kg steel wheel + 235/85R16 (verify)
 	float nominalPressure = 2.4f;   // bar (verify against the Puma handbook)
 	float surfaceMu = 0.75f;        // peak grip on dry dirt; the other surfaces are in kSurfaces
-	// Magic Formula shape for an all-terrain tyre on dirt, no E term (verify against test data).
-	// Peak at ~14% slip ratio and ~12 degrees slip angle.
-	float bx = 10.0f, cx = 1.65f, by = 12.0f, cy = 1.3f;
+	// Magic Formula shape for an all-terrain tyre, no E term (verify against test data). Peak at ~10% slip
+	// ratio, 77% of it at full spin (71% spinning flat out) on firm ground; peak at ~12 degrees slip angle.
+	float bx = 17.0f, cx = 1.5f, by = 12.0f, cy = 1.3f;
 	float maxSlip = 1.0f;           // carcass deflection limit, as combined slip
 	float lowSpeed = 2.0f;          // m/s below which the carcass spring gets damping
 	float lowSpeedDamping = 0.5f;   // fraction of critical
@@ -178,7 +179,7 @@ struct VehicleParams
 	float handBrakeTorque = 700.0f; // Nm per wheel equivalent, x4 on the transfer box rear output drum
 	// Puma driver aids. ABS keeps braked wheels near peak grip; traction control (Land Rover's ETC)
 	// brakes a spinning wheel. Thresholds are guesses at the real system's (verify).
-	float absSlip = 0.1f;           // target slip under ABS
+	float absSlip = 0.07f;          // target slip under ABS, a little short of the tyre's peak (~96% of it)
 	float absMinSpeed = 2.0f;       // m/s; below this ABS lets the wheels lock to stop
 	float tcSlip = 0.15f;           // allowed spin over ground speed
 	float tcMinSlip = 0.5f;         // m/s of tread speed always allowed, so it can dig in

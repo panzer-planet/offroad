@@ -398,9 +398,12 @@ Surface simSurfaceAt(float x, float z)
 	return worldSurface(x, z);
 }
 
-static float magicFormula(float slip, float b, float c)
+// Fraction of peak grip at this slip. Past the peak, a tyre on firm ground slides on its rubber and
+// grip falls away with the curve; on loose ground it ploughs a wedge of soil, so `drop` scales that fall.
+static float magicFormula(float slip, float b, float c, float drop)
 {
-	return std::sin(c * std::atan(b * slip));
+	const float x = c * std::atan(b * slip);
+	return x > 0.5f * JPH_PI ? 1.0f - drop * (1.0f - std::sin(x)) : std::sin(x);
 }
 
 // Contact and tyre forces for one wheel, applied to its axle. Returns the tyre's torque on the wheel.
@@ -446,6 +449,7 @@ static float tyreForces(int i)
 	// slip ratio / angle; at standstill it is a spring, so a braked truck holds instead of creeping.
 	const float sigma = p.relaxationLength;
 	const float decay = std::abs(vx) / sigma;
+	const float u0 = w.u, v0 = w.v;
 	w.u += kSimStep * (vsx - decay * w.u);
 	w.v += kSimStep * (-vy - decay * w.v);
 	float slip = std::sqrt(w.u * w.u + w.v * w.v) / sigma;
@@ -463,15 +467,16 @@ static float tyreForces(int i)
 	const float peak = mu * s_grip[i] * fz;
 	float fx = 0.0f, fy = 0.0f;
 	if (slip > 1e-6f) {
-		fx = peak * magicFormula(slip, p.bx, p.cx) * kappa / slip;
-		fy = peak * magicFormula(slip, p.by, p.cy) * tanAlpha / slip;
+		fx = peak * magicFormula(slip, p.bx, p.cx, ground.drop) * kappa / slip;
+		fy = peak * magicFormula(slip, p.by, p.cy, ground.drop) * tanAlpha / slip;
 	}
-	// The carcass spring alone would rock a parked truck forever; damp it at crawling speed.
+	// The carcass spring alone would rock a parked truck forever; damp it at crawling speed. The damper
+	// works on how fast the carcass deflects, so a tread sliding at its deflection limit gets none.
 	const float fade = std::max(0.0f, 1.0f - std::abs(vx) / p.lowSpeed);
 	if (fade > 0.0f) {
 		const float wheelMass = p.wheelInertia / (p.wheelRadius * p.wheelRadius);
-		fx += fade * p.lowSpeedDamping * 2.0f * std::sqrt(peak * p.bx * p.cx / sigma * wheelMass) * vsx;
-		fy -= fade * p.lowSpeedDamping * 2.0f * std::sqrt(peak * p.by * p.cy / sigma * fz / kGravity) * vy;
+		fx += fade * p.lowSpeedDamping * 2.0f * std::sqrt(peak * p.bx * p.cx / sigma * wheelMass) * (w.u - u0) / kSimStep;
+		fy += fade * p.lowSpeedDamping * 2.0f * std::sqrt(peak * p.by * p.cy / sigma * fz / kGravity) * (w.v - v0) / kSimStep;
 		const float f = std::sqrt(fx * fx + fy * fy);
 		if (f > peak) {
 			fx *= peak / f;
