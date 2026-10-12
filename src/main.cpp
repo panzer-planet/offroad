@@ -12,6 +12,7 @@
 #include "ui.h"
 #include "world.h"
 
+#include <bx/math.h>
 #include <bx/platform.h>
 
 #define GLFW_INCLUDE_NONE
@@ -302,14 +303,25 @@ int main(int argc, char** argv)
 	static const char* const kWheelNodes[kNumWheels] = {"Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"};
 
 	// Physics view meshes, rebuilt when the vehicle's numbers change (hot reload, another vehicle).
-	Mesh body{BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}, axle = body, wheel = body;
+	const Mesh none{BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+	Mesh body[VehicleParams::kMaxShapes], axle = none, wheel = none;
+	std::fill(std::begin(body), std::end(body), none);
+	float shapeMtx[VehicleParams::kMaxShapes][16]; // each collider box in the body frame
 	VehicleParams meshParams;
 	auto buildTruckMeshes = [&] {
-		for (const Mesh* m : {&body, &axle, &wheel})
+		for (const Mesh& m : body)
+			if (bgfx::isValid(m.vb))
+				meshDestroy(m);
+		for (const Mesh* m : {&axle, &wheel})
 			if (bgfx::isValid(m->vb))
 				meshDestroy(*m);
 		const VehicleParams& p = meshParams = simParams();
-		body = meshBox(p.halfExtents[0], p.halfExtents[1], p.halfExtents[2], 0xff3d5a2e);
+		for (int i = 0; i < VehicleParams::kMaxShapes; ++i) {
+			const BodyShape& s = p.shapes[i];
+			body[i] = i < p.shapeCount ? meshBox(s.halfExtents[0], s.halfExtents[1], s.halfExtents[2], 0xff3d5a2e) : none;
+			bx::mtxSRT(shapeMtx[i], 1.0f, 1.0f, 1.0f, bx::toRad(s.rotation[0]), bx::toRad(s.rotation[1]), bx::toRad(s.rotation[2]),
+				s.centre[0], s.centre[1], s.centre[2]);
+		}
 		axle = meshBox(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2], 0xff1e1e1e);
 		wheel = meshCylinder(p.wheelRadius, 0.5f * p.wheelWidth, 0xff262626, 0xff9a9a9a, 0xff5a5a5a);
 	};
@@ -681,8 +693,13 @@ int main(int argc, char** argv)
 			else
 				modelDraw(defender, kWheelNodes[i], wheelMtx, truckShadow);
 		}
-		if (physicsView)
-			meshDraw(body, bodyMtx, 0.35f); // see-through, so the axles and wheels show
+		if (physicsView) {
+			for (int i = 0; i < meshParams.shapeCount; ++i) {
+				float mtx[16];
+				bx::mtxMul(mtx, shapeMtx[i], bodyMtx);
+				meshDraw(body[i], mtx, 0.35f); // see-through, so the axles and wheels show
+			}
+		}
 		else
 			modelDraw(defender, "Body", bodyMtx, truckShadow);
 
@@ -822,7 +839,8 @@ int main(int argc, char** argv)
 	modelDestroy(defender);
 	meshDestroy(wheel);
 	meshDestroy(axle);
-	meshDestroy(body);
+	for (int i = 0; i < meshParams.shapeCount; ++i)
+		meshDestroy(body[i]);
 	for (bgfx::TextureHandle t : ground)
 		bgfx::destroy(t);
 	terrainShutdown();

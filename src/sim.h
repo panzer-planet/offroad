@@ -65,6 +65,17 @@ inline constexpr SurfaceInfo kSurfaces[kSurfaceCount] = {
 	{"sand", 0.55f, 0.04f, 6.0e5f, 0xff8cc4d8},
 };
 
+// One box of the chassis collider, in the body frame: origin bodyCentreHeight above the ground at
+// ride height, +X left, +Y up, +Z forward.
+struct BodyShape
+{
+	float centre[3];
+	float halfExtents[3];
+	float rotation[3]; // degrees about X, Y, Z (that order); optional in the file
+
+	bool operator==(const BodyShape&) const = default;
+};
+
 // One vehicle, everything about it the physics needs: vehicles/<id>/vehicle.json (grouped, see
 // kParams for where each number lives). The defaults are the Land Rover Defender 110 Puma and mirror
 // vehicles/defender110/vehicle.json (a test checks). See PLAN.md; "verify" = unconfirmed.
@@ -80,8 +91,20 @@ struct VehicleParams
 	float wheelbase = 2.794f;       // m
 	float track = 1.486f;           // m (verify)
 	float frontAxleOffset = 1.52f;  // m ahead of the body box centre, ~0.7 m front overhang
-	float bodyCentreHeight = 1.25f; // box spans 0.5 m .. 2.0 m above ground at ride height
-	float halfExtents[3] = {0.895f, 0.75f, 2.22f}; // body box, m
+	float bodyCentreHeight = 1.25f; // body frame origin above ground at ride height
+	// The chassis' inertia is a solid box this size around its CoG (mass and cogHeight above), whatever
+	// the collider's shape.
+	float halfExtents[3] = {0.895f, 0.75f, 2.22f};
+	// The collider, so the truck grounds where the real one does: approach ~49 deg, breakover ~25 deg,
+	// departure ~34 deg (Land Rover's figures for the 110 Station Wagon on 235/85R16; verify the
+	// heights against a real chassis). Heights below are above the ground at ride height.
+	static constexpr int kMaxShapes = 8;
+	BodyShape shapes[kMaxShapes] = {
+		{{0.0f, 0.07f, 0.0f}, {0.895f, 0.68f, 2.22f}, {}},   // body tub, 0.64 m .. 2.0 m, bumper to tail
+		{{0.0f, -0.78f, 0.123f}, {0.5f, 0.15f, 0.947f}, {}}, // chassis rails, sills and floor between the axles, from 0.32 m
+		{{0.0f, -0.63f, -2.07f}, {0.6f, 0.04f, 0.15f}, {}},  // rear crossmember, from 0.58 m
+	};
+	int shapeCount = 3;
 	// suspension
 	float rideFrequency = 1.3f;     // Hz (verify)
 	float dampingRatio = 0.35f;     // (verify)
@@ -152,7 +175,7 @@ struct VehicleParams
 	bool operator==(const VehicleParams&) const = default;
 };
 
-// The scalars: where each lives in the file, and its range. Arrays (halfExtents, torqueCurve, gears...)
+// The scalars: where each lives in the file, and its range. Arrays (shapes, torqueCurve, gears...)
 // are read and written by hand in sim.cpp.
 struct ParamInfo
 {

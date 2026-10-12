@@ -20,6 +20,7 @@
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -242,11 +243,25 @@ static void createVehicle()
 	// Chassis CoG placed so chassis + axles match the whole-truck CoG and weight split.
 	const float comZ = rearAxleZ + p.wheelbase * (p.frontWeightShare * p.mass - p.axleMass) / chassisMass;
 	const float comY = (p.cogHeight * p.mass - 2.0f * p.axleMass * p.wheelRadius) / chassisMass - p.bodyCentreHeight;
-	RefConst<Shape> shape = OffsetCenterOfMassShapeSettings(Vec3(0.0f, comY, comZ),
+	const Vec3 com(0.0f, comY, comZ);
+	RefConst<Shape> box = OffsetCenterOfMassShapeSettings(com,
 		new BoxShape(Vec3(p.halfExtents[0], p.halfExtents[1], p.halfExtents[2]))).Create().Get();
+	// Collides as its boxes (tub, chassis, crossmember...); weighs and turns like the box above.
+	StaticCompoundShapeSettings boxes;
+	for (int i = 0; i < p.shapeCount; ++i) {
+		const BodyShape& b = p.shapes[i];
+		boxes.AddShape(Vec3(b.centre[0], b.centre[1], b.centre[2]),
+			Quat::sEulerAngles(Vec3(b.rotation[0], b.rotation[1], b.rotation[2]) * (JPH_PI / 180.0f)),
+			new BoxShape(Vec3(b.halfExtents[0], b.halfExtents[1], b.halfExtents[2])));
+	}
+	RefConst<Shape> shape = p.shapeCount ? boxes.Create().Get() : box;
+	// The compound's own CoG is where its volume is; move it onto the truck's.
+	shape = OffsetCenterOfMassShapeSettings(com - shape->GetCenterOfMass(), shape).Create().Get();
 	BodyCreationSettings chassis(shape, RVec3::sZero(), Quat::sIdentity(), EMotionType::Dynamic, Layers::kChassis);
-	chassis.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
-	chassis.mMassPropertiesOverride.mMass = chassisMass;
+	chassis.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+	chassis.mMassPropertiesOverride = box->GetMassProperties();
+	chassis.mMassPropertiesOverride.ScaleToMass(chassisMass);
+	chassis.mMassPropertiesOverride.mInertia(3, 3) = 1.0f;
 	chassis.mAllowSleeping = false;
 	// Jolt's default damping is a hidden ~2.4 kN brake at 80 km/h; drag and losses are modelled instead.
 	chassis.mLinearDamping = chassis.mAngularDamping = 0.0f;
@@ -955,7 +970,7 @@ void simApplyParams()
 }
 
 // The vehicle file: kParams' scalars at their dotted paths, plus the arrays below.
-static constexpr const char* kArrays[] = {"body.halfExtents", "suspension.axleHalfExtents", "engine.torqueCurve",
+static constexpr const char* kArrays[] = {"body.inertiaHalfExtents", "body.shapes", "suspension.axleHalfExtents", "engine.torqueCurve",
 	"transmission.gears", "sound.engine.cylinders", "sound.engine.type"};
 
 static const Json& lookup(const Json& root, const char* path)
@@ -1041,8 +1056,30 @@ bool simLoadParams(const char* path)
 	}
 	if (legacy)
 		std::fprintf(stderr, "%s: old flat params file, read anyway; saving writes the grouped form\n", path);
-	readBox(root, "body.halfExtents", p.halfExtents, path);
+	readBox(root, "body.inertiaHalfExtents", p.halfExtents, path);
 	readBox(root, "suspension.axleHalfExtents", p.axleHalfExtents, path);
+	// Collider boxes: centre, halfExtents and an optional rotation each. All of them or none.
+	if (const Json& shapes = root["body"]["shapes"]; shapes.type != Json::kNull) {
+		BodyShape boxes[VehicleParams::kMaxShapes] = {};
+		const int n = int(shapes.items.size());
+		bool ok = n >= 1 && n <= VehicleParams::kMaxShapes;
+		for (int i = 0; ok && i < n; ++i) {
+			BodyShape& b = boxes[i];
+			ok = readNumbers(shapes[i]["centre"], b.centre, 3, path, "body.shapes centre")
+				&& readNumbers(shapes[i]["halfExtents"], b.halfExtents, 3, path, "body.shapes halfExtents")
+				&& (shapes[i]["rotation"].type == Json::kNull
+					|| readNumbers(shapes[i]["rotation"], b.rotation, 3, path, "body.shapes rotation"));
+			for (int k = 0; ok && k < 3; ++k)
+				ok = b.halfExtents[k] > 0.0f && std::abs(b.centre[k]) < 10.0f;
+		}
+		if (ok) {
+			std::copy(std::begin(boxes), std::end(boxes), p.shapes);
+			p.shapeCount = n;
+		} else {
+			std::fprintf(stderr, "%s: body.shapes wants 1-%d boxes of centre, positive halfExtents and an optional"
+				" rotation; ignored\n", path, VehicleParams::kMaxShapes);
+		}
+	}
 
 	// Torque curve: [rpm, fraction of peak] pairs, rpm rising. All of it or none.
 	if (const Json& curve = root["engine"]["torqueCurve"]; curve.type != Json::kNull) {
@@ -1128,8 +1165,8 @@ static void setNumbers(Json& j, const float* values, int count)
 	}
 }
 
-// Objects one member a line, arrays on one line.
-static void writeJson(FILE* f, const Json& j, int indent)
+// Objects one member a line, arrays on one line; an array of objects has one object a line.
+static void writeJson(FILE* f, const Json& j, int indent, bool oneLine = false)
 {
 	if (j.type == Json::kNumber) {
 		// Short for the values people type, but exact for slider values that need all 9 digits.
@@ -1141,6 +1178,14 @@ static void writeJson(FILE* f, const Json& j, int indent)
 		std::fputs(text, f);
 	} else if (j.type == Json::kString) {
 		std::fprintf(f, "\"%s\"", j.string.c_str());
+	} else if (j.type == Json::kArray && !j.items.empty() && j.items[0].type == Json::kObject) {
+		std::fputs("[\n", f);
+		for (size_t i = 0; i < j.items.size(); ++i) {
+			std::fprintf(f, "%*s", indent + 2, "");
+			writeJson(f, j.items[i], indent + 2, true);
+			std::fputs(i + 1 < j.items.size() ? ",\n" : "\n", f);
+		}
+		std::fprintf(f, "%*s]", indent, "");
 	} else if (j.type == Json::kArray) {
 		std::fputc('[', f);
 		for (size_t i = 0; i < j.items.size(); ++i) {
@@ -1148,6 +1193,13 @@ static void writeJson(FILE* f, const Json& j, int indent)
 			writeJson(f, j.items[i], indent);
 		}
 		std::fputc(']', f);
+	} else if (j.type == Json::kObject && oneLine) {
+		std::fputc('{', f);
+		for (size_t i = 0; i < j.items.size(); ++i) {
+			std::fprintf(f, "%s\"%s\": ", i ? ", " : "", j.items[i].key.c_str());
+			writeJson(f, j.items[i], indent, true);
+		}
+		std::fputc('}', f);
 	} else if (j.type == Json::kObject) {
 		std::fputs("{\n", f);
 		for (size_t i = 0; i < j.items.size(); ++i) {
@@ -1170,7 +1222,17 @@ bool simSaveParams(const char* path)
 		j.type = Json::kNumber;
 		j.number = paramRef(p, info);
 	}
-	setNumbers(member(root, "body.halfExtents"), p.halfExtents, 3);
+	setNumbers(member(root, "body.inertiaHalfExtents"), p.halfExtents, 3);
+	Json& shapes = member(root, "body.shapes");
+	shapes.type = Json::kArray;
+	shapes.items.resize(size_t(p.shapeCount));
+	for (int i = 0; i < p.shapeCount; ++i) {
+		const BodyShape& b = p.shapes[i];
+		setNumbers(member(shapes.items[size_t(i)], "centre"), b.centre, 3);
+		setNumbers(member(shapes.items[size_t(i)], "halfExtents"), b.halfExtents, 3);
+		if (b.rotation[0] != 0.0f || b.rotation[1] != 0.0f || b.rotation[2] != 0.0f)
+			setNumbers(member(shapes.items[size_t(i)], "rotation"), b.rotation, 3);
+	}
 	setNumbers(member(root, "suspension.axleHalfExtents"), p.axleHalfExtents, 3);
 	Json& curve = member(root, "engine.torqueCurve");
 	curve.type = Json::kArray;

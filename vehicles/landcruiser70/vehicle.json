@@ -9,7 +9,12 @@
     "track": 1.486,
     "frontAxleOffset": 1.52,
     "bodyCentreHeight": 1.25,
-    "halfExtents": [0.895, 0.75, 2.22]
+    "inertiaHalfExtents": [0.895, 0.75, 2.22],
+    "shapes": [
+      {"centre": [0, 0.07, 0], "halfExtents": [0.895, 0.68, 2.22]},
+      {"centre": [0, -0.78, 0.123], "halfExtents": [0.5, 0.15, 0.947]},
+      {"centre": [0, -0.63, -2.07], "halfExtents": [0.6, 0.04, 0.15]}
+    ]
   },
   "suspension": {
     "rideFrequency": 1.3,

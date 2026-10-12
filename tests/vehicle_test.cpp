@@ -529,6 +529,33 @@ int main()
 		simToggleCentreDiffLock();
 		const float across = twister(45.0f, off);
 		check(across > -170.0f && m[5] > 0.9f, "proving: twister with traction control: across (z)", across);
+
+		// Breakover (body.shapes): the chassis between the axles grounds on a crest of about the real
+		// 110's 25 degrees, not on a 20 degree one. A rock ridge 4 m up and 4 m down, crawled over.
+		auto crest = [&](float deg) {
+			const float z0 = -60.0f, h0 = simTerrainHeight(0.0f, z0), rise = 4.0f * std::tan(0.5f * deg / 57.2958f);
+			const float xyz[] = {2.5f, h0, z0, -2.5f, h0, z0, 2.5f, h0 + rise, z0 + 4.0f, -2.5f, h0 + rise, z0 + 4.0f,
+				2.5f, h0, z0 + 8.0f, -2.5f, h0, z0 + 8.0f};
+			const uint32_t tris[] = {0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4};
+			const uint32_t ridge = simAddMesh(xyz, 6, tris, 4, kRock);
+			simPlace(0.0f, z0 - 6.0f, 0.0f);
+			for (int i = 0; i < 1000; ++i)
+				step({});
+			const int before = simStatus().chassisContacts;
+			DriverInput in;
+			simBodyTransform(m);
+			for (int i = 0; i < 40000 && m[14] < z0 + 10.5f; ++i) { // until the rear axle is off it
+				in.forward = simStatus().speedKmh < 2.0f ? 0.7f : 0.0f;
+				step(in);
+				simBodyTransform(m);
+			}
+			simRemoveStatic(ridge);
+			return float(simStatus().chassisContacts - before);
+		};
+		const float clear = crest(20.0f);
+		check(clear == 0.0f, "proving: 20 deg crest, chassis contacts (steps)", clear);
+		const float grounded = crest(26.0f);
+		check(grounded > 0.0f, "proving: 26 deg crest grounds (steps)", grounded);
 		provingShutdown();
 		simShutdown();
 	} else {
