@@ -338,15 +338,18 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 - **Sample-based engine sound**: the synth has hit its realism ceiling ("unrealistic and unrefined").
   Recorded loops (diesel at a few rpm, on/off load, freesound CC0/CC-BY) crossfaded and pitch-shifted
   by rpm, synth turbo and clatter layered on top; selected by `sound.engine.type` in the vehicle file.
-- **Model and dashboard from the vehicle file** (vehicle definitions step 3): model path, node names,
-  tacho range and redline, so the LC79 stops showing the Defender's tacho.
+- **Dashboard from the vehicle file:** tacho range and redline, so the LC79 stops showing the Defender's.
 - **LC79 model tyres:** 0.445 m radius vs the real 0.389 (gearing 14 % tall); wheelbase/track short too.
 - **Tyres:** front-wheel self-steer (steering compliance/caster), load sensitivity of mu, the E term.
 - **Driving the V8:** short-shift / auto box shifting on driveline speed, or throttle feathering, so 2H
   launches on dirt don't sit on the limiter.
 - **Proving ground:** a twister sized for the LC's wheelbase (or one per vehicle); station 10.
 - **Grass:** cross-fade the blade LOD (pop at the 12/26 m switch); grass shadows on High.
-- **Night:** headlight shadow map; eye adaptation from the image, not the sky model.
+- **Night:** headlight shadow map; eye adaptation from the image, not the sky model; far boulders glow
+  white at night.
+- **Title and loading:** terrain behind the title screen; the loading bar sits at 0 through the ~4 s
+  synchronous part of loading.
+- **Maps:** Cape Point.
 
 ## Deliberately deferred
 
