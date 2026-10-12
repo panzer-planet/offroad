@@ -119,7 +119,7 @@ static int s_levels;
 // DEM grid of a real map: heights above the crop's minimum, rise/run and curvature per sample.
 static int s_demN;
 static float s_demSpacing, s_demOffset;
-static std::vector<float> s_dem, s_demSlope, s_demCurve;
+static std::vector<float> s_dem, s_demSlope, s_demCurve, s_demFlow;
 // Height bounds per quadtree node, level 0 first.
 static std::vector<std::vector<float>> s_boundsLo, s_boundsHi;
 
@@ -193,7 +193,11 @@ Surface worldSurface(float x, float z)
 		return kRock;
 	if (slope > 0.4f)
 		return kGravel;
-	if (slope < 0.1f && bilinear(s_demCurve, x, z) > 2.0e-4f)
+	// Mud is where water collects: stream lines (D8 flow accumulation, in 32 m cells, so 400 is a
+	// ~0.4 km2 catchment) on gentle ground, and bogs on near-flat hollows that have some inflow.
+	// Plain "flat and hollow" made whole basins, the summit plateau included, into mud.
+	const float flow = bilinear(s_demFlow, x, z);
+	if ((flow > 400.0f && slope < 0.25f) || (flow > 50.0f && slope < 0.03f && bilinear(s_demCurve, x, z) > 4.0e-4f))
 		return kMud;
 	return kDirt;
 }
@@ -427,6 +431,30 @@ bool worldLoad(const char* name, const char* mapDir)
 			s_demCurve[size_t(iz) * s_demN + ix] = (dem(s_dem, ix + 1, iz) + dem(s_dem, ix - 1, iz) + dem(s_dem, ix, iz + 1)
 				+ dem(s_dem, ix, iz - 1) - 4.0f * dem(s_dem, ix, iz)) / (s_demSpacing * s_demSpacing);
 		}
+	// Flow accumulation: every sample sends its catchment to its steepest lower neighbour, highest
+	// samples first, so each sample ends up with the number of cells draining through it.
+	s_demFlow.assign(raw.size(), 1.0f);
+	std::vector<int> order(raw.size());
+	for (size_t i = 0; i < order.size(); ++i)
+		order[i] = int(i);
+	std::sort(order.begin(), order.end(), [](int a, int b) { return s_dem[size_t(a)] > s_dem[size_t(b)]; });
+	for (const int i : order) {
+		const int ix = i % s_demN, iz = i / s_demN;
+		int best = -1;
+		float steepest = 0.0f;
+		for (int dz = -1; dz <= 1; ++dz)
+			for (int dx = -1; dx <= 1; ++dx) {
+				if ((dx == 0 && dz == 0) || ix + dx < 0 || ix + dx >= s_demN || iz + dz < 0 || iz + dz >= s_demN)
+					continue;
+				const float drop = (s_dem[size_t(i)] - s_dem[size_t(iz + dz) * s_demN + ix + dx]) / (dx && dz ? 1.41421f : 1.0f);
+				if (drop > steepest) {
+					steepest = drop;
+					best = (iz + dz) * s_demN + ix + dx;
+				}
+			}
+		if (best >= 0)
+			s_demFlow[size_t(best)] += s_demFlow[size_t(i)];
+	}
 	buildBounds();
 	return true;
 }
@@ -511,6 +539,7 @@ void worldUnload()
 	s_dem.clear();
 	s_demSlope.clear();
 	s_demCurve.clear();
+	s_demFlow.clear();
 	s_boundsLo.clear();
 	s_boundsHi.clear();
 }

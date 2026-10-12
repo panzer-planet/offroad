@@ -399,6 +399,16 @@ int main()
 				}
 			std::fclose(ppm);
 		}
+		{
+			const MapInfo& map = worldMap();
+			int muddy = 0, mud = 0;
+			for (float dz = -6.0f; dz <= 6.0f; dz += 1.0f)
+				for (float dx = -6.0f; dx <= 6.0f; dx += 1.0f)
+					muddy += worldSurface(map.spawnX + dx, map.spawnZ + dz) == kMud;
+			for (int i = 0; i < 10000; ++i) // mud is stream lines and bogs, a few percent at most
+				mud += worldSurface(-8192.0f + 16384.0f * float(i % 100) / 99.0f, -8192.0f + 16384.0f * float(i / 100) / 99.0f) == kMud;
+			check(muddy == 0 && mud > 50 && mud < 500, "Sani: spawn dry, mud a few percent of the map (of 10000)", float(mud));
+		}
 		simInit();
 		run(0.01f, {}); // the first step streams the tiles in around the truck
 		const float seam = std::abs(simTerrainHeight(63.999f, 10.0f) - simTerrainHeight(64.001f, 10.0f));
