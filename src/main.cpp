@@ -83,12 +83,16 @@ int main(int argc, char** argv)
 {
 	// --map <name>: a folder in assets/maps, or the procedural testground (default until stage 6).
 	// --spawn <x> <z>: start somewhere else on the map (metres from its centre), for looking around.
+	// --vehicle <id>: vehicles/<id>/vehicle.json (default the Defender).
 	const char* mapName = "testground";
+	std::string vehicle = "defender110";
 	bool customSpawn = false;
 	float spawnX = 0.0f, spawnZ = 0.0f;
 	for (int i = 1; i + 1 < argc; ++i) {
 		if (std::string(argv[i]) == "--map")
 			mapName = argv[++i];
+		else if (std::string(argv[i]) == "--vehicle")
+			vehicle = argv[++i];
 		else if (std::string(argv[i]) == "--spawn" && i + 2 < argc) {
 			customSpawn = true;
 			spawnX = std::strtof(argv[++i], nullptr);
@@ -154,15 +158,14 @@ int main(int argc, char** argv)
 	}
 
 	simInit();
-	const std::string vehicleFile = OFFROAD_VEHICLE_DIR "defender110/vehicle.json";
 	// Before vehicles/, the Defender's numbers lived in a flat params/defender.json: read it once.
 	if (simLoadParams(OFFROAD_OLD_PARAMS_FILE)) {
-		std::fprintf(stderr, "%s is now %s: moved it there\n", OFFROAD_OLD_PARAMS_FILE, vehicleFile.c_str());
-		simSaveParams(vehicleFile.c_str());
+		std::fprintf(stderr, "%s is now %s: moved it there\n", OFFROAD_OLD_PARAMS_FILE, OFFROAD_VEHICLE_DIR "defender110/vehicle.json");
+		simSaveParams(OFFROAD_VEHICLE_DIR "defender110/vehicle.json");
 		std::rename(OFFROAD_OLD_PARAMS_FILE, OFFROAD_OLD_PARAMS_FILE ".old");
 	}
 	glfwSetScrollCallback(window, onScroll);
-	uiInit(window, vehicleFile.c_str());
+	uiInit(window, (OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
 	uiSetRenderSize(width, height);
 
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
@@ -349,7 +352,8 @@ int main(int argc, char** argv)
 		for (std::sscanf(shots, "%255s%n", shotPrefix, &used); std::sscanf(shots += used, "%f%n", &t, &used) == 1;)
 			shotTimes.push_back(t);
 	}
-	// OFFROAD_EVENTS="t:r t:p2 t:x,z ...": at wall time t respawn, pick preset n, or teleport to (x, z).
+	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 ...": at wall time t respawn, pick preset n, teleport
+	// to (x, z), or switch vehicle.
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
 	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
@@ -456,6 +460,8 @@ int main(int argc, char** argv)
 				respawn();
 			else if (what == 'p' && std::sscanf(events + used, "%f", &a) == 1)
 				settingsPreset(int(a));
+			else if (char id[64]; what == 'v' && std::sscanf(events + used, "%63[^ ]", id) == 1)
+				uiLoadVehicle((OFFROAD_VEHICLE_DIR + std::string(id) + "/vehicle.json").c_str());
 			else if (std::sscanf(events + used - 1, "%f,%f", &a, &b) == 2)
 				simPlace(a, b, 0.0f);
 			events = std::strchr(events, ' ') ? std::strchr(events, ' ') + 1 : "";

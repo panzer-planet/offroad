@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,7 @@
 static std::string s_paramsPath;
 static std::filesystem::file_time_type s_paramsTime;
 static std::string s_paramsMessage;
+static std::vector<std::string> s_vehicles; // folder names in vehicles/
 // Sliders edit this; Apply/Save copy it into the live params so the truck never runs half-applied.
 static VehicleParams s_draft;
 static bool s_visible = !std::getenv("OFFROAD_SHOTS"); // F1; measuring screenshots want the view clear
@@ -58,13 +60,21 @@ static std::filesystem::file_time_type paramsFileTime()
 	return std::filesystem::last_write_time(s_paramsPath, ec);
 }
 
+// Loads over the defaults, so a key missing from this file doesn't keep another vehicle's value.
 static void loadParams(const char* verb)
 {
+	const auto start = std::chrono::steady_clock::now();
+	const VehicleParams before = simParams();
+	simParams() = VehicleParams{};
 	if (simLoadParams(s_paramsPath.c_str())) {
 		simApplyParams();
 		audioSetEngine(simParams().sound);
-		s_paramsMessage = std::string(verb) + " " + s_paramsPath;
+		char ms[32];
+		std::snprintf(ms, sizeof(ms), " (%.1f ms)", std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count());
+		s_paramsMessage = std::string(verb) + " " + s_paramsPath + ms;
+		std::fprintf(stderr, "%s\n", s_paramsMessage.c_str());
 	} else {
+		simParams() = before;
 		s_paramsMessage = "can't read " + s_paramsPath;
 	}
 	s_paramsTime = paramsFileTime();
@@ -93,6 +103,18 @@ void uiInit(GLFWwindow* window, const char* paramsPath)
 		simSaveParams(s_paramsPath.c_str());
 	}
 	loadParams("loaded");
+	// Every vehicles/<id>/vehicle.json, for the switcher in the params panel.
+	std::error_code ec;
+	for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(s_paramsPath).parent_path().parent_path(), ec))
+		if (std::filesystem::exists(entry.path() / "vehicle.json"))
+			s_vehicles.push_back(entry.path().filename().string());
+	std::sort(s_vehicles.begin(), s_vehicles.end());
+}
+
+void uiLoadVehicle(const char* path)
+{
+	s_paramsPath = path;
+	loadParams("switched to");
 }
 
 void uiShutdown()
@@ -152,7 +174,8 @@ void uiRecordStep(double simTime, const DriverInput& input)
 // ponytail: formats ~30k rows on the main thread, a visible hitch; fine for a debug key.
 static void saveRecording()
 {
-	const std::filesystem::path dir = std::filesystem::path(s_paramsPath).parent_path().parent_path() / "recordings";
+	// vehicles/<id>/vehicle.json -> the repo's recordings/
+	const std::filesystem::path dir = std::filesystem::path(s_paramsPath).parent_path().parent_path().parent_path() / "recordings";
 	std::error_code ec;
 	std::filesystem::create_directories(dir, ec);
 	char name[64];
@@ -332,6 +355,14 @@ static void paramsWindow()
 	if (!ImGui::Begin("Params")) {
 		ImGui::End();
 		return;
+	}
+	// Switching rebuilds the truck where it stands, like Apply.
+	const std::filesystem::path folder = std::filesystem::path(s_paramsPath).parent_path();
+	if (ImGui::BeginCombo("vehicle", folder.filename().string().c_str())) {
+		for (const std::string& id : s_vehicles)
+			if (ImGui::Selectable(id.c_str(), id == folder.filename().string()))
+				uiLoadVehicle((folder.parent_path() / id / "vehicle.json").string().c_str());
+		ImGui::EndCombo();
 	}
 	ImGui::TextUnformatted(s_draft.name);
 	// One header per group of the file; the sliders are labelled with the rest of their path.

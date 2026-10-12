@@ -11,8 +11,11 @@ struct FrameStats
 	float droppedMs; // sim time cut by the 50 ms catch-up cap
 };
 
-// Telemetry plots and the params panel. F1 toggles them.
-void uiInit(GLFWwindow* window, const char* paramsPath);
+// Telemetry plots and the params panel. F1 toggles them. The panel edits vehicles/<id>/vehicle.json
+// (hot reloaded when it changes on disk) and switches to the other vehicles next to it.
+void uiInit(GLFWwindow* window, const char* vehicleFile);
+// Switches to another vehicle file: the truck is rebuilt where it stands.
+void uiLoadVehicle(const char* vehicleFile);
 void uiShutdown();
 enum class UiAction { None, Pause, Resume, Restart, Quit };
 // Builds and draws the UI; call between renderBeginFrame and renderEndFrame. Esc pauses; while
