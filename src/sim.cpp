@@ -89,6 +89,7 @@ static WheelState s_wheels[kNumWheels];
 static RefConst<Shape> s_wheelShape;
 static int s_gear; // -1 reverse, 0 neutral, 1..6
 static float s_engineOmega = VehicleParams{}.idleRpm * 2.0f * JPH_PI / 60.0f; // rad/s
+static float s_boost = 0.0f; // turbo, 0..1 of full boost
 static float s_grip[kNumWheels] = {1.0f, 1.0f, 1.0f, 1.0f};
 static bool s_lowRange;
 static bool s_centreDiffLocked;
@@ -581,7 +582,15 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	const float governor = std::clamp((p.idleRpm - rpm) / 100.0f, 0.0f, 1.0f);
 	// The road-speed limiter eases the throttle off over the last 2 km/h.
 	const float limited = std::min(throttle, std::clamp((p.speedLimitKmh - 3.6f * forwardSpeed()) / 2.0f, 0.0f, 1.0f));
-	const float te = engineTorque(rpm, std::max(shifting ? 0.0f : limited, governor));
+	const float pedal = std::max(shifting ? 0.0f : limited, governor);
+	// Turbo lag: boost eases towards what this rpm and throttle hold steady; until it's there, the
+	// boost's share of the torque is missing.
+	const float steadyBoost = pedal * std::clamp(rpm / p.fullBoostRpm, 0.0f, 1.0f);
+	const float spool = steadyBoost > s_boost ? p.sound.spoolUp : p.sound.spoolDown;
+	s_boost += (steadyBoost - s_boost) * (1.0f - std::exp(-kSimStep / spool));
+	float te = engineTorque(rpm, pedal);
+	if (te > 0.0f)
+		te *= 1.0f - p.boostTorque * std::max(steadyBoost - s_boost, 0.0f);
 
 	// Unconstrained step: engine torque on the engine, tyre torque on the wheels.
 	float v[5] = {s_engineOmega + kSimStep * te / p.engineInertia};
@@ -938,6 +947,7 @@ void simPlace(float x, float z, float yawDeg)
 	for (WheelState& w : s_wheels)
 		w.omega = w.u = w.v = 0.0f;
 	s_engineOmega = p.idleRpm * 2.0f * JPH_PI / 60.0f;
+	s_boost = 0.0f;
 	s_gear = 0; // neutral, so it lands without driving off
 	s_shiftTimer = 0.0f;
 }

@@ -64,6 +64,8 @@
     "cutRpm": 4000,
     "inertia": 0.6,
     "motoringDrag": 0.2,
+    "boostTorque": 0.45,
+    "fullBoostRpm": 1200,
     "speedLimitKmh": 300,
     "torqueCurve": [[0, 0.45], [650, 0.55], [1000, 0.82], [1200, 1], [3200, 1], [3400, 0.986], [3700, 0.88], [4000, 0.65]]
   },

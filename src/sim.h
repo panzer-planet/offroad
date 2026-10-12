@@ -143,6 +143,11 @@ struct VehicleParams
 	float cutRpm = 4400.0f;         // fuel cut; brochure has >= 90% power to 4350 rpm (exact cut unverified)
 	float engineInertia = 0.4f;     // kg m^2
 	float motoringDrag = 0.2f;      // diesel's motoring friction at the cut, x peak torque (verify)
+	// Turbo lag: the share of the curve's torque that comes from boost, missing until the turbo has
+	// spooled (sound.engine.turbo spoolUp/spoolDown), and the rpm from which full throttle holds full
+	// boost (below it, proportionally less). The curve is the steady state, so only sudden throttle feels it.
+	float boostTorque = 0.0f;       // 0 = no lag
+	float fullBoostRpm = 1500.0f;
 	float speedLimitKmh = 132.0f;   // ECU road-speed limiter
 	// rpm, fraction of peak. Land Rover figures: 360 Nm at 2000 rpm, 90 kW (122 PS) at 3500, >= 85 % torque
 	// from 1500 and >= 90 % power from 2200 to 4350 rpm. 90 kW caps torque past 2000: it can't hold 360 Nm
@@ -235,6 +240,8 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("engine.cutRpm", cutRpm, 2000.0f, 9000.0f),
 	VEHICLE_PARAM("engine.inertia", engineInertia, 0.05f, 2.0f, "engineInertia"),
 	VEHICLE_PARAM("engine.motoringDrag", motoringDrag, 0.0f, 1.0f),
+	VEHICLE_PARAM("engine.boostTorque", boostTorque, 0.0f, 0.9f),
+	VEHICLE_PARAM("engine.fullBoostRpm", fullBoostRpm, 500.0f, 6000.0f),
 	VEHICLE_PARAM("engine.speedLimitKmh", speedLimitKmh, 20.0f, 300.0f),
 	VEHICLE_PARAM("transmission.reverse", reverse, 1.0f, 10.0f),
 	VEHICLE_PARAM("transmission.axleRatio", axleRatio, 2.5f, 6.0f, "axleRatio"),
