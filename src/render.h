@@ -27,6 +27,8 @@ struct Mesh
 bool renderInit(void* nwh, void* ndt, int width, int height);
 void renderShutdown();
 void renderResize(int width, int height);
+// Graphics settings: msaa 0 off, 1 2x, 2 4x; fog density per metre.
+void renderSetOptions(bool vsync, int msaa, bool shadows, float fogDensity);
 // Right-handed, y-up, matching Jolt.
 // focus: where the sun's shadow map is centred (the truck); it covers 40 m either side.
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);

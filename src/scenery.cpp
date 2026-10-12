@@ -271,10 +271,17 @@ int sceneryKinds()
 	return int(s_kinds.size());
 }
 
+static float s_detailScale = 1.0f; // graphics setting: > 1 is stricter everywhere
+
+void scenerySetDetail(float scale)
+{
+	s_detailScale = scale;
+}
+
 int sceneryLodFor(int k, float pixels, int current)
 {
 	const Kind& kind = s_kinds[size_t(k)];
-	pixels /= kind.pixelScale;
+	pixels /= kind.pixelScale * s_detailScale;
 	// Finest level whose threshold the size clears; the current level holds on 10 % past its own
 	// thresholds, so a size sitting on a threshold doesn't flap.
 	int target = -1;
@@ -369,7 +376,7 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 		// Thinning: small things get sparser towards their end distance and fade over the last bit.
 		float fade = 1.0f;
 		if (kind.thin) {
-			const float end = kind.height * inst.scale * pixelsPerRadian / (kind.lods.back().minPixels * kind.pixelScale);
+			const float end = kind.height * inst.scale * pixelsPerRadian / (kind.lods.back().minPixels * kind.pixelScale * s_detailScale);
 			const float density = 1.0f - std::clamp((distance - 0.55f * end) / (0.45f * end), 0.0f, 1.0f);
 			fade = std::clamp((density - inst.rnd) / 0.12f, 0.0f, 1.0f);
 			if (fade <= 0.0f)
@@ -431,9 +438,11 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 			}
 		}
 		// Thinned counts go with 1 / pixelScale^2, so the square root lands on the budget in one step;
-		// capped at 3 % a frame so it eases there instead of flapping.
+		// capped at 3 % a frame so it eases there instead of flapping. The detail setting scales the
+		// budget the same way, or the feedback would undo it for kinds the near ring already caps.
+		const float budget = float(kind.budgetTriangles) / (s_detailScale * s_detailScale);
 		kind.pixelScale = std::max(1.0f, kind.pixelScale
-			* std::clamp(std::sqrt(float(kind.triangles) / float(kind.budgetTriangles)), 0.97f, 1.03f));
+			* std::clamp(std::sqrt(float(kind.triangles) / budget), 0.97f, 1.03f));
 		pos += std::snprintf(s_stats + pos, sizeof(s_stats) - size_t(pos), "%s %d/%dk%s  ", kind.name.c_str(), kind.instances,
 			kind.triangles / 1000, kind.pixelScale > 1.01f ? "!" : "");
 		if (size_t(pos) >= sizeof(s_stats) - 1)

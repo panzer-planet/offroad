@@ -229,9 +229,21 @@ void worldNodeBounds(int level, int ix, int iz, float& lo, float& hi)
 	hi = s_boundsHi[level][i];
 }
 
+static float s_rangeFactor = 2.0f;
+
+void worldSetRangeFactor(float factor)
+{
+	s_rangeFactor = factor;
+}
+
+float worldMorphStart()
+{
+	return 0.55f + 0.5f / s_rangeFactor;
+}
+
 float worldNodeRange(int level)
 {
-	return kRangeFactor * kLeafSize * float(1 << level);
+	return s_rangeFactor * kLeafSize * float(1 << level);
 }
 
 void worldNodeBox(const WorldNode& node, float min[3], float max[3])

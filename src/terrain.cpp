@@ -254,7 +254,7 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		n.lastUsed = s_frame; // split parents are touched as their parent's children; drawn nodes here
 		float min[3], max[3];
 		worldNodeBox(id, min, max);
-		const float range = worldNodeRange(id.level), start = kMorphStart * range;
+		const float range = worldNodeRange(id.level), start = worldMorphStart() * range;
 		const float lod[8] = {eye[0], eye[1], eye[2], 0.0f, start, 1.0f / (range - start), 0.0f, 0.0f};
 		meshDrawTerrainNode(n.vb, s_ib, textures, lod, worldBoxDistance(focus, min, max) < kShadowReach);
 		++stats.drawn;

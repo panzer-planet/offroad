@@ -8,3 +8,5 @@ void audioShutdown();
 // gravel 0..1 how much of that is on loose stones.
 void audioUpdate(float rpm, float throttle, float speed, float scrub, float gravel);
 void audioToggleMute();
+// Silent while the game is paused, separate from the player's mute.
+void audioSetPaused(bool paused);

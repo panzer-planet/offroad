@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "course.h"
 #include "render.h"
+#include "settings.h"
 #include "sim.h"
 
 #include <imgui.h>
@@ -445,7 +446,106 @@ static void dashboard(float t, bool autopilot)
 	lamp(dl, ImVec2(rx, y), lampSize, "ABS ACTIVE", st.absActive, amber);
 }
 
-void uiFrame(double simTime, const FrameStats& stats, bool autopilot)
+// Pause menu: a main page plus graphics and controls pages.
+static int s_page; // 0 main, 1 graphics, 2 controls
+static int s_renderWidth = 1920, s_renderHeight = 1080;
+
+void uiSetRenderSize(int width, int height)
+{
+	s_renderWidth = width;
+	s_renderHeight = height;
+}
+
+static bool menuButton(const char* label)
+{
+	return ImGui::Button(label, ImVec2(-FLT_MIN, 0.0f));
+}
+
+static UiAction pauseMenu()
+{
+	const ImGuiIO& io = ImGui::GetIO();
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 110));
+	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.45f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(ImVec2(s_page == 0 ? 300.0f : 460.0f, 0.0f));
+	ImGui::Begin("##pause", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::SetWindowFontScale(1.3f);
+	UiAction action = UiAction::None;
+	if (s_page == 0) {
+		ImGui::TextUnformatted("PAUSED");
+		ImGui::Separator();
+		if (menuButton("Resume"))
+			action = UiAction::Resume;
+		if (menuButton("Restart at the start"))
+			action = UiAction::Restart;
+		if (menuButton("Graphics"))
+			s_page = 1;
+		if (menuButton("Controls"))
+			s_page = 2;
+		ImGui::Separator();
+		if (menuButton("Quit"))
+			action = UiAction::Quit;
+	} else if (s_page == 1) {
+		static const char* const kLevels[] = {"Low", "Medium", "High"};
+		static const char* const kResolutions[] = {"1280 x 720", "1600 x 900", "1920 x 1080"};
+		static const char* const kAa[] = {"Off", "MSAA 2x", "MSAA 4x"};
+		static const char* const kDistances[] = {"Near", "Normal", "Far"};
+		GraphicsSettings& s = settings();
+		ImGui::TextUnformatted("GRAPHICS");
+		ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90.0f);
+		ImGui::Text("%3.0f fps", io.Framerate);
+		ImGui::Separator();
+		ImGui::TextUnformatted("Preset");
+		for (int level = 0; level < 3; ++level) {
+			ImGui::SameLine();
+			if (ImGui::Button(kLevels[level]))
+				settingsPreset(level);
+		}
+		ImGui::PushItemWidth(200.0f);
+		ImGui::Combo("Resolution", &s.resolution, kResolutions, 3);
+		ImGui::Combo("Anti-aliasing", &s.antiAliasing, kAa, 3);
+		ImGui::Combo("Terrain detail", &s.terrainDetail, kLevels, 3);
+		ImGui::Combo("Foliage detail", &s.foliageDetail, kLevels, 3);
+		ImGui::Combo("View distance", &s.viewDistance, kDistances, 3);
+		ImGui::PopItemWidth();
+		ImGui::Checkbox("Shadows", &s.shadows);
+		ImGui::Checkbox("VSync", &s.vsync);
+		ImGui::Checkbox("Performance stats", &s.showStats);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+		ImGui::TextWrapped("Changes apply now and are saved when you leave the menu.");
+		ImGui::PopStyleColor();
+		ImGui::Separator();
+		if (menuButton("Back"))
+			s_page = 0;
+	} else {
+		static const char* const kControls[][2] = {
+			{"W / S", "throttle / brake, reverse when stopped"}, {"A / D", "steer"}, {"Space", "handbrake"},
+			{"L", "low range"}, {"C", "centre diff lock"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
+			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},
+			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "mute"},
+			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
+			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"Esc", "pause"},
+		};
+		ImGui::TextUnformatted("CONTROLS");
+		ImGui::Separator();
+		if (ImGui::BeginTable("##controls", 2)) {
+			for (const auto& row : kControls) {
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(row[0]);
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(row[1]);
+			}
+			ImGui::EndTable();
+		}
+		ImGui::Separator();
+		if (menuButton("Back"))
+			s_page = 0;
+	}
+	ImGui::End();
+	return action;
+}
+
+UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
 	// ponytail: polls mtime every frame; one stat() is cheap next to 16 ms.
@@ -456,18 +556,39 @@ void uiFrame(double simTime, const FrameStats& stats, bool autopilot)
 	record(t, stats);
 
 	ImGui_ImplGlfw_NewFrame();
-	// The backbuffer is the window's size in points (capped at 1080p, main.cpp), not Retina pixels.
-	ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+	// The backbuffer is the window's size in points, capped (main.cpp, graphics setting), not Retina
+	// pixels: scale ImGui's point coordinates onto it.
+	ImGuiIO& io = ImGui::GetIO();
+	if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+		io.DisplayFramebufferScale = ImVec2(float(s_renderWidth) / io.DisplaySize.x, float(s_renderHeight) / io.DisplaySize.y);
 	ImGui::NewFrame();
+	UiAction action = UiAction::None;
+	// Esc pauses; in the menu it steps back a page, then resumes.
+	if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+		if (!paused)
+			action = UiAction::Pause;
+		else if (s_page != 0)
+			s_page = 0;
+		else
+			action = UiAction::Resume;
+	}
 	if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
 		s_visible = !s_visible;
 	if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
 		saveRecording();
-	if (s_visible) {
+	if (s_visible && !paused) {
 		telemetryWindow(t);
 		paramsWindow();
 	}
 	dashboard(t, autopilot);
+	if (paused) {
+		const UiAction chosen = pauseMenu();
+		if (chosen != UiAction::None)
+			action = chosen;
+	} else {
+		s_page = 0;
+	}
 	ImGui::Render();
 	renderImgui(ImGui::GetDrawData());
+	return action;
 }

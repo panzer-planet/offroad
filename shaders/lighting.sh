@@ -1,5 +1,6 @@
 // Shared by the lit shaders: one sun with a shadow map, a sky/ground hemisphere ambient and distance fog.
-uniform vec4 u_sun;      // xyz: direction towards the sun
+uniform vec4 u_sun;      // xyz: direction towards the sun; w: 1 with shadows, 0 without
+uniform vec4 u_fog;      // x: fog density per metre (graphics setting)
 uniform mat4 u_lightMtx; // world -> shadow map texture space
 SAMPLER2DSHADOW(s_shadowMap, 7); // stage 7: the terrain uses 0-6
 
@@ -7,6 +8,8 @@ SAMPLER2DSHADOW(s_shadowMap, 7); // stage 7: the terrain uses 0-6
 float sunVisibility(vec3 worldPos, vec3 n)
 {
 	// Nudge along the normal so surfaces don't shadow themselves (acne).
+	if (u_sun.w < 0.5)
+		return 1.0;
 	vec4 coord = mul(u_lightMtx, vec4(worldPos + n * 0.05, 1.0));
 	vec3 uvz = coord.xyz / coord.w;
 	if (uvz.x <= 0.0 || uvz.x >= 1.0 || uvz.y <= 0.0 || uvz.y >= 1.0 || uvz.z >= 1.0)
@@ -55,7 +58,7 @@ vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float meta
 
 	vec3 ambient = mix(vec3(0.22, 0.2, 0.17), vec3(0.42, 0.5, 0.6), 0.5 + 0.5 * n.y);
 	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambient) + specular;
-	float fog = 1.0 - exp(-length(worldPos - eye) * 0.00025);
+	float fog = 1.0 - exp(-length(worldPos - eye) * u_fog.x);
 	return mix(color, vec3(0.604, 0.722, 0.831), fog);
 }
 
@@ -67,8 +70,8 @@ vec3 shade(vec3 albedo, vec3 n, vec3 worldPos)
 	vec3 ambient = mix(vec3(0.22, 0.2, 0.17), vec3(0.42, 0.5, 0.6), 0.5 + 0.5 * n.y);
 	vec3 color = albedo * (sun + ambient);
 
-	// Distance fog into the clear colour (0x9ab8d4): half gone at 3 km, hides far LOD and the map edge.
+	// Distance fog into the clear colour (0x9ab8d4): half gone at ~3 km by default, hides far LOD and the map edge.
 	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-	float fog = 1.0 - exp(-length(worldPos - eye) * 0.00025);
+	float fog = 1.0 - exp(-length(worldPos - eye) * u_fog.x);
 	return mix(color, vec3(0.604, 0.722, 0.831), fog);
 }

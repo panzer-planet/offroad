@@ -163,7 +163,10 @@ static bgfx::ProgramHandle s_texProgram;
 static bgfx::UniformHandle s_albedo, s_material;
 static bgfx::ProgramHandle s_shadowProgram;
 static bgfx::FrameBufferHandle s_shadowMap;
-static bgfx::UniformHandle s_shadowSampler, s_sunUniform, s_lightMtxUniform;
+static bgfx::UniformHandle s_shadowSampler, s_sunUniform, s_lightMtxUniform, s_fogUniform;
+static uint32_t s_reset = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
+static bool s_shadows = true;
+static float s_fogDensity = 0.00025f;
 static float s_lightMtx[16];
 static bgfx::VertexLayout s_billboardLayout;
 static bgfx::ProgramHandle s_billboardProgram;
@@ -196,7 +199,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	init.swapChain.ndt = ndt;
 	init.swapChain.width = uint32_t(width);
 	init.swapChain.height = uint32_t(height);
-	init.reset = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
+	init.reset = s_reset;
 	if (!bgfx::init(init))
 		return false;
 	s_swapChain = init.swapChain;
@@ -254,6 +257,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_shadowMap = bgfx::createFrameBuffer(1, &depth, true);
 	s_shadowSampler = bgfx::createUniform("s_shadowMap", bgfx::UniformType::Sampler);
 	s_sunUniform = bgfx::createUniform("u_sun", bgfx::UniformType::Vec4);
+	s_fogUniform = bgfx::createUniform("u_fog", bgfx::UniformType::Vec4);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4);
 	bgfx::setViewFrameBuffer(kShadowView, s_shadowMap);
 	bgfx::setViewRect(kShadowView, 0, 0, kShadowSize, kShadowSize);
@@ -353,6 +357,7 @@ void renderShutdown()
 	bgfx::destroy(s_billboardProgram);
 	bgfx::destroy(s_lightMtxUniform);
 	bgfx::destroy(s_sunUniform);
+	bgfx::destroy(s_fogUniform);
 	bgfx::destroy(s_shadowSampler);
 	bgfx::destroy(s_shadowMap);
 	bgfx::destroy(s_shadowProgram);
@@ -368,7 +373,21 @@ void renderResize(int width, int height)
 {
 	s_swapChain.width = uint32_t(width);
 	s_swapChain.height = uint32_t(height);
-	bgfx::reset(BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4, &s_swapChain);
+	bgfx::reset(s_reset, &s_swapChain);
+}
+
+void renderSetOptions(bool vsync, int msaa, bool shadows, float fogDensity)
+{
+	static constexpr uint32_t kMsaa[] = {0, BGFX_RESET_MSAA_X2, BGFX_RESET_MSAA_X4};
+	const uint32_t reset = (vsync ? BGFX_RESET_VSYNC : 0) | kMsaa[std::clamp(msaa, 0, 2)];
+	if (reset != s_reset) {
+		s_reset = reset;
+		bgfx::reset(s_reset, &s_swapChain);
+	}
+	// Off: the casters still submit but rasterise into one texel, and the shaders skip the lookup.
+	s_shadows = shadows;
+	bgfx::setViewRect(kShadowView, 0, 0, shadows ? kShadowSize : 1, shadows ? kShadowSize : 1);
+	s_fogDensity = fogDensity;
 }
 
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3])
@@ -516,8 +535,10 @@ static void bindLighting()
 {
 	const float sun[4] = {kSun[0], kSun[1], kSun[2], 0.0f};
 	const float len = std::sqrt(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
-	const float unit[4] = {sun[0] / len, sun[1] / len, sun[2] / len, 0.0f};
+	const float unit[4] = {sun[0] / len, sun[1] / len, sun[2] / len, s_shadows ? 1.0f : 0.0f};
+	const float fog[4] = {s_fogDensity, 0.0f, 0.0f, 0.0f};
 	bgfx::setUniform(s_sunUniform, unit);
+	bgfx::setUniform(s_fogUniform, fog);
 	bgfx::setUniform(s_lightMtxUniform, s_lightMtx);
 	bgfx::setTexture(7, s_shadowSampler, bgfx::getTexture(s_shadowMap));
 }

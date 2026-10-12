@@ -18,3 +18,5 @@ const char* sceneryStats();
 int sceneryKinds();
 int sceneryCellInstances(int cx, int cz, int kind, float* out, int max);
 int sceneryLodFor(int kind, float pixels, int current);
+// Graphics setting: multiplies every LOD threshold (> 1 drops detail sooner, < 1 keeps it longer).
+void scenerySetDetail(float scale);

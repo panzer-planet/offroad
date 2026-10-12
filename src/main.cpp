@@ -4,6 +4,7 @@
 #include "model.h"
 #include "render.h"
 #include "scenery.h"
+#include "settings.h"
 #include "sim.h"
 #include "terrain.h"
 #include "ui.h"
@@ -119,10 +120,15 @@ int main(int argc, char** argv)
 	// Never more than 1920 x 1080 pixels: the Vega 20 can't fill a 4K Retina backbuffer at 60 fps.
 	// GLFW's Retina hint only covers OpenGL views, so the backbuffer is sized here from the window's
 	// points (the window is capped at 1080p above) and Metal scales it onto the Retina layer.
+	// The graphics setting lowers the cap further (720p/900p), scaled to keep the window's shape.
+	settingsLoad(OFFROAD_SETTINGS_FILE); // missing file: defaults
 	auto renderSize = [&](int& w, int& h) {
 		glfwGetWindowSize(window, &w, &h);
-		w = std::min(w, 1920);
-		h = std::min(h, 1080);
+		int maxW, maxH;
+		settingsRenderSize(maxW, maxH);
+		const float scale = std::min({1.0f, float(maxW) / float(std::max(w, 1)), float(maxH) / float(std::max(h, 1))});
+		w = int(float(w) * scale);
+		h = int(float(h) * scale);
 	};
 	int width, height;
 	renderSize(width, height);
@@ -135,6 +141,7 @@ int main(int argc, char** argv)
 	simInit();
 	glfwSetScrollCallback(window, onScroll);
 	uiInit(window, OFFROAD_PARAMS_FILE);
+	uiSetRenderSize(width, height);
 
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
 	bgfx::TextureHandle ground[kGroundTextures];
@@ -236,20 +243,36 @@ int main(int argc, char** argv)
 	bool prevView = false;
 	double simTime = glfwGetTime();
 	double lastFrame = simTime;
+	// Esc pauses: the sim clock (wall time minus time spent paused) stands still, so lap times and
+	// the physics catch-up don't see the pause.
+	bool paused = false;
+	double pausedTime = 0.0;
+	GraphicsSettings applied, saved = settings();
+	auto applySettings = [&] {
+		const GraphicsSettings& gs = settings();
+		renderSetOptions(gs.vsync, gs.antiAliasing, gs.shadows, settingsFogDensity());
+		worldSetRangeFactor(settingsTerrainRange());
+		scenerySetDetail(settingsFoliageScale());
+		applied = gs;
+	};
+	applySettings();
 	FrameStats smooth{};
 	float droppedTotalMs = 0.0f;
 
 	while (!glfwWindowShouldClose(window)) {
 		glfwPollEvents();
-		if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
-			glfwSetWindowShouldClose(window, GLFW_TRUE);
+		if (!(settings() == applied))
+			applySettings();
 
-		const double now = glfwGetTime();
-		const float frameDt = float(now - lastFrame);
-		lastFrame = now;
+		const double wall = glfwGetTime();
+		const float frameDt = float(wall - lastFrame);
+		lastFrame = wall;
+		if (paused)
+			pausedTime += frameDt;
+		const double now = wall - pausedTime;
 
-		// Typing in a UI field shouldn't drive the truck.
-		const bool keys = !uiWantsKeyboard();
+		// Typing in a UI field, or the pause menu, shouldn't drive the truck.
+		const bool keys = !uiWantsKeyboard() && !paused;
 		float throttle = axis(window, GLFW_KEY_W, GLFW_KEY_S) + axis(window, GLFW_KEY_UP, GLFW_KEY_DOWN);
 		float steer = axis(window, GLFW_KEY_D, GLFW_KEY_A) + axis(window, GLFW_KEY_RIGHT, GLFW_KEY_LEFT);
 		float handBrake = float(glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
@@ -272,7 +295,7 @@ int main(int argc, char** argv)
 
 		float padSteer = 0.0f;
 		GLFWgamepadstate pad;
-		if (glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
+		if (!paused && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
 			// Triggers rest at -1.
 			throttle += 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
 				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
@@ -369,6 +392,7 @@ int main(int argc, char** argv)
 			width = w;
 			height = h;
 			renderResize(width, height);
+			uiSetRenderSize(width, height);
 		}
 
 		float bodyMtx[16];
@@ -492,13 +516,16 @@ int main(int argc, char** argv)
 		std::snprintf(gear, sizeof(gear), "%s", s.gear < 0 ? "R" : s.gear == 0 ? "N" : "");
 		if (s.gear > 0)
 			std::snprintf(gear, sizeof(gear), "%d", s.gear);
-		bgfx::dbgTextPrintf(1, 1, 0x0f,
-			"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
-			s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
-			s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
-			!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
-		bgfx::dbgTextPrintf(1, 2, 0x08,
-			"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view");
+		const bool showStats = settings().showStats; // graphics setting: the debug text lines
+		if (showStats) {
+			bgfx::dbgTextPrintf(1, 1, 0x0f,
+				"Defender 110  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s range  centre diff %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
+				s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, s.lowRange ? "LOW" : "HIGH",
+				s.centreDiffLocked ? "LOCKED" : "open", s.articulationDeg[0], s.articulationDeg[1],
+				!s.abs ? "off" : s.absActive ? "ACTIVE" : "on", !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
+			bgfx::dbgTextPrintf(1, 2, 0x08,
+				"W/S drive  A/D steer  Space handbrake  L range  C centre lock  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N mute  R restart  shift-R recover  F1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause");
+		}
 		const bgfx::Stats* gpu = bgfx::getStats();
 		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));
 		char hud[256];
@@ -506,8 +533,10 @@ int main(int argc, char** argv)
 			"%3.0f fps  frame %5.2f ms  gpu %5.2f ms  physics %5.2f ms (%2d steps)  sim time dropped %.0f ms  terrain %d nodes %dk tris, %d resident, %d pending  tiles %d, %d stalls",
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, droppedTotalMs,
 			terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls);
-		bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
-		bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s", sceneryStats());
+		if (showStats) {
+			bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
+			bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s", sceneryStats());
+		}
 		// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal.
 		static const bool logStats = std::getenv("OFFROAD_STATS") != nullptr;
 		static double nextLog = 0.0;
@@ -515,7 +544,18 @@ int main(int argc, char** argv)
 			nextLog = now + 1.0;
 			std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats());
 		}
-		uiFrame(simTime, stats, autopilot);
+		switch (uiFrame(simTime, stats, autopilot, paused)) {
+		case UiAction::Pause: paused = true; break;
+		case UiAction::Resume: paused = false; break;
+		case UiAction::Restart: respawn(); paused = false; break;
+		case UiAction::Quit: glfwSetWindowShouldClose(window, GLFW_TRUE); break;
+		case UiAction::None: break;
+		}
+		audioSetPaused(paused);
+		if (!paused && !(settings() == saved)) {
+			settingsSave(OFFROAD_SETTINGS_FILE);
+			saved = settings();
+		}
 		renderEndFrame();
 	}
 
