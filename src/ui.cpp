@@ -386,6 +386,21 @@ static void paramsWindow()
 			open = ImGui::CollapsingHeader(group.c_str());
 			if (open && group == "engine")
 				changed |= torqueCurveEditor();
+			if (open && group == "transmission") {
+				// The drivetrain section of the file: transfer type and the axle diff locks fitted.
+				int partTime = s_draft.partTime;
+				changed |= ImGui::Combo("drivetrain", &partTime, "permanent\0partTime\0");
+				s_draft.partTime = partTime != 0;
+				changed |= ImGui::Checkbox("front locker", &s_draft.frontLocker);
+				ImGui::SameLine();
+				changed |= ImGui::Checkbox("rear locker", &s_draft.rearLocker);
+			}
+			if (open && group == "aids")
+				for (auto [label, aid] : {std::pair{"abs", &s_draft.absAid}, {"tractionControl", &s_draft.tcAid}}) {
+					int k = *aid;
+					changed |= ImGui::Combo(label, &k, "none\0off\0on\0");
+					*aid = VehicleParams::Aid(k);
+				}
 			if (open && group == "transmission")
 				for (int i = 0; i < s_draft.gearCount; ++i) { // falling, as the file wants
 					const float lower = i + 1 < s_draft.gearCount ? s_draft.gears[i + 1] + 0.01f : 0.3f;
@@ -533,13 +548,22 @@ static void dashboard(float t, bool autopilot, int headlights)
 	float y = origin.y + 92.0f;
 	const ImU32 red = IM_COL32(225, 45, 35, 255), amber = IM_COL32(245, 165, 20, 255), green = IM_COL32(60, 200, 80, 255);
 	lamp(dl, ImVec2(lx, y), lampSize, "BRAKE", st.handBrake > 0.0f, red);
-	lamp(dl, ImVec2(rx, y), lampSize, "DIFF LOCK", st.centreDiffLocked, amber);
+	const VehicleParams& p = simParams();
+	if (st.partTime) // the transfer lever's position
+		lamp(dl, ImVec2(rx, y), lampSize, st.lowRange ? "4L" : st.centreDiffLocked ? "4H" : "2H", st.centreDiffLocked, green);
+	else
+		lamp(dl, ImVec2(rx, y), lampSize, "DIFF LOCK", st.centreDiffLocked, amber);
 	y += lampSize.y + 6.0f;
-	lamp(dl, ImVec2(lx, y), lampSize, st.tractionControl ? "TC" : "TC OFF",
-		!st.tractionControl || (st.tcActive && flash), amber);
+	if (p.tcAid != VehicleParams::kAidNone)
+		lamp(dl, ImVec2(lx, y), lampSize, st.tractionControl ? "TC" : "TC OFF",
+			!st.tractionControl || (st.tcActive && flash), amber);
 	lamp(dl, ImVec2(rx, y), lampSize, "ABS", !st.abs, amber);
 	y += lampSize.y + 6.0f;
-	lamp(dl, ImVec2(lx, y), lampSize, "LOW", st.lowRange, green);
+	if (st.partTime && (p.frontLocker || p.rearLocker)) // 4L shows low range, so this slot shows the axle diff locks
+		lamp(dl, ImVec2(lx, y), lampSize, st.frontLocked ? "F+R LOCK" : st.rearLocked ? "REAR LOCK" : "DIFF LOCK",
+			st.rearLocked || st.frontLocked, amber);
+	else
+		lamp(dl, ImVec2(lx, y), lampSize, "LOW", st.lowRange, green);
 	lamp(dl, ImVec2(rx, y), lampSize, "ABS ACTIVE", st.absActive, amber);
 	y += lampSize.y + 6.0f;
 	lamp(dl, ImVec2(lx, y), lampSize, "LIGHTS", headlights > 0, green);
@@ -643,7 +667,8 @@ static UiAction pauseMenu()
 	} else {
 		static const char* const kControls[][2] = {
 			{"W / S", "throttle / brake, reverse when stopped"}, {"A / D", "steer"}, {"Space", "handbrake"},
-			{"L", "low range"}, {"C", "centre diff lock"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
+			{"L", "low range (part-time 4WD: stop first)"}, {"C", "centre diff lock; 2H / 4H on a part-time 4WD"},
+			{"X / Z", "rear / front diff lock, where fitted: in low range, rear first"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
 			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},
 			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "mute"}, {"H", "headlights: low beam, high beam, off"},
 			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
