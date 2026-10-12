@@ -1,9 +1,12 @@
 // Headless sun and moon checks against values worked out independently: noon elevation is
 // 90 - |lat - declination| at the solstices, sunrise from the sunrise equation, the moon's phase at
 // the 2026 eclipses (a total lunar eclipse is a full moon, a total solar eclipse a new one).
+#include "../src/render.h"
 #include "../src/sky.h"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 #include <cstdio>
 #include <ctime>
 #include <initializer_list>
@@ -86,6 +89,29 @@ int main()
 		std::tm tm{};
 		gmtime_r(&local, &tm);
 		check(tm.tm_hour == 7 && tm.tm_min == 0, "fixed hour 07:00 local", float(tm.tm_hour));
+	}
+	// The sky model at the old fixed sun (58 degrees up) keeps the old midday look; night is dark.
+	{
+		SkyBodies b{};
+		const float day[3] = {0.424f, 0.848f, 0.318f}; // the old fixed sun, normalised
+		std::copy(day, day + 3, b.sun);
+		b.sunElevation = 58.0f;
+		b.moon[1] = -1.0f;
+		b.moonElevation = -90.0f;
+		Lighting l;
+		skyLighting(b, l);
+		const Lighting old;
+		float worst = 0.0f;
+		for (int c = 0; c < 3; ++c)
+			for (const auto& [a, o] : {std::pair{l.sunColor, old.sunColor}, {l.sunGlow, old.sunGlow}, {l.skyZenith, old.skyZenith},
+					 {l.skyHorizon, old.skyHorizon}, {l.ambientSky, old.ambientSky}, {l.ambientGround, old.ambientGround}})
+				worst = std::max(worst, std::abs(a[c] - o[c]));
+		check(worst < 0.01f && std::abs(l.exposure - 1.0f) < 0.01f, "midday sky = the old fixed look (worst channel off)", worst);
+		b.sunElevation = -30.0f;
+		b.sun[1] = -0.5f;
+		skyLighting(b, l);
+		check(l.ambientSky[1] < 0.003f && l.sunColor[1] == 0.0f, "moonless night: near-black ambient, no key light", l.ambientSky[1]);
+		check(l.exposure <= 8.0f, "night exposure lifts at most 3 stops", l.exposure);
 	}
 	std::printf("%d failure(s)\n", s_failures);
 	return s_failures ? 1 : 0;

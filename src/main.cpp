@@ -337,6 +337,7 @@ int main(int argc, char** argv)
 	bool autopilot = false;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	float drawnSink = 0.0f; // m the truck is drawn into soft ground
+	float exposure = 0.0f;  // the eye's adaptation (0 until the first frame)
 	// Orbit camera, relative to the truck's heading: yaw 0 is straight behind. Defaults are the chase view.
 	constexpr float kChaseYaw = 0.0f, kChasePitch = 0.29f, kChaseDistance = 9.4f; // ~9 m behind, 3.5 m up
 	float camYaw = kChaseYaw, camPitch = kChasePitch, camDistance = kChaseDistance;
@@ -629,9 +630,13 @@ int main(int argc, char** argv)
 		// The sun and moon over the map now (or at the pause menu's fixed hour, or OFFROAD_TIME="YYYY-MM-DD
 		// HH:MM" in the map's local time, for screenshots).
 		const SkyBodies sky = skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, map.lon), map.lat, map.lon);
-		Lighting lighting; // the midday colours until the sky model fills them in
-		if (sky.sunElevation > 0.0f)
-			std::copy(sky.sun, sky.sun + 3, lighting.sunDir);
+		Lighting lighting;
+		skyLighting(sky, lighting);
+		// Eye adaptation: exposure eases towards the sky model's in log space, quickly when it gets
+		// brighter (the eye stops down in a second or so), slowly into the dark.
+		exposure = exposure > 0.0f ? exposure * std::pow(lighting.exposure / exposure, 1.0f - std::exp(-frameDt
+			/ (lighting.exposure < exposure ? 0.7f : 3.0f))) : lighting.exposure;
+		lighting.exposure = exposure;
 		lighting.fogDensity = settingsFogDensity();
 		renderSetLighting(lighting);
 		double tick = glfwGetTime();

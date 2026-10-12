@@ -31,12 +31,14 @@ void renderResize(int width, int height);
 void renderSetOptions(bool vsync, int msaa, int cascades);
 // Everything the lit shaders know about the light, set once a frame (before renderBeginFrame) and
 // read by every lit shader through u_light (lighting.sh). The defaults are the fixed midday look;
-// time of day will fill it from the sun's position. Nothing else may hard-code a light colour.
+// the sky model (sky.h skyLighting) fills it from the sun and moon. Nothing else may hard-code a
+// light colour. The "sun" is the key light: the sun by day, the moon at night (it casts the shadows).
 struct Lighting
 {
-	float sunDir[3] = {0.4f, 0.8f, 0.3f};          // towards the sun, normalised on use
+	float sunDir[3] = {0.4f, 0.8f, 0.3f};          // towards the key light, normalised on use
 	float sunColor[3] = {1.0f, 0.95f, 0.85f};
-	float sunGlow[3] = {0.35f, 0.315f, 0.245f};    // sky brightening round the sun
+	float sunGlow[3] = {0.35f, 0.315f, 0.245f};    // sky brightening round the key light
+	float glowPower = 64.0f;                        // its falloff: broad at sunset, tight at noon
 	float skyZenith[3] = {0.30f, 0.50f, 0.80f};
 	float skyHorizon[3] = {0.604f, 0.722f, 0.831f};
 	float ambientSky[3] = {0.42f, 0.5f, 0.6f};     // hemisphere ambient from above
@@ -44,6 +46,14 @@ struct Lighting
 	float fogColor[3] = {0.604f, 0.722f, 0.831f};
 	float fogDensity = 0.00025f;                    // per metre (graphics setting)
 	float clearColor[3] = {0.604f, 0.722f, 0.831f};
+	// Drawn on the sky dome only: the real sun's disc, the moon's (lit by the sun, so it shows its
+	// phase) and the stars, each a brightness (0 = hidden).
+	float sun[3] = {0.4f, 0.8f, 0.3f};
+	float sunDisc = 0.0f;
+	float moonDir[3] = {0.0f, -1.0f, 0.0f};
+	float moonDisc = 0.0f;
+	float stars = 0.0f;
+	float exposure = 1.0f; // scene light -> screen, for the tonemap (eye adaptation in main)
 };
 void renderSetLighting(const Lighting& lighting);
 // Right-handed, y-up, matching Jolt.

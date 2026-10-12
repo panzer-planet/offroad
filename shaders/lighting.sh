@@ -1,14 +1,16 @@
 // Shared by the lit shaders: one sun with cascaded shadow maps, a sky/ground hemisphere ambient and
 // distance fog, all from the lighting state (render.h Lighting), set once a frame.
-uniform vec4 u_light[8];
-#define u_sun u_light[0]           // xyz: direction towards the sun; w: 1 with shadows, 0 without
+uniform vec4 u_light[10];
+#define u_sun u_light[0]           // xyz: direction towards the key light (sun or moon); w: 1 with shadows, 0 without
 #define u_sunColor u_light[1].xyz
-#define u_sunGlow u_light[2].xyz   // sky brightening round the sun
-#define u_skyZenith u_light[3].xyz
-#define u_skyHorizon u_light[4].xyz
+#define u_sunGlow u_light[2]       // rgb: sky brightening round the key light, w: its falloff power
+#define u_skyZenith u_light[3]     // w: star brightness
+#define u_skyHorizon u_light[4]    // w: sun disc brightness
 #define u_ambientSky u_light[5].xyz
 #define u_ambientGround u_light[6].xyz
 #define u_fog u_light[7]           // rgb: fog colour, w: density per metre
+#define u_moon u_light[8]          // xyz: direction towards the moon, w: disc brightness
+#define u_realSun u_light[9].xyz   // the sun itself (u_sun is the moon at night)
 uniform mat4 u_lightMtx[3]; // world -> shadow texture space, per cascade
 uniform vec4 u_cascade[3];  // x: cascade end (m from the eye), y: texel size (m), z: 1 / depth range (m), w: cascades
 SAMPLER2DSHADOW(s_shadowMap0, 7); // stages 7-9: the terrain uses 0-6
@@ -84,8 +86,8 @@ float sunVisibility(vec3 worldPos, vec3 n)
 // Sky colours, also used by the sky dome (fs_sky) so the horizon and the fog match.
 vec3 skyColor(vec3 dir)
 {
-	vec3 sky = mix(u_skyHorizon, u_skyZenith, pow(clamp(dir.y, 0.0, 1.0), 0.5));
-	return sky + u_sunGlow * pow(max(dot(dir, u_sun.xyz), 0.0), 64.0);
+	vec3 sky = mix(u_skyHorizon.rgb, u_skyZenith.rgb, pow(clamp(dir.y, 0.0, 1.0), 0.5));
+	return sky + u_sunGlow.rgb * pow(max(dot(dir, u_sun.xyz), 0.0), u_sunGlow.w);
 }
 
 vec3 ambientLight(vec3 n)

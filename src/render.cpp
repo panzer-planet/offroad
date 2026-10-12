@@ -342,7 +342,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::setViewClear(bgfx::ViewId(kShadowView + i), BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
 	}
 	createShadowMaps();
-	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 8);
+	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 10);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
 	s_cascadeUniform = bgfx::createUniform("u_cascade", bgfx::UniformType::Vec4, kMaxCascades);
 	s_billboardLayout.begin()
@@ -714,16 +714,18 @@ static void bindLighting()
 {
 	const Lighting& l = s_light;
 	const float len = std::sqrt(l.sunDir[0] * l.sunDir[0] + l.sunDir[1] * l.sunDir[1] + l.sunDir[2] * l.sunDir[2]);
-	const float light[8][4] = {
+	const float light[10][4] = {
 		{l.sunDir[0] / len, l.sunDir[1] / len, l.sunDir[2] / len, s_cascades > 0 ? 1.0f : 0.0f},
 		{l.sunColor[0], l.sunColor[1], l.sunColor[2], 0.0f},
-		{l.sunGlow[0], l.sunGlow[1], l.sunGlow[2], 0.0f},
-		{l.skyZenith[0], l.skyZenith[1], l.skyZenith[2], 0.0f},
-		{l.skyHorizon[0], l.skyHorizon[1], l.skyHorizon[2], 0.0f},
+		{l.sunGlow[0], l.sunGlow[1], l.sunGlow[2], l.glowPower},
+		{l.skyZenith[0], l.skyZenith[1], l.skyZenith[2], l.stars},
+		{l.skyHorizon[0], l.skyHorizon[1], l.skyHorizon[2], l.sunDisc},
 		{l.ambientSky[0], l.ambientSky[1], l.ambientSky[2], 0.0f},
 		{l.ambientGround[0], l.ambientGround[1], l.ambientGround[2], 0.0f},
-		{l.fogColor[0], l.fogColor[1], l.fogColor[2], l.fogDensity}};
-	bgfx::setUniform(s_lightUniform, light, 8);
+		{l.fogColor[0], l.fogColor[1], l.fogColor[2], l.fogDensity},
+		{l.moonDir[0], l.moonDir[1], l.moonDir[2], l.moonDisc},
+		{l.sun[0], l.sun[1], l.sun[2], 0.0f}};
+	bgfx::setUniform(s_lightUniform, light, 10);
 	bgfx::setUniform(s_lightMtxUniform, s_lightMtx, kMaxCascades);
 	bgfx::setUniform(s_cascadeUniform, s_cascadeParams, kMaxCascades);
 	for (int i = 0; i < kMaxCascades; ++i)

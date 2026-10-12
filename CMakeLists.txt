@@ -114,6 +114,7 @@ target_link_libraries(scenery_test PRIVATE bgfx bimg_decode bimg bx Jolt imgui)
 add_dependencies(scenery_test offroad) # the generated shader headers
 
 add_executable(sky_test tests/sky_test.cpp src/sky.cpp)
+target_link_libraries(sky_test PRIVATE bgfx) # render.h's types only
 
 enable_testing()
 # Writes a scratch params file into its working directory, so keep it in build/.
