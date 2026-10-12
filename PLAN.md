@@ -184,16 +184,29 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
   pass (about 29.59 S, 29.29 E). One argument to the import tool picks another place.
 - **Coordinates:** local metres around the map centre, right-handed with +Y up: +Z north, +X west
   (check against a known landmark), heights in metres above the crop's minimum. Single-precision floats are fine to +/-8 km (~1 mm);
-  a floating origin is only needed for bigger maps (stage 7).
+  a floating origin is only needed for bigger maps (stage 7). Texture UVs (`xz / 2`) lose ~1/4 texel
+  at 8 km; acceptable, camera-relative UVs if it shimmers.
+- **The height function takes the sample spacing.** `worldHeight(x, z, spacing)` drops noise octaves
+  shorter than 2 x spacing, so a 32 m LOD node doesn't alias the 1 m bumps and the geomorph fades
+  them in. Physics always samples at 1 m. Surface / texture weights come from the DEM slope only
+  (no noise), so every LOD level agrees with the next and the ground under the tyre is what's drawn.
+- **Testground goes through the same tiles and quadtree** (512 m root, 8 x 8 tiles): one code path, and
+  `vehicle_test` exercises streaming and seams for free. Course, markers and scenery stay testground-only
+  until stage 4: `sceneryInit` walks the whole map and makes a Jolt body per tree, and the course
+  waypoints are testground coordinates.
 
 ### Stage 1: map data and the height/surface function
 - `tools/import_dem.py <name> <lat> <lon> <size_km>`: fetch the Copernicus GLO-30 COG tile(s) from the
   public AWS bucket (`copernicus-dem-30m`) into a gitignored cache, crop a square around the centre,
   resample from degrees onto a metric grid (local equirectangular is fine at 16 km), write
   `assets/maps/<name>/height.r16` (uint16, little endian) and `map.json` (centre lat/lon, size,
-  spacing, height offset/scale, spawn point and heading, attribution). Python venv with numpy,
-  tifffile, imagecodecs; document the command at the top of the script like
-  `prepare_defender_model.py`.
+  spacing, height offset/scale, spawn point and heading, attribution). Grid spacing 32 m (513 x 513
+  for 16384 m, ~0.5 MB) so DEM samples sit on the level-5 node grid. Python venv with numpy and
+  tifffile (imagecodecs only if the tile's codec needs it); document the command at the top of the
+  script like `prepare_defender_model.py`.
+- `--map <name>` on the command line (default `testground` until stage 6); on a real map the truck
+  spawns from `map.json`, R respawns there, P (autopilot) is ignored. Moved up from stage 6 because
+  the user drives it after stage 3.
 - `src/world.{h,cpp}`: load a map; `worldHeight(x, z)` = bicubic DEM + detail noise (a few octaves,
   ~0.3 m at 10 m wavelength down to ~5 cm at 1-2 m, scaled by local roughness so flat valley floors
   stay drivable); `worldSurface(x, z)` from slope, altitude and curvature (rock on steep or high,
@@ -206,34 +219,51 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
 
 ### Stage 2: streamed physics tiles
 - 64 m physics tiles at 1 m spacing (65 x 65 samples, sharing edge samples so seams are exact),
-  each its own static `HeightFieldShape` body. Keep a 5 x 5 ring (320 m) around the truck; build
-  missing tiles on the worker pool, add/remove bodies on the main thread between steps.
-- Prefetch along the velocity vector so 30 m/s never outruns it; if a needed tile is not ready,
-  block for it (correctness beats a hitch) and count it in the HUD.
-- `simTerrainHeight` / `simSurfaceAt` call the world function (bilinear on the 1 m grid so they
-  match the collision mesh). Scenery colliders move into the tiles (stage 4).
-- Check: a test drives a straight 2 km line at 30 m/s with no missing-tile stalls and no bumps at
-  tile seams (wheel load trace stays smooth).
+  each its own static `HeightFieldShape` body. Jolt rounds 65 up to its block size (66) and pads with
+  no-collision samples, so that's fine. It splits each cell on the (x, z)-(x+1, z+1) diagonal; the
+  render mesh must use the same one (the current mesh doesn't). Keep a 5 x 5 ring (320 m) around a
+  look-ahead point (truck + 1.5 s of velocity); build missing tiles on the worker pool, add/remove
+  bodies on the main thread between steps. The pool (plain std::thread) lives in `world.cpp` and is
+  shared with the render nodes; physics tiles get top priority. Shape creation is thread-safe
+  (immutable, no physics-system access); body add/remove isn't, so only the main thread does it.
+- If one of the 3 x 3 tiles under the truck is missing, the main thread builds it itself (steals
+  the job) rather than waiting on a worker; count stalls in the HUD.
+- `simTerrainHeight` / `simSurfaceAt` read the resident tile (bilinear on the 1 m grid, so they match
+  the collision mesh) and fall back to the function when nothing is resident (camera, scenery
+  placement). Scenery colliders move into the tiles (stage 4). `simInit` caps bodies at 1024: fine
+  for 25 tiles plus the testground's ~350 colliders; raise it when scenery streams.
+- Check: `simTerrainHeight` is continuous across a seam, and a test hops the truck along 2 km of
+  Sani Pass (a straight 30 m/s line doesn't exist there) with every landing on solid ground and no
+  stalls; the existing testground runs cross seams at speed already.
 
 ### Stage 3: variable-LOD terrain rendering (chunked quadtree, CDLOD-style)
 - Quadtree over the map: root 16384 m, leaves 64 m; every node is a 65 x 65 vertex grid (so leaves are
   1 m, each level doubles spacing) plus a skirt to hide cracks.
-- Selection each frame by distance to the camera against a per-level range (CDLOD ranges, tuned by
-  screen-space error), frustum-culled. A node is drawn split only if all 4 children are resident;
-  otherwise the parent draws. Never a hole.
-- Geomorphing: each vertex also stores the height its parent level would give; the vertex shader
-  blends to it across the last ~30 % of the node's range, so LOD changes don't pop.
-- Nodes built on the worker pool (heights, normals, texture weights from `worldSurface`), uploaded on
-  the main thread with a per-frame budget, kept in an LRU cache with a memory cap; requests
-  prioritised by distance.
-- Reuse `TerrainVertex` / `fs_terrain`; extend `vs_terrain` for the morph. Add the new shader inputs
-  to the `lighting.sh` dependency list in CMake if they include it.
-- Far plane out to the map edge (~12 km); fix depth precision (reversed-Z float depth, or a near
-  plane pushed out with a separate near pass, whichever bgfx/Metal makes simplest).
-- Distance fog / aerial perspective towards the sky colour in `lighting.sh`: hides far LOD and the
-  map edge.
+- Selection each frame: a node at level L splits if its box (3D, using per-node height bounds from a
+  min/max pyramid of the DEM) is within range[L-1] = 3 x the child's size, and all 4 children are
+  resident; otherwise it draws. Never a hole. A child beyond its own range still draws at its level:
+  its morph is 1 there, so it is the parent's shape anyway (no need for CDLOD's partial-quadrant
+  draws). Frustum-culled. ~15 nodes per level, ~1 M triangles before culling.
+- Geomorphing: each vertex also stores the height its parent level would give (even vertices: the
+  same sample; odd: the midpoint of the parent's edge or diagonal, matching the triangulation); the
+  vertex shader blends to it over the last 30 % of the node's range by vertex distance. Crack-free
+  needs morph start >= 0.5 + size / (2 x range) = 0.67 with range = 3 x size; use 0.7. Skirts hide
+  the transient case where a parent is drawn closer than its range while children stream in.
+  Normals aren't morphed (a small shading step beyond ~200 m; accepted).
+- Nodes built on the worker pool (heights at the level's spacing, normals, texture weights from
+  `worldSurface`), uploaded on the main thread (`bgfx::makeRef`, no copy) with a per-frame budget,
+  kept in an LRU cache capped by count (~800 nodes = ~135 MB); requests prioritised by distance. One
+  shared index buffer; the root is built synchronously at load.
+- Reuse `TerrainVertex` / `fs_terrain`; add a parent-height attribute and extend `vs_terrain` for the
+  morph. Add the new shader inputs to the `lighting.sh` dependency list in CMake if they include it.
+- Far plane 20 km, near plane 0.1 -> 0.5 m. bgfx gives this Mac a D24S8 backbuffer (Metal
+  `Depth24Unorm`), so reversed-Z gains nothing as is; 24-bit depth from 0.5 m is ~0.1 m of error at
+  1 km and ~20 m at 10 km, under the fog. If it ever fights: `init.swapChain.formatDepthStencil =
+  D32F`, flip the projection and swap the depth tests to GREATER (about ten lines).
+- Distance fog / aerial perspective towards the sky colour in `lighting.sh`: coefficient 0.006 ->
+  ~0.00025 so 3 km is half fogged and the map edge is gone; hides far LOD too.
 - Check: a test that selected nodes tile the map exactly with no gaps or overlaps at random camera
-  positions; HUD line with nodes drawn, resident, pending, upload ms.
+  positions; HUD line with nodes drawn, resident, pending, stalls.
 
 ### Stage 4: streamed, instanced scenery
 - Placement per 64 m cell from a hash of the cell coordinates (same result every visit), density
@@ -247,9 +277,8 @@ Requested: "pretty vast maps", real elevation data, streaming is a must, a prope
   far cascade only.
 
 ### Stage 6: the map in play
-- Spawn from `map.json`; R/Shift-R/autopilot still work; course only on `testground` for now.
-- Map select on the command line (`--map sani`) and in the ImGui panel; minimap/map overlay with
-  the truck position.
+- Default map becomes `sani`; map select in the ImGui panel; minimap/map overlay with the truck
+  position. (Spawn, R and `--map` arrived in stage 1.)
 - World-edge handling: a soft wall or turn-back at the map edge.
 
 ### Stage 7 (stretch, separate approval)
