@@ -46,5 +46,5 @@ void main()
 	gl_Position = mul(u_viewProj, vec4(pos, 1.0));
 	v_worldPos = pos;
 	v_normal = n;
-	v_color0 = vec4(i_data1.z, t, a_texcoord0.x, 0.0);
+	v_color0 = vec4(i_data1.z, t, fract(a_texcoord0.x + rnd), 0.0);
 }

@@ -194,7 +194,8 @@ int grassCellInstances(int cx, int cz, float* out, int max)
 
 // A clump of crossed blades, unit height (each blade 0.65-1), roots within ~0.12 m of the centre,
 // leaning outwards and tapering to a point; rows of vertices up each blade so it can bend. u is a
-// random per blade (green or straw, brightness).
+// random per blade (green or straw, brightness), one per blades-th of 0..1 so every LOD has the same
+// green/straw mix (fs_grass offsets it per clump).
 static Mesh makeClump(int blades, int rows, float width, int& triangles)
 {
 	std::vector<TexturedVertex> verts;
@@ -203,7 +204,7 @@ static Mesh makeClump(int blades, int rows, float width, int& triangles)
 		const float az = 6.2831853f * (float(b) + 0.6f * random01(b, blades, 11)) / float(blades);
 		const float root = 0.03f + 0.09f * random01(b, blades, 12), lean = 0.15f + 0.35f * random01(b, blades, 13);
 		const float height = 0.65f + 0.35f * random01(b, blades, 14), w = width * (0.7f + 0.6f * random01(b, blades, 15));
-		const float rnd = random01(b, blades, 16), twist = 1.2f * (random01(b, blades, 17) - 0.5f);
+		const float rnd = (float(b) + random01(b, blades, 16)) / float(blades), twist = 1.2f * (random01(b, blades, 17) - 0.5f);
 		const float dx = std::cos(az), dz = std::sin(az);
 		const float sx = -std::sin(az + twist), sz = std::cos(az + twist); // across the blade
 		// Face normal: across x up the blade, (sx, 0, sz) x (dx lean, 1, dz lean).
