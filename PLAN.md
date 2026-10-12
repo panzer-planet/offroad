@@ -639,6 +639,22 @@ and HUD title stay Defender-only for now (steps 3 and the model part of the sche
 5. **`--vehicle <id>`** and a vehicle list in the panel (switching rebuilds the truck where it is).
    Second car comes when there is one; the folder layout is the whole contract.
 
+### User decisions (2026-10-12)
+- Do steps 1, 2 and 5 now (file, sound, `--vehicle` + switching in the panel); step 3 stays later
+  except the HUD title from `name`. Step 4 (ImGui editor) only if cheap; the flat params panel must
+  keep working on the new fields.
+- **Second vehicle now: Toyota Land Cruiser 70** (`vehicles/landcruiser70/vehicle.json`), a copy of
+  the Defender's numbers with its own `name`, using the Defender model until it gets one. Real LC70
+  numbers come later.
+- **Body shape folded in:** the chassis collider becomes a per-vehicle list of boxes in the file
+  (`body.shapes`: centre, half extents, optional rotation), e.g. main tub, front bumper, sills/floor
+  between the axles, rear crossmember/tail, so the Defender grounds at its real angles (approach
+  ~49 deg, breakover ~25 deg, departure ~34 deg at ~0.25-0.3 m chassis clearance) instead of the
+  single 0.5 m-clearance box's 40-50 deg breakover. Mass/inertia stay from `mass` + `cogHeight`, not
+  from the shapes. This is the one deliberate behaviour change: vehicle_test numbers must stay
+  identical except checks the new shape legitimately changes (say which and why); the proving ground
+  should then read true at stations 4-6.
+
 ### Scope notes
 - The surface table (ground properties) stays shared: it describes the ground, not the car.
 - Tyres ARE per vehicle (in scope): Magic Formula B/C (kBx/kCx/kBy/kCy), carcass slip limit and
