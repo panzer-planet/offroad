@@ -8,14 +8,14 @@
  "heightOffset": -30.0,
  "heightScale": 0.03,
  "spawn": [
-  18442.5,
-  -25603.6
+  16893.0,
+  -30050.0
  ],
- "heading": 180.0,
+ "heading": 18.0,
  "seaLevel": 0.0,
  "haze": 5.0,
  "rainfall": "winter",
  "attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
  "driveOn": "left",
- "roads": {"refs": "^[NMRP][0-9]"}
+ "roads": {"refs": "^[NMRP][0-9]", "include": ["Cape of Good Hope Drive"]}
 }
