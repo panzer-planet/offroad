@@ -882,8 +882,74 @@ static uint32_t mapDirt(float x, float z, float spacing)
 	return c;
 }
 
+// The roads as the maps draw them: edges of one style and route joined end to end through the junctions
+// (greedily), so the whole cape is a few hundred polylines, not 8000 mostly two-point ones. Style 0 gravel and
+// dirt, 1 the other roads, 2 the N routes, motorways and trunks.
+struct RoadChain
+{
+	int style;
+	std::string ref; // the first route of the ref, for the shields
+	std::vector<ImVec2> xz;
+	ImVec4 box;      // min x, min z, max x, max z
+};
+static std::vector<RoadChain> s_roadChains;
+
+static void buildRoadChains()
+{
+	const Roads& r = worldRoads();
+	auto style = [&](const RoadEdge& e) {
+		const RoadWay& w = r.ways[size_t(e.way)];
+		return w.surface != RoadWay::kPaved ? 0 : w.ref[0] == 'N' || w.highway.starts_with("motorway") || w.highway.starts_with("trunk") ? 2 : 1;
+	};
+	auto ref = [&](const RoadEdge& e) { const std::string& s = r.ways[size_t(e.way)].ref; return s.substr(0, s.find(';')); };
+	std::vector<std::vector<int>> at(r.nodes.size() / 2);
+	for (size_t i = 0; i < r.edges.size(); ++i) {
+		at[size_t(r.edges[i].a)].push_back(int(i));
+		at[size_t(r.edges[i].b)].push_back(int(i));
+	}
+	std::vector<bool> used(r.edges.size());
+	s_roadChains.clear();
+	for (size_t i = 0; i < r.edges.size(); ++i) {
+		if (used[i])
+			continue;
+		used[i] = true;
+		RoadChain chain{style(r.edges[i]), ref(r.edges[i]), {}, {}};
+		// Walk on from each end of edge i (b, then a), each time along an unused edge of the same style and route.
+		std::vector<ImVec2> ends[2];
+		for (int side = 0; side < 2; ++side) {
+			for (int n = side == 0 ? r.edges[i].b : r.edges[i].a;;) {
+				int next = -1;
+				for (const int j : at[size_t(n)])
+					if (!used[size_t(j)] && style(r.edges[size_t(j)]) == chain.style && ref(r.edges[size_t(j)]) == chain.ref) {
+						next = j;
+						break;
+					}
+				if (next < 0)
+					break;
+				used[size_t(next)] = true;
+				const RoadEdge& e = r.edges[size_t(next)];
+				const bool forward = e.a == n;
+				for (size_t k = 1; k < e.xz.size() / 2; ++k) { // the first point is n, already there
+					const size_t p = forward ? k : e.xz.size() / 2 - 1 - k;
+					ends[side].emplace_back(e.xz[2 * p], e.xz[2 * p + 1]);
+				}
+				n = forward ? e.b : e.a;
+			}
+		}
+		chain.xz.assign(ends[1].rbegin(), ends[1].rend());
+		for (size_t k = 0; k < r.edges[i].xz.size(); k += 2)
+			chain.xz.emplace_back(r.edges[i].xz[k], r.edges[i].xz[k + 1]);
+		chain.xz.insert(chain.xz.end(), ends[0].begin(), ends[0].end());
+		chain.box = ImVec4(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+		for (const ImVec2& p : chain.xz)
+			chain.box = ImVec4(std::min(chain.box.x, p.x), std::min(chain.box.y, p.y), std::max(chain.box.z, p.x), std::max(chain.box.w, p.y));
+		s_roadChains.push_back(std::move(chain));
+	}
+}
+
 void uiMapInit()
 {
+	buildRoadChains();
 	// ~One texel per DEM sample on the cape (32 m), finer on smaller maps; a power of two for the mips.
 	const int n = worldMap().size > 40000.0f ? 2048 : 1024;
 	std::vector<uint32_t> image((size_t(n) * n * 4 - 1) / 3); // and every mip below it
@@ -978,12 +1044,70 @@ static void mapOverlay(bool paused)
 		}
 		flush();
 	};
+	static std::vector<ImVec4> taken; // drawn labels' boxes (and reserved), kept between frames for the capacity
+	auto isClear = [&](const ImVec4& box) {
+		for (const ImVec4& b : taken)
+			if (!(box.z < b.x || box.x > b.z || box.w < b.y || box.y > b.w))
+				return false;
+		return true;
+	};
+	// Roads (s_roadChains) through toScreen, chains outside the world box lo..hi skipped: dark casings under
+	// everything, then gravel and dirt tan, the other roads yellow, on top the N routes, motorways
+	// and trunks orange-red; width is the main roads' in px. A point per 2 px, like the trail.
+	auto roads = [&](auto toScreen, ImVec2 lo, ImVec2 hi, float width) {
+		static std::vector<ImVec2> line;
+		static constexpr ImU32 kColours[] = {IM_COL32(235, 180, 115, 255), IM_COL32(250, 215, 90, 255), IM_COL32(240, 95, 50, 255)};
+		for (int pass = -1; pass < 3; ++pass)
+			for (const RoadChain& c : s_roadChains) {
+				if (c.box.z < lo.x || c.box.x > hi.x || c.box.w < lo.y || c.box.y > hi.y || (pass >= 0 && c.style != pass))
+					continue;
+				line.clear();
+				for (size_t i = 0; i < c.xz.size(); ++i) {
+					const ImVec2 p = toScreen(c.xz[i]);
+					if (line.empty() || std::abs(p.x - line.back().x) + std::abs(p.y - line.back().y) > 2.0f || i + 1 == c.xz.size())
+						line.push_back(p);
+				}
+				const float wide = c.style == 2 ? width : 0.75f * width;
+				dl->AddPolyline(line.data(), int(line.size()), pass < 0 ? IM_COL32(25, 20, 15, 230) : kColours[pass], 0, pass < 0 ? wide + 2.0f : wide);
+			}
+	};
+	// Route shields ("N2", "M6") every 400 px along the chains, among the place names (after them, so names
+	// win), the same route no closer than 250 px to itself.
+	auto shields = [&](auto toScreen, ImVec2 lo, ImVec2 hi, ImVec2 clip0, ImVec2 clip1) {
+		static std::vector<std::pair<const std::string*, ImVec2>> drawn;
+		drawn.clear();
+		for (const RoadChain& c : s_roadChains) {
+			if (c.ref.empty() || c.box.z < lo.x || c.box.x > hi.x || c.box.w < lo.y || c.box.y > hi.y)
+				continue;
+			const ImVec2 extent = ImGui::CalcTextSize(c.ref.c_str());
+			float along = 250.0f; // px to the next try
+			ImVec2 last = toScreen(c.xz[0]);
+			for (size_t i = 1; i < c.xz.size(); ++i) {
+				const ImVec2 at = toScreen(c.xz[i]);
+				along -= std::hypot(at.x - last.x, at.y - last.y);
+				last = at;
+				if (along > 0.0f)
+					continue;
+				const ImVec4 box(at.x - 0.5f * extent.x - 4.0f, at.y - 0.5f * extent.y - 2.0f, at.x + 0.5f * extent.x + 4.0f, at.y + 0.5f * extent.y + 2.0f);
+				bool clear = box.x > clip0.x && box.y > clip0.y && box.z < clip1.x && box.w < clip1.y && isClear(box);
+				for (const auto& [ref, p] : drawn)
+					clear = clear && (*ref != c.ref || std::hypot(p.x - at.x, p.y - at.y) > 250.0f);
+				if (!clear)
+					continue; // try the next point
+				along = 400.0f;
+				taken.push_back(box);
+				drawn.emplace_back(&c.ref, at);
+				dl->AddRectFilled(ImVec2(box.x, box.y), ImVec2(box.z, box.w), c.style == 2 ? IM_COL32(170, 50, 30, 240) : IM_COL32(40, 40, 45, 240), 3.0f);
+				dl->AddRect(ImVec2(box.x, box.y), ImVec2(box.z, box.w), IM_COL32(255, 255, 255, 220), 3.0f, 0, 1.0f);
+				dl->AddText(ImVec2(box.x + 4.0f, box.y + 2.0f), IM_COL32(255, 255, 255, 255), c.ref.c_str());
+			}
+		}
+	};
 	// Place names (places.json) through toScreen inside clip0..clip1 and off reserved, ranks up to maxRank, most important
 	// first, each skipped if it would overlap one already drawn. Text stays upright on the turning minimap.
 	// Fuel stations (fuel 1: the pump icon, 2: and the name) are never dropped, only their names.
 	// ponytail: O(n^2) overlap test, fine for the few dozen names drawn at once; a grid if that grows to hundreds.
 	auto places = [&](auto toScreen, ImVec2 clip0, ImVec2 clip1, ImVec4 reserved, int maxRank, bool minimap, int fuel) {
-		static std::vector<ImVec4> taken; // drawn labels' boxes (and reserved), kept between frames for the capacity
 		taken.assign(1, reserved);
 		ImFont* font = ImGui::GetFont();
 		for (int pass = 0; pass < 2; ++pass) // the pump icons under every name
@@ -1016,10 +1140,7 @@ static void mapOverlay(bool paused)
 			const ImVec4 box(marker ? at.x - 5.0f : t0.x - 2.0f, t0.y - 2.0f, t0.x + extent.x + 2.0f, t0.y + extent.y + 2.0f);
 			if (box.x < clip0.x || box.y < clip0.y || box.z > clip1.x || box.w > clip1.y)
 				continue;
-			bool clear = true;
-			for (const ImVec4& b : taken)
-				clear = clear && (box.z < b.x || box.x > b.z || box.w < b.y || box.y > b.w);
-			if (!clear)
+			if (!isClear(box))
 				continue;
 			taken.push_back(box);
 			ImU32 colour = IM_COL32(255, 255, 255, 255);
@@ -1105,9 +1226,13 @@ static void mapOverlay(bool paused)
 		dl->AddRect(ImVec2(p0.x - 3, p0.y - 3), ImVec2(p1.x + 3, p1.y + 3), frame, 0.0f, 0, 6.0f);
 		dl->AddImage(tex, p0, p1, uv0, uv1);
 		dl->PushClipRect(p0, p1, true);
+		const ImVec2 lo(s_viewX - 0.5f * s_viewSpan, s_viewZ - 0.5f * s_viewSpan), hi(s_viewX + 0.5f * s_viewSpan, s_viewZ + 0.5f * s_viewSpan);
+		roads(toScreen, lo, hi, std::clamp(1.5f + 0.5f * std::log2(map.size / s_viewSpan), 2.0f, 4.0f));
 		// Clear of the help line and the scale bar.
 		places(toScreen, ImVec2(p0.x, p0.y + 22.0f), p1, ImVec4(p0.x, p1.y - 52.0f, p0.x + 130.0f, p1.y), s_viewSpan > 40000.0f ? 1 : s_viewSpan > 20000.0f ? 2 : 3, false,
 			s_viewSpan <= 4500.0f ? 2 : s_viewSpan <= 17000.0f ? 1 : 0);
+		if (s_viewSpan <= 34000.0f)
+			shields(toScreen, lo, hi, ImVec2(p0.x, p0.y + 22.0f), p1);
 		trail(toScreen);
 		const ImVec2 start = toScreen(s_trail.front());
 		dl->AddCircleFilled(start, 6.0f, white);
@@ -1130,7 +1255,7 @@ static void mapOverlay(bool paused)
 		dl->AddText(ImVec2(middle.x - 4.0f, p0.y + 6.0f), white, "N");
 		const char* help = "wheel / + - zoom   drag pan   F truck   Tab closes";
 		dl->AddText(ImVec2(p1.x - ImGui::CalcTextSize(help).x - 8.0f, p0.y + 6.0f), white, help);
-		if (!worldPlaces().empty()) { // the names are OpenStreetMap's (ODbL)
+		if (!worldPlaces().empty() || !worldRoads().edges.empty()) { // the names and roads are OpenStreetMap's (ODbL)
 			const char* osm = "\xc2\xa9 OpenStreetMap contributors";
 			const ImVec2 at(p1.x - ImGui::CalcTextSize(osm).x - 6.0f, p1.y - ImGui::GetFontSize() - 4.0f);
 			dl->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 2.0f), p1, IM_COL32(10, 11, 14, 160));
@@ -1165,6 +1290,7 @@ static void mapOverlay(bool paused)
 	dl->AddImageQuad(tex, p0, ImVec2(p0.x + side, p0.y), ImVec2(p0.x + side, p0.y + side), ImVec2(p0.x, p0.y + side),
 		uv(-h, -h), uv(h, -h), uv(h, h), uv(-h, h));
 	dl->PushClipRect(p0, ImVec2(p0.x + side, p0.y + side), true);
+	roads(toScreen, ImVec2(px - 0.71f * across, pz - 0.71f * across), ImVec2(px + 0.71f * across, pz + 0.71f * across), 2.0f);
 	places(toScreen, ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p0.x + side - 2.0f, p0.y + side - 2.0f),
 		ImVec4(p0.x, p0.y + side - 22.0f, p0.x + 54.0f, p0.y + side), across <= 8000.0f ? 3 : across <= 25000.0f ? 1 : 0, true,
 		across <= 8000.0f ? 1 : 0);

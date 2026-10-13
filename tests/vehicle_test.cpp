@@ -148,6 +148,51 @@ static std::vector<uint32_t> writeMapPpm(const char* path, int n)
 	return image;
 }
 
+// roads.json (tools/import_roads.py): the first edge of a route (a ref token, or the way's name), -1 if none.
+static int roadEdge(const char* route)
+{
+	const Roads& r = worldRoads();
+	for (size_t i = 0; i < r.edges.size(); ++i) {
+		const RoadWay& w = r.ways[size_t(r.edges[i].way)];
+		if (w.name == route || (";" + w.ref + ";").find(";" + std::string(route) + ";") != std::string::npos)
+			return int(i);
+	}
+	return -1;
+}
+
+// Whether edges from and to are joined through junctions, either way along every edge (a BFS over nodes).
+static bool roadsConnected(int from, int to)
+{
+	const Roads& r = worldRoads();
+	if (from < 0 || to < 0)
+		return false;
+	std::vector<bool> seen(r.nodes.size() / 2);
+	std::vector<int> open{r.edges[size_t(from)].a};
+	seen[size_t(open[0])] = true;
+	while (!open.empty()) {
+		const int n = open.back();
+		open.pop_back();
+		for (const RoadEdge& e : r.edges)
+			for (const int next : {e.a == n ? e.b : -1, e.b == n ? e.a : -1})
+				if (next >= 0 && !seen[size_t(next)]) {
+					seen[size_t(next)] = true;
+					open.push_back(next);
+				}
+	}
+	return seen[size_t(r.edges[size_t(to)].a)];
+}
+
+// Every edge runs node to node: its polyline starts at node a and ends at node b.
+static int roadsBadEdges()
+{
+	const Roads& r = worldRoads();
+	int bad = 0;
+	for (const RoadEdge& e : r.edges)
+		bad += e.xz.size() < 4 || e.xz[0] != r.nodes[size_t(e.a) * 2] || e.xz[1] != r.nodes[size_t(e.a) * 2 + 1]
+			|| e.xz[e.xz.size() - 2] != r.nodes[size_t(e.b) * 2] || e.xz.back() != r.nodes[size_t(e.b) * 2 + 1];
+	return bad;
+}
+
 int main()
 {
 	worldLoad("testground", nullptr);
@@ -734,6 +779,11 @@ int main()
 		const MapInfo& meta = worldMap();
 		check(meta.size == 16384.0f && meta.spawnX == 288.5f && meta.spawnZ == 160.3f && meta.spawnHeading == 90.0f,
 			"Sani: map.json read (spawn x)", meta.spawnX);
+		// roads.json: OSM has no P318 on the South African side, but the pass, the border post and Lesotho's A14 /
+		// A31 at the top are all highway=primary, so the class rule alone joins them into one road.
+		check(meta.driveLeft && roadsBadEdges() == 0 && roadsConnected(roadEdge("Sani Pass Road"), roadEdge("A14"))
+			&& roadsConnected(roadEdge("Sani Pass Road"), roadEdge("A31")), "Sani: road from the pass's foot to Lesotho's A14 / A31 (edges)",
+			float(worldRoads().edges.size()));
 		float maxStep = 0.0f, mean = 0.0f;
 		for (float x = -2000.0f; x < 2000.0f; x += 0.05f) {
 			const float step = std::abs(worldHeight(x + 0.05f, 123.4f) - worldHeight(x, 123.4f));
@@ -824,6 +874,13 @@ int main()
 			check(worldPlaces().size() > 20 && found == 2, "cape: places.json loads (labels)", float(worldPlaces().size()));
 			const long pumps = std::count_if(worldPlaces().begin(), worldPlaces().end(), [](const Place& p) { return p.kind == Place::kFuel; });
 			check(pumps > 100, "cape: fuel stations in places.json", float(pumps));
+		}
+		{ // roads.json: the N2 and Chapman's Peak Drive (M6) there, joined through junctions; every edge node to node
+			const Roads& r = worldRoads();
+			check(r.edges.size() > 5000 && roadsBadEdges() == 0 && roadEdge("N2") >= 0 && roadEdge("M6") >= 0
+				&& roadsConnected(roadEdge("M6"), roadEdge("N2")), "cape: roads.json loads, M6 to N2 by road (edges)", float(r.edges.size()));
+			check(!r.controls.empty() && r.controls.back().edge < int(r.edges.size()), "cape: junction controls on the roads",
+				float(r.controls.size()));
 		}
 		{ // the map image (build/cape_map.ppm): about half of it is sea, drawn blue
 			const std::vector<uint32_t> image = writeMapPpm(OFFROAD_BUILD_DIR "cape_map.ppm", 1024);

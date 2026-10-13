@@ -61,8 +61,9 @@ shrub_searsia.glb, restio.glb and protea_coastal.glb (the bush and the scrub mou
 
 ## Map data
 
-Place names and fuel stations (`assets/maps/*/places.json`, from `tools/import_places.py` via the
-[Overpass API](https://overpass-api.de)): © [OpenStreetMap](https://www.openstreetmap.org/copyright)
+Place names and fuel stations (`assets/maps/*/places.json`, `tools/import_places.py`) and the road network
+(`assets/maps/*/roads.json`, `tools/import_roads.py`), via the
+[Overpass API](https://overpass-api.de): © [OpenStreetMap](https://www.openstreetmap.org/copyright)
 contributors, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
 The Tab map shows "© OpenStreetMap contributors" in its corner.
 

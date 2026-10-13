@@ -1,0 +1,240 @@
+# Writes assets/maps/<name>/roads.json, the road network, from OpenStreetMap:
+#   python3 -I tools/import_roads.py cape
+#
+# Which roads, per map in map.json "roads" (each key optional, the defaults here):
+#   "classes": OSM highway classes kept with their _link roads (CLASSES: motorway, trunk, primary, secondary),
+#              the rule that works anywhere on earth;
+#   "refs":    a regex; a way of any road class (ROADS: not tracks, residential or service) whose ref has a matching
+#              token ("N2;M3" splits on ';') is kept too: "^[NMRP][0-9]" for South Africa's numbered routes, which
+#              OSM often tags tertiary or unclassified (gravel P roads);
+#   "include": refs, names ("Sani Pass", which has no ref) or "way/<OSM id>" (a gap no name covers) on top.
+# One Overpass query per map, cached in .cache/roads/<name>.json (gitignored; delete it to fetch again, also
+# after changing "roads"). The projection and the square are tools/import_places.py's.
+#
+# roads.json, positions in the map's metres rounded to 1 m (OSM's own accuracy is a few metres):
+#   "nodes": [[x, z], ...]          graph nodes: junctions (shared by 2+ kept ways), dead ends, cuts at the map
+#                                   edge and where the way's attributes change; an edge's a/b index this list
+#   "ways": [[...], ...]            the attribute sets edges share, in the order of "wayFields": ref, name,
+#                                   highway (OSM class), surface (paved|gravel|dirt), oneway, lanes (0 unknown),
+#                                   maxspeed (km/h), bridge, tunnel, roundabout (0|1)
+#   "edges": [[a, b, way, x, z, x, z, ...], ...]   the polyline between nodes a and b, without them (they
+#                                   are the ends), Douglas-Peucker simplified to TOLERANCE; a oneway runs a -> b
+#   "controls": [[kind, x, z, edge], ...]   kind indexes CONTROLS (stop, give_way, traffic_signals,
+#                                   mini_roundabout): the junction controls on the kept roads
+# Data (c) OpenStreetMap contributors, ODbL; see CREDITS.md.
+import json
+import math
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from import_places import EARTH_DEG, OVERPASS, ROOT, project  # noqa: E402
+
+CLASSES = ["motorway", "trunk", "primary", "secondary"]
+ROADS = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "road"}  # and their _links
+CONTROLS = ("stop", "give_way", "traffic_signals", "mini_roundabout")
+# km/h when untagged: South African limits by class; gravel 80; ponytail: urban roads (60) not told apart yet.
+SPEED = {"motorway": 120, "trunk": 120, "primary": 100, "secondary": 100, "tertiary": 80}
+PAVED = {"asphalt", "paved", "concrete", "chipseal", "paving_stones", "sett", "concrete:plates", "cobblestone"}
+GRAVEL = {"gravel", "fine_gravel", "compacted", "unpaved", "pebblestone"}
+TOLERANCE = 3.0  # m, Douglas-Peucker: keeps the switchbacks
+MARGIN = 500.0  # m kept past the map's edge
+
+
+def fetch(name, bbox, rule):
+	path = os.path.join(ROOT, ".cache", "roads", name + ".json")
+	if not os.path.exists(path):
+		names = "|".join(re.escape(n) for n in rule["include"] if not n.startswith("way/"))
+		ids = ",".join(n[4:] for n in rule["include"] if n.startswith("way/"))
+		extra = (f'way[highway][name~"^({names})$"]({bbox});' if names else "") + (f"way(id:{ids});" if ids else "")
+		extra += f"way[highway][ref]({bbox});" if rule["refs"] or rule["include"] else ""  # included refs too
+		query = f"""[out:json][timeout:180];
+(way[highway~"^({'|'.join(rule['classes'])})(_link)?$"]({bbox}); {extra})->.r;
+.r out body geom;
+node(w.r)[highway~"^({'|'.join(CONTROLS)})$"];
+out;"""
+		request = urllib.request.Request(OVERPASS, urllib.parse.urlencode({"data": query}).encode(),
+			headers={"User-Agent": "offroad-sim road network (tools/import_roads.py, one query per map)"})
+		for attempt in range(4):  # the public server answers 429/504 when busy: wait and ask again
+			print("querying Overpass for", name)
+			try:
+				with urllib.request.urlopen(request, timeout=240) as response:
+					data = response.read()
+				break
+			except urllib.error.HTTPError as error:
+				if error.code not in (429, 504) or attempt == 3:
+					raise
+				time.sleep(60)
+		os.makedirs(os.path.dirname(path), exist_ok=True)
+		with open(path, "wb") as f:
+			f.write(data)
+	with open(path) as f:
+		return json.load(f)["elements"]
+
+
+def kept(way, rule):
+	tags = way["tags"]
+	highway = tags.get("highway", "").removesuffix("_link")
+	if highway not in ROADS:
+		return False
+	refs = [r.strip() for r in tags.get("ref", "").split(";")]
+	include = rule["include"]
+	return highway in rule["classes"] or any((rule["refs"] and re.match(rule["refs"], r)) or r in include for r in refs) \
+		or tags.get("name") in include or f"way/{way['id']}" in include
+
+
+def attributes(tags):
+	highway = tags["highway"]
+	surface = tags.get("surface", "asphalt")  # numbered routes are sealed unless tagged (SA P roads often aren't)
+	surface = "paved" if surface in PAVED else "gravel" if surface in GRAVEL else "dirt"
+	speed = re.match(r"\s*(\d+)\s*(mph)?", tags.get("maxspeed", ""))
+	maxspeed = round(int(speed[1]) * (1.609 if speed[2] else 1)) if speed else \
+		80 if surface != "paved" else SPEED.get(highway.removesuffix("_link"), 60)
+	lanes = re.match(r"\s*(\d+)", tags.get("lanes", ""))
+	roundabout = tags.get("junction") in ("roundabout", "circular")
+	oneway = tags.get("oneway", "")
+	return {"ref": tags.get("ref", ""), "name": tags.get("name", ""), "highway": highway, "surface": surface,
+		"oneway": int(oneway in ("yes", "1", "true", "-1") or (highway == "motorway" and oneway != "no") or roundabout),
+		"lanes": int(lanes[1]) if lanes else 0, "maxspeed": maxspeed,
+		"bridge": int(tags.get("bridge", "no") != "no"), "tunnel": int(tags.get("tunnel", "no") != "no"),
+		"roundabout": int(roundabout)}
+
+
+def simplify(points, tolerance):
+	"""Douglas-Peucker on [(x, z)], ends kept."""
+	keep = [False] * len(points)
+	keep[0] = keep[-1] = True
+	stack = [(0, len(points) - 1)]
+	while stack:
+		i, j = stack.pop()
+		(ax, az), (bx, bz) = points[i], points[j]
+		length = math.hypot(bx - ax, bz - az) or 1e-9
+		far, best = tolerance, -1
+		for k in range(i + 1, j):
+			d = abs((bx - ax) * (az - points[k][1]) - (ax - points[k][0]) * (bz - az)) / length
+			if d > far:
+				far, best = d, k
+		if best >= 0:
+			keep[best] = True
+			stack += [(i, best), (best, j)]
+	return [p for p, k in zip(points, keep) if k]
+
+
+def count(runs):
+	"""OSM node -> how often kept runs use it, an end counting 2 (always a graph node)."""
+	uses = {}
+	for _, run in runs:
+		for n, _, _ in run[1:-1]:
+			uses[n] = uses.get(n, 0) + 1
+		for n, _, _ in (run[0], run[-1]):
+			uses[n] = uses.get(n, 0) + 2
+	return uses
+
+
+def merge(runs, uses):
+	"""Joins runs meeting end to end at a node nothing else uses, with the same attributes (OSM splits ways
+	on tags not kept here), so the graph has fewer, longer edges."""
+	alive = [True] * len(runs)
+	at = {}  # OSM node -> the runs ending there
+	for i, (_, run) in enumerate(runs):
+		for n in (run[0][0], run[-1][0]):
+			at.setdefault(n, []).append(i)
+	for i in range(len(runs)):
+		while alive[i]:
+			attrs, run = runs[i]
+			n = run[-1][0]
+			others = [j for j in at[n] if j != i and alive[j]]
+			if uses[n] != 4 or run[0][0] == n or len(others) != 1 or runs[others[0]][0] != attrs:
+				break
+			j = others[0]
+			other = runs[j][1] if runs[j][1][0][0] == n else None if attrs["oneway"] else runs[j][1][::-1]
+			if not other or other[0][0] != n:
+				break
+			runs[i] = (attrs, run + other[1:])
+			alive[j] = False
+			at[other[-1][0]] = [i if k == j else k for k in at[other[-1][0]]]
+	return [r for r, a in zip(runs, alive) if a]
+
+
+def build(elements, lat0, lon0, size, rule):
+	"""The graph: nodes (graph node ids -> xz), ways (attribute lists), edges, controls."""
+	half = 0.5 * size + MARGIN
+	runs = []  # (attributes, [(osm id, x, z)]) inside the square, ways cut where they leave it
+	for e in elements:
+		if e["type"] != "way" or not kept(e, rule):
+			continue
+		attrs = attributes(e["tags"])
+		points = [(n, *project(lat0, lon0, g["lat"], g["lon"])) for n, g in zip(e["nodes"], e["geometry"])]
+		if e["tags"].get("oneway") == "-1":
+			points.reverse()
+		run = []
+		for p in points + [None]:
+			if p and abs(p[1]) <= half and abs(p[2]) <= half:
+				run.append(p)
+			else:
+				if len(run) > 1:
+					runs.append((attrs, run))
+				run = []
+	runs = merge(runs, count(runs))
+	uses = count(runs)
+	index, nodes, ways, way_index, edges, edge_of = {}, [], [], {}, [], {}
+
+	def node(n, x, z):
+		if n not in index:
+			index[n] = len(nodes)
+			nodes.append([round(x), round(z)])
+		return index[n]
+
+	for attrs, run in runs:
+		key = json.dumps(attrs, sort_keys=True)
+		if key not in way_index:
+			way_index[key] = len(ways)
+			ways.append(list(attrs.values()))
+		start = 0
+		for i in range(1, len(run)):
+			if uses[run[i][0]] >= 2:
+				line = simplify([(x, z) for _, x, z in run[start:i + 1]], TOLERANCE)
+				flat = [round(c) for p in line[1:-1] for c in p]  # the ends are the nodes
+				for n, _, _ in run[start:i + 1]:
+					edge_of.setdefault(n, len(edges))
+				edges.append([node(*run[start]), node(*run[i]), way_index[key]] + flat)
+				start = i
+	controls = []
+	for e in elements:  # the edge each control node lies on
+		if e["type"] == "node" and e["id"] in edge_of:
+			x, z = project(lat0, lon0, e["lat"], e["lon"])
+			controls.append([CONTROLS.index(e["tags"]["highway"]), round(x), round(z), edge_of[e["id"]]])
+	return nodes, ways, edges, controls
+
+
+def main():
+	name = sys.argv[1]
+	out_dir = os.path.join(ROOT, "assets", "maps", name)
+	with open(os.path.join(out_dir, "map.json")) as f:
+		meta = json.load(f)
+	lat0, lon0, size = meta["lat"], meta["lon"], meta["size"]
+	rule = {"classes": CLASSES, "refs": None, "include": []} | meta.get("roads", {})
+	half_lat = (0.5 * size + MARGIN) / EARTH_DEG
+	half_lon = (0.5 * size + MARGIN) / (EARTH_DEG * math.cos(math.radians(lat0)))
+	bbox = f"{lat0 - half_lat:.5f},{lon0 - half_lon:.5f},{lat0 + half_lat:.5f},{lon0 + half_lon:.5f}"
+	nodes, ways, edges, controls = build(fetch(name, bbox, rule), lat0, lon0, size, rule)
+	path = os.path.join(out_dir, "roads.json")
+	with open(path, "w") as f:
+		f.write('{"wayFields": ' + json.dumps(list(attributes({"highway": ""}))) + ',\n"nodes": '
+			+ json.dumps(nodes, separators=(",", ":")) + ',\n"ways": [\n'
+			+ ",\n".join(json.dumps(w, ensure_ascii=False, separators=(",", ":")) for w in ways) + '],\n"edges": [\n'
+			+ ",\n".join(json.dumps(e, separators=(",", ":")) for e in edges) + '],\n"controls": '
+			+ json.dumps(controls, separators=(",", ":")) + "}\n")
+	refs = sorted({r for w in ways for r in w[0].split(";") if r}, key=lambda r: (r[0], int(re.sub(r"\D", "", r) or 0)))
+	points = sum(len(e) // 2 for e in edges)  # 3 + 2n numbers: n + 2 points
+	print(f"{path}: {len(nodes)} nodes, {len(edges)} edges ({points} points), {len(ways)} ways, {len(controls)} controls,"
+		f" {os.path.getsize(path) // 1024} KB; refs: {' '.join(refs)}")
+
+
+if __name__ == "__main__":
+	main()
