@@ -196,6 +196,11 @@ struct VehicleParams
 	float absMinSpeed = 2.0f;       // m/s; below this ABS lets the wheels lock to stop
 	float tcSlip = 0.15f;           // allowed spin over ground speed
 	float tcMinSlip = 0.5f;         // m/s of tread speed always allowed, so it can dig in
+	// ETC brakes through the ABS modulator's pump, not the pedal: the pressure builds over tcRampTime
+	// and tops out well short of a full stop, so a lifted wheel in a twister is held back only so far
+	// (owner's report: "far less effective in axle twisters", verify).
+	float tcMaxTorque = 600.0f;     // Nm a wheel at most
+	float tcRampTime = 0.4f;        // s from nothing to tcMaxTorque (and back, when the spin stops)
 	// Fitted or not, and on at the start: "on", "off" or "none" in the file (aids.abs, aids.tractionControl).
 	enum Aid : uint8_t { kAidNone, kAidOff, kAidOn };
 	Aid absAid = kAidOn, tcAid = kAidOn;
@@ -301,6 +306,8 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("aids.absMinSpeed", absMinSpeed, 0.0f, 10.0f),
 	VEHICLE_PARAM("aids.tcSlip", tcSlip, 0.0f, 1.0f),
 	VEHICLE_PARAM("aids.tcMinSlip", tcMinSlip, 0.0f, 3.0f),
+	VEHICLE_PARAM("aids.tcMaxTorque", tcMaxTorque, 0.0f, 6000.0f),
+	VEHICLE_PARAM("aids.tcRampTime", tcRampTime, 0.01f, 3.0f),
 	VEHICLE_PARAM("sound.engine.firing.minRpm", sound.minRpm, 0.0f, 1000.0f),
 	VEHICLE_PARAM("sound.engine.firing.jitter", sound.fireJitter, 0.0f, 0.1f),
 	VEHICLE_PARAM("sound.engine.firing.strikeJitter", sound.strikeJitter, 0.0f, 0.5f),

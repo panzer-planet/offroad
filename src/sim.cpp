@@ -74,6 +74,7 @@ struct WheelState
 	int surface;
 	float sinkage;
 	float hubSpeed; // m/s along the wheel's heading, contact or not
+	float tcLevel;  // 0..1 of traction control's brake pressure, built up while the wheel overspins
 };
 
 static std::unique_ptr<TempAllocatorImpl> s_tempAllocator;
@@ -748,7 +749,13 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 			// the torque to the other side instead. Allows enough slip to dig in when crawling.
 			// A wheel spinning against the ground's motion (rolling back on a hill start) still gets
 			// its minimum slip, rather than a target of zero that would brake it to a standstill.
-			slowTo(spin * (std::max(0.0f, spin * rolling) * (1.0f + p.tcSlip) + p.tcMinSlip / p.wheelRadius), maxImpulse);
+			const float target = spin * (std::max(0.0f, spin * rolling) * (1.0f + p.tcSlip) + p.tcMinSlip / p.wheelRadius);
+			float& level = s_wheels[i].tcLevel;
+			level = std::clamp(level + (spin * omega > spin * target ? 1.0f : -1.0f) * kSimStep / p.tcRampTime, 0.0f, 1.0f);
+			if (level > 0.0f)
+				slowTo(target, level * std::min(p.tcMaxTorque * kSimStep, maxImpulse));
+		} else {
+			s_wheels[i].tcLevel = 0.0f;
 		}
 	}
 	// The Defender handbrake is one drum on the transfer box's rear output: it stops the rear prop,
@@ -1191,7 +1198,7 @@ void simPlace(float x, float z, float yawDeg)
 	}
 	// Stop the drivetrain too, or spinning wheels drive the truck off after the reset.
 	for (WheelState& w : s_wheels)
-		w.omega = w.u = w.v = 0.0f;
+		w.omega = w.u = w.v = w.tcLevel = 0.0f;
 	s_engineOmega = p.idleRpm * 2.0f * JPH_PI / 60.0f;
 	s_boost = 0.0f;
 	s_clutchTorque = 0.0f;
