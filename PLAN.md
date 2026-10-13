@@ -267,8 +267,8 @@ audio thread gets an immutable `EngineSound` copy through an atomic pointer. `bo
 boxes, so the Defender grounds at 25 / 49 / 34 deg breakover / approach / departure (real ~25 / 49 / 34).
 
 Gaps:
-- Step 3: model path, node names, tacho range and redline still hard-coded (Defender's) — only the HUD
-  title comes from `name`.
+- Step 3: model path, node names still hard-coded (Defender's) — only the HUD title comes from `name`.
+  ~~Tacho range and redline~~ done: red from `engine.cutRpm`, the dial to the next 1000 at least 500 past it.
 - `sound.engine.type` only accepts "synth"; the panel can't add/remove gears or curve points; the vehicle
   list is scanned once at start; body shape heights are fitted to quoted angles, not measured.
 
@@ -286,7 +286,7 @@ Gaps:
 - Geometry follows the model, not the real truck: 3.027 / 1.482 / 0.445 m vs 3.18 / ~1.55 / 0.389. The
   tall tyres make overall gearing 14 % tall (low first crawls faster).
 - Separate front/rear ride rates need a per-axle frequency.
-- Tacho range and redline are the Defender's (vehicle definitions step 3).
+- ~~Tacho range and redline are the Defender's~~ (done 2026-10-13: from `engine.cutRpm`, red from 4000).
 
 ## Drivetrain types: part-time 4WD and axle lockers ✅
 
@@ -338,7 +338,7 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 - **Sample-based engine sound**: the synth has hit its realism ceiling ("unrealistic and unrefined").
   Recorded loops (diesel at a few rpm, on/off load, freesound CC0/CC-BY) crossfaded and pitch-shifted
   by rpm, synth turbo and clatter layered on top; selected by `sound.engine.type` in the vehicle file.
-- **Dashboard from the vehicle file:** tacho range and redline, so the LC79 stops showing the Defender's.
+- ~~**Dashboard from the vehicle file:** tacho range and redline~~ (done 2026-10-13, from `engine.cutRpm`).
 - **LC79 model tyres:** 0.445 m radius vs the real 0.389 (gearing 14 % tall); wheelbase/track short too.
 - **Tyres:** front-wheel self-steer (steering compliance/caster), load sensitivity of mu, the E term.
 - **Driving the V8:** short-shift / auto box shifting on driveline speed, or throttle feathering, so 2H
@@ -347,8 +347,9 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 - **Grass:** cross-fade the blade LOD (pop at the 12/26 m switch); grass shadows on High.
 - **Night:** headlight shadow map; eye adaptation from the image, not the sky model; far boulders glow
   white at night.
-- **Title and loading:** terrain behind the title screen; the loading bar sits at 0 through the ~4 s
-  synchronous part of loading.
+- **Title and loading:** terrain behind the title screen; ~~the loading bar sits at 0 through the ~4 s
+  synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
+  still one ~1.6 s step on the cape).
 - **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
 - **Dust:** blended billboards are costly on the MSAA float target (see Cape Peninsula gaps).
 
@@ -414,6 +415,12 @@ Gaps:
   spawn: GPU +0.2-0.7 ms Medium, +2 ms High; scenery CPU ~0.5 -> ~1.8 ms. Open: real proteas and
   ericas (CC-BY candidates listed, not imported), denser cover once the CPU visit is cheaper, and
   tuning on the real map (altitudes, sand by the sea).
+- Triangle counts on the real map (2026-10-13, High, LC79 at the spawn): the milkwood ran 2.1-3.2M
+  (High's 0.3 detail scale kept the 7.5k-tri Tree LOD out to ~330 m) and the restio sat on its budget.
+  Milkwood LODs 40/5 -> 60/15 px, restio 12 -> 20 px: milkwood 2148k -> 265k (3154k -> 522k facing the
+  trees), restio 1111k (over) -> 937k; GPU 16.2 -> 14.8 ms (16.7 -> 15.3 facing the trees), 30 fps
+  capped, looks the same. Medium: restio still on its 100k budget (it was before), milkwood 124k.
+  Searsia doesn't use its SearsiaFar LOD (2.1k tris) yet.
 
 ## Deliberately deferred
 
