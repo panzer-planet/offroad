@@ -179,6 +179,7 @@ namespace
 }
 
 static MapInfo s_map;
+static std::vector<Place> s_places;
 static std::string s_name;
 static bool s_proving;
 static int s_levels;
@@ -543,6 +544,18 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.spawnZ = meta["spawn"][1].num(0.0f);
 	s_map.sea = meta["seaLevel"].type == Json::kNumber;
 	s_map.seaLevel = meta["seaLevel"].num(0.0f) - s_demOffset; // altitude to worldHeight's scale
+	if (std::ifstream file{dir + "places.json"}) {
+		std::stringstream text;
+		text << file.rdbuf();
+		static constexpr const char* kKinds[] = {"town", "peak", "pass", "cape", "island", "bay", "area", "fuel"};
+		for (const Json& p : Json::parse(text.str()).items) {
+			Place place{Place::kTown, p["name"].str(), int(p["rank"].num(3.0f)), p["x"].num(), p["z"].num(), int(p["ele"].num())};
+			for (int k = 0; k < 8; ++k)
+				if (p["kind"].is(kKinds[k]))
+					place.kind = Place::Kind(k);
+			s_places.push_back(std::move(place));
+		}
+	}
 	s_levels = int(std::lround(std::log2(s_map.size / kLeafSize)));
 
 	std::vector<uint16_t> raw(size_t(s_demN) * s_demN);
@@ -592,6 +605,11 @@ bool worldLoad(const char* name, const char* mapDir)
 const MapInfo& worldMap()
 {
 	return s_map;
+}
+
+const std::vector<Place>& worldPlaces()
+{
+	return s_places;
 }
 
 void worldMapImage(int n, uint32_t* abgr, uint32_t (*dirt)(float x, float z, float spacing))
@@ -703,6 +721,7 @@ void worldUnload()
 	s_workers.clear();
 	s_poolQuit = false;
 	s_map = {};
+	s_places.clear();
 	s_proving = false;
 	s_features.clear();
 	s_dem.clear();

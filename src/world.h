@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 // The ground as a function of position, for every consumer (physics tiles, render nodes, scenery).
@@ -20,10 +21,22 @@ struct MapInfo
 	bool sea = false;           // map.json "seaLevel": water up to that height, to the horizon
 	float seaLevel = 0.0f;      // m, the same scale as worldHeight
 };
-// mapDir holds <name>/map.json + height.r16; ignored for "testground". False if the files are missing.
+// A map label from assets/maps/<name>/places.json (tools/import_places.py, OpenStreetMap): rank 0 shows
+// on the whole map, higher ranks as the view closes in; the file lists them most important first, then
+// every fuel station (kFuel, the refuelling points).
+struct Place
+{
+	enum Kind { kTown, kPeak, kPass, kCape, kIsland, kBay, kArea, kFuel } kind;
+	std::string name;
+	int rank;
+	float x, z;
+	int ele; // m, peaks; 0 if unknown
+};
+// mapDir holds <name>/map.json + height.r16 (+ places.json); ignored for "testground". False if the files are missing.
 bool worldLoad(const char* name, const char* mapDir);
 void worldUnload(); // also stops the worker pool
 const MapInfo& worldMap();
+const std::vector<Place>& worldPlaces(); // empty without places.json
 // The whole map as an n x n ABGR image, north up and west left: hill-shaded surface colours, the
 // sea tinted by depth, faint contours. Built on the worker pool and drained: call it at load. dirt, if
 // given, colours the dirt (thread-safe; spacing is the texel size) in place of its kSurfaces colour.

@@ -978,6 +978,70 @@ static void mapOverlay(bool paused)
 		}
 		flush();
 	};
+	// Place names (places.json) through toScreen inside clip0..clip1 and off reserved, ranks up to maxRank, most important
+	// first, each skipped if it would overlap one already drawn. Text stays upright on the turning minimap.
+	// Fuel stations (fuel 1: the pump icon, 2: and the name) are never dropped, only their names.
+	// ponytail: O(n^2) overlap test, fine for the few dozen names drawn at once; a grid if that grows to hundreds.
+	auto places = [&](auto toScreen, ImVec2 clip0, ImVec2 clip1, ImVec4 reserved, int maxRank, bool minimap, int fuel) {
+		static std::vector<ImVec4> taken; // drawn labels' boxes (and reserved), kept between frames for the capacity
+		taken.assign(1, reserved);
+		ImFont* font = ImGui::GetFont();
+		for (int pass = 0; pass < 2; ++pass) // the pump icons under every name
+		for (const Place& p : worldPlaces()) {
+			const bool pump = p.kind == Place::kFuel;
+			if (pump ? fuel == 0 : pass == 0 || p.rank > maxRank || (minimap && (p.kind == Place::kBay || p.kind == Place::kArea)))
+				continue;
+			const ImVec2 at = toScreen(ImVec2(p.x, p.z));
+			if (at.x < clip0.x - 300.0f || at.x > clip1.x || at.y < clip0.y - 20.0f || at.y > clip1.y + 20.0f)
+				continue; // off the map before any text work: the cape has 460 pumps
+			const ImU32 shade = IM_COL32(15, 15, 18, 230);
+			if (pump && pass == 0) { // a red pump with a hose, its name to the right when zoomed right in
+				if (at.x < clip0.x + 4.0f || at.x > clip1.x - 5.0f || at.y < clip0.y + 5.0f || at.y > clip1.y - 5.0f)
+					continue;
+				dl->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 5.0f), ImVec2(at.x + 3.0f, at.y + 5.0f), shade, 1.5f);
+				dl->AddRectFilled(ImVec2(at.x - 3.0f, at.y - 4.0f), ImVec2(at.x + 2.0f, at.y + 4.0f), IM_COL32(225, 50, 40, 255), 1.0f);
+				dl->AddRectFilled(ImVec2(at.x - 2.0f, at.y - 3.0f), ImVec2(at.x + 1.0f, at.y - 1.0f), IM_COL32(255, 255, 255, 255));
+				dl->AddLine(ImVec2(at.x + 2.5f, at.y - 2.0f), ImVec2(at.x + 5.0f, at.y + 3.0f), shade, 1.5f);
+				continue;
+			}
+			if (pump && fuel < 2)
+				continue;
+			const bool marker = p.kind <= Place::kCape || pump, big = p.rank == 0 && !minimap;
+			const float size = ImGui::GetFontSize() * (minimap ? 0.9f : big ? 1.3f : 1.0f);
+			char text[96];
+			std::snprintf(text, sizeof(text), p.ele && !minimap ? "%s %d m" : "%s", p.name.c_str(), p.ele);
+			const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+			// Marked places: the marker on the spot, the name to its right; the rest centred on the spot.
+			const ImVec2 t0 = marker ? ImVec2(at.x + 7.0f, at.y - 0.5f * extent.y) : ImVec2(at.x - 0.5f * extent.x, at.y - 0.5f * extent.y);
+			const ImVec4 box(marker ? at.x - 5.0f : t0.x - 2.0f, t0.y - 2.0f, t0.x + extent.x + 2.0f, t0.y + extent.y + 2.0f);
+			if (box.x < clip0.x || box.y < clip0.y || box.z > clip1.x || box.w > clip1.y)
+				continue;
+			bool clear = true;
+			for (const ImVec4& b : taken)
+				clear = clear && (box.z < b.x || box.x > b.z || box.w < b.y || box.y > b.w);
+			if (!clear)
+				continue;
+			taken.push_back(box);
+			ImU32 colour = IM_COL32(255, 255, 255, 255);
+			if (pump) {
+				colour = IM_COL32(255, 190, 180, 255);
+			} else if (p.kind == Place::kPeak) {
+				colour = IM_COL32(255, 228, 190, 255);
+				dl->AddTriangleFilled(ImVec2(at.x, at.y - 5.0f), ImVec2(at.x + 4.5f, at.y + 3.5f), ImVec2(at.x - 4.5f, at.y + 3.5f), colour);
+				dl->AddTriangle(ImVec2(at.x, at.y - 5.0f), ImVec2(at.x + 4.5f, at.y + 3.5f), ImVec2(at.x - 4.5f, at.y + 3.5f), shade, 1.5f);
+			} else if (marker) {
+				colour = p.kind == Place::kTown ? colour : IM_COL32(255, 236, 150, 255); // passes and capes yellow
+				dl->AddCircleFilled(at, big ? 4.0f : 3.0f, colour);
+				dl->AddCircle(at, big ? 4.0f : 3.0f, shade, 0, 1.5f);
+			} else {
+				colour = p.kind == Place::kBay ? IM_COL32(170, 215, 255, 255) : p.kind == Place::kIsland ? IM_COL32(255, 236, 150, 255)
+					: IM_COL32(230, 215, 190, 220);
+			}
+			for (const ImVec2 o : {ImVec2(-1, -1), ImVec2(1, -1), ImVec2(-1, 1), ImVec2(1, 1)}) // the dark outline
+				dl->AddText(font, size, ImVec2(t0.x + o.x, t0.y + o.y), shade, text);
+			dl->AddText(font, size, t0, colour, text);
+		}
+	};
 	const bool typing = io.WantTextInput;
 	GLFWgamepadstate pad{};
 	const bool hasPad = glfwGetGamepadState(GLFW_JOYSTICK_1, &pad);
@@ -1041,6 +1105,9 @@ static void mapOverlay(bool paused)
 		dl->AddRect(ImVec2(p0.x - 3, p0.y - 3), ImVec2(p1.x + 3, p1.y + 3), frame, 0.0f, 0, 6.0f);
 		dl->AddImage(tex, p0, p1, uv0, uv1);
 		dl->PushClipRect(p0, p1, true);
+		// Clear of the help line and the scale bar.
+		places(toScreen, ImVec2(p0.x, p0.y + 22.0f), p1, ImVec4(p0.x, p1.y - 52.0f, p0.x + 130.0f, p1.y), s_viewSpan > 40000.0f ? 1 : s_viewSpan > 20000.0f ? 2 : 3, false,
+			s_viewSpan <= 4500.0f ? 2 : s_viewSpan <= 17000.0f ? 1 : 0);
 		trail(toScreen);
 		const ImVec2 start = toScreen(s_trail.front());
 		dl->AddCircleFilled(start, 6.0f, white);
@@ -1063,6 +1130,12 @@ static void mapOverlay(bool paused)
 		dl->AddText(ImVec2(middle.x - 4.0f, p0.y + 6.0f), white, "N");
 		const char* help = "wheel / + - zoom   drag pan   F truck   Tab closes";
 		dl->AddText(ImVec2(p1.x - ImGui::CalcTextSize(help).x - 8.0f, p0.y + 6.0f), white, help);
+		if (!worldPlaces().empty()) { // the names are OpenStreetMap's (ODbL)
+			const char* osm = "\xc2\xa9 OpenStreetMap contributors";
+			const ImVec2 at(p1.x - ImGui::CalcTextSize(osm).x - 6.0f, p1.y - ImGui::GetFontSize() - 4.0f);
+			dl->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 2.0f), p1, IM_COL32(10, 11, 14, 160));
+			dl->AddText(at, IM_COL32(220, 220, 220, 255), osm);
+		}
 		return;
 	}
 
@@ -1092,6 +1165,9 @@ static void mapOverlay(bool paused)
 	dl->AddImageQuad(tex, p0, ImVec2(p0.x + side, p0.y), ImVec2(p0.x + side, p0.y + side), ImVec2(p0.x, p0.y + side),
 		uv(-h, -h), uv(h, -h), uv(h, h), uv(-h, h));
 	dl->PushClipRect(p0, ImVec2(p0.x + side, p0.y + side), true);
+	places(toScreen, ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p0.x + side - 2.0f, p0.y + side - 2.0f),
+		ImVec4(p0.x, p0.y + side - 22.0f, p0.x + 54.0f, p0.y + side), across <= 8000.0f ? 3 : across <= 25000.0f ? 1 : 0, true,
+		across <= 8000.0f ? 1 : 0);
 	trail(toScreen);
 	dl->AddCircleFilled(toScreen(s_trail.front()), 4.0f, white);
 	dl->PopClipRect();

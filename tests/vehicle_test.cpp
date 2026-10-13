@@ -807,6 +807,24 @@ int main()
 		check(map.size == 65536.0f && worldLevels() == 10 && map.sea, "cape: 64 km, 10 levels, sea", float(worldLevels()));
 		check(worldHeight(map.spawnX, map.spawnZ) > map.seaLevel + 50.0f, "cape: spawn on land (m above sea)",
 			worldHeight(map.spawnX, map.spawnZ) - map.seaLevel);
+		{ // places.json (tools/import_places.py): OSM's points land where import_dem.py's projection puts
+			// the lighthouse and the town, on land
+			int found = 0;
+			for (const Place& p : worldPlaces()) {
+				const bool point = p.name == "Cape Point", town = p.name == "Simon's Town";
+				if (!point && !town)
+					continue;
+				const float lat = point ? -34.3568f : -34.1920f, lon = point ? 18.4970f : 18.4330f;
+				const float x = -(lon - map.lon) * 111320.0f * std::cos(map.lat * 3.14159265f / 180.0f), z = (lat - map.lat) * 111320.0f;
+				check(std::hypot(p.x - x, p.z - z) < 300.0f && worldHeight(p.x, p.z) > map.seaLevel + 1.0f,
+					point ? "cape: Cape Point label at the lighthouse, on land (m off)" : "cape: Simon's Town label, on land (m off)",
+					std::hypot(p.x - x, p.z - z));
+				++found;
+			}
+			check(worldPlaces().size() > 20 && found == 2, "cape: places.json loads (labels)", float(worldPlaces().size()));
+			const long pumps = std::count_if(worldPlaces().begin(), worldPlaces().end(), [](const Place& p) { return p.kind == Place::kFuel; });
+			check(pumps > 100, "cape: fuel stations in places.json", float(pumps));
+		}
 		{ // the map image (build/cape_map.ppm): about half of it is sea, drawn blue
 			const std::vector<uint32_t> image = writeMapPpm(OFFROAD_BUILD_DIR "cape_map.ppm", 1024);
 			int blue = 0;
