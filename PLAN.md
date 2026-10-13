@@ -488,8 +488,17 @@ The maps are real 1:1 terrain, so time stays 1:1 by default and the player sets 
   over the mountains, maybe a radio. Content effort goes there rather than into time tricks.
 
 ### First slice (cape map)
-1. **Fuel:** tank size in the vehicle file (Defender ~75 L, LC79 ~130 L, verify), burn from a BSFC
-   map over torque x rpm (check against real L/100 km), dashboard gauge, the engine dies when dry.
+1. ~~**Fuel**~~ ✅ (2026-10-13): `engine.fuelTank` (Defender 75 L, verify; LC79 SA single cab 180 L as
+   2 x 90 L per SA dealer listings, Australian trucks have 130 L, verify) and `engine.displacement` (2.4,
+   4.5 L). Burnt from the engine's indicated work: (brake torque + the curve's motoring drag + a base
+   friction of 2.4 bar FMEP x displacement) x omega / (0.42 x 42.6 MJ/kg), 0.835 kg/L; cut on overrun
+   (above idle + 250 rpm, throttle off) and at the limiter, so torque is untouched (test numbers identical).
+   Measured (vehicle_test, flat strip, rock as tarmac): Defender steady 80 km/h in 6th 9.5 L/100 km (real
+   ~9-11; 11.1 combined), idle 0.87 L/h (~0.6-1.0); LC79 80 km/h in 5th 12.5 L/100 km (real ~12-14
+   combined), idle 1.41 L/h (~1.2-1.8); coasting in gear 0. Dry: torque fades over 1 s, it stops and
+   won't crank; dashboard E-1/2-F bar in the speedo, LOW FUEL lamp under 10 %, "OUT OF FUEL"; HUD stats
+   line shows L and L/h. R (restart) refills, shift-R doesn't; `t:f<litres>` event. Kerb mass already
+   counts a full tank, so the body doesn't lighten as it burns (63 kg of 2 t; skipped).
 2. **Payload:** load items (jerry cans, water, tent, recovery kit) as masses at positions on the body,
    chosen before setting off; mass and centre of gravity follow (jerry cans empty as you drive).
 3. **Places:** a few hand-placed fuel stops and towns on the cape (Simon's Town, Kommetjie, ...) as map

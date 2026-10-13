@@ -93,6 +93,17 @@ static float s_boost = 0.0f; // turbo, 0..1 of full boost
 static float s_clutchTorque;  // through the clutch last step, Nm
 static bool s_engineOn = true, s_engineRunning = true;
 static float s_crankTime;     // s on the starter
+// Fuel, burnt from the work the cylinders do: (brake torque + the engine's own friction) x omega over
+// indicated efficiency x diesel's heating value. The friction is the curve's motoring drag (zero at idle)
+// plus a base friction mean effective pressure x swept volume, which the governed, net-torque curve never
+// shows but which an idling engine burns fuel against. Calibrated on idle and 80 km/h cruise (PLAN.md).
+constexpr float kDieselLhv = 42.6e6f;        // J/kg
+constexpr float kDieselDensity = 0.835f;     // kg/L
+constexpr float kIndicatedEfficiency = 0.42f;
+constexpr float kBaseFmep = 2.4e5f;          // Pa: friction, pumping and accessories (fan, alternator) at idle
+static double s_fuel = VehicleParams{}.fuelTank; // L; a double, as a step burns ~1e-6 of 75
+static float s_fuelRate;                        // L/h
+static float s_starve = 1.0f; // 1 fed; with the tank dry it falls to 0 over a second and the engine stops
 static float s_grip[kNumWheels] = {1.0f, 1.0f, 1.0f, 1.0f};
 static bool s_lowRange;
 static bool s_centreDiffLocked; // part-time: 4H/4L, the front prop tied to the rear; open = 2H
@@ -246,7 +257,11 @@ static void createVehicle()
 
 	// Jolt vehicle frame: +Z forward, +Y up, +X left. Built at the origin; simPlace moves it.
 	const float rearAxleZ = p.frontAxleOffset - p.wheelbase;
+	// ponytail: mass is kerb weight, which counts a full tank; burning it off would mean new mass
+	// properties every so often, and 63 kg of 2 t barely shows.
 	const float chassisMass = p.mass - 2.0f * p.axleMass;
+	s_fuel = p.fuelTank; // a fresh truck comes full
+	s_starve = 1.0f;
 	// Chassis CoG placed so chassis + axles match the whole-truck CoG and weight split.
 	const float comZ = rearAxleZ + p.wheelbase * (p.frontWeightShare * p.mass - p.axleMass) / chassisMass;
 	const float comY = (p.cogHeight * p.mass - 2.0f * p.axleMass * p.wheelRadius) / chassisMass - p.bodyCentreHeight;
@@ -608,10 +623,15 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	} else if (s_engineRunning && rpm < 100.0f) {
 		s_engineRunning = s_engineOn = false; // stalled
 	}
+	if (s_fuel <= 0.0f && s_engineRunning) { // the last of the fuel in the lines, then it dies
+		s_starve = std::max(0.0f, s_starve - kSimStep);
+		if (s_starve == 0.0f)
+			s_engineRunning = s_engineOn = false;
+	}
 	const float governor = s_engineRunning ? std::clamp((p.idleRpm - rpm) / 100.0f, 0.0f, 1.0f) : 0.0f;
 	// The road-speed limiter eases the throttle off over the last 2 km/h.
 	const float limited = std::min(throttle, std::clamp((p.speedLimitKmh - 3.6f * forwardSpeed()) / 2.0f, 0.0f, 1.0f));
-	const float pedal = s_engineRunning ? std::max(shifting ? 0.0f : limited, governor) : 0.0f;
+	const float pedal = s_engineRunning ? s_starve * std::max(shifting ? 0.0f : limited, governor) : 0.0f;
 	// Turbo lag: boost eases towards what this rpm and throttle hold steady; until it's there, the
 	// boost's share of the torque is missing.
 	const float steadyBoost = pedal * std::clamp(rpm / p.fullBoostRpm, 0.0f, 1.0f);
@@ -620,6 +640,15 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	float te = engineTorque(rpm, pedal);
 	if (te > 0.0f)
 		te *= 1.0f - p.boostTorque * std::max(steadyBoost - s_boost, 0.0f);
+	// Fuel: cut on overrun (the ECU resumes ~250 rpm over idle) and at the limiter. engineTorque(rpm, 0)
+	// is minus the motoring drag. ponytail: one indicated efficiency for all loads and both engines.
+	const bool fuelled = s_engineRunning && s_fuel > 0.0f && rpm < p.cutRpm && (pedal > 0.0f || rpm < p.idleRpm + 250.0f);
+	const float baseFriction = kBaseFmep * p.displacement * 1e-3f / (4.0f * JPH_PI);
+	const float fuelKgS = fuelled
+		? std::max(te - engineTorque(rpm, 0.0f) + baseFriction, 0.0f) * s_engineOmega / (kIndicatedEfficiency * kDieselLhv)
+		: 0.0f;
+	s_fuelRate = fuelKgS / kDieselDensity * 3600.0f;
+	s_fuel = std::max(0.0, s_fuel - fuelKgS / kDieselDensity * kSimStep);
 	if (!s_engineRunning) {
 		te -= 0.1f * p.maxTorque * std::clamp(rpm / 50.0f, -1.0f, 1.0f);
 		if (s_engineOn)
@@ -1019,11 +1048,18 @@ void simToggleTractionControl()
 
 void simToggleEngine()
 {
-	if (s_flooded && !s_engineOn)
-		return; // water in the intake: it won't turn over
+	if ((s_flooded || s_fuel <= 0.0f) && !s_engineOn)
+		return; // water in the intake, or a dry tank: it won't turn over
 	s_engineOn = !s_engineOn;
 	s_engineRunning = false;
 	s_crankTime = 0.0f;
+}
+
+void simSetFuel(float litres)
+{
+	s_fuel = std::clamp(litres, 0.0f, s_params.fuelTank);
+	if (s_fuel > 0.0f)
+		s_starve = 1.0f;
 }
 
 void simToggleManual()
@@ -1533,7 +1569,7 @@ SimStatus simStatus()
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
 		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
-		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_waterDepth};
+		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_waterDepth, float(s_fuel), s_fuelRate};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)

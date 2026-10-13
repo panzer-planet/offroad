@@ -39,6 +39,7 @@ struct SimStatus
 	bool engineOn, engineRunning;  // switched on (cranking until it runs), and firing
 	bool flooded;                  // the air intake is under water: stalled, won't start
 	float waterDepth;              // m of water over the ground at the truck (0 on dry land)
+	float fuel, fuelRate;          // litres in the tank (VehicleParams::fuelTank full), and burning now in L/h
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
@@ -159,6 +160,10 @@ struct VehicleParams
 	// Puma: in the front wing, its bottom ~0.9 m up (owners' figure, verify); Land Rover rates it to
 	// wade 0.5 m, the margin being the bow wave and the fan.
 	float intakeHeight = 0.9f;
+	// Fuel: tank litres (Puma 110: 75 L, verify) and swept volume in litres, which sets the friction the
+	// engine burns fuel against at idle (Puma 2402 cc).
+	float fuelTank = 75.0f;
+	float displacement = 2.4f;
 	// rpm, fraction of peak. Land Rover figures: 360 Nm at 2000 rpm, 90 kW (122 PS) at 3500, >= 85 % torque
 	// from 1500 and >= 90 % power from 2200 to 4350 rpm. 90 kW caps torque past 2000: it can't hold 360 Nm
 	// to 2500 (that's 94 kW), so power plateaus at 88-90 kW from 2500 to 3500. Below 1500 is a guess.
@@ -262,6 +267,8 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("engine.fullBoostRpm", fullBoostRpm, 500.0f, 6000.0f),
 	VEHICLE_PARAM("engine.speedLimitKmh", speedLimitKmh, 20.0f, 300.0f),
 	VEHICLE_PARAM("engine.intakeHeight", intakeHeight, 0.3f, 3.0f),
+	VEHICLE_PARAM("engine.fuelTank", fuelTank, 1.0f, 500.0f),
+	VEHICLE_PARAM("engine.displacement", displacement, 0.5f, 10.0f),
 	VEHICLE_PARAM("transmission.reverse", reverse, 1.0f, 10.0f),
 	VEHICLE_PARAM("transmission.axleRatio", axleRatio, 2.5f, 6.0f, "axleRatio"),
 	VEHICLE_PARAM("transmission.transferHigh", transferHigh, 0.8f, 2.0f, "transferHigh"),
@@ -372,8 +379,11 @@ void simToggleAbs();
 void simToggleTractionControl();
 void simToggleManual();
 // Ignition: a stopped engine cranks on the starter and fires; a running (or cranking) one is switched off.
-// Not while the air intake is under water (map.json seaLevel): it stalled when the water got in.
+// Not while the air intake is under water (map.json seaLevel): it stalled when the water got in,
+// nor with the tank dry.
 void simToggleEngine();
+// Litres in the tank, clamped to VehicleParams::fuelTank. A truck comes full (simInit, simApplyParams).
+void simSetFuel(float litres);
 void simShift(int direction); // +1 up, -1 down
 // Scales one tyre's grip, e.g. 0 to put a wheel on ice. Stand-in until M5 surface materials.
 void simSetWheelGrip(int wheel, float scale);

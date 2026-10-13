@@ -68,6 +68,8 @@
     "fullBoostRpm": 1200,
     "speedLimitKmh": 300,
     "intakeHeight": 1.8,
+    "fuelTank": 180,
+    "displacement": 4.5,
     "torqueCurve": [[0, 0.45], [650, 0.55], [1000, 0.82], [1200, 1], [3200, 1], [3400, 0.986], [3700, 0.88], [4000, 0.65]]
   },
   "transmission": {
