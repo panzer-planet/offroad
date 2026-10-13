@@ -255,9 +255,11 @@ namespace
 		float noise = 0.0f; // and their noise share, the same way
 		float cover = 0.0f; // worldRoad's
 		Surface surface = kDirt;
+		RoadPoint at;       // and the nearest road's frame
 	};
 }
 static std::vector<RoadShape> s_shapes;
+static std::vector<bool> s_junction; // per graph node: 3+ edges meet there
 static std::vector<RoadSeg> s_segs;
 static int s_roadCells;                               // per side, kRoadCell each
 static std::vector<uint32_t> s_cellFirst, s_cellSegs; // the segments within reach of each cell
@@ -279,6 +281,7 @@ static const uint32_t* roadCell(float x, float z, uint32_t& n)
 static RoadSample roadSample(float x, float z, float spacing, const float* ground)
 {
 	RoadSample r;
+	float nearest = FLT_MAX; // the frame's road: m past its edge (negative inside)
 	uint32_t n;
 	const uint32_t* ids = roadCell(x, z, n);
 	float total = 0.0f;
@@ -296,6 +299,12 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 			if (cover > r.cover) {
 				r.cover = cover;
 				r.surface = e.surface;
+			}
+			// The most inside road, so a narrow link beside a freeway doesn't take its shoulder.
+			if (d - e.half < nearest) {
+				nearest = d - e.half;
+				const float left = px * s.dz - pz * s.dx; // (dz, -dx) is the left of travel, y up
+				r.at = {s.edge, left < 0.0f ? -d : d, s.s0 + t * s.len, e.half};
 			}
 			continue;
 		}
@@ -444,8 +453,11 @@ static void buildRoads()
 		count[size_t(edge.a)] += 1.0f;
 		count[size_t(edge.b)] += 1.0f;
 	}
-	for (size_t i = 0; i < nodeH.size(); ++i)
+	s_junction.assign(nodeH.size(), false);
+	for (size_t i = 0; i < nodeH.size(); ++i) {
 		nodeH[i] /= std::max(count[i], 1.0f);
+		s_junction[i] = count[i] > 2.5f;
+	}
 	profiles(&nodeH);
 
 	// Segments, and per kRoadCell cell the ones within reach (CSR: count, then fill).
@@ -540,11 +552,20 @@ float worldSlope(float x, float z)
 	return 0.5f * std::sqrt(dx * dx + dz * dz);
 }
 
-float worldRoad(float x, float z, float spacing, Surface* surface)
+float worldRoad(float x, float z, float spacing, Surface* surface, RoadPoint* at)
 {
 	const RoadSample r = roadSample(x, z, spacing, nullptr);
 	if (surface)
 		*surface = r.surface;
+	if (at) {
+		*at = r.at;
+		if (at->edge >= 0) {
+			const RoadEdge& e = s_roads.edges[size_t(at->edge)];
+			for (const int node : {e.a, e.b})
+				if (s_junction[size_t(node)])
+					at->junction = std::min(at->junction, std::hypot(x - s_roads.nodes[2 * size_t(node)], z - s_roads.nodes[2 * size_t(node) + 1]));
+		}
+	}
 	return r.cover;
 }
 
@@ -1072,6 +1093,7 @@ void worldUnload()
 	s_places.clear();
 	s_roads = {};
 	s_shapes.clear();
+	s_junction.clear();
 	s_segs.clear();
 	s_cellFirst.clear();
 	s_cellSegs.clear();

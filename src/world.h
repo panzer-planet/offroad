@@ -2,6 +2,7 @@
 
 #include "sim.h"
 
+#include <cfloat>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -89,7 +90,17 @@ Surface worldSurface(float x, float z, bool roads = true);
 // 0..1 how much of a spacing-wide footprint round (x, z) is road surface: at 1 m, 1 on the road and 0 off
 // it; wider footprints (coarse LODs) reach spacing / 2 past the edge with the road's share. surface, if
 // given, gets that road's. Roads stage 2 (PLAN.md): worldHeight carves the roads into the ground.
-float worldRoad(float x, float z, float spacing, Surface* surface = nullptr);
+// at, if given, gets the road whose edge is nearest (the most inside one where they overlap) within
+// reach of its batter: the terrain draws its lanes and markings from it (roads stage 3).
+struct RoadPoint
+{
+	int edge = -1;      // worldRoads().edges index, -1 if none in reach
+	float across = 0.0f; // m from the centreline, + on the left of travel (a -> b)
+	float along = 0.0f;  // m from the edge's a end
+	float half = 0.0f;   // m: the flat road either side (lanes and shoulders)
+	float junction = FLT_MAX; // m to the nearer of its ends where 3+ edges meet
+};
+float worldRoad(float x, float z, float spacing, Surface* surface = nullptr, RoadPoint* at = nullptr);
 // Metres above sea level (the testground sits at 0) and 0..1 how much water drains past (x, z):
 // 0 on ridges, ~0.5 at a small stream, 1 at a river; from the DEM flow accumulation.
 float worldAltitude(float x, float z);
