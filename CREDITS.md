@@ -59,6 +59,13 @@ reworked in Blender and exported to `assets/models/foliage/`:
 Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb, shrub_rooibos.glb,
 shrub_searsia.glb, restio.glb and protea_coastal.glb (the bush and the scrub mound).
 
+## Map data
+
+Place names and fuel stations (`assets/maps/*/places.json`, from `tools/import_places.py` via the
+[Overpass API](https://overpass-api.de)): © [OpenStreetMap](https://www.openstreetmap.org/copyright)
+contributors, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
+The Tab map shows "© OpenStreetMap contributors" in its corner.
+
 ## Elevation data
 
 - **Sani Pass** (`assets/maps/sani/`): Copernicus DEM GLO-30, resampled by `tools/import_dem.py`.

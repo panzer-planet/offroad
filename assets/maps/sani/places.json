@@ -1,0 +1,17 @@
+[
+{"name": "Sani Pass", "kind": "pass", "rank": 0, "x": 7, "z": 45},
+{"name": "kaNtuba Peak", "kind": "peak", "rank": 1, "x": -603, "z": 7635, "ele": 3366},
+{"name": "Mqatsheni", "kind": "peak", "rank": 1, "x": -1806, "z": 3499, "ele": 3276},
+{"name": "Hodgson's Peaks", "kind": "peak", "rank": 1, "x": 155, "z": -4303, "ele": 3257},
+{"name": "Thaba Phinong (Bitso-Lebe)", "kind": "peak", "rank": 2, "x": -3591, "z": 2098, "ele": 3126},
+{"name": "Magaung", "kind": "peak", "rank": 2, "x": -2391, "z": 5590, "ele": 3106},
+{"name": "kaNtuba Buttress", "kind": "peak", "rank": 2, "x": -1648, "z": 7594, "ele": 3044},
+{"name": "Twelve Apostles", "kind": "peak", "rank": 2, "x": -1796, "z": 249, "ele": 2913},
+{"name": "Minaret", "kind": "peak", "rank": 2, "x": 640, "z": -6638, "ele": 2906},
+{"name": "The Block", "kind": "peak", "rank": 2, "x": 2434, "z": -5637, "ele": 2885},
+{"name": "Sandleni Pinacle", "kind": "peak", "rank": 2, "x": 6908, "z": -7815, "ele": 2860},
+{"name": "The Hub", "kind": "peak", "rank": 2, "x": -4325, "z": -4430, "ele": 2557},
+{"name": "Kotisephola Pass", "kind": "pass", "rank": 2, "x": 6348, "z": 8002},
+{"name": "Sandleni Pass", "kind": "pass", "rank": 2, "x": 6358, "z": -6986},
+{"name": "Sani Flats", "kind": "area", "rank": 2, "x": 2231, "z": 2582}
+]

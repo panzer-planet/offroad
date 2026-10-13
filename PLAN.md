@@ -226,6 +226,19 @@ Gaps:
   measurable (cape Medium 60 fps GPU 8.9 ms, High 30 / 17.1 ms, map open and zooming: no spikes).
   Skipped: sharp close-ups (32 m texels on the cape), the proving boulders, gravel's colour (grey; the
   pad looks cream in the game).
+- Place names and fuel (2026-10-13): `tools/import_places.py <map>` asks Overpass once per map (cached in
+  `.cache/places/`) and writes `places.json` {name, kind, rank, x, z, ele} in import_dem.py's projection:
+  cities/towns, hand-picked suburbs, peaks, capes, bays, islands, passes (KEEP/RENAME per map in the
+  tool), then every `amenity=fuel` (brand + name, "Fuel" if neither) for refuelling. Cape 68 names + 460
+  pumps, Sani 15 names, no pumps (Himeville, Underberg, Mokhotlong, Thabana Ntlenyana are off the 16 km
+  square). `worldLoad` reads it (`worldPlaces()`). Tab map: rank <= 1 on the whole map, 2 under 40 km,
+  3 under 20 km; greedy declutter in file order (most important first, a label skipped if its box hits one
+  drawn); towns dot + white, peaks triangle + name + height, bays blue, capes/passes yellow dot, islands
+  and areas text only; pumps an icon under 17 km across (never decluttered), with names under 4.5 km.
+  Minimap: towns/peaks/passes/capes, rank 0 / 1 / 3 at map / 25 km / 8 km, pumps at 8 km and under, text
+  upright. "(c) OpenStreetMap contributors" in the Tab map's corner. Cost: none measurable (cape Medium
+  60 fps GPU 8.9 ms vs 9.1 without, High 30 / 17.0 ms; map open and zooming: no spikes).
+  Skipped: italic for water (one font), bays as areas (the label node or the relation's centre).
 - World-edge handling: a soft wall or turn-back at the map edge.
 
 ### Stage 7 (stretch, separate approval)
