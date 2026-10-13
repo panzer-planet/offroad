@@ -138,7 +138,6 @@ tests/vehicle_test.cpp  # headless, no bgfx
 | M5 ✅ | Surface materials (rock/gravel/mud/sand), tire pressure | Same hill: easy on rock, hard in mud, airing down helps in sand. |
 | M6 ✅ | Visuals pass: real truck mesh, shadows, dust particles, sound | Looks like a game, not a debug view. |
 | M7 | Vast real-world maps: DEM terrain, streaming, variable LOD (see below) | Drive 8 km across Sani Pass at 60 fps with no holes, pops or hitches. |
-| M8 | Drive anywhere: paged real-world regions, then the world (see below) | Drive Cape Point to Ceres (~150 km) without a loading screen, seam, hitch or wobble. |
 
 ## Validating "accurate"
 
@@ -359,7 +358,6 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
   still one ~1.6 s step on the cape).
 - **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
-- **M8 drive anywhere:** stage 1 (a paged Western Cape region), see below.
 - **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
@@ -448,7 +446,26 @@ Gaps:
   Open: the impostor shader lights brighter than the card meshes (scrub/protea atlases darkened 25% to
   match); the scrub's colours are the protea scan's, an erica/Leucadendron would vary it.
 
-## M8: drive anywhere (plan, 2026-10-13)
+## Deliberately deferred
+
+- Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
+  after M5 if mud feels flat.
+- Winch, tire flex/visual deformation, damage, multiple vehicles, multiplayer, menus.
+- Full terramechanics (Bekker-Wong with shear) — only if simple sinkage drag feels wrong.
+
+## Risks
+
+- **Low-speed tire stability** is the hardest problem here; budget real time for M3.
+- **Solid-axle constraint stiffness** in Jolt at 1 kHz — if links go soft, fall back to a
+  custom axle-as-generalized-coordinate model (articulation angle as one DOF).
+- **bgfx shader workflow** (`$input/$output` varyings, `shaderc` per backend) has a learning
+  curve; get it right in M0 so it never bites again.
+
+## Ideas
+
+Not committed to; parked here until wanted.
+
+### Drive anywhere (sketched 2026-10-13, not on the roadmap)
 
 Requested: "if the player drives to the edge of the map it could load in the next area from geospatial
 data automatically so you could effectively drive around the whole world". Viable: the precision
@@ -456,7 +473,7 @@ data automatically so you could effectively drive around the whole world". Viabl
 all sampled from `worldHeight`) are built. Missing: data in pages instead of one map, recentring the
 coordinates as you go, derived data (sea, wetness, biome) without a whole-map pass, and fetching.
 
-### Decisions
+#### Decisions
 - **Regions, then the world.** A region is a few hundred km square in ONE conformal projection
   (transverse Mercator about its centre: scale error < 0.1 % at 200 km, so no seams between pages and
   no curvature fix inside it). The whole world is regions handed over at their overlap (stage 6), not a
@@ -480,7 +497,7 @@ coordinates as you go, derived data (sea, wetness, biome) without a whole-map pa
   that are deleted after the build.
 - **Biome per region first** (one biome.json, as maps have now); land-cover-driven biomes later.
 
-### Stages
+#### Stages
 1. **Region importer.** `tools/import_region.py <name> <lat> <lon> <size_km> [--sea] [--rainfall]`:
    GLO-30 tiles -> one TM grid -> sea/seabed (as `--sea` now) -> flow accumulation -> pages + overview +
    region.json. First region `wcape`: 192 km centred (-33.70, 19.00): Cape Point to Ceres, Worcester and
@@ -506,24 +523,9 @@ coordinates as you go, derived data (sea, wetness, biome) without a whole-map pa
    needs a plant library per climate (desert, forest, tundra...) — the real limit, content not code.
    Seabed from GEBCO. OSM roads streamed per page (M7 stage 7) fit the same pages.
 
-### Risks
+#### Risks
 - Things that assume one map with fixed bounds (map image, edge wall, scenery cell indices, the
   procedural maps sharing the code path): grep `worldMap().size` before stage 2.
 - The flow-accumulation wetness is global; per-region is fine, cross-region rivers will be cut at the
   handover (stage 6).
 - Disk: a whole country is GBs. Keep only the pages near the truck once fetching exists.
-
-## Deliberately deferred
-
-- Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
-  after M5 if mud feels flat.
-- Winch, tire flex/visual deformation, damage, multiple vehicles, multiplayer, menus.
-- Full terramechanics (Bekker-Wong with shear) — only if simple sinkage drag feels wrong.
-
-## Risks
-
-- **Low-speed tire stability** is the hardest problem here; budget real time for M3.
-- **Solid-axle constraint stiffness** in Jolt at 1 kHz — if links go soft, fall back to a
-  custom axle-as-generalized-coordinate model (articulation angle as one DOF).
-- **bgfx shader workflow** (`$input/$output` varyings, `shaderc` per backend) has a learning
-  curve; get it right in M0 so it never bites again.
