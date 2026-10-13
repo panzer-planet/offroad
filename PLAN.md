@@ -351,7 +351,7 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
   still one ~1.6 s step on the cape).
 - **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
-- **Dust:** blended billboards are costly on the MSAA float target (see Cape Peninsula gaps).
+- **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
 
@@ -398,8 +398,9 @@ Gaps:
   1.75 m), one displacement share for every body box. Intake heights unverified.
 - Texture coordinates are float map position: ~1 mm steps 30 km out (fine for 1-2 m repeats).
 - Found on the way: dust billboards blend into the same MSAA float target; heavy sand dust (TC spinning)
-  dropped Medium to 30 fps and High to 11 fps. Not fixed for dry ground (alpha to coverage or a
-  half-resolution particle target would).
+  dropped Medium to 30 fps and High to 11 fps. Fixed (2026-10-13) by capping puffs at 40/s a wheel,
+  each as opaque as the puffs it stands for: LC79 stuck spinning on the beach, Medium 33 -> 58 fps
+  (GPU 25 -> 11 ms), High 20 -> 30 fps capped (GPU 40 -> 17 ms); same cloud to the eye.
 
 ### Fynbos (content, a second agent in parallel)
 - Per-map biome: `assets/maps/<name>/biome.json` overriding `assets/scenery/biome.json` (Sani keeps
