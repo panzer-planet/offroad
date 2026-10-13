@@ -476,7 +476,7 @@ torque x rpm, payload as real mass and centre of gravity, tyre pressure, surface
 
 ### Time: real, Flight Simulator style (not ETS's 1:20 map and ~15x clock)
 The maps are real 1:1 terrain, so time stays 1:1 by default and the player sets the pacing:
-- **Autopilot on roads** (the user's idea): the existing pure-pursuit follower (`courseAutopilot`)
+- **Autopilot on roads** (the user's idea; parked 2026-10-13, risky hands-off: a puncture with nobody driving): the existing pure-pursuit follower (`courseAutopilot`)
   on a road polyline, so tar and gravel transit can be handed over and off-road is always hands-on.
   It drops out and wakes you at junctions you didn't plan through, low fuel, a fault or anything in
   the way. Needs roads: OSM (M7 stage 7) becomes part of this direction.
