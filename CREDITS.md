@@ -37,15 +37,27 @@ and exported to `assets/models/foliage/`:
 | tree_syringa.glb | [Tree Small 02](https://polyhaven.com/a/tree_small_02) (*Burkea africana*, wild syringa) | Rico Cilliers |
 | boulder_karoo.glb | [Namaqualand Boulder 03](https://polyhaven.com/a/namaqualand_boulder_03) | Dario Barresi, Jenelle van Heerden |
 | grass_tuft.glb | [Grass Medium 02](https://polyhaven.com/a/grass_medium_02) (one tuft) | Rico Cilliers |
-| tussock.glb | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (three tall tufts, mixed with its dry map) | Rico Cilliers, Rob Tuytel |
 | shrub_rooibos.glb | [Wild Rooibos Bush](https://polyhaven.com/a/wild_rooibos_bush) (variant c, plus a decimated far version) | James Ray Cock, Jenelle van Heerden |
 | rock_namaqua.glb | [Namaqualand Boulder 02](https://polyhaven.com/a/namaqualand_boulder_02) (decimated to 1.5k faces) | Greg Zaal, Rico Cilliers |
 | aloe_quiver.glb | [Quiver Tree 02](https://polyhaven.com/a/quiver_tree_02) (decimated to 2.5k triangles, stands in for the pass's aloes) | Dario Barresi, Rico Cilliers |
 | shrub_searsia.glb | [Searsia Lucida](https://polyhaven.com/a/searsia_lucida) (variant b: 14% of the leaves as 2x cards, wood decimated, plus a far version; the Cape's fynbos) | James Ray Cock, Jenelle van Heerden |
 | rock_sandstone.glb | [Namaqualand Boulder 05](https://polyhaven.com/a/namaqualand_boulder_05) (decimated to 1.5k faces, tinted grey for the Cape's sandstone) | Jenelle van Heerden, Dario Barresi |
 
-Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb, shrub_rooibos.glb and
-shrub_searsia.glb.
+From [Sketchfab](https://sketchfab.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+reworked in Blender and exported to `assets/models/foliage/`:
+
+- **Reed Plants Pack** by [Nicholas-3D](https://sketchfab.com/Nicholas-3D), from
+  [Sketchfab](https://sketchfab.com/3d-models/bc77ea5218e44f2dbc23b2a4aef0c898). File: `restio.glb`, the
+  Cape's restios: the five reeds stretched thin and gathered into a 12-stem clump (2.1k triangles) and a
+  5-stem far version (0.9k), stems decimated, textures cut to 512/256.
+- **Protea 3D** by [adammichaelwilson](https://sketchfab.com/adammichaelwilson), from
+  [Sketchfab](https://sketchfab.com/3d-models/b2621d1c54bc44d68c3f1539777c0515). File: `protea_coastal.glb`,
+  the coastal bush: the 853k-triangle scan (ground removed) rendered into a 1k atlas and rebuilt as
+  leaf-clump cards (2.2k triangles, and a 0.5k far version), plus a 92-triangle knee-high mound of the same
+  cards for the fynbos scrub.
+
+Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb, shrub_rooibos.glb,
+shrub_searsia.glb, restio.glb and protea_coastal.glb (the bush and the scrub mound).
 
 ## Elevation data
 
