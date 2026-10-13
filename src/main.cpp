@@ -154,6 +154,7 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
+	renderSetAtmosphere(skyAtmosphere(1.0f)); // the title's sky; the map's own haze once it's loaded
 	simInit();
 	glfwSetScrollCallback(window, onScroll);
 	uiInit(window, (OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
@@ -176,9 +177,10 @@ int main(int argc, char** argv)
 				renderResize(width, height);
 				uiSetRenderSize(width, height);
 			}
-			renderSetOptions(settings().vsync, settings().antiAliasing, 0);
+			renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane());
 			Lighting lighting;
-			skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), lighting);
+			skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), 2000.0f,
+				lighting);
 			renderSetLighting(lighting);
 			const float eye[3] = {0.0f, 0.0f, 0.0f}, at[3] = {1.0f, 0.25f, 0.0f};
 			renderBeginFrame(width, height, eye, at, eye);
@@ -218,6 +220,7 @@ int main(int argc, char** argv)
 		return 1;
 	loadingStep(0.1f);
 	MapInfo map = worldMap();
+	renderSetAtmosphere(skyAtmosphere(map.haze));
 	const bool proving = std::strcmp(map.name, "proving") == 0;
 	bool course = !map.real && !proving; // the testground circuit, its markers and the autopilot
 	if (customSpawn) {
@@ -477,7 +480,7 @@ int main(int argc, char** argv)
 		int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
 		if (const char* forced = std::getenv("OFFROAD_CASCADES")) // for measuring
 			cascades = std::clamp(std::atoi(forced), 0, kMaxCascades);
-		renderSetOptions(gs.vsync, gs.antiAliasing, cascades);
+		renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane());
 		worldSetRangeFactor(settingsTerrainRange());
 		scenerySetDetail(settingsFoliageScale());
 		float grassRange, grassDensity;
@@ -778,7 +781,7 @@ int main(int argc, char** argv)
 		// HH:MM" in the map's local time, for screenshots).
 		const SkyBodies sky = skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, map.lon), map.lat, map.lon);
 		Lighting lighting;
-		skyLighting(sky, lighting);
+		skyLighting(sky, eye[1] + map.altitude, lighting);
 		// Eye adaptation: exposure eases towards the sky model's in log space, quickly when it gets
 		// brighter (the eye stops down in a second or so), slowly into the dark.
 		// ponytail: metered from the sky model, not the image, so it ignores the headlights and a
@@ -786,7 +789,6 @@ int main(int argc, char** argv)
 		exposure = exposure > 0.0f ? exposure * std::pow(lighting.exposure / exposure, 1.0f - std::exp(-frameDt
 			/ (lighting.exposure < exposure ? 0.7f : 3.0f))) : lighting.exposure;
 		lighting.exposure = exposure;
-		lighting.fogDensity = settingsFogDensity();
 		renderSetLighting(lighting);
 		{
 			float lamps[2][3];

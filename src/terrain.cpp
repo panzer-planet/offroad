@@ -152,10 +152,24 @@ static void buildNode(Node& n)
 			const float across = worldMap().driveLeft ? rp.across : -rp.across;
 			const int16_t frame[2] = {int16_t(std::lround(std::clamp(across * 100.0f, -32767.0f, 32767.0f))),
 				int16_t(std::lround(std::fmod(rp.along, kRoadAlongWrap) * 10.0f))};
+			// Sky visibility, for the ambient (PLAN.md graphics 2): in 8 directions the horizon, the steepest rise to
+			// 4 samples out to 540 m, and the cosine-weighted share of the sky above it, 1 - sin^2. Carried as the
+			// normal's length (fs_terrain), the vertex having no spare bytes. By position only, so every level agrees.
+			// ponytail: the share level ground would see, whatever this one's tilt; the horizons themselves would
+			// also shadow hills past the cascades at a low sun, but 8 of them don't fit.
+			float sky = 0.0f;
+			for (int k = 0; k < 8; ++k) {
+				static const float kDirs[8][2] = {{1.0f, 0.0f}, {0.7071f, 0.7071f}, {0.0f, 1.0f}, {-0.7071f, 0.7071f}, {-1.0f, 0.0f},
+					{-0.7071f, -0.7071f}, {0.0f, -1.0f}, {0.7071f, -0.7071f}};
+				float rise = 0.0f; // tan of the horizon
+				for (float r : {20.0f, 60.0f, 180.0f, 540.0f})
+					rise = std::max(rise, (worldHeight(x + kDirs[k][0] * r, z + kDirs[k][1] * r, 0.25f * r) - hb(i, j)) / r);
+				sky += 0.125f / (1.0f + rise * rise);
+			}
 			auto snorm = [](float v) { return int16_t(std::lround(v * 32767.0f)); };
 			// Relative to the node's corner (drawn with it as the model translation): small numbers on the GPU.
-			verts->push_back({x - x0, hb(i, j), z - z0, {snorm(-dx / len), snorm(1.0f / len), snorm(-dz / len), 0}, packed, packed2,
-				parentY, {frame[0], frame[1]}, road});
+			verts->push_back({x - x0, hb(i, j), z - z0, {snorm(-dx / len * sky), snorm(sky / len), snorm(-dz / len * sky), 0}, packed,
+				packed2, parentY, {frame[0], frame[1]}, road});
 		}
 	}
 	// Skirt: the edge vertices again, dropped by a couple of cells, hiding cracks while a neighbour

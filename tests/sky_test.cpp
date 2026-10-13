@@ -90,8 +90,17 @@ int main()
 		gmtime_r(&local, &tm);
 		check(tm.tm_hour == 7 && tm.tm_min == 0, "fixed hour 07:00 local", float(tm.tm_hour));
 	}
-	// The sky model at the old fixed sun (58 degrees up) keeps the old midday look; night is dark.
+	// The atmosphere: the air reddens and dims a low sun; the sky model keeps the old midday sun and
+	// exposure, lights faces from the sky more than from the ground, and goes dark at night.
 	{
+		auto lum = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+		const float zenith[3] = {0.0f, 1.0f, 0.0f}, horizon[3] = {1.0f, 0.02f, 0.0f};
+		float tz[3], th[3];
+		skyTransmittance(0.0f, zenith, tz);
+		skyTransmittance(0.0f, horizon, th);
+		check(tz[0] > th[0] && tz[2] > th[2] && tz[2] > 0.7f, "transmittance: zenith (blue) > 1 degree up", tz[2]);
+		check(th[2] / th[0] < 0.5f * tz[2] / tz[0], "transmittance: low sun reddened (blue / red at 1 degree)", th[2] / th[0]);
+
 		SkyBodies b{};
 		const float day[3] = {0.424f, 0.848f, 0.318f}; // the old fixed sun, normalised
 		std::copy(day, day + 3, b.sun);
@@ -99,18 +108,49 @@ int main()
 		b.moon[1] = -1.0f;
 		b.moonElevation = -90.0f;
 		Lighting l;
-		skyLighting(b, l);
-		const Lighting old;
+		skyLighting(b, 0.0f, l);
+		const float oldSun[3] = {1.0f, 0.95f, 0.85f};
 		float worst = 0.0f;
 		for (int c = 0; c < 3; ++c)
-			for (const auto& [a, o] : {std::pair{l.sunColor, old.sunColor}, {l.sunGlow, old.sunGlow}, {l.skyZenith, old.skyZenith},
-					 {l.skyHorizon, old.skyHorizon}, {l.ambientSky, old.ambientSky}, {l.ambientGround, old.ambientGround}})
-				worst = std::max(worst, std::abs(a[c] - o[c]));
-		check(worst < 0.01f && std::abs(l.exposure - 1.0f) < 0.01f, "midday sky = the old fixed look (worst channel off)", worst);
+			worst = std::max(worst, std::abs(l.sunColor[c] - oldSun[c]));
+		const float ground = (lum(l.sunColor) * day[1] + 0.2126f * (l.ambient[0][0] + l.ambient[0][2]) + 0.7152f * (l.ambient[1][0]
+			+ l.ambient[1][2]) + 0.0722f * (l.ambient[2][0] + l.ambient[2][2])) * l.exposure;
+		check(worst < 0.02f && std::abs(ground - 1.3f) < 0.01f, "midday sun = the old colour, sunlit ground as bright (worst off)", worst);
+		auto ambient = [&](float x, float y, float z) {
+			float out[3];
+			for (int c = 0; c < 3; ++c)
+				out[c] = l.ambient[c][0] + l.ambient[c][1] * x + l.ambient[c][2] * y + l.ambient[c][3] * z;
+			return lum(out);
+		};
+		const float up = ambient(0, 1, 0), side = ambient(-day[2], 0, day[0]), down = ambient(0, -1, 0);
+		std::printf("     ambient up %.3f side %.3f down %.3f; rgb up %.3f %.3f %.3f\n", up, side, down, l.ambient[0][0] + l.ambient[0][2],
+			l.ambient[1][0] + l.ambient[1][2], l.ambient[2][0] + l.ambient[2][2]);
+		check(up > side && side > down && down > 0.0f, "noon ambient: up > side > down > 0 (up / down)", up / down);
+		check(l.ambient[2][0] + l.ambient[2][2] > l.ambient[0][0] + l.ambient[0][2], "noon ambient from above is blue (b > r)", 0.0f);
+		float sky[3], low[3];
+		skyRadiance(0.0f, zenith, b.sun, sky);
+		const float zenithLum = lum(sky) * l.skyGain[1];
+		check(sky[2] > sky[1] && sky[1] > sky[0] && zenithLum > 0.03f && zenithLum < 0.3f, "noon zenith blue, 0.03-0.3 (luminance)", zenithLum);
+		float altSky[3];
+		skyRadiance(2900.0f, zenith, b.sun, altSky);
+		check(lum(altSky) < lum(sky), "zenith darker from Sani Top's 2900 m (vs sea level)", lum(altSky) / lum(sky));
+
+		// Sunset, looking towards the sun along the horizon: warm, and still bright enough to see by.
+		const float setting[3] = {0.0f, std::sin(1.0f * 3.14159265f / 180.0f), std::cos(1.0f * 3.14159265f / 180.0f)};
+		std::copy(setting, setting + 3, b.sun);
+		b.sunElevation = 1.0f;
+		skyLighting(b, 0.0f, l);
+		const float towards[3] = {0.0f, 0.03f, 1.0f};
+		skyRadiance(0.0f, towards, b.sun, low);
+		check(low[0] > low[2], "sunset horizon towards the sun is warm (r / b)", low[0] / low[2]);
+		check(l.sunColor[0] > 2.0f * l.sunColor[2], "setting sun is red (r / b)", l.sunColor[0] / l.sunColor[2]);
+		check(l.exposure > 4.0f && l.exposure <= 48.0f, "sunset exposure: up to 5.6 stops in the twilight", l.exposure);
+
 		b.sunElevation = -30.0f;
 		b.sun[1] = -0.5f;
-		skyLighting(b, l);
-		check(l.ambientSky[1] < 0.003f && l.sunColor[1] == 0.0f, "moonless night: near-black ambient, no key light", l.ambientSky[1]);
+		skyLighting(b, 0.0f, l);
+		check(l.ambient[1][0] + l.ambient[1][2] < 0.003f && l.sunColor[1] == 0.0f, "moonless night: near-black ambient, no key light",
+			l.ambient[1][0] + l.ambient[1][2]);
 		check(l.exposure <= 8.0f, "night exposure lifts at most 3 stops", l.exposure);
 	}
 	std::printf("%d failure(s)\n", s_failures);

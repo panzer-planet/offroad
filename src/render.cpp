@@ -1,4 +1,5 @@
 #include "render.h"
+#include "sky.h"
 
 #include <bimg/bimg.h>
 #include <bimg/decode.h>
@@ -31,6 +32,8 @@
 #include <generated/shaders/spirv/fs_tonemap.sc.bin.h>
 #include <generated/shaders/spirv/vs_water.sc.bin.h>
 #include <generated/shaders/spirv/fs_water.sc.bin.h>
+#include <generated/shaders/spirv/fs_skyview.sc.bin.h>
+#include <generated/shaders/spirv/fs_aerial.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -53,6 +56,8 @@
 #include <generated/shaders/glsl/fs_tonemap.sc.bin.h>
 #include <generated/shaders/glsl/vs_water.sc.bin.h>
 #include <generated/shaders/glsl/fs_water.sc.bin.h>
+#include <generated/shaders/glsl/fs_skyview.sc.bin.h>
+#include <generated/shaders/glsl/fs_aerial.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -75,6 +80,8 @@
 #include <generated/shaders/essl/fs_tonemap.sc.bin.h>
 #include <generated/shaders/essl/vs_water.sc.bin.h>
 #include <generated/shaders/essl/fs_water.sc.bin.h>
+#include <generated/shaders/essl/fs_skyview.sc.bin.h>
+#include <generated/shaders/essl/fs_aerial.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -98,6 +105,8 @@
 #	include <generated/shaders/metal/fs_tonemap.sc.bin.h>
 #	include <generated/shaders/metal/vs_water.sc.bin.h>
 #	include <generated/shaders/metal/fs_water.sc.bin.h>
+#	include <generated/shaders/metal/fs_skyview.sc.bin.h>
+#	include <generated/shaders/metal/fs_aerial.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -121,6 +130,8 @@
 #	include <generated/shaders/dxbc/fs_tonemap.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_water.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_water.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_skyview.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_aerial.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -143,6 +154,8 @@
 #	include <generated/shaders/dxil/fs_tonemap.sc.bin.h>
 #	include <generated/shaders/dxil/vs_water.sc.bin.h>
 #	include <generated/shaders/dxil/fs_water.sc.bin.h>
+#	include <generated/shaders/dxil/fs_skyview.sc.bin.h>
+#	include <generated/shaders/dxil/fs_aerial.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -180,6 +193,8 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_tonemap),
 	BGFX_EMBEDDED_SHADER(vs_water),
 	BGFX_EMBEDDED_SHADER(fs_water),
+	BGFX_EMBEDDED_SHADER(fs_skyview),
+	BGFX_EMBEDDED_SHADER(fs_aerial),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -188,6 +203,8 @@ static const bgfx::EmbeddedShader kShaders[] = {
 constexpr bgfx::ViewId kImguiView = 1;
 constexpr bgfx::ViewId kShadowView = 2; // cascade i is view kShadowView + i, drawn first (setViewOrder)
 constexpr bgfx::ViewId kTonemapView = 5; // the scene's float target onto the screen, before the UI
+constexpr bgfx::ViewId kSkyViewView = 6, kAerialView = 7; // the atmosphere's tables, first of all
+constexpr uint16_t kSkyViewW = 192, kSkyViewH = 108, kAerialW = 1024, kAerialH = 32; // atmosphere.sh's sizes
 constexpr uint16_t kShadowSize = 2048;  // texels per cascade
 // Cascade ends (m from the eye) per cascade count; each blends into the next over its last 10 %.
 constexpr float kSplits[kMaxCascades + 1][kMaxCascades] = {{}, {150.0f}, {30.0f, 150.0f}, {25.0f, 120.0f, 600.0f}};
@@ -230,6 +247,15 @@ static bgfx::TextureHandle s_hdrColor; // its colour, kept: bgfx::getTexture(s_h
 static bgfx::ProgramHandle s_tonemapProgram;
 static bgfx::UniformHandle s_hdrSampler, s_tonemapUniform;
 static Mesh s_fullscreen; // one triangle covering the screen in clip space
+// The atmosphere (sky.h): the CPU's two tables, and the sky view and aerial perspective tables rendered
+// from them as the sun and the eye move (fs_skyview, fs_aerial; their textures kept, as s_hdrColor).
+static bgfx::TextureHandle s_transmittance = BGFX_INVALID_HANDLE, s_multiScatter = BGFX_INVALID_HANDLE;
+static bgfx::FrameBufferHandle s_skyViewFb = BGFX_INVALID_HANDLE, s_aerialFb = BGFX_INVALID_HANDLE;
+static bgfx::TextureHandle s_skyView, s_aerial;
+static bgfx::ProgramHandle s_skyViewProgram, s_aerialProgram;
+static bgfx::UniformHandle s_atmosUniform, s_tableSamplers[4]; // s_transmittance, s_multiScatter, s_skyView, s_aerial
+static float s_farPlane = 24000.0f; // m, also the aerial perspective table's reach
+static float s_tablesFor[2][4];     // the u_atmos they were last drawn with (zero: never, or lost in a reset)
 static bgfx::VertexLayout s_billboardLayout;
 static bgfx::ProgramHandle s_billboardProgram;
 static float s_view[16]; // this frame's camera, for facing billboards at it
@@ -319,6 +345,17 @@ static void createTargets()
 	s_hdrColor = targets[0];
 	bgfx::setViewFrameBuffer(0, s_hdr);
 
+	for (bgfx::FrameBufferHandle fb : {s_skyViewFb, s_aerialFb})
+		if (bgfx::isValid(fb))
+			bgfx::destroy(fb);
+	s_skyView = bgfx::createTexture2D(kSkyViewW, kSkyViewH, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | BGFX_SAMPLER_UVW_CLAMP);
+	s_aerial = bgfx::createTexture2D(kAerialW, kAerialH, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | BGFX_SAMPLER_UVW_CLAMP);
+	s_skyViewFb = bgfx::createFrameBuffer(1, &s_skyView, true);
+	s_aerialFb = bgfx::createFrameBuffer(1, &s_aerial, true);
+	bgfx::setViewFrameBuffer(kSkyViewView, s_skyViewFb);
+	bgfx::setViewFrameBuffer(kAerialView, s_aerialFb);
+	s_tablesFor[0][2] = 0.0f;
+
 	for (int i = 0; i < kMaxCascades; ++i) {
 		if (bgfx::isValid(s_shadowMaps[i]))
 			bgfx::destroy(s_shadowMaps[i]);
@@ -405,6 +442,20 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		true);
 	s_hdrSampler = bgfx::createUniform("s_hdr", bgfx::UniformType::Sampler);
 	s_tonemapUniform = bgfx::createUniform("u_tonemap", bgfx::UniformType::Vec4);
+	s_skyViewProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_skyview"),
+		true);
+	s_aerialProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_aerial"),
+		true);
+	s_atmosUniform = bgfx::createUniform("u_atmos", bgfx::UniformType::Vec4, 2);
+	static const char* const kTableNames[4] = {"s_transmittance", "s_multiScatter", "s_skyView", "s_aerial"};
+	for (int i = 0; i < 4; ++i)
+		s_tableSamplers[i] = bgfx::createUniform(kTableNames[i], bgfx::UniformType::Sampler);
+	bgfx::setViewRect(kSkyViewView, 0, 0, kSkyViewW, kSkyViewH);
+	bgfx::setViewRect(kAerialView, 0, 0, kAerialW, kAerialH);
 	createTargets();
 	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 10);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
@@ -495,10 +546,10 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_water"),
 		true);
 	{
-		// The sea round the eye out past the far plane: a 33 x 33 grid, cells growing with the square of
-		// the distance (~120 m by the eye), so the interpolated positions stay fine where it's looked at.
-		constexpr int kN = 32;
-		constexpr float kReach = 30000.0f;
+		// The sea round the eye out past the far plane: a 49 x 49 grid, cells growing with the square of
+		// the distance (~140 m by the eye), so the interpolated positions stay fine where it's looked at.
+		constexpr int kN = 48;
+		constexpr float kReach = 80000.0f; // the farthest view distance (settings.cpp)
 		std::vector<Vertex> verts;
 		std::vector<uint32_t> indices;
 		for (int j = 0; j <= kN; ++j)
@@ -519,8 +570,8 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 			{0.5f, 1.0f, 0.0f, 0, 1, 0, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f, 0, 1, 0, 0.0f, 0.0f}};
 		s_card = meshCreateTextured(card, {0, 1, 2, 0, 2, 3});
 	}
-	const bgfx::ViewId order[] = {kShadowView, kShadowView + 1, kShadowView + 2, 0, kTonemapView, kImguiView};
-	bgfx::setViewOrder(0, 6, order);
+	const bgfx::ViewId order[] = {kSkyViewView, kAerialView, kShadowView, kShadowView + 1, kShadowView + 2, 0, kTonemapView, kImguiView};
+	bgfx::setViewOrder(0, 8, order);
 	return true;
 }
 
@@ -549,6 +600,16 @@ void renderShutdown()
 	bgfx::destroy(s_metalRough);
 	meshDestroy(s_skyDome);
 	meshDestroy(s_fullscreen);
+	for (bgfx::TextureHandle t : {s_transmittance, s_multiScatter})
+		if (bgfx::isValid(t))
+			bgfx::destroy(t);
+	bgfx::destroy(s_skyViewFb);
+	bgfx::destroy(s_aerialFb);
+	bgfx::destroy(s_skyViewProgram);
+	bgfx::destroy(s_aerialProgram);
+	bgfx::destroy(s_atmosUniform);
+	for (bgfx::UniformHandle u : s_tableSamplers)
+		bgfx::destroy(u);
 	bgfx::destroy(s_hdr);
 	bgfx::destroy(s_tonemapProgram);
 	bgfx::destroy(s_hdrSampler);
@@ -585,13 +646,30 @@ void renderSetLighting(const Lighting& lighting)
 	s_light = lighting;
 }
 
+void renderSetAtmosphere(const Atmosphere& atmosphere)
+{
+	// Half floats; the transmittance table holds optical depth, which they keep precise.
+	auto upload = [](bgfx::TextureHandle& texture, const std::vector<float>& data, int w, int h) {
+		if (bgfx::isValid(texture))
+			bgfx::destroy(texture);
+		const bgfx::Memory* mem = bgfx::alloc(uint32_t(data.size() * sizeof(uint16_t)));
+		uint16_t* half = reinterpret_cast<uint16_t*>(mem->data);
+		for (size_t i = 0; i < data.size(); ++i)
+			half[i] = bx::halfFromFloat(data[i]);
+		texture = bgfx::createTexture2D(uint16_t(w), uint16_t(h), false, 1, bgfx::TextureFormat::RGBA16F, BGFX_SAMPLER_UVW_CLAMP, mem);
+	};
+	upload(s_transmittance, atmosphere.transmittance, kTransmittanceW, kTransmittanceH);
+	upload(s_multiScatter, atmosphere.multiScatter, kMultiScatterSize, kMultiScatterSize);
+}
+
 void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[3], const float up[3])
 {
 	// Halogen-warm white. Low beam: a wide spread, brightest just under the cut-off and falling off
 	// steeply downwards, so the road from 5 to 30 m is lit about evenly (as real beam patterns are
 	// shaped) rather than a blinding pool at the bumper; high beam: level, narrower, reaching further.
-	// Intensity in the lighting state's units (the midday sun is ~1).
-	const float strength = mode == 2 ? 4000.0f : mode == 1 ? 2000.0f : 0.0f;
+	// Intensity in the lighting state's units (the midday sun is ~1), the road lit through its
+	// retroreflection (lighting.sh kGroundRetro).
+	const float strength = mode == 2 ? 530.0f : mode == 1 ? 265.0f : 0.0f;
 	const float drop = mode == 2 ? 0.0f : 0.01f;
 	const float cosOuter = mode == 2 ? 0.87f : 0.77f, cosInner = mode == 2 ? 0.985f : 0.94f;
 	const float focus = mode == 2 ? 0.03f : -0.03f; // rad below the aim where the beam is full; < 0: low beam cut-off
@@ -604,8 +682,9 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 	std::copy(&spot[0][0], &spot[0][0] + 16, &s_spot[0][0]);
 }
 
-void renderSetOptions(bool vsync, int msaa, int cascades)
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane)
 {
+	s_farPlane = farPlane;
 	const uint32_t reset = vsync ? BGFX_RESET_VSYNC : 0;
 	msaa = std::clamp(msaa, 0, 3);
 	if (reset != s_reset || msaa != s_msaa) {
@@ -698,10 +777,10 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		byte(s_light.clearColor[0]) << 24 | byte(s_light.clearColor[1]) << 16 | byte(s_light.clearColor[2]) << 8 | 0xff, 0.0f, 0);
 	float view[16], proj[16], depthProj[16];
 	bx::mtxLookAt(view, eyeV, atV, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
-	bx::mtxProj(proj, 60.0f, float(width) / float(height), 0.5f, 24000.0f,
+	bx::mtxProj(proj, 60.0f, float(width) / float(height), 0.5f, s_farPlane,
 		bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
 	// Near and far swapped: reversed depth (kSceneDepthTest). Culling keeps the usual one.
-	bx::mtxProj(depthProj, 60.0f, float(width) / float(height), 24000.0f, 0.5f,
+	bx::mtxProj(depthProj, 60.0f, float(width) / float(height), s_farPlane, 0.5f,
 		bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
 	bgfx::setViewTransform(0, view, depthProj);
 	std::copy(std::begin(view), std::end(view), s_view);
@@ -710,6 +789,32 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	bx::mtxLookAt(mapView, {eye[0], eye[1], eye[2]}, {at[0], at[1], at[2]}, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
 	bx::mtxMul(s_viewProj, mapView, proj);
 	bgfx::touch(0);
+
+	// The atmosphere's tables for this sun and eye (atmosphere.sh), drawn before everything (setViewOrder)
+	// when the sun has moved (~0.01 degree), the eye climbed or sank 5 m, or the haze, gain or reach changed:
+	// ~0.3 ms on this GPU, every few seconds instead of every frame.
+	{
+		const float sunY = s_light.sun[1] / std::sqrt(s_light.sun[0] * s_light.sun[0] + s_light.sun[1] * s_light.sun[1] + s_light.sun[2] * s_light.sun[2]);
+		const float atmos[2][4] = {{std::sqrt(std::max(1.0f - sunY * sunY, 0.0f)), sunY, 6360.0f + std::max(s_light.altitude, 0.0f) / 1000.0f, s_light.haze},
+			{s_light.skyGain[0], s_light.skyGain[1], s_light.skyGain[2], s_farPlane / 1000.0f}};
+		bool stale = std::abs(atmos[0][1] - s_tablesFor[0][1]) > 2e-4f || std::abs(atmos[0][2] - s_tablesFor[0][2]) > 0.005f
+			|| atmos[0][3] != s_tablesFor[0][3] || atmos[1][3] != s_tablesFor[1][3];
+		for (int c = 0; c < 3; ++c)
+			stale = stale || std::abs(atmos[1][c] - s_tablesFor[1][c]) > 0.003f * atmos[1][c];
+		if (stale) {
+			std::copy(&atmos[0][0], &atmos[0][0] + 8, &s_tablesFor[0][0]);
+			for (const auto& [view, program] : {std::pair{kSkyViewView, s_skyViewProgram}, {kAerialView, s_aerialProgram}}) {
+				bgfx::setViewTransform(view, nullptr, nullptr);
+				bgfx::setUniform(s_atmosUniform, atmos, 2);
+				bgfx::setTexture(0, s_tableSamplers[0], s_transmittance);
+				bgfx::setTexture(1, s_tableSamplers[1], s_multiScatter);
+				bgfx::setVertexBuffer(0, s_fullscreen.vb);
+				bgfx::setIndexBuffer(s_fullscreen.ib);
+				bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+				bgfx::submit(view, program);
+			}
+		}
+	}
 
 	// Sky first: a dome centred on the eye, behind everything (no depth write).
 	float dome[16];
@@ -896,14 +1001,14 @@ static void bindLighting()
 	const float light[10][4] = {
 		{l.sunDir[0] / len, l.sunDir[1] / len, l.sunDir[2] / len, s_cascades > 0 ? 1.0f : 0.0f},
 		{l.sunColor[0], l.sunColor[1], l.sunColor[2], 0.0f},
-		{l.sunGlow[0], l.sunGlow[1], l.sunGlow[2], l.glowPower},
-		{l.skyZenith[0], l.skyZenith[1], l.skyZenith[2], l.stars},
-		{l.skyHorizon[0], l.skyHorizon[1], l.skyHorizon[2], l.sunDisc},
-		{l.ambientSky[0], l.ambientSky[1], l.ambientSky[2], 0.0f},
-		{l.ambientGround[0], l.ambientGround[1], l.ambientGround[2], 0.0f},
-		{l.fogColor[0], l.fogColor[1], l.fogColor[2], l.fogDensity},
+		{l.glow[0], l.glow[1], l.glow[2], l.glowPower},
+		{l.ambient[0][0], l.ambient[0][1], l.ambient[0][2], l.ambient[0][3]},
+		{l.ambient[1][0], l.ambient[1][1], l.ambient[1][2], l.ambient[1][3]},
+		{l.ambient[2][0], l.ambient[2][1], l.ambient[2][2], l.ambient[2][3]},
+		{l.night[0], l.night[1], l.night[2], l.stars},
 		{l.moonDir[0], l.moonDir[1], l.moonDir[2], l.moonDisc},
-		{l.sun[0], l.sun[1], l.sun[2], 0.0f}};
+		{l.sun[0], l.sun[1], l.sun[2], l.sunDisc},
+		{s_farPlane, s_farPlane, 0.0f, 0.0f}};
 	bgfx::setUniform(s_lightUniform, light, 10);
 	bgfx::setUniform(s_lightMtxUniform, s_lightMtx, kMaxCascades);
 	bgfx::setUniform(s_cascadeUniform, s_cascadeParams, kMaxCascades);
@@ -919,6 +1024,8 @@ static void bindLighting()
 	bgfx::setUniform(s_seaUniform, s_sea);
 	for (int i = 0; i < kMaxCascades; ++i)
 		bgfx::setTexture(uint8_t(7 + i), s_shadowSamplers[i], bgfx::getTexture(s_shadowMaps[i]));
+	bgfx::setTexture(10, s_tableSamplers[2], s_skyView);
+	bgfx::setTexture(11, s_tableSamplers[3], s_aerial);
 }
 
 void meshDraw(const Mesh& mesh, const float model[16], float opacity)

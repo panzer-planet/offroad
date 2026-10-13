@@ -1,16 +1,18 @@
-// Shared by the lit shaders: one sun with cascaded shadow maps, a sky/ground hemisphere ambient and
-// distance fog, all from the lighting state (render.h Lighting), set once a frame.
+// Shared by the lit shaders: one sun with cascaded shadow maps, the sky-lit ambient and the
+// atmosphere's aerial perspective, all from the lighting state (render.h Lighting), set once a frame.
 uniform vec4 u_light[10];
 #define u_sun u_light[0]           // xyz: direction towards the key light (sun or moon); w: 1 with shadows, 0 without
 #define u_sunColor u_light[1].xyz
-#define u_sunGlow u_light[2]       // rgb: sky brightening round the key light, w: its falloff power
-#define u_skyZenith u_light[3]     // w: star brightness
-#define u_skyHorizon u_light[4]    // w: sun disc brightness
-#define u_ambientSky u_light[5].xyz
-#define u_ambientGround u_light[6].xyz
-#define u_fog u_light[7]           // rgb: fog colour, w: density per metre
-#define u_moon u_light[8]          // xyz: direction towards the moon, w: disc brightness
-#define u_realSun u_light[9].xyz   // the sun itself (u_sun is the moon at night)
+#define u_glow u_light[2]          // rgb: the sky brightening round the key light at night (the moon), w: its falloff power
+#define u_ambientR u_light[3]      // the sky-lit ambient, per channel c + d.n as (c, d)
+#define u_ambientG u_light[4]
+#define u_ambientB u_light[5]
+#define u_night u_light[6]         // rgb: airglow and the moonlit sky, on the sky and the haze; w: star brightness
+#define u_moon u_light[7]          // xyz: direction towards the moon, w: disc brightness
+#define u_realSun u_light[8]       // xyz: the sun itself (u_sun is the moon at night), w: disc brightness
+#define u_far u_light[9]           // x: the view distance (m), y: the aerial perspective table's reach (m)
+SAMPLER2D(s_skyView, 10);          // the atmosphere's tables (render.cpp, atmosphere.sh)
+SAMPLER2D(s_aerial, 11);
 uniform vec4 u_spot[4];     // headlights: lamp xyz + strength, lamp xyz + cos outer, aim + cos inner,
                             // up + focus angle (rad; negative: low beam with its cut-off)
 uniform mat4 u_lightMtx[3]; // world -> shadow texture space, per cascade
@@ -85,13 +87,23 @@ float sunVisibility(vec3 worldPos, vec3 n)
 	return lit;
 }
 
-// Sky colours, also used by the sky dome (fs_sky) so the horizon and the fog match.
-vec3 skyColor(vec3 dir)
+// The azimuth of dir from the sun as the atmosphere's tables take it (they're symmetric about the sun):
+// sin(azimuth / 2), 0 towards the sun .. 1 away, about even in the angle where the sun's glow is.
+float sunAzimuth(vec3 dir)
 {
-	vec3 sky = mix(u_skyHorizon.rgb, u_skyZenith.rgb, pow(clamp(dir.y, 0.0, 1.0), 0.5));
-	return sky + u_sunGlow.rgb * pow(max(dot(dir, u_sun.xyz), 0.0), u_sunGlow.w);
+	float across = dot(dir.xz, dir.xz) * dot(u_realSun.xz, u_realSun.xz);
+	return sqrt(clamp(0.5 - 0.5 * dot(dir.xz, u_realSun.xz) * inversesqrt(max(across, 1e-12)), 0.0, 1.0));
 }
 
+// The sky's light from dir (below the horizon: the horizon's), also used by the sky dome (fs_sky): the
+// atmosphere's sky view table, the night's floor (paler at the horizon) and the glow round the moon.
+vec3 skyColor(vec3 dir)
+{
+	float up = sqrt(clamp(dir.y, 0.0, 1.0));
+	vec2 uv = (vec2_splat(0.5) + vec2(sunAzimuth(dir), up) * vec2(191.0, 107.0)) / vec2(192.0, 108.0);
+	vec3 sky = texture2DLod(s_skyView, uv, 0.0).rgb + u_night.rgb * (1.0 - 0.45 * up);
+	return sky + u_glow.rgb * pow(max(dot(dir, u_sun.xyz), 0.0), u_glow.w);
+}
 // Light from the two headlamps arriving at worldPos, before the surface's cosine: inverse square
 // from each lamp, a soft cone round the aim, full only within the focus angle of the lamps' horizon
 // and falling as (focus / angle)^2.5 beyond it (the ground near the truck gets little), and for the
@@ -112,27 +124,50 @@ vec3 headlightAt(vec3 worldPos, vec3 lamp, out vec3 l)
 	return vec3(1.0, 0.93, 0.8) * (u_spot[0].w * cone / (d2 + 1.0));
 }
 
-// Both lamps' light on a surface with normal n (diffuse); none when they're off.
-vec3 headlights(vec3 n, vec3 worldPos)
+// Both lamps' light on a surface with normal n (diffuse); none when they're off. retro: the ground's
+// (kGroundRetro) takes them as if lit at least that squarely, wherever they reach it: rough asphalt, gravel
+// and dirt send grazing light back towards the lamps (dry asphalt's retroreflection is ~15 mcd/m2/lx,
+// ~15x a matt surface's at the beams' angle). Without it the lamps had to be ~8x too strong to light the
+// road, and everything facing them, the fynbos beside it, came out chalk-white.
+#define kGroundRetro 0.5
+vec3 headlights(vec3 n, vec3 worldPos, float retro)
 {
 	if (u_spot[0].w <= 0.0)
 		return vec3_splat(0.0);
 	vec3 l0, l1;
 	vec3 a = headlightAt(worldPos, u_spot[0].xyz, l0);
 	vec3 b = headlightAt(worldPos, u_spot[1].xyz, l1);
-	return a * max(dot(n, l0), 0.0) + b * max(dot(n, l1), 0.0);
+	float c0 = dot(n, l0), c1 = dot(n, l1);
+	return a * max(c0, retro * smoothstep(0.0, 0.03, c0)) + b * max(c1, retro * smoothstep(0.0, 0.03, c1));
 }
 
+// The sky's and the ground's light on a surface facing n (sky.cpp skyAmbient).
 vec3 ambientLight(vec3 n)
 {
-	return mix(u_ambientGround, u_ambientSky, 0.5 + 0.5 * n.y);
+	vec4 n1 = vec4(1.0, n);
+	return max(vec3(dot(u_ambientR, n1), dot(u_ambientG, n1), dot(u_ambientB, n1)), vec3_splat(0.0));
 }
 
-// Distance fog towards the fog colour: hides far LOD and the map edge.
-vec3 applyFog(vec3 color, vec3 worldPos)
+// The air between the eye and worldPos (fs_aerial's table, two slices blended): its own light added and
+// the surface's dimmed, which turns far ridges blue-grey and a low sun's haze warm; the night's floor
+// in the haze; then over the view distance's last quarter into the sky behind, so the far plane never shows.
+vec3 aerialPerspective(vec3 color, vec3 worldPos)
 {
 	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-	return mix(color, u_fog.rgb, 1.0 - exp(-length(worldPos - eye) * u_fog.w));
+	vec3 ray = worldPos - eye;
+	float d = length(ray);
+	vec3 dir = ray / max(d, 1e-3);
+	float u = 0.5 + sunAzimuth(dir) * 31.0, v = (0.5 + (0.5 + 0.5 * sign(dir.y) * sqrt(abs(dir.y))) * 31.0) / 32.0;
+	float slice = min(sqrt(d / u_far.y) * 32.0 - 1.0, 31.0); // slice k at ((k + 1) / 32)^2 of the reach
+	float k = floor(slice);
+	vec4 near = k < 0.0 ? vec4(0.0, 0.0, 0.0, 1.0) : texture2DLod(s_aerial, vec2((k * 32.0 + u) / 1024.0, v), 0.0);
+	vec4 far = texture2DLod(s_aerial, vec2((min(k + 1.0, 31.0) * 32.0 + u) / 1024.0, v), 0.0);
+	vec4 air = mix(near, far, slice - k);
+	color = color * air.a + air.rgb + u_night.rgb * (1.0 - air.a);
+	float fade = smoothstep(0.75 * u_far.x, u_far.x, d);
+	if (fade > 0.0)
+		color = mix(color, skyColor(dir), fade);
+	return color;
 }
 
 // Glossy version for the truck: roughness and metalness from its textures. Blinn-Phong sun
@@ -156,14 +191,16 @@ vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float meta
 	float highlight = pow(max(dot(n, h), 0.0), shininess) * (shininess + 8.0) / 25.0;
 	vec3 sunLight = u_sunColor * ndotl * visible;
 	vec3 specular = reflectance * (highlight * sunLight + skyColor(reflect(-v, n)) * (1.0 - roughness) * 0.6);
-	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambientLight(n) + headlights(n, worldPos)) + specular;
-	return applyFog(color, worldPos);
+	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambientLight(n) + headlights(n, worldPos, 0.0)) + specular;
+	return aerialPerspective(color, worldPos);
 }
 
-vec3 shade(vec3 albedo, vec3 n, vec3 worldPos)
+// retro: kGroundRetro for the ground, else 0 (headlights); sky: how much of the sky's light gets past the
+// hills round it (the terrain's), else 1.
+vec3 shade(vec3 albedo, vec3 n, vec3 worldPos, float retro, float sky)
 {
 	// Warm sun plus sky/ground hemisphere ambient, so faces turned away from the sun still read.
 	float ndotl = max(dot(n, u_sun.xyz), 0.0);
 	vec3 sun = u_sunColor * ndotl * (ndotl > 0.0 ? sunVisibility(worldPos, n) : 1.0);
-	return applyFog(albedo * (sun + ambientLight(n) + headlights(n, worldPos)), worldPos);
+	return aerialPerspective(albedo * (sun + ambientLight(n) * sky + headlights(n, worldPos, retro)), worldPos);
 }

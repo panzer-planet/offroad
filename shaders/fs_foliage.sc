@@ -33,7 +33,7 @@ void main()
 	// themselves, and a little light through the leaves when the sun is behind them.
 	vec3 albedo = texel.rgb * u_material.rgb * mix(vec3(0.85, 0.9, 0.8), vec3(1.15, 1.08, 0.95), v_color0.y);
 	albedo *= 0.6 + 0.4 * clamp(v_color0.z / 0.4, 0.0, 1.0);
-	vec3 color = shade(albedo, n, v_worldPos);
+	vec3 color = shade(albedo, n, v_worldPos, 0.0, 1.0);
 	float backlit = pow(max(dot(-toEye, u_sun.xyz), 0.0), 6.0) * max(0.0, 1.0 - abs(dot(n, u_sun.xyz)));
 	color += albedo * u_sunColor * vec3(1.0, 1.0, 0.82) * backlit * 0.35; // light through leaves, yellowed by them
 	gl_FragColor = vec4(color, coverage);

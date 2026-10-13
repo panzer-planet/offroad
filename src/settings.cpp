@@ -93,11 +93,11 @@ void settingsGrass(float& range, float& density)
 	density = kDensities[s_settings.foliageDetail];
 }
 
-float settingsFogDensity()
+float settingsFarPlane()
 {
-	// exp(-d x density): half the colour gone at 1.5 / 2.8 / 7 km.
-	static constexpr float kDensities[] = {0.00046f, 0.00025f, 0.0001f};
-	return kDensities[s_settings.viewDistance];
+	// The far plane; the atmosphere's haze does the rest (the Hottentots Holland are ~50 km from the Flats).
+	static constexpr float kDistances[] = {24000.0f, 30000.0f, 80000.0f};
+	return kDistances[s_settings.viewDistance];
 }
 
 double settingsFramePeriod()

@@ -22,6 +22,8 @@ struct MapInfo
 	bool sea = false;           // map.json "seaLevel": water up to that height, to the horizon
 	float seaLevel = 0.0f;      // m, the same scale as worldHeight
 	bool driveLeft = true;      // map.json "driveOn": "left" (the default) or "right"
+	float altitude = 0.0f;      // m above sea level of height 0 (map.json "heightOffset"), for the air's thickness
+	float haze = 1.0f;          // map.json "haze": the air's aerosols, 1 = a clear day (sky.h Atmosphere)
 };
 // A map label from assets/maps/<name>/places.json (tools/import_places.py, OpenStreetMap): rank 0 shows
 // on the whole map, higher ranks as the view closes in; the file lists them most important first, then

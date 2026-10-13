@@ -44,7 +44,8 @@ float dashes(float along, float period, float length, float fw)
 
 void main()
 {
-	vec3 n = normalize(v_normal);
+	float sky = length(v_normal); // the share of the sky the hills leave this ground (terrain.cpp)
+	vec3 n = v_normal / sky;
 	// Textures by map position. ponytail: float, so ~1 mm steps 30 km out (fine at 1-2 m texture repeats);
 	// per-period offsets from the CPU if a texture ever repeats at the mm scale.
 	vec3 mapPos = v_worldPos + vec3(u_origin.x, 0.0, u_origin.z);
@@ -152,8 +153,8 @@ void main()
 	}
 
 	// Road paint is retroreflective (glass beads): it sends the headlights back towards them.
-	vec3 color = shade(albedo, n, v_worldPos);
+	vec3 color = shade(albedo, n, v_worldPos, kGroundRetro, sky);
 	if (marks.x + marks.y > 0.0)
-		color += (vec3(0.8, 0.8, 0.78) * marks.x + vec3(0.8, 0.6, 0.12) * marks.y) * headlights(vec3(0.0, 1.0, 0.0), v_worldPos) * 2.0;
+		color += (vec3(0.8, 0.8, 0.78) * marks.x + vec3(0.8, 0.6, 0.12) * marks.y) * headlights(vec3(0.0, 1.0, 0.0), v_worldPos, kGroundRetro) * 2.0;
 	gl_FragColor = vec4(color, 1.0);
 }

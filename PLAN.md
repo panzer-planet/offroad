@@ -286,7 +286,11 @@ Gaps:
 - No headlight shadow map (lights pass through rocks; High has ~13 ms spare); no headlight specular on the
   truck/grass; no lens flare or glow sprites; gamepad has no lights button.
 - Stars don't wheel or twinkle; no moon parallax; no hill shadows beyond the last cascade (600 m), so a
-  far valley stays sunlit at sunset; sky is a fitted gradient, not Preetham/Hosek; dawn/dusk tuned by eye.
+  far valley stays sunlit at sunset; ~~sky is a fitted gradient~~ (Hillaire atmosphere since 2026-10-13,
+  graphics item 1; twilight brightness still the old curve, tuned by eye).
+- ~~Bushes and fynbos chalk-white in the low beams~~ (fixed 2026-10-13: the lamps were ~8x too strong to
+  light a matt road at their grazing angle; the ground now retroreflects them, lighting.sh kGroundRetro,
+  and the lamps are their right strength, so what faces them is lit, not blown out).
 
 ## Vehicle definitions ✅ (except the model/dashboard step)
 
@@ -381,7 +385,7 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 - **Proving ground:** a twister sized for the LC's wheelbase (or one per vehicle); station 10.
 - **Grass:** cross-fade the blade LOD (pop at the 12/26 m switch); grass shadows on High.
 - **Night:** headlight shadow map; eye adaptation from the image, not the sky model; far boulders glow
-  white at night.
+  white at night (probably the same 8x lamps as the fynbos, fixed 2026-10-13; recheck).
 - **Title and loading:** terrain behind the title screen; ~~the loading bar sits at 0 through the ~4 s
   synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
   still one ~1.6 s step on the cape).
@@ -685,10 +689,33 @@ Ultra target modern GPUs (reference: the user's RX 6700 XT, Windows 11 — needs
 below); this Mac is the floor: Low/Medium stay playable here (Medium ~60 fps), no new hitches.
 Today: HDR + eye adaptation, a soft-knee tonemap, cascaded shadows, sun x cosine + one ambient
 constant, uniform exponential fog. In order of payoff:
-1. **Atmosphere:** precomputed scattering (Bruneton / Hillaire) for sky and aerial perspective
-   (blue distant ridges, sunset light), replacing the uniform fog; god rays on Ultra.
-2. **Sky-lit ambient + terrain horizon occlusion** (precomputed per tile: terrain is static), so
-   shadowed slopes and valleys get depth.
+1. **Atmosphere** — done 2026-10-13. Hillaire 2020: transmittance (as optical depth, so half floats
+   keep a low sun's blue) and multiple-scattering tables built on the CPU per map (sky.cpp, ~0.14 s),
+   sky view (192 x 108) and aerial perspective (32 slices of 32 x 32, quadratic out to the view
+   distance) rendered from them on the GPU (atmosphere.sh) only when the sun moves ~0.01 degree, the eye
+   5 m, or the haze changes. Earth's Rayleigh / Mie / ozone, the eye's altitude (Sani Top's sky is
+   darker, its sun whiter); the sky dome, the sun's disc with limb darkening, and every lit surface
+   (terrain, scenery, grass, water, truck, dust) take aerial perspective instead of the uniform fog,
+   fading into the sky over the view distance's last quarter. View distance is now the far plane:
+   24 / 30 / 80 km (Low / Medium / High; was 24 km on all), so Table Mountain shows from the Flats
+   and the Hottentots Holland beyond. map.json "haze" scales the aerosols (default 1, Hillaire's very
+   clear day; the Cape 5). Twilight is lifted to the old model's brightness (the physical sky at
+   -6 degrees is a thousandth of midday's) and the eye adapts up to 5.6 stops in it, 3 at night;
+   moon, stars and airglow are the old flat terms on top. Midday exposure keeps sunlit ground as
+   bright as before, so the physically darker sky light deepens the shade only.
+   GPU (cape N2, 1080p): Low 4.6 -> 4.6 ms, Medium 9.1 -> 9.5, High 17.9 -> 19.5 (80 km view).
+   Gaps: the pipeline is gamma-space (sRGB textures used as linear, nothing encodes the output), so
+   the physical sky shows ~2.2-gamma darker and bluer than it is (deep navy 90 degrees from a high
+   sun) — item 4 should make it linear; far pale-rock faces (the "rock" texture on steep slopes) read
+   as snow at 20+ km now that the fog no longer hides them (item 5); no god rays, no moonlit
+   scattering (moon light is flat), the sea grid ends at 80 km.
+2. **Sky-lit ambient** — done 2026-10-13: L1 spherical harmonics of the sky (48 directions marched on
+   the CPU, ~0.09 ms a frame) and a grey ground (albedo 0.2, lit by the sky and a quarter of the sun:
+   a face looking down mostly sees its own shade), so shaded faces get blue sky light and up beats
+   side beats down (sky_test). **Terrain sky visibility**: per vertex, 8 horizons from 4 samples out to
+   540 m, 1 - sin^2 averaged, carried as the terrain normal's length (no extra bytes). Gap: the
+   horizons themselves would also shadow far hills past the cascades at a low sun (needs 8 bytes a
+   vertex, ~0.35 ms here).
 3. **Clouds:** ray-marched volumetric on High/Ultra (the tablecloth on Table Mountain, cloud shadows
    over the Flats), 2D layers below that.
 4. **Tonemap/post:** AgX or ACES, bloom; TAA plus MetalFX/FSR upscaling (quality on any GPU, fixes

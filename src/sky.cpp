@@ -121,89 +121,383 @@ static float luminance(const float c[3])
 	return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
 }
 
-void skyLighting(const SkyBodies& b, Lighting& l)
+// ---- The atmosphere: Earth's air in km (Hillaire 2020's constants), the eye at (0, r, 0) from the
+// planet's centre, so +Y is up at the eye and any world direction works unchanged.
+
+namespace {
+struct Rgb
 {
+	float r, g, b;
+	Rgb operator+(Rgb o) const { return {r + o.r, g + o.g, b + o.b}; }
+	Rgb operator-(Rgb o) const { return {r - o.r, g - o.g, b - o.b}; }
+	Rgb operator*(Rgb o) const { return {r * o.r, g * o.g, b * o.b}; }
+	Rgb operator/(Rgb o) const { return {r / o.r, g / o.g, b / o.b}; }
+	Rgb operator*(float s) const { return {r * s, g * s, b * s}; }
+	float luminance() const { return 0.2126f * r + 0.7152f * g + 0.0722f * b; }
+};
+Rgb rgbExp(Rgb x)
+{
+	return {std::exp(x.r), std::exp(x.g), std::exp(x.b)};
+}
+
+constexpr float kPi = 3.14159265f;
+constexpr float kRg = 6360.0f, kRt = 6460.0f;                       // the ground and the top of the air
+constexpr Rgb kRayleigh = {5.802e-3f, 13.558e-3f, 33.1e-3f};        // scattering per km at sea level, 8 km scale height
+constexpr float kMieScatter = 3.996e-3f, kMieExtinction = 4.44e-3f; // aerosols per km at sea level and haze 1, 1.2 km
+constexpr Rgb kOzone = {0.650e-3f, 1.881e-3f, 0.085e-3f};           // absorption per km, a tent from 10 to 40 km up
+constexpr float kMieG = 0.8f;
+constexpr float kGroundAlbedo = 0.2f; // ponytail: one albedo for the whole ground (fynbos ~0.15, sand ~0.35)
+
+struct Medium
+{
+	Rgb rayleigh, scatter, extinction;
+	float mie;
+};
+} // namespace
+
+static Atmosphere s_atm;
+static Rgb s_sunTop;             // the sun outside the air, in the lighting state's units
+static float s_lift[56];         // twilight lift by sun elevation, -20 .. 90 degrees every 2
+static float s_middayKey;        // what the eye adapts to at the old fixed sun (exposure 1)
+
+static Medium medium(float h, float haze)
+{
+	h = std::max(h, 0.0f);
+	const float mie = haze * std::exp(-h / 1.2f);
+	Medium m;
+	m.rayleigh = kRayleigh * std::exp(-h / 8.0f);
+	m.mie = kMieScatter * mie;
+	m.scatter = m.rayleigh + Rgb{m.mie, m.mie, m.mie};
+	m.extinction = m.rayleigh + Rgb{kMieExtinction, kMieExtinction, kMieExtinction} * mie
+		+ kOzone * std::max(0.0f, 1.0f - std::abs(h - 25.0f) / 15.0f);
+	return m;
+}
+
+// Distance from radius r along cos zenith mu to the top of the air, and to the ground (-1: misses it).
+static float toTop(float r, float mu)
+{
+	return std::max(0.0f, -r * mu + std::sqrt(std::max(r * r * (mu * mu - 1.0f) + kRt * kRt, 0.0f)));
+}
+
+static float toGround(float r, float mu)
+{
+	const float d = r * r * (mu * mu - 1.0f) + kRg * kRg;
+	return mu < 0.0f && d >= 0.0f ? -r * mu - std::sqrt(d) : -1.0f;
+}
+
+// Bilinear lookup in an RGBA table whose texel centres span x, y in [0, 1] (as the GPU samples it).
+static Rgb table(const std::vector<float>& t, int w, int h, float x, float y)
+{
+	const float fx = std::clamp(x, 0.0f, 1.0f) * float(w - 1), fy = std::clamp(y, 0.0f, 1.0f) * float(h - 1);
+	const int x0 = std::min(int(fx), w - 2), y0 = std::min(int(fy), h - 2);
+	const float tx = fx - float(x0), ty = fy - float(y0);
+	auto at = [&](int i, int j) {
+		const float* p = &t[(size_t(j) * size_t(w) + size_t(i)) * 4];
+		return Rgb{p[0], p[1], p[2]};
+	};
+	return (at(x0, y0) * (1.0f - tx) + at(x0 + 1, y0) * tx) * (1.0f - ty) + (at(x0, y0 + 1) * (1.0f - tx) + at(x0 + 1, y0 + 1) * tx) * ty;
+}
+
+// The transmittance table's coordinates (Bruneton 2017): x the distance to the top between its least and
+// most for this height, y the height. Rays into the ground use the far side (only for the soft shadow edge).
+static void transmittanceXy(float r, float mu, float& x, float& y)
+{
+	const float big = std::sqrt(kRt * kRt - kRg * kRg), rho = std::sqrt(std::max(r * r - kRg * kRg, 0.0f));
+	const float dMin = kRt - r, dMax = rho + big;
+	x = (toTop(r, mu) - dMin) / std::max(dMax - dMin, 1e-6f);
+	y = rho / big;
+}
+
+// Sunlight reaching radius r with the sun at cos zenith muS: through the air (the table holds optical
+// depth, which half floats keep precise even where the low sun's blue is down to 1e-5), and gone behind
+// the planet over the sun's own width, which is the earth's shadow rising at dusk.
+static Rgb sunTransmittance(float r, float muS)
+{
+	float x, y;
+	transmittanceXy(r, muS, x, y);
+	const float horizon = -std::sqrt(std::max(1.0f - (kRg / r) * (kRg / r), 0.0f));
+	return rgbExp(table(s_atm.transmittance, kTransmittanceW, kTransmittanceH, x, y) * -1.0f)
+		* smoothstep(-0.0047f, 0.0047f, muS - horizon);
+}
+
+static Rgb multiScatter(float r, float muS)
+{
+	return table(s_atm.multiScatter, kMultiScatterSize, kMultiScatterSize, muS * 0.5f + 0.5f, (r - kRg) / (kRt - kRg));
+}
+
+static float rayleighPhase(float c)
+{
+	return 3.0f / (16.0f * kPi) * (1.0f + c * c);
+}
+
+static float miePhase(float c) // Cornette-Shanks
+{
+	const float g2 = kMieG * kMieG;
+	return 3.0f / (8.0f * kPi) * (1.0f - g2) * (1.0f + c * c) / ((2.0f + g2) * std::pow(1.0f + g2 - 2.0f * kMieG * c, 1.5f));
+}
+
+namespace {
+struct Scattered
+{
+	Rgb light, transfer, transmittance;
+};
+} // namespace
+
+// Light scattered towards the eye along the ray from (0, r, 0) towards dir for t km, per unit of
+// sunlight, in steps that grow with the square of the distance (the air is densest near the eye). The
+// multiple-scattering table's pass (second) scatters isotropically and without that table, and also
+// sums the light the medium passes on (transfer); otherwise single scattering plus the table.
+static Scattered integrate(float r, const float dir[3], const float sun[3], float t, int steps, bool second)
+{
+	Scattered out{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
+	const float c = dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2];
+	const float phaseR = rayleighPhase(c), phaseM = miePhase(c);
+	float prev = 0.0f;
+	for (int i = 0; i < steps; ++i) {
+		const float x = float(i + 1) / float(steps), next = t * x * x, dt = next - prev, s = 0.5f * (prev + next);
+		prev = next;
+		const float p[3] = {dir[0] * s, r + dir[1] * s, dir[2] * s};
+		const float rr = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+		const float muS = (p[0] * sun[0] + p[1] * sun[1] + p[2] * sun[2]) / rr;
+		const Medium m = medium(rr - kRg, s_atm.haze);
+		const Rgb step = rgbExp(m.extinction * -dt);
+		const Rgb sunT = sunTransmittance(rr, muS);
+		const Rgb source = second ? sunT * m.scatter * (1.0f / (4.0f * kPi))
+			: sunT * (m.rayleigh * phaseR + Rgb{m.mie, m.mie, m.mie} * phaseM) + multiScatter(rr, muS) * m.scatter;
+		const Rgb through = out.transmittance * (Rgb{1.0f, 1.0f, 1.0f} - step) / m.extinction; // the step's share, exactly
+		out.light = out.light + through * source;
+		out.transfer = out.transfer + through * m.scatter;
+		out.transmittance = out.transmittance * step;
+	}
+	return out;
+}
+
+// Directions spread evenly over the sphere (a Fibonacci spiral), for the multiple scattering and the ambient.
+static void sphereDirection(int i, int n, float out[3])
+{
+	const float y = 1.0f - (float(i) + 0.5f) * 2.0f / float(n), radius = std::sqrt(1.0f - y * y), phi = float(i) * 2.39996323f;
+	out[0] = std::cos(phi) * radius;
+	out[1] = y;
+	out[2] = std::sin(phi) * radius;
+}
+
+// The sky's and the ground's light on a surface at radius r facing n, per unit of sunlight, over pi:
+// c + d.n, the radiance round the eye in L1 spherical harmonics convolved with the cosine (Ramamoorthi
+// and Hanrahan 2001): c is its mean, d = (1 / 2pi) x the integral of L(w) w dw. The ground below the
+// horizon is grey kGroundAlbedo, lit by the sky and a quarter of the sun: what a face looking down sees
+// is mostly the shade of the thing it belongs to (open sunlit ground would light it more than the sky).
+static void skyAmbient(float r, const float sun[3], Rgb& c, Rgb d[3])
+{
+	constexpr int kN = 96;
+	Rgb sky[kN], up{0.0f, 0.0f, 0.0f};
+	for (int i = 0; i < kN / 2; ++i) { // the upper half of the spiral
+		float dir[3];
+		sphereDirection(i, kN, dir);
+		sky[i] = integrate(r, dir, sun, toTop(r, dir[1]), 16, false).light;
+		up = up + sky[i] * (dir[1] * 4.0f / float(kN));
+	}
+	const Rgb ground = (up + sunTransmittance(r, sun[1]) * (std::max(sun[1], 0.0f) / (4.0f * kPi))) * kGroundAlbedo;
+	c = d[0] = d[1] = d[2] = {0.0f, 0.0f, 0.0f};
+	for (int i = 0; i < kN; ++i) {
+		float dir[3];
+		sphereDirection(i, kN, dir);
+		const Rgb l = i < kN / 2 ? sky[i] : ground;
+		c = c + l * (1.0f / float(kN));
+		for (int k = 0; k < 3; ++k)
+			d[k] = d[k] + l * (dir[k] * 2.0f / float(kN));
+	}
+}
+
+// Twilight: how bright the sky's light is (log10, relative to midday) by the sun's elevation, the old
+// model's curve. The physical sky is far darker below the horizon than the eye adaptation's 3 stops can
+// follow (a thousandth of midday at -6 degrees), so the sky is lifted to this, keeping its colours.
+static constexpr float kLevel[][2] = {{-18.0f, -3.4f}, {-12.0f, -2.7f}, {-9.0f, -1.9f}, {-6.0f, -1.35f}, {-3.0f, -0.95f},
+	{0.0f, -0.75f}, {3.0f, -0.55f}, {6.0f, -0.4f}, {10.0f, -0.3f}, {20.0f, -0.15f}, {58.0f, 0.0f}, {90.0f, 0.05f}};
+static constexpr float kOldSun[3] = {0.424f, 0.848f, 0.318f}; // the old fixed sun, 58 degrees up
+
+const Atmosphere& skyAtmosphere(float haze)
+{
+	if (s_atm.haze == haze)
+		return s_atm;
+	s_atm.haze = haze;
+	// Transmittance: optical depth to the top of the air (the table's coordinates inverted).
+	s_atm.transmittance.assign(size_t(kTransmittanceW) * kTransmittanceH * 4, 1.0f);
+	const float big = std::sqrt(kRt * kRt - kRg * kRg);
+	for (int j = 0; j < kTransmittanceH; ++j)
+		for (int i = 0; i < kTransmittanceW; ++i) {
+			const float rho = big * float(j) / float(kTransmittanceH - 1), r = std::sqrt(rho * rho + kRg * kRg);
+			const float dMin = kRt - r, dMax = rho + big, d = dMin + float(i) / float(kTransmittanceW - 1) * (dMax - dMin);
+			const float mu = d <= 0.0f ? 1.0f : std::clamp((big * big - rho * rho - d * d) / (2.0f * r * d), -1.0f, 1.0f);
+			Rgb depth{0.0f, 0.0f, 0.0f};
+			for (int k = 0; k < 40; ++k) {
+				const float s = (float(k) + 0.5f) * d / 40.0f;
+				depth = depth + medium(std::sqrt(r * r + s * s + 2.0f * r * mu * s) - kRg, haze).extinction * (d / 40.0f);
+			}
+			float* p = &s_atm.transmittance[(size_t(j) * kTransmittanceW + size_t(i)) * 4];
+			p[0] = depth.r;
+			p[1] = depth.g;
+			p[2] = depth.b;
+		}
+	// Multiple scattering (Hillaire's section 5.5): from each height and sun, the second order light from
+	// every direction and the share the medium passes on, f; all orders together are L2 / (1 - f).
+	s_atm.multiScatter.assign(size_t(kMultiScatterSize) * kMultiScatterSize * 4, 1.0f);
+	for (int j = 0; j < kMultiScatterSize; ++j)
+		for (int i = 0; i < kMultiScatterSize; ++i) {
+			const float muS = 2.0f * float(i) / float(kMultiScatterSize - 1) - 1.0f;
+			const float r = kRg + 0.01f + (kRt - kRg - 0.02f) * float(j) / float(kMultiScatterSize - 1);
+			const float sun[3] = {std::sqrt(1.0f - muS * muS), muS, 0.0f};
+			constexpr int kDirections = 64;
+			Rgb second{0.0f, 0.0f, 0.0f}, transfer{0.0f, 0.0f, 0.0f};
+			for (int k = 0; k < kDirections; ++k) {
+				float dir[3];
+				sphereDirection(k, kDirections, dir);
+				const float ground = toGround(r, dir[1]);
+				Scattered s = integrate(r, dir, sun, ground >= 0.0f ? ground : toTop(r, dir[1]), 20, true);
+				if (ground >= 0.0f) { // the ground's diffuse bounce where the ray ends
+					const float hit[3] = {dir[0] * ground, r + dir[1] * ground, dir[2] * ground};
+					const float muG = (hit[0] * sun[0] + hit[1] * sun[1] + hit[2] * sun[2]) / kRg;
+					s.light = s.light + s.transmittance * sunTransmittance(kRg, muG) * (std::max(muG, 0.0f) * kGroundAlbedo / kPi);
+				}
+				second = second + s.light * (1.0f / kDirections);
+				transfer = transfer + s.transfer * (1.0f / kDirections);
+			}
+			const Rgb all = second / (Rgb{1.0f, 1.0f, 1.0f} - transfer);
+			float* p = &s_atm.multiScatter[(size_t(j) * kMultiScatterSize + size_t(i)) * 4];
+			p[0] = all.r;
+			p[1] = all.g;
+			p[2] = all.b;
+		}
+
+	// The sun outside the air: the old fixed midday colour at 58 degrees through a clear (haze 1) sky
+	// from sea level, so a hazier map's sun is a little dimmer and yellower than that.
+	{
+		Rgb depth{0.0f, 0.0f, 0.0f};
+		const float t = toTop(kRg, kOldSun[1]);
+		for (int k = 0; k < 200; ++k) {
+			const float s = (float(k) + 0.5f) * t / 200.0f;
+			depth = depth + medium(std::sqrt(kRg * kRg + s * s + 2.0f * kRg * kOldSun[1] * s) - kRg, 1.0f).extinction * (t / 200.0f);
+		}
+		s_sunTop = Rgb{1.0f, 0.95f, 0.85f} / rgbExp(depth * -1.0f);
+	}
+	// The lift, from the sky's light on level ground at sea level against the old curve, faded out above
+	// 5-15 degrees where the physical sky is close to it anyway.
+	Rgb c, d[3];
+	skyAmbient(kRg, kOldSun, c, d);
+	const float middayUp = (c + d[1]).luminance();
+	s_middayKey = (s_sunTop * (c + d[1]) * kPi).luminance() + (s_sunTop * sunTransmittance(kRg, kOldSun[1])).luminance() * kOldSun[1];
+	for (int k = 0; k < 56; ++k) {
+		const float e = -20.0f + 2.0f * float(k), sun[3] = {std::cos(e * float(kDeg)), std::sin(e * float(kDeg)), 0.0f};
+		float level;
+		lookup(kLevel, e, &level);
+		skyAmbient(kRg, sun, c, d);
+		const float lift = std::min(std::pow(10.0f, level) * middayUp / std::max((c + d[1]).luminance(), 1e-12f), 3000.0f);
+		s_lift[k] = 1.0f + (std::max(lift, 1.0f) - 1.0f) * smoothstep(15.0f, 5.0f, e);
+	}
+	return s_atm;
+}
+
+void skyRadiance(float altitude, const float dir[3], const float sun[3], float out[3])
+{
+	if (s_atm.haze <= 0.0f)
+		skyAtmosphere(1.0f);
+	const float r = kRg + std::max(altitude, 0.0f) / 1000.0f, ground = toGround(r, dir[1]);
+	const Rgb l = integrate(r, dir, sun, ground >= 0.0f ? ground : toTop(r, dir[1]), 32, false).light;
+	out[0] = l.r;
+	out[1] = l.g;
+	out[2] = l.b;
+}
+
+void skyTransmittance(float altitude, const float dir[3], float out[3])
+{
+	if (s_atm.haze <= 0.0f)
+		skyAtmosphere(1.0f);
+	const Rgb t = sunTransmittance(kRg + std::max(altitude, 0.0f) / 1000.0f, dir[1]);
+	out[0] = t.r;
+	out[1] = t.g;
+	out[2] = t.b;
+}
+
+void skyLighting(const SkyBodies& b, float altitude, Lighting& l)
+{
+	if (s_atm.haze <= 0.0f)
+		skyAtmosphere(1.0f);
 	const float e = b.sunElevation;
-	// Sun: the midday colour reddened by the air it crosses (Kasten-Young air mass, per-channel
-	// extinction fitted so 53 degrees gives the old colour), gone as its disc sets.
-	const float kTau[3] = {0.06f, 0.101f, 0.19f}, kBase[3] = {1.0f, 0.95f, 0.85f};
-	const float h = std::max(e, 0.0f);
-	const float air = 1.0f / (std::sin(h * float(kDeg)) + 0.50572f * std::pow(h + 6.07995f, -1.6364f));
-	const float refAir = 1.0f / (0.848f + 0.50572f * std::pow(58.0f + 6.07995f, -1.6364f));
-	const float up = smoothstep(-0.8f, 0.8f, e);
-	float sunColor[3];
-	for (int c = 0; c < 3; ++c)
-		sunColor[c] = kBase[c] * std::exp(-kTau[c] * (air - refAir)) * up;
+	const float r = kRg + std::max(altitude, 0.0f) / 1000.0f;
+	// The sun: its light outside the air through the air to the eye, gone behind the horizon.
+	const Rgb sunColor = s_sunTop * sunTransmittance(r, b.sun[1]);
+	// The sky: physical light per unit sunlight, x the sun outside the air, x pi (radiance in the lighting
+	// state's units, where the albedo multiplies irradiance / pi), x the twilight lift.
+	const float at = std::clamp((e + 20.0f) / 2.0f, 0.0f, 54.999f);
+	const float lift = s_lift[int(at)] + (s_lift[int(at) + 1] - s_lift[int(at)]) * (at - std::floor(at));
+	const Rgb gain = s_sunTop * (kPi * lift);
+	Rgb c, d[3];
+	skyAmbient(r, b.sun, c, d);
 
-	// Sky: how bright (log10, relative to midday) and what colour, by the sun's elevation. Twilight
-	// is compressed: civil dusk (-6) still shows the land dimly, astronomical night (-18) is gone.
-	static constexpr float kLevel[][2] = {{-18.0f, -3.4f}, {-12.0f, -2.7f}, {-9.0f, -1.9f}, {-6.0f, -1.35f}, {-3.0f, -0.95f},
-		{0.0f, -0.75f}, {3.0f, -0.55f}, {6.0f, -0.4f}, {10.0f, -0.3f}, {20.0f, -0.15f}, {58.0f, 0.0f}, {90.0f, 0.05f}};
-	// elevation, zenith rgb, horizon rgb, glow rgb (x the sun's colour), glow power: blue day, warm
-	// horizon and a broad glow round a low sun, violet-blue twilight.
-	static constexpr float kColours[][11] = {
-		{-12.0f, 0.10f, 0.15f, 0.40f, 0.16f, 0.18f, 0.32f, 0.0f, 0.0f, 0.0f, 8.0f},
-		{-6.0f, 0.14f, 0.20f, 0.45f, 0.40f, 0.30f, 0.38f, 0.5f, 0.25f, 0.2f, 6.0f},
-		{-2.0f, 0.20f, 0.30f, 0.55f, 0.70f, 0.48f, 0.42f, 1.2f, 0.7f, 0.4f, 5.0f},
-		{2.0f, 0.24f, 0.38f, 0.66f, 0.80f, 0.66f, 0.56f, 1.4f, 1.0f, 0.6f, 6.0f},
-		{10.0f, 0.28f, 0.46f, 0.76f, 0.66f, 0.72f, 0.78f, 0.8f, 0.7f, 0.5f, 16.0f},
-		{58.0f, 0.30f, 0.50f, 0.80f, 0.604f, 0.722f, 0.831f, 0.35f, 0.315f, 0.245f, 64.0f}};
-	float level, colours[10];
-	lookup(kLevel, e, &level);
-	level = std::pow(10.0f, level);
-	lookup(kColours, e, colours);
-	// The sky's own light (no moon) and the floor of a moonless night: airglow and stars.
+	// The sky's own light without the sun (no moon) and the floor of a moonless night: airglow and stars.
 	const float kNight[3] = {0.0011f, 0.0014f, 0.0024f};
-	const float kAmbientSky[3] = {0.42f, 0.5f, 0.6f}, kAmbientGround[3] = {0.22f, 0.2f, 0.17f};
-	const float daySky = luminance(colours + 3) / luminance(kColours[5] + 4); // horizon tint, normalised
-
 	// Moon: lit fraction cubed (a half moon gives about a tenth of a full one), dimmed through the
 	// air near the horizon, bluish (how moonlight looks to night-adapted eyes). Full and high it is
 	// about a thirtieth of the midday sun: compressed from the real 1 / 400000 so hills and the track show.
+	// ponytail: the moon lights the sky and the haze as flat colours, not through the atmosphere's tables.
 	const float moonUp = smoothstep(-0.8f, 4.0f, b.moonElevation);
 	const float moonStrength = 0.035f * b.moonPhase * b.moonPhase * b.moonPhase * moonUp
 		* (0.55f + 0.45f * smoothstep(0.0f, 30.0f, b.moonElevation));
 	const float kMoon[3] = {0.62f, 0.74f, 1.0f};
-
-	for (int c = 0; c < 3; ++c) {
-		l.skyZenith[c] = colours[c] * level + kNight[c] * 0.5f + kMoon[c] * moonStrength * 0.25f;
-		l.skyHorizon[c] = colours[3 + c] * level + kNight[c] + kMoon[c] * moonStrength * 0.4f;
-		l.ambientSky[c] = kAmbientSky[c] * level * (0.6f + 0.4f * colours[3 + c] / std::max(kColours[5][4 + c], 1e-3f) / std::max(daySky, 1e-3f))
-			+ kNight[c] + kMoon[c] * moonStrength * 0.35f;
-		l.fogColor[c] = l.clearColor[c] = l.skyHorizon[c];
+	const float gains[3] = {gain.r, gain.g, gain.b}, cs[3] = {c.r, c.g, c.b};
+	const float ds[3][3] = {{d[0].r, d[1].r, d[2].r}, {d[0].g, d[1].g, d[2].g}, {d[0].b, d[1].b, d[2].b}};
+	for (int k = 0; k < 3; ++k) {
+		l.night[k] = kNight[k] + kMoon[k] * moonStrength * 0.4f;
+		// The night's hemisphere: from above, and less from the ground below.
+		const float above = kNight[k] + kMoon[k] * moonStrength * 0.35f, below = kNight[k] * 0.4f + kMoon[k] * moonStrength * 0.1f;
+		l.ambient[k][0] = gains[k] * cs[k] + 0.5f * (above + below);
+		l.ambient[k][1] = gains[k] * ds[k][0];
+		l.ambient[k][2] = gains[k] * ds[k][1] + 0.5f * (above - below);
+		l.ambient[k][3] = gains[k] * ds[k][2];
 	}
-	// Ground bounce: sunlight on the ground plus a little sky, so it follows the light above.
-	const float sunOnGround = luminance(sunColor) * std::max(b.sun[1], 0.0f) / (0.955f * 0.848f);
-	for (int c = 0; c < 3; ++c)
-		l.ambientGround[c] = kAmbientGround[c] * (0.6f * sunOnGround + 0.4f * level) + kNight[c] * 0.4f + kMoon[c] * moonStrength * 0.1f;
+	// What's behind the sky dome: the horizon a quarter turn from the sun.
+	{
+		const float dir[3] = {-b.sun[2], 0.05f, b.sun[0]};
+		float sky[3];
+		skyRadiance(altitude, dir, b.sun, sky);
+		for (int k = 0; k < 3; ++k)
+			l.clearColor[k] = sky[k] * gains[k] + l.night[k];
+	}
 
 	// Key light: the sun while any of it is up, else the moon, which fades in as the dusk dims.
 	const float moonKey = smoothstep(-2.0f, -6.0f, e);
 	if (e > -2.0f || moonStrength <= 0.0f) {
 		std::copy(b.sun, b.sun + 3, l.sunDir);
-		for (int c = 0; c < 3; ++c) {
-			l.sunColor[c] = sunColor[c];
-			l.sunGlow[c] = colours[6 + c] * sunColor[c] / kBase[c];
-		}
-		l.glowPower = colours[9];
+		l.sunColor[0] = sunColor.r;
+		l.sunColor[1] = sunColor.g;
+		l.sunColor[2] = sunColor.b;
+		std::fill(l.glow, l.glow + 3, 0.0f);
+		l.sunDisc = 30.0f;
 	} else {
 		std::copy(b.moon, b.moon + 3, l.sunDir);
-		for (int c = 0; c < 3; ++c) {
-			l.sunColor[c] = kMoon[c] * moonStrength * moonKey;
-			l.sunGlow[c] = kMoon[c] * moonStrength * moonKey * 0.5f;
+		for (int k = 0; k < 3; ++k) {
+			l.sunColor[k] = kMoon[k] * moonStrength * moonKey;
+			l.glow[k] = kMoon[k] * moonStrength * moonKey * 0.5f;
 		}
-		l.glowPower = 48.0f;
+		l.sunDisc = 0.0f;
 	}
+	l.glowPower = 48.0f;
 	std::copy(b.sun, b.sun + 3, l.sun);
 	std::copy(b.moon, b.moon + 3, l.moonDir);
-	l.sunDisc = 30.0f * up;
 	l.moonDisc = 0.25f * moonUp;
 	l.stars = 0.12f * smoothstep(-7.0f, -14.0f, e);
+	l.altitude = altitude;
+	l.haze = s_atm.haze;
+	l.skyGain[0] = gain.r;
+	l.skyGain[1] = gain.g;
+	l.skyGain[2] = gain.b;
 
-	// What the eye adapts to: the light falling on the ground, relative to midday, lifted part of the
-	// way (power 0.8) and at most 3 stops at night, so night stays night.
-	const float key = luminance(l.ambientSky) + luminance(l.sunColor) * std::max(l.sunDir[1] / std::sqrt(l.sunDir[0] * l.sunDir[0]
+	// What the eye adapts to: the light falling on level ground, relative to midday, lifted part of the
+	// way (power 0.8): up to 5.6 stops in the twilight (the sun gone, the dim sky is all the light there
+	// is, which keeps the old model's dusk) but at most 3 at night, so night stays night. Midday's sunlit ground shows as bright as the old
+	// model's (sun + its brighter ambient, 1.3), so the physically darker sky light deepens the shade only.
+	const float up[3] = {l.ambient[0][0] + l.ambient[0][2], l.ambient[1][0] + l.ambient[1][2], l.ambient[2][0] + l.ambient[2][2]};
+	const float key = luminance(up) + luminance(l.sunColor) * std::max(l.sunDir[1] / std::sqrt(l.sunDir[0] * l.sunDir[0]
 		+ l.sunDir[1] * l.sunDir[1] + l.sunDir[2] * l.sunDir[2]), 0.0f);
-	const float midday = luminance(kAmbientSky) + 0.955f * 0.848f;
-	l.exposure = std::clamp(std::pow(midday / std::max(key, 1e-6f), 0.8f), 0.8f, 8.0f);
+	l.exposure = std::clamp(std::pow(s_middayKey / std::max(key, 1e-6f), 0.8f) * 1.3f / s_middayKey, 0.8f,
+		8.0f + 40.0f * smoothstep(-14.0f, -4.0f, e));
 }
