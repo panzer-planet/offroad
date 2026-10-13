@@ -27,24 +27,23 @@ struct Mesh
 bool renderInit(void* nwh, void* ndt, int width, int height);
 void renderShutdown();
 void renderResize(int width, int height);
-// Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x.
-void renderSetOptions(bool vsync, int msaa, int cascades);
+// Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x; farPlane (m): the view distance, the scene fading
+// into the sky over its last quarter.
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane);
 // Everything the lit shaders know about the light, set once a frame (before renderBeginFrame) and
-// read by every lit shader through u_light (lighting.sh). The defaults are the fixed midday look;
-// the sky model (sky.h skyLighting) fills it from the sun and moon. Nothing else may hard-code a
-// light colour. The "sun" is the key light: the sun by day, the moon at night (it casts the shadows).
+// read by every lit shader through u_light (lighting.sh). The sky model (sky.h skyLighting) fills it
+// from the sun, the moon and the atmosphere. Nothing else may hard-code a light colour. The "sun" is the
+// key light: the sun by day, the moon at night (it casts the shadows).
 struct Lighting
 {
 	float sunDir[3] = {0.4f, 0.8f, 0.3f};          // towards the key light, normalised on use
 	float sunColor[3] = {1.0f, 0.95f, 0.85f};
-	float sunGlow[3] = {0.35f, 0.315f, 0.245f};    // sky brightening round the key light
-	float glowPower = 64.0f;                        // its falloff: broad at sunset, tight at noon
-	float skyZenith[3] = {0.30f, 0.50f, 0.80f};
-	float skyHorizon[3] = {0.604f, 0.722f, 0.831f};
-	float ambientSky[3] = {0.42f, 0.5f, 0.6f};     // hemisphere ambient from above
-	float ambientGround[3] = {0.22f, 0.2f, 0.17f}; // and from below
-	float fogColor[3] = {0.604f, 0.722f, 0.831f};
-	float fogDensity = 0.00025f;                    // per metre (graphics setting)
+	// Sky-lit ambient: the light from the sky and the ground reaching a surface facing n, over pi (what
+	// the albedo multiplies), as c + d.n per channel, rows (c, dx, dy, dz): L1 spherical harmonics.
+	float ambient[3][4] = {{0.32f, 0.0f, 0.1f, 0.0f}, {0.35f, 0.0f, 0.15f, 0.0f}, {0.385f, 0.0f, 0.215f, 0.0f}};
+	float glow[3] = {};                             // the sky brightening round the moon at night
+	float glowPower = 48.0f;                        // its falloff
+	float night[3] = {};                            // airglow, stars and the moonlit sky, on the sky and the haze
 	float clearColor[3] = {0.604f, 0.722f, 0.831f};
 	// Drawn on the sky dome only: the real sun's disc, the moon's (lit by the sun, so it shows its
 	// phase) and the stars, each a brightness (0 = hidden).
@@ -54,7 +53,15 @@ struct Lighting
 	float moonDisc = 0.0f;
 	float stars = 0.0f;
 	float exposure = 1.0f; // scene light -> screen, for the tonemap (eye adaptation in main)
+	// For the atmosphere's lookup tables (render.cpp): the eye's altitude (m above sea level), the air's
+	// haze (sky.h Atmosphere) and the sky's radiance per unit of the tables (the sun outside the air x pi,
+	// x the twilight lift).
+	float altitude = 0.0f, haze = 1.0f;
+	float skyGain[3] = {3.3f, 3.4f, 3.7f};
 };
+// The atmosphere's tables from sky.h skyAtmosphere, uploaded when they change.
+struct Atmosphere;
+void renderSetAtmosphere(const Atmosphere& atmosphere);
 void renderSetLighting(const Lighting& lighting);
 // Headlights, two spot lights from the lamps (world positions), pointing along forward with up the
 // truck's up; mode 0 off, 1 low beam (aimed down, cut off above the lamps), 2 high beam. Every lit
@@ -100,7 +107,7 @@ constexpr int kGroundTextures = 6;
 struct TerrainVertex
 {
 	float x, y, z;
-	int16_t normal[4]; // x, y, z (normalized), 0
+	int16_t normal[4]; // x, y, z (normalized) x the sky's share past the hills round it (terrain.cpp), 0
 	uint32_t weights, weights2;
 	float parentY;     // the geomorph's target height
 	int16_t frame[2];  // the nearest road's frame (worldRoad's RoadPoint): cm across (+ on the kerb side), dm along mod kRoadAlongWrap

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 // Where the sun and the moon are, from the clock and the map's latitude/longitude (PLAN.md, time of
 // day). Pure maths, no rendering, so it can be checked headless.
 struct SkyBodies
@@ -15,8 +17,27 @@ SkyBodies skyBodies(double unixSeconds, double latDeg, double lonDeg);
 // The map's local time is its time zone's standard time, UTC + round(lon / 15) hours.
 double skyTime(const char* override, int fixedHour, double lonDeg);
 
-// The sky model: the lighting state for these sun and moon positions (render.h Lighting), with
-// exposure set to what the eye would adapt to (main eases towards it). Calibrated so the sun at
-// 53 degrees gives the old fixed midday look exactly; fogDensity is left at its default.
+// The atmosphere (PLAN.md graphics 1; Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere
+// Rendering Technique"): Earth's air with haze x its aerosols (1 = a clear day; map.json "haze"). The two
+// lookup tables that depend only on the air, transmittance to the top of it and multiple scattering, are
+// built here (RGBA floats, row by row) and uploaded by the renderer, which renders the sky view and the
+// aerial perspective from them every frame (atmosphere.sh, the same maths). Rebuilt when haze changes (~0.1 s).
+constexpr int kTransmittanceW = 256, kTransmittanceH = 64, kMultiScatterSize = 32;
+struct Atmosphere
+{
+	float haze = 0.0f;
+	std::vector<float> transmittance, multiScatter;
+};
+const Atmosphere& skyAtmosphere(float haze);
+// Light along a view ray from altitude (m), per unit of the sun's light outside the air (no sun disc):
+// the sky's radiance, and the share of the sun's light that gets through to there (Rgb in out[3]).
+void skyRadiance(float altitude, const float dir[3], const float sun[3], float out[3]);
+void skyTransmittance(float altitude, const float dir[3], float out[3]);
+
+// The sky model: the lighting state for these sun and moon positions seen from altitude (m above sea
+// level), from the atmosphere above (render.h Lighting), with exposure set to what the eye would adapt
+// to (main eases towards it). The sun's colour outside the air is calibrated so it gives the old fixed
+// midday colour at 58 degrees from sea level; twilight is lifted to the old model's brightness, so dusk
+// stays playable within the eye adaptation's range.
 struct Lighting;
-void skyLighting(const SkyBodies& bodies, Lighting& out);
+void skyLighting(const SkyBodies& bodies, float altitude, Lighting& out);

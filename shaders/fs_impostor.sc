@@ -26,5 +26,5 @@ void main()
 	float noise = gradientNoise(gl_FragCoord.xy);
 	if ((fade > 0.0 && noise >= fade) || (fade < 0.0 && noise < -fade))
 		discard;
-	gl_FragColor = vec4(shade(texel.rgb * u_material.rgb, normalize(v_normal), v_worldPos), 1.0);
+	gl_FragColor = vec4(shade(texel.rgb * u_material.rgb, normalize(v_normal), v_worldPos, 0.0, 1.0), 1.0);
 }

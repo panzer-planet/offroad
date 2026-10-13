@@ -25,6 +25,6 @@ void main()
 	light += u_sunColor * visible * pow(max(dot(-toEye, u_sun.xyz), 0.0), 4.0) * t * 0.8;
 	// The headlights as on flat ground: the terrain beyond the blades is lit that way, so the beam
 	// has no edge where the field thins out.
-	light += headlights(vec3(0.0, 1.0, 0.0), v_worldPos);
-	gl_FragColor = vec4(applyFog(albedo * light, v_worldPos), 1.0);
+	light += headlights(vec3(0.0, 1.0, 0.0), v_worldPos, kGroundRetro);
+	gl_FragColor = vec4(aerialPerspective(albedo * light, v_worldPos), 1.0);
 }

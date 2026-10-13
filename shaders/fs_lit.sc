@@ -10,7 +10,7 @@ void main()
 	vec3 n = normalize(v_normal);
 	vec3 albedo = v_color0.rgb;
 
-	vec3 color = shade(albedo, n, v_worldPos);
+	vec3 color = shade(albedo, n, v_worldPos, 0.0, 1.0);
 
 	gl_FragColor = vec4(color, u_opacity.x);
 }
