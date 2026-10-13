@@ -26,9 +26,14 @@ enum class UiAction { None, Pause, Resume, Restart, Drive, Title, Quit };
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights);
 // The backbuffer size in pixels, whenever it changes (ImGui works in window points).
 void uiSetRenderSize(int width, int height);
-// The map's image, once after worldLoad; Tab (main.cpp) toggles the full map over the minimap.
+// The map's image, once after worldLoad (and provingInit, for its obstacles); Tab (main.cpp) toggles
+// the full map over the minimap. It opens on the whole map; uiMapZoom (OFFROAD_EVENTS t:k) zooms it
+// in by factor about the truck. While it is open it takes the mouse (uiWantsMouse), the right stick
+// and the triggers.
 void uiMapInit();
 void uiMapToggle();
+void uiMapZoom(float factor);
+bool uiMapOpen();
 // Call after every simStep: feeds the 30 s recorder that F2 writes to recordings/*.csv.
 void uiRecordStep(double simTime, const DriverInput& input);
 // True while ImGui has keyboard focus (typing in a field), so driving keys should be ignored.

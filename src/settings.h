@@ -14,13 +14,14 @@ struct GraphicsSettings
 	bool showStats = true; // the debug text lines at the top of the screen
 	int timeOfDay = 0;     // 0 real time, 1-24 a fixed hour (00:00-23:00) on today's date
 	bool sound = false;    // all game sound; off by default until the engine synth is sorted out
+	int minimap = 1;       // 0 off, 1 2.4 km, 2 8 km, 3 25 km, 4 the whole map across
 
 	bool operator==(const GraphicsSettings&) const = default;
 };
 
 GraphicsSettings& settings();
-// 0 low, 1 medium (both 60 fps at 1080p on this Mac), 2 high (30 fps, capped there); keeps showStats
-// and the time of day.
+// 0 low, 1 medium (both 60 fps at 1080p on this Mac), 2 high (30 fps, capped there); keeps showStats,
+// the time of day, sound and the minimap.
 void settingsPreset(int level);
 bool settingsLoad(const char* path);
 bool settingsSave(const char* path);
