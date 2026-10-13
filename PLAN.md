@@ -508,6 +508,15 @@ The maps are real 1:1 terrain, so time stays 1:1 by default and the player sets 
 Then: roads from OSM and the road autopilot, sim rate, camp and sleep, faults, water and food.
 Drive anywhere (see Ideas) is worth it once this loop is fun and a map starts to feel small.
 
+### Traction control strength (2026-10-13)
+Owner: the Puma's ETC is "far less effective in axle twisters. The amount of torque the brakes can hold
+back is limited", and "a little momentum will have the traction control carry you through, but if you
+stop dead in an axle twister and try to take off, it struggles a bit." ETC now brakes through a
+modulator: pressure ramps over `aids.tcRampTime` (0.4 s) to at most `aids.tcMaxTorque` (900 Nm a
+wheel) instead of holding the wheel at any torque. Severe twister: creeping across as before; stopped
+dead at the worst spot and floored it takes ~7 s to make 8 m (3 s elsewhere; 600 Nm never gets going
+there, 1200 Nm needs nothing). One wheel on ice climbs 9.3 m in 5 s (was 10.9). Tune by feel.
+
 ### Virtual ECU ✅ (done 2026-10-13)
 The user: a per-vehicle "virtual ECU" in the vehicle JSON; the Puma's fly-by-wire pedal doesn't map 1:1
 to fuelling, and low-range first has a crawler; a 1960s Land Rover passes the pedal straight through.
