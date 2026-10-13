@@ -594,7 +594,7 @@ const MapInfo& worldMap()
 	return s_map;
 }
 
-void worldMapImage(int n, uint32_t* abgr)
+void worldMapImage(int n, uint32_t* abgr, uint32_t (*dirt)(float x, float z, float spacing))
 {
 	const float px = s_map.size / float(n);
 	// Gradients over at least a DEM cell: inside one the bilinear altitude is a flat facet.
@@ -612,7 +612,8 @@ void worldMapImage(int n, uint32_t* abgr)
 					const float d = std::min((sea - a) / 60.0f, 1.0f);
 					r = 70.0f - 55.0f * d, g = 160.0f - 115.0f * d, b = 175.0f - 75.0f * d;
 				} else {
-					const uint32_t c = kSurfaces[worldSurface(x, z)].abgr;
+					const Surface s = worldSurface(x, z);
+					const uint32_t c = dirt && s == kDirt ? dirt(x, z, px) : kSurfaces[s].abgr;
 					const float aw = worldAltitude(x + e, z), an = worldAltitude(x, z + e);
 					// Lambert from the north-west, 1 on the flat, relief doubled; contours darken a pixel the line crosses.
 					const float gx = (aw - worldAltitude(x - e, z)) / e, gz = (an - worldAltitude(x, z - e)) / e;

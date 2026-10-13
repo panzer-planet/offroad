@@ -216,7 +216,6 @@ int main(int argc, char** argv)
 	loadingStep(0.0f);
 	if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
 		return 1;
-	uiMapInit(); // the map image, from the heights
 	loadingStep(0.1f);
 	MapInfo map = worldMap();
 	const bool proving = std::strcmp(map.name, "proving") == 0;
@@ -311,6 +310,7 @@ int main(int argc, char** argv)
 	loadingStep(0.6f);
 	terrainInit(); // after the biome, which sets how much of the ground is grass
 	grassInit();
+	uiMapInit(); // the map image, from the heights (and the proving ground's obstacles)
 	loadingStep(0.65f);
 	renderSetSea(worldMap().sea, worldMap().seaLevel, 0.5f * worldMap().size);
 	respawn();
@@ -464,7 +464,7 @@ int main(int argc, char** argv)
 			shotTimes.push_back(t);
 	}
 	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 t:l ...": at wall time t respawn, pick preset
-	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, toggle the full map (t:m), set the time of day (0 real, 1-24
+	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, toggle the full map (t:m), zoom it in by f about the truck (t:kf), set the minimap range (t:n0-4, as in the menu), set the time of day (0 real, 1-24
 	// the hours 00:00-23:00, as in the pause menu), or press L, C, X or Z.
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
@@ -536,8 +536,8 @@ int main(int argc, char** argv)
 		float padSteer = 0.0f;
 		GLFWgamepadstate pad;
 		if (!frozen && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
-			// Triggers rest at -1.
-			throttle += 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
+			// Triggers rest at -1. The full map zooms with them instead.
+			throttle += uiMapOpen() ? 0.0f : 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
 				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
 			const float stick = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
 			if (std::abs(stick) > 0.1f)
@@ -596,6 +596,10 @@ int main(int argc, char** argv)
 				respawn();
 			else if (what == 'm')
 				uiMapToggle();
+			else if (what == 'k' && std::sscanf(events + used, "%f", &a) == 1)
+				uiMapZoom(a);
+			else if (what == 'n' && std::sscanf(events + used, "%f", &a) == 1)
+				settings().minimap = std::clamp(int(a), 0, 4);
 			else if (what == 'h')
 				headlights = (headlights + 1) % 3;
 			else if (what == 'l' || what == 'c' || what == 'x' || what == 'z') // the drivetrain keys
@@ -728,7 +732,7 @@ int main(int argc, char** argv)
 		s_scroll = 0.0f;
 		GLFWgamepadstate camPad;
 		bool stickOrbit = false;
-		if (glfwGetGamepadState(GLFW_JOYSTICK_1, &camPad)) {
+		if (!uiMapOpen() && glfwGetGamepadState(GLFW_JOYSTICK_1, &camPad)) { // the full map pans with the stick
 			const float sx = camPad.axes[GLFW_GAMEPAD_AXIS_RIGHT_X], sy = camPad.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y];
 			stickOrbit = std::abs(sx) > 0.15f || std::abs(sy) > 0.15f;
 			if (stickOrbit) {
@@ -919,7 +923,7 @@ int main(int argc, char** argv)
 				simParams().absAid == VehicleParams::kAidNone ? "none" : !s.abs ? "off" : s.absActive ? "ACTIVE" : "on",
 				simParams().tcAid == VehicleParams::kAidNone ? "none" : !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 			bgfx::dbgTextPrintf(1, 2, 0x08,
-				"W/S drive  A/D steer  Space handbrake  I engine  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  Tab map  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
+				"W/S drive  A/D steer  Space handbrake  I engine  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  Tab map (+/- zoom, F truck)  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
 		}
 		const bgfx::Stats* gpu = bgfx::getStats();
 		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));

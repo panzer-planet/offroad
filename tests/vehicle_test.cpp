@@ -697,6 +697,13 @@ int main()
 			for (const uint32_t c : image)
 				blue += (c >> 16 & 0xff) > (c & 0xff) + 40 && (c >> 16 & 0xff) > (c >> 8 & 0xff);
 			check(image.size() == 1024u * 1024u && blue > 300000 && blue < 800000, "cape: map image sea pixels (of 1M)", float(blue));
+			// The game's dirt colour (ui.cpp, by the grass field) goes on the dirt only: not the sea, rock or sand.
+			std::vector<uint32_t> marked(256 * 256);
+			worldMapImage(256, marked.data(), [](float, float, float) { return 0xff0000ffu; });
+			int red = 0;
+			for (const uint32_t c : marked)
+				red += (c & 0xff) > 0 && (c & 0xffff00) == 0;
+			check(red > 10000 && red < 65536 - blue / 16, "cape: map dirt callback, dirt pixels (of 65536)", float(red));
 		}
 		auto parked = [&](float out[16], float& jitter) {
 			simInit();

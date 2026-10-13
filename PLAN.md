@@ -213,6 +213,19 @@ Gaps:
   d-pad left, `OFFROAD_EVENTS` `t:m`) the full map north up with the trail (every 20 m, 10000 points),
   start, truck and a scale bar. No measurable cost (cape Medium 60 fps GPU 8.9 ms, High 30 / 17.0 ms).
   Skipped: zoom/pan, a minimap on/off setting, the proving ground's obstacles (meshes, not heights).
+- Map refined (2026-10-13): Tab opens on the whole map; wheel (about the cursor) or +/- zoom down to
+  4 km across, drag pans, F re-centres on the truck (pad: triggers zoom, right stick pans, R3 centres;
+  pad throttle and camera orbit wait while it is open; keyboard driving carries on). Minimap range
+  2.4 / 8 / 25 km / whole map, +/- or pad d-pad right while the map is closed, and Off, in the pause
+  menu (`settings.json` "minimap"; `OFFROAD_EVENTS` `t:n0-4`, `t:k<f>` zooms the open map in by f).
+  Mips by a plain 2x2 box with a dark rim per level (~10 ms; clamping shows the rim past the edge), so
+  the whole-map minimap doesn't sparkle. Trail outlined, a point per 2 px; start is the run's first
+  point (honours --spawn). The proving ground's concrete and timber top faces rasterised into the
+  image. Dirt by the grass field's season and wetness (straw to green), so the dry proving ground
+  reads straw and Sani/the cape stay green. Load 130 ms cape, 175 ms proving; per frame nothing
+  measurable (cape Medium 60 fps GPU 8.9 ms, High 30 / 17.1 ms, map open and zooming: no spikes).
+  Skipped: sharp close-ups (32 m texels on the cape), the proving boulders, gravel's colour (grey; the
+  pad looks cream in the game).
 - World-edge handling: a soft wall or turn-back at the map edge.
 
 ### Stage 7 (stretch, separate approval)
