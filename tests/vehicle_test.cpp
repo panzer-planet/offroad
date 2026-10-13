@@ -106,6 +106,22 @@ static StripRun stripRun(Surface surface, float kmh, float seconds)
 	return r;
 }
 
+// The map image, also written out as a PPM to look at.
+static std::vector<uint32_t> writeMapPpm(const char* path, int n)
+{
+	std::vector<uint32_t> image(size_t(n) * n);
+	worldMapImage(n, image.data());
+	if (FILE* ppm = std::fopen(path, "wb")) {
+		std::fprintf(ppm, "P6 %d %d 255\n", n, n);
+		for (const uint32_t c : image) {
+			const unsigned char rgb[3] = {(unsigned char)(c & 0xff), (unsigned char)(c >> 8 & 0xff), (unsigned char)(c >> 16 & 0xff)};
+			std::fwrite(rgb, 1, 3, ppm);
+		}
+		std::fclose(ppm);
+	}
+	return image;
+}
+
 int main()
 {
 	worldLoad("testground", nullptr);
@@ -609,21 +625,8 @@ int main()
 			mean += step / 80000.0f;
 		}
 		check(maxStep < 0.1f && maxStep < 20.0f * mean, "Sani: height function max step over 5 cm (m)", maxStep);
-		// Eyeball check: height as brightness, tinted by surface, one pixel per 64 m (build/sani_map.ppm).
-		if (FILE* ppm = std::fopen(OFFROAD_BUILD_DIR "sani_map.ppm", "wb")) {
-			const int n = 256;
-			std::fprintf(ppm, "P6 %d %d 255\n", n, n);
-			for (int j = n - 1; j >= 0; --j)
-				for (int i = n - 1; i >= 0; --i) { // +X is west, so flip it to put west on the left
-					const float x = (float(i) + 0.5f) * 64.0f - 8192.0f, z = (float(j) + 0.5f) * 64.0f - 8192.0f;
-					const uint32_t abgr = kSurfaces[worldSurface(x, z)].abgr;
-					const float shade = 0.4f + 0.6f * std::clamp(worldHeight(x, z, 32.0f) / 1600.0f, 0.0f, 1.0f);
-					const unsigned char rgb[3] = {(unsigned char)(shade * (abgr & 0xff)), (unsigned char)(shade * (abgr >> 8 & 0xff)),
-						(unsigned char)(shade * (abgr >> 16 & 0xff))};
-					std::fwrite(rgb, 1, 3, ppm);
-				}
-			std::fclose(ppm);
-		}
+		// Eyeball check: the in-game map image (build/sani_map.ppm).
+		writeMapPpm(OFFROAD_BUILD_DIR "sani_map.ppm", 512);
 		{
 			const MapInfo& map = worldMap();
 			int muddy = 0, mud = 0;
@@ -688,6 +691,13 @@ int main()
 		check(map.size == 65536.0f && worldLevels() == 10 && map.sea, "cape: 64 km, 10 levels, sea", float(worldLevels()));
 		check(worldHeight(map.spawnX, map.spawnZ) > map.seaLevel + 50.0f, "cape: spawn on land (m above sea)",
 			worldHeight(map.spawnX, map.spawnZ) - map.seaLevel);
+		{ // the map image (build/cape_map.ppm): about half of it is sea, drawn blue
+			const std::vector<uint32_t> image = writeMapPpm(OFFROAD_BUILD_DIR "cape_map.ppm", 1024);
+			int blue = 0;
+			for (const uint32_t c : image)
+				blue += (c >> 16 & 0xff) > (c & 0xff) + 40 && (c >> 16 & 0xff) > (c >> 8 & 0xff);
+			check(image.size() == 1024u * 1024u && blue > 300000 && blue < 800000, "cape: map image sea pixels (of 1M)", float(blue));
+		}
 		auto parked = [&](float out[16], float& jitter) {
 			simInit();
 			simPlace(map.spawnX, map.spawnZ, map.spawnHeading);

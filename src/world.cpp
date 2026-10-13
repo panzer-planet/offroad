@@ -594,6 +594,42 @@ const MapInfo& worldMap()
 	return s_map;
 }
 
+void worldMapImage(int n, uint32_t* abgr)
+{
+	const float px = s_map.size / float(n);
+	// Gradients over at least a DEM cell: inside one the bilinear altitude is a flat facet.
+	const float e = std::max(px, s_map.real ? s_demSpacing : 0.0f);
+	const float contour = s_map.real ? 100.0f : 2.0f; // m between contour lines
+	const float sea = s_demOffset + s_map.seaLevel;   // altitude of the water
+	auto band = [=](int j0, int j1) {
+		for (int j = j0; j < j1; ++j)
+			for (int i = 0; i < n; ++i) {
+				// Row 0 is north (+Z), column 0 west (+X): north up, west on the left.
+				const float x = 0.5f * s_map.size - (float(i) + 0.5f) * px, z = 0.5f * s_map.size - (float(j) + 0.5f) * px;
+				const float a = worldAltitude(x, z);
+				float r, g, b;
+				if (s_map.sea && a < sea) { // shallow turquoise to deep blue over 60 m
+					const float d = std::min((sea - a) / 60.0f, 1.0f);
+					r = 70.0f - 55.0f * d, g = 160.0f - 115.0f * d, b = 175.0f - 75.0f * d;
+				} else {
+					const uint32_t c = kSurfaces[worldSurface(x, z)].abgr;
+					const float aw = worldAltitude(x + e, z), an = worldAltitude(x, z + e);
+					// Lambert from the north-west, 1 on the flat, relief doubled; contours darken a pixel the line crosses.
+					const float gx = (aw - worldAltitude(x - e, z)) / e, gz = (an - worldAltitude(x, z - e)) / e;
+					float shade = 0.3f + 0.7f * std::clamp((1.0f - (gx + gz) / 1.4f) / std::sqrt(1.0f + gx * gx + gz * gz), 0.2f, 1.4f);
+					if (std::floor(a / contour) != std::floor(aw / contour) || std::floor(a / contour) != std::floor(an / contour))
+						shade *= 0.8f;
+					r = shade * float(c & 0xff), g = shade * float(c >> 8 & 0xff), b = shade * float(c >> 16 & 0xff);
+				}
+				abgr[size_t(j) * n + i] = 0xff000000u | uint32_t(std::min(b, 255.0f)) << 16 | uint32_t(std::min(g, 255.0f)) << 8
+					| uint32_t(std::min(r, 255.0f));
+			}
+	};
+	for (int j = 0; j < n; j += 64)
+		worldPoolPush(0, [=] { band(j, std::min(j + 64, n)); });
+	worldPoolDrain();
+}
+
 // ---- worker pool ----
 
 namespace

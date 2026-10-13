@@ -206,6 +206,13 @@ Gaps:
 ### Stage 6: the map in play
 - Default map becomes `sani`; map select in the ImGui panel; minimap/map overlay with the truck
   position. (Spawn, R and `--map` arrived in stage 1; the title screen already picks map and vehicle.)
+- Map built (2026-10-13): `worldMapImage` draws the whole map once at load on the worker pool (hill
+  shade from the NW, surface colours, sea tinted by depth, 100 m contours; 2 m on the procedural maps):
+  2048² on the cape (one texel per 32 m DEM sample, ~80 ms), 1024² elsewhere (~30 ms); no mips (the
+  mip build took 330 ms). Minimap 2.4 km square bottom-right, heading up, N on the rim; Tab (pad
+  d-pad left, `OFFROAD_EVENTS` `t:m`) the full map north up with the trail (every 20 m, 10000 points),
+  start, truck and a scale bar. No measurable cost (cape Medium 60 fps GPU 8.9 ms, High 30 / 17.0 ms).
+  Skipped: zoom/pan, a minimap on/off setting, the proving ground's obstacles (meshes, not heights).
 - World-edge handling: a soft wall or turn-back at the map edge.
 
 ### Stage 7 (stretch, separate approval)
@@ -332,8 +339,8 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 
 ## Next up
 
-- **M7 stage 6: the map in play** — default map `sani`, map select, minimap with the truck, soft wall or
-  turn-back at the map edge (see M7 above).
+- **M7 stage 6: the map in play** — default map `sani`, map select, soft wall or turn-back at the map
+  edge (see M7 above). Minimap and Tab map done.
 - **M7 stage 7 (stretch):** real tracks from OpenStreetMap (the Sani Pass road as gravel), floating origin.
 - **Sample-based engine sound**: the synth has hit its realism ceiling ("unrealistic and unrefined").
   Recorded loops (diesel at a few rpm, on/off load, freesound CC0/CC-BY) crossfaded and pitch-shifted
