@@ -25,6 +25,7 @@ namespace
 		{5.0f, 0.4f, 2.6f, 2.2f, 0.35f, 0.3f, 0xa6, 0xa1, 0x94},  // gravel
 		{6.0f, 0.15f, 0.45f, 0.9f, 0.85f, 9.0f, 0x4a, 0x3a, 0x2a}, // mud: clods
 		{16.0f, 0.6f, 4.0f, 3.2f, 0.40f, 0.15f, 0xe0, 0xcf, 0xa0}, // sand
+		{0.0f, 0, 0, 0, 0, 0, 0, 0, 0},                           // tarmac
 	};
 	constexpr size_t kMaxParticles = 4000;
 	// Puffs per second per wheel at most: past it fewer, denser puffs make the same cloud. Each puff is

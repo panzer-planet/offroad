@@ -102,7 +102,7 @@ struct TerrainVertex
 	float x, y, z;
 	float nx, ny, nz;
 	uint32_t weights, weights2;
-	float parentY, pad;
+	float parentY, tarmac; // the geomorph's target height; tarmac's blend weight (fs_terrain)
 };
 const bgfx::VertexLayout& terrainVertexLayout();
 // JPEG/PNG from disk, mipmapped. Invalid handle if it can't be read.

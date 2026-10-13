@@ -1,4 +1,4 @@
-$input v_normal, v_worldPos, v_color0, v_color1
+$input v_normal, v_worldPos, v_color0, v_color1, v_texcoord0
 
 #include <bgfx_shader.sh>
 #include "lighting.sh"
@@ -53,8 +53,11 @@ void main()
 	// than the lit blades), keeping the texture's detail: the far field reads as the same grass.
 	float detail = dot(grass, vec3(0.3, 0.59, 0.11)) * 2.2;
 	grass = mix(grass, grassColor(grassGreen(w1.w)) * 0.6 * detail, w1.z * 0.85);
-	float total = max(w0.x + w0.y + w0.z + w0.w + w1.x + w1.y, 1e-3);
-	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + gravel * w1.y) / total;
+	// Tarmac (sealed roads): the gravel's grain, grey and dark like worn asphalt. ponytail: no texture of
+	// its own; roads stage 3 draws textured ribbons with markings over it.
+	vec3 tarmac = vec3_splat(dot(gravel, vec3(0.3, 0.59, 0.11))) * vec3(0.36, 0.36, 0.38);
+	float total = max(w0.x + w0.y + w0.z + w0.w + w1.x + w1.y + v_texcoord0.x, 1e-3);
+	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + gravel * w1.y + tarmac * v_texcoord0.x) / total;
 
 	// Large, soft colour variation so the ground doesn't look printed.
 	float patches = valueNoise(xz * 0.03) * 0.6 + valueNoise(xz * 0.11) * 0.4;

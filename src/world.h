@@ -77,12 +77,19 @@ constexpr float kLeafSize = 64.0f; // m: a physics tile, and the finest render n
 
 // Ground height. spacing is the caller's sample spacing: detail noise with wavelengths under
 // 2 x spacing is left out, so a coarse LOD mesh doesn't alias the 1 m bumps and the geomorph fades
-// them in. Physics samples at 1 m. Pure and thread-safe.
+// them in; the road carving's edges widen to 1.5 x spacing and fade out from 16 to 64 m. Physics
+// samples at 1 m. Pure and thread-safe.
 float worldHeight(float x, float z, float spacing = 1.0f);
 // Rise over run of the DEM (no detail noise): what surface and texture choice are based on, so
 // every LOD level agrees and the ground under the tyre is what's drawn.
 float worldSlope(float x, float z);
-Surface worldSurface(float x, float z);
+// On a road (within its half width) the road's: tarmac, gravel or dirt. roads = false gives the ground as
+// it would be without them (the terrain's blend under a road's edge, the map image).
+Surface worldSurface(float x, float z, bool roads = true);
+// 0..1 how much of a spacing-wide footprint round (x, z) is road surface: at 1 m, 1 on the road and 0 off
+// it; wider footprints (coarse LODs) reach spacing / 2 past the edge with the road's share. surface, if
+// given, gets that road's. Roads stage 2 (PLAN.md): worldHeight carves the roads into the ground.
+float worldRoad(float x, float z, float spacing, Surface* surface = nullptr);
 // Metres above sea level (the testground sits at 0) and 0..1 how much water drains past (x, z):
 // 0 on ridges, ~0.5 at a small stream, 1 at a river; from the DEM flow accumulation.
 float worldAltitude(float x, float z);
