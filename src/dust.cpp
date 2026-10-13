@@ -27,6 +27,11 @@ namespace
 		{16.0f, 0.6f, 4.0f, 3.2f, 0.40f, 0.15f, 0xe0, 0xcf, 0xa0}, // sand
 	};
 	constexpr size_t kMaxParticles = 4000;
+	// Puffs per second per wheel at most: past it fewer, denser puffs make the same cloud. Each puff is
+	// alpha blended into the 4x MSAA float target, and heavy sand spin (~200/s a wheel) cost 18 ms of GPU
+	// on the Vega 20. ponytail: a rate cap, not a screen-area budget; a half-res particle target if
+	// dust ever needs to be thicker.
+	constexpr float kMaxRate = 40.0f;
 
 	struct Particle
 	{
@@ -34,6 +39,7 @@ namespace
 		float age;
 		int surface;
 		float shade, scale, lifeScale; // per puff, so the cloud looks lumpy rather than printed
+		float alpha;                   // the look's, made denser when the rate is capped
 	};
 }
 
@@ -57,7 +63,8 @@ void dustUpdate(float dt)
 			continue;
 		}
 		const float spin = std::abs(w.wheelSpeed - w.groundSpeed), speed = std::abs(w.groundSpeed);
-		s_debt[i] += dt * look.rate * (spin + 0.6f * std::max(0.0f, speed - 2.0f));
+		const float rate = look.rate * (spin + 0.6f * std::max(0.0f, speed - 2.0f));
+		s_debt[i] += dt * std::min(rate, kMaxRate);
 		float m[16];
 		simWheelTransform(i, m);
 		if (worldMap().sea && m[13] - simParams().wheelRadius < worldMap().seaLevel + 0.5f) {
@@ -79,6 +86,8 @@ void dustUpdate(float dt)
 			p.shade = 0.85f + 0.3f * random01();
 			p.scale = 0.7f + 0.6f * random01();
 			p.lifeScale = 0.75f + 0.5f * random01();
+			// One puff for rate / kMaxRate of them: as opaque as that many layers.
+			p.alpha = 1.0f - std::pow(1.0f - look.alpha, std::max(1.0f, rate / kMaxRate));
 			s_particles.push_back(p);
 		}
 		s_debt[i] = std::min(s_debt[i], 1.0f);
@@ -110,7 +119,7 @@ void dustDraw()
 	for (const Particle& p : s_particles) {
 		const DustLook& look = kLooks[p.surface];
 		const float t = p.age / (look.life * p.lifeScale);
-		const float alpha = look.alpha * std::pow(1.0f - t, 1.5f) * std::min(1.0f, p.age * 8.0f); // fade in, then out
+		const float alpha = p.alpha * std::pow(1.0f - t, 1.5f) * std::min(1.0f, p.age * 8.0f); // fade in, then out
 		const uint32_t a = uint32_t(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
 		auto channel = [&](uint8_t c) { return uint32_t(std::min(255.0f, float(c) * p.shade)); };
 		billboards.push_back({p.pos[0], p.pos[1], p.pos[2], p.scale * (look.size0 + (look.size1 - look.size0) * std::sqrt(t)),
