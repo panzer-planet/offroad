@@ -518,8 +518,10 @@ static void dashboard(float t, bool autopilot, int headlights)
 	const float r = 88.0f;
 	char text[32];
 	std::snprintf(text, sizeof(text), "%4.0f rpm", st.rpm);
-	gauge(dl, ImVec2(origin.x + 100.0f, origin.y + 100.0f), r, st.rpm, 5000.0f, 1000.0f, 4, 4400.0f, 1000.0f,
-		"x1000 r/min", text);
+	// Red from the fuel cut, the dial to the next 1000 at least 500 past it (Defender 4400 -> 5000).
+	const float cut = simParams().cutRpm;
+	gauge(dl, ImVec2(origin.x + 100.0f, origin.y + 100.0f), r, st.rpm, std::ceil((cut + 500.0f) / 1000.0f) * 1000.0f,
+		1000.0f, 4, cut, 1000.0f, "x1000 r/min", text);
 	std::snprintf(text, sizeof(text), "%3.0f km/h", std::abs(st.speedKmh));
 	gauge(dl, ImVec2(origin.x + size.x - 100.0f, origin.y + 100.0f), r, std::abs(st.speedKmh), 160.0f, 20.0f, 2,
 		1e9f, 1.0f, "km/h", text);

@@ -267,8 +267,8 @@ audio thread gets an immutable `EngineSound` copy through an atomic pointer. `bo
 boxes, so the Defender grounds at 25 / 49 / 34 deg breakover / approach / departure (real ~25 / 49 / 34).
 
 Gaps:
-- Step 3: model path, node names, tacho range and redline still hard-coded (Defender's) — only the HUD
-  title comes from `name`.
+- Step 3: model path, node names still hard-coded (Defender's) — only the HUD title comes from `name`.
+  ~~Tacho range and redline~~ done: red from `engine.cutRpm`, the dial to the next 1000 at least 500 past it.
 - `sound.engine.type` only accepts "synth"; the panel can't add/remove gears or curve points; the vehicle
   list is scanned once at start; body shape heights are fitted to quoted angles, not measured.
 
@@ -286,7 +286,7 @@ Gaps:
 - Geometry follows the model, not the real truck: 3.027 / 1.482 / 0.445 m vs 3.18 / ~1.55 / 0.389. The
   tall tyres make overall gearing 14 % tall (low first crawls faster).
 - Separate front/rear ride rates need a per-axle frequency.
-- Tacho range and redline are the Defender's (vehicle definitions step 3).
+- ~~Tacho range and redline are the Defender's~~ (done 2026-10-13: from `engine.cutRpm`, red from 4000).
 
 ## Drivetrain types: part-time 4WD and axle lockers ✅
 
@@ -338,7 +338,7 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 - **Sample-based engine sound**: the synth has hit its realism ceiling ("unrealistic and unrefined").
   Recorded loops (diesel at a few rpm, on/off load, freesound CC0/CC-BY) crossfaded and pitch-shifted
   by rpm, synth turbo and clatter layered on top; selected by `sound.engine.type` in the vehicle file.
-- **Dashboard from the vehicle file:** tacho range and redline, so the LC79 stops showing the Defender's.
+- ~~**Dashboard from the vehicle file:** tacho range and redline~~ (done 2026-10-13, from `engine.cutRpm`).
 - **LC79 model tyres:** 0.445 m radius vs the real 0.389 (gearing 14 % tall); wheelbase/track short too.
 - **Tyres:** front-wheel self-steer (steering compliance/caster), load sensitivity of mu, the E term.
 - **Driving the V8:** short-shift / auto box shifting on driveline speed, or throttle feathering, so 2H
