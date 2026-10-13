@@ -33,6 +33,11 @@ namespace
 static std::unordered_map<uint64_t, std::unique_ptr<Node>> s_nodes;
 static bgfx::IndexBufferHandle s_ib;
 static uint32_t s_frame;
+// Past a real map's edge: a ring of 8 km nodes two deep (to ~16 km, where the fog has it) built like any
+// other from the DEM clamped at the edge, so the land carries on to the horizon instead of stopping at the
+// skyline. None where the edge is all seabed (under the opaque sea). ponytail: the edge heights stretched
+// outward (streaks in the fog), no LOD, no physics; real terrain past the edge if anyone drives up close.
+static std::vector<std::unique_ptr<Node>> s_ring;
 
 static uint64_t nodeKey(const WorldNode& n)
 {
@@ -202,6 +207,22 @@ void terrainInit()
 	while (root.state.load(std::memory_order_acquire) < 2)
 		std::this_thread::yield();
 	upload(root);
+	if (worldMap().real) {
+		const int level = std::min(7, worldLevels()), n = 1 << (worldLevels() - level);
+		for (int iz = -2; iz < n + 2; ++iz)
+			for (int ix = -2; ix < n + 2; ++ix) {
+				float min[3], max[3];
+				worldNodeBox({level, ix, iz}, min, max); // the nearest edge node's heights
+				if ((ix >= 0 && ix < n && iz >= 0 && iz < n) || (worldMap().sea && max[1] < worldMap().seaLevel))
+					continue; // on the map, or all seabed under the opaque sea
+				Node* ring = s_ring.emplace_back(std::make_unique<Node>()).get();
+				ring->id = {level, ix, iz};
+				worldPoolPush(1 << 20, [ring] { // after everything on the map
+					buildNode(*ring);
+					ring->jobDone.store(true, std::memory_order_release);
+				});
+			}
+	}
 }
 
 void terrainShutdown()
@@ -213,6 +234,12 @@ void terrainShutdown()
 		delete n->verts;
 	}
 	s_nodes.clear();
+	for (auto& n : s_ring) {
+		if (bgfx::isValid(n->vb))
+			bgfx::destroy(n->vb);
+		delete n->verts;
+	}
+	s_ring.clear();
 	bgfx::destroy(s_ib);
 }
 
@@ -269,6 +296,19 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		const float lod[8] = {eye[0] - corner[0], eye[1], eye[2] - corner[2], 0.0f, start, 1.0f / (range - start), 0.0f, 0.0f};
 		meshDrawTerrainNode(n.vb, s_ib, corner, textures, lod, renderTerrainShadowMask(min, max));
 		++stats.drawn;
+	}
+	float planes[6][4];
+	worldFrustumPlanes(viewProj, planes);
+	for (auto& n : s_ring) {
+		if (n->state.load(std::memory_order_acquire) == 2)
+			upload(*n);
+		float min[3], max[3];
+		worldNodeBox(n->id, min, max);
+		if (n->state.load(std::memory_order_relaxed) != 3 || !worldBoxInFrustum(planes, min, max))
+			continue;
+		const float corner[3] = {min[0], 0.0f, min[2]};
+		const float lod[8] = {eye[0] - corner[0], eye[1], eye[2] - corner[2], 0.0f, 1e9f, 1.0f, 0.0f, 0.0f}; // no morph
+		meshDrawTerrainNode(n->vb, s_ib, corner, textures, lod, 0);
 	}
 	stats.triangles = stats.drawn * (kGrid - 1) * (kGrid - 1) * 2;
 	return stats;

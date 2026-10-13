@@ -389,10 +389,13 @@ or roads yet (stage 7).
 Gaps:
 - Seabed is made up (no bathymetry; False Bay is really 30-80 m); inland zero-height pans become little
   seas; vleis at sea level near the coast are sand.
-- No visual at the map edge (the land just stops at the skyline); the edge wall is invisible.
-- Water: 24-bit depth, so distant low shores can fight the sea; no shadows or refraction on it, no
-  waves on the physics, no splash, no camera under water (it's kept above). Alpha to coverage dithers
-  (2x on Medium), opaque without MSAA.
+- Map edge (2026-10-13): a ring of 8 km terrain nodes two deep past the land sides, from the DEM clamped
+  at the edge (so the edge heights stretch outward, in the fog), no LOD or physics; the edge wall is
+  still invisible. Sea sides unchanged (opaque sea past the edge).
+- Water: reversed float depth on the scene view (2026-10-13), so distant low shores no longer fight the
+  sea. No shadows or refraction on it, no waves on the physics, no splash, no camera under water (it's
+  kept above). Alpha to coverage dithers (2x on Medium), opaque without MSAA (a pixel screen door on Low
+  was tried: polka dots over all the water at 720p, dropped; the water shader doesn't know the depth).
 - Wading: no flooding of the cab over time, no current or floating away (the LC79 holds the bottom at
   1.75 m), one displacement share for every body box. Intake heights unverified.
 - Texture coordinates are float map position: ~1 mm steps 30 km out (fine for 1-2 m repeats).
