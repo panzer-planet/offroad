@@ -515,6 +515,10 @@ Today the ECU is implicit in `drivetrain()` (idle governor, speed limiter, fuel 
   low-range 1st and reverse, only while moving (stationary stays ~750-800); low range switches the
   pedal to a long-travel map for gentle off-road power; any pedal input overrides the crawl
   (defender2.net post5030/post468462, aulro.com "idle jack dangerous low range reverse puma").
+- LC79 (VDJ79, 1VD-FTV): drive by wire too, but no crawl/idle-up found for the manual (Toyota's
+  Crawl Control is on autos like the 200/Prado, not the 79); the factory pedal map is lazy, little
+  output in the first ~30 % of travel (70seriesstore.com, aftermarket marketing - verify); no low-range
+  map found. So: one pedalMap with a soft start, no crawl, no limiter (speedLimitKmh 300 today).
 - No `ecu` block: the pedal is the throttle/fuel rack, no limiter or crawl; idle from the engine's
   idle screw/mechanical governor (`engine.idleRpm`), so a clumsy clutch stalls it. ABS/TC stay in `aids`.
 
