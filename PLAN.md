@@ -678,6 +678,31 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
    to the driver on a puncture, low fuel, an unplanned junction or something in the way.
 6. **AI traffic** (own milestone): many road drivers spawned round the player, gaps, giving way.
 
+## Graphics: breathtaking (plan, 2026-10-13)
+
+The user: "This GPU is weak by today's standards. We shouldn't design around that." High / a future
+Ultra target modern GPUs (reference: the user's RX 6700 XT, Windows 11 — needs the Windows port, see
+below); this Mac is the floor: Low/Medium stay playable here (Medium ~60 fps), no new hitches.
+Today: HDR + eye adaptation, a soft-knee tonemap, cascaded shadows, sun x cosine + one ambient
+constant, uniform exponential fog. In order of payoff:
+1. **Atmosphere:** precomputed scattering (Bruneton / Hillaire) for sky and aerial perspective
+   (blue distant ridges, sunset light), replacing the uniform fog; god rays on Ultra.
+2. **Sky-lit ambient + terrain horizon occlusion** (precomputed per tile: terrain is static), so
+   shadowed slopes and valleys get depth.
+3. **Clouds:** ray-marched volumetric on High/Ultra (the tablecloth on Table Mountain, cloud shadows
+   over the Flats), 2D layers below that.
+4. **Tonemap/post:** AgX or ACES, bloom; TAA plus MetalFX/FSR upscaling (quality on any GPU, fixes
+   grass shimmer).
+5. **Terrain materials:** normal maps, height-based blending, macro variation, cliff strata, detail
+   beyond the 32 m DEM; wet/dusty states.
+6. **Density:** thicker fynbos, more species and colour, rock fields; SSAO, contact shadows, SSR.
+Not planned: ray tracing / full GI (bgfx has no RT; cheap tricks get ~90 %).
+
+**Windows port** (for the reference GPU): bgfx/GLFW/Jolt/miniaudio/ImGui are portable and shaders
+already compile per backend; expect MSVC fixes, the spirv-first shader-dep assumption in
+CMakeLists.txt, an `access()` from unistd.h in main.cpp, and D3D depth/texture-origin quirks
+round reversed-Z. The user builds there and pastes errors (no Windows box here).
+
 ## Buildings (long-term goal, 2026-10-13)
 
 The user: "an amazing long term goal". Hand-made icons, not a city: the Cape Point lighthouse, Sani
