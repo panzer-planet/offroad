@@ -195,12 +195,12 @@ struct VehicleParams
 	float absSlip = 0.07f;          // target slip under ABS, a little short of the tyre's peak (~96% of it)
 	float absMinSpeed = 2.0f;       // m/s; below this ABS lets the wheels lock to stop
 	float tcSlip = 0.15f;           // allowed spin over ground speed
-	float tcMinSlip = 0.5f;         // m/s of tread speed always allowed, so it can dig in
+	float tcMinSlip = 1.0f;         // m/s of tread speed always allowed, so it can dig in
 	// ETC brakes through the ABS modulator's pump, not the pedal: the pressure builds over tcRampTime
 	// and tops out well short of a full stop, so a lifted wheel in a twister is held back only so far
 	// (owner's report: "far less effective in axle twisters", verify).
 	float tcMaxTorque = 900.0f;     // Nm a wheel at most
-	float tcRampTime = 0.4f;        // s from nothing to tcMaxTorque (and back, when the spin stops)
+	float tcRampTime = 0.7f;        // s from nothing to tcMaxTorque (and back, when the spin stops)
 	// Fitted or not, and on at the start: "on", "off" or "none" in the file (aids.abs, aids.tractionControl).
 	enum Aid : uint8_t { kAidNone, kAidOff, kAidOn };
 	Aid absAid = kAidOn, tcAid = kAidOn;

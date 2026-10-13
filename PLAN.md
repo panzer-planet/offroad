@@ -512,10 +512,12 @@ Drive anywhere (see Ideas) is worth it once this loop is fun and a map starts to
 Owner: the Puma's ETC is "far less effective in axle twisters. The amount of torque the brakes can hold
 back is limited", and "a little momentum will have the traction control carry you through, but if you
 stop dead in an axle twister and try to take off, it struggles a bit." ETC now brakes through a
-modulator: pressure ramps over `aids.tcRampTime` (0.4 s) to at most `aids.tcMaxTorque` (900 Nm a
-wheel) instead of holding the wheel at any torque. Severe twister: creeping across as before; stopped
-dead at the worst spot and floored it takes ~7 s to make 8 m (3 s elsewhere; 600 Nm never gets going
-there, 1200 Nm needs nothing). One wheel on ice climbs 9.3 m in 5 s (was 10.9). Tune by feel.
+modulator: pressure ramps over `aids.tcRampTime` (0.7 s) to at most `aids.tcMaxTorque` (900 Nm a
+wheel), and lets a wheel flail to `aids.tcMinSlip` 1 m/s of tread speed before it bites. Then the user:
+"still probably too strong". Severe twister now: creeping at part throttle it stops; at 6 km/h with full
+pedal it carries through; stopped dead at the worst spot and floored it takes ~7 s to make 8 m (3 s
+elsewhere). The cap alone is a switch (600 Nm never gets going there, 1200 needs nothing); the slip and
+ramp are what make it struggle. One wheel on ice climbs 8.5 m in 5 s (was 10.9). Tune by feel.
 
 ### Virtual ECU ✅ (done 2026-10-13)
 The user: a per-vehicle "virtual ECU" in the vehicle JSON; the Puma's fly-by-wire pedal doesn't map 1:1

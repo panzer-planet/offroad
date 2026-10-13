@@ -976,14 +976,14 @@ int main()
 		// so the grounded wheel gets no more than that. Owner: "a little momentum will have the
 		// traction control carry you through, but if you stop dead in an axle twister and try to take
 		// off, it struggles a bit."
-		auto twister = [&](float seconds, int& mostOff) {
+		auto twister = [&](float seconds, int& mostOff, float holdKmh = 3.0f, float pedal = 0.6f) {
 			simPlace(46.5f, -203.0f, 0.0f);
 			for (int i = 0; i < 1000; ++i)
 				step({});
 			DriverInput in;
 			mostOff = 0;
 			for (int i = 0; i < int(seconds / kSimStep); ++i) {
-				in.forward = simStatus().speedKmh < 3.0f ? 0.6f : 0.0f;
+				in.forward = simStatus().speedKmh < holdKmh ? pedal : 0.0f;
 				step(in);
 				int off = 0;
 				for (int w = 0; w < kNumWheels; ++w)
@@ -1001,8 +1001,10 @@ int main()
 		check(off >= 1, "  ...wheels in the air at once", float(off));
 		simToggleTractionControl();
 		simToggleCentreDiffLock();
-		const float across = twister(45.0f, off);
-		check(across > -170.0f && m[5] > 0.9f, "proving: twister with traction control: across (z)", across);
+		const float creep = twister(45.0f, off);
+		check(creep < -180.0f, "proving: twister with traction control, creeping: stuck (z)", creep);
+		const float across = twister(30.0f, off, 6.0f, 1.0f);
+		check(across > -170.0f && m[5] > 0.9f, "  ...with momentum: across (z)", across);
 		{ // Stopped dead at the worst spot (diagonal wheels up on the second hump), then floored.
 			simPlace(46.5f, -203.0f, 0.0f);
 			for (int i = 0; i < 1000; ++i)
