@@ -415,6 +415,12 @@ Gaps:
   spawn: GPU +0.2-0.7 ms Medium, +2 ms High; scenery CPU ~0.5 -> ~1.8 ms. Open: real proteas and
   ericas (CC-BY candidates listed, not imported), denser cover once the CPU visit is cheaper, and
   tuning on the real map (altitudes, sand by the sea).
+- Triangle counts on the real map (2026-10-13, High, LC79 at the spawn): the milkwood ran 2.1-3.2M
+  (High's 0.3 detail scale kept the 7.5k-tri Tree LOD out to ~330 m) and the restio sat on its budget.
+  Milkwood LODs 40/5 -> 60/15 px, restio 12 -> 20 px: milkwood 2148k -> 265k (3154k -> 522k facing the
+  trees), restio 1111k (over) -> 937k; GPU 16.2 -> 14.8 ms (16.7 -> 15.3 facing the trees), 30 fps
+  capped, looks the same. Medium: restio still on its 100k budget (it was before), milkwood 124k.
+  Searsia doesn't use its SearsiaFar LOD (2.1k tris) yet.
 
 ## Deliberately deferred
 
