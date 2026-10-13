@@ -219,6 +219,10 @@ static bgfx::ProgramHandle s_waterProgram;
 static bgfx::UniformHandle s_seaUniform;
 static float s_sea[4]; // level, on, half map size, time (fs_water, fs_terrain)
 static Mesh s_waterGrid;
+// Reversed depth on the scene view: a float depth buffer with the near plane at 1 and the far at 0 keeps
+// ~constant relative precision all the way out, so distant low shores no longer fight the sea (24-bit
+// depth from 0.5 m was ~20 m of error at 10 km). Shadow views keep the usual less-than.
+constexpr uint64_t kSceneDepthTest = BGFX_STATE_DEPTH_TEST_GREATER;
 static uint32_t s_reset = BGFX_RESET_VSYNC;
 static int s_msaa = 2; // 0 off, 1 2x, 2 4x, 3 8x, on the scene's float target
 static bgfx::FrameBufferHandle s_hdr = BGFX_INVALID_HANDLE;
@@ -310,7 +314,7 @@ static void createTargets()
 	const uint16_t w = uint16_t(s_swapChain.width), h = uint16_t(s_swapChain.height);
 	const bgfx::TextureHandle targets[2] = {
 		bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::RGBA16F, rt | BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP),
-		bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::D24S8, rt | BGFX_TEXTURE_RT_WRITE_ONLY)};
+		bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::D32F, rt | BGFX_TEXTURE_RT_WRITE_ONLY)};
 	s_hdr = bgfx::createFrameBuffer(2, targets, true);
 	s_hdrColor = targets[0];
 	bgfx::setViewFrameBuffer(0, s_hdr);
@@ -689,13 +693,15 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	bgfx::setViewRect(0, 0, 0, uint16_t(width), uint16_t(height));
 	auto byte = [](float c) { return uint32_t(std::lround(std::clamp(c, 0.0f, 1.0f) * 255.0f)); };
 	bgfx::setViewClear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH,
-		byte(s_light.clearColor[0]) << 24 | byte(s_light.clearColor[1]) << 16 | byte(s_light.clearColor[2]) << 8 | 0xff, 1.0f, 0);
-	float view[16], proj[16];
+		byte(s_light.clearColor[0]) << 24 | byte(s_light.clearColor[1]) << 16 | byte(s_light.clearColor[2]) << 8 | 0xff, 0.0f, 0);
+	float view[16], proj[16], depthProj[16];
 	bx::mtxLookAt(view, eyeV, atV, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
-	// 24-bit depth from 0.5 m: ~0.1 m of error at 1 km, ~20 m at 10 km, under the fog by then.
 	bx::mtxProj(proj, 60.0f, float(width) / float(height), 0.5f, 24000.0f,
 		bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
-	bgfx::setViewTransform(0, view, proj);
+	// Near and far swapped: reversed depth (kSceneDepthTest). Culling keeps the usual one.
+	bx::mtxProj(depthProj, 60.0f, float(width) / float(height), 24000.0f, 0.5f,
+		bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
+	bgfx::setViewTransform(0, view, depthProj);
 	std::copy(std::begin(view), std::end(view), s_view);
 	// Culling (renderViewProj) works in map coordinates.
 	float mapView[16];
@@ -919,7 +925,7 @@ void meshDraw(const Mesh& mesh, const float model[16], float opacity)
 	bindLighting();
 	const float uniform[4] = {opacity, 0.0f, 0.0f, 0.0f};
 	bgfx::setUniform(s_opacity, uniform);
-	const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_CULL_CW
+	const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | kSceneDepthTest | BGFX_STATE_CULL_CW
 		| BGFX_STATE_MSAA;
 	// Translucent: blend, and don't write depth so what's behind still draws through it.
 	bgfx::setState(opacity < 1.0f ? state | BGFX_STATE_BLEND_ALPHA : state | BGFX_STATE_WRITE_Z);
@@ -1069,7 +1075,7 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	bgfx::setUniform(s_material, material);
 	bgfx::setUniform(s_pbr, pbr);
 	// No culling: the glTF materials are two-sided.
-	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA);
 	bgfx::submit(0, s_texProgram);
 }
@@ -1106,7 +1112,7 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 	const float wind[4] = {s_time, 0.04f, 0.0f, 0.0f};
 	bgfx::setUniform(s_windUniform, wind);
 	// No culling: leaf cards are two-sided. Alpha to coverage softens the cut-out edges with MSAA.
-	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
 	bgfx::submit(0, s_foliageProgram);
 }
@@ -1133,7 +1139,7 @@ void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Ins
 	bgfx::setUniform(s_impostorUniform, uniform);
 	const float material[4] = {tint[0], tint[1], tint[2], 0.0f};
 	bgfx::setUniform(s_material, material);
-	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA);
 	bgfx::submit(0, s_impostorProgram);
 }
@@ -1173,7 +1179,7 @@ void renderBillboards(const Billboard* billboards, int count)
 	bgfx::setIndexBuffer(&tib);
 	// Blended over the scene, depth-tested but not written, so puffs overlap softly.
 	bindLighting();
-	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
+	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
 	bgfx::submit(0, s_billboardProgram);
 }
 
@@ -1225,7 +1231,7 @@ void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib
 	bgfx::setUniform(s_lodUniform, lod, 2);
 	for (int i = 0; i < kGroundTextures; ++i)
 		bgfx::setTexture(uint8_t(i), s_groundSamplers[i], textures[i]);
-	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_CULL_CW | BGFX_STATE_MSAA);
 	bgfx::submit(0, s_terrainProgram);
 }
@@ -1259,7 +1265,7 @@ void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32
 	const float wind[4] = {s_time, 0.04f, 0.0f, 0.0f}; // the same field as the foliage
 	bgfx::setUniform(s_windUniform, wind);
 	// Solid blades, no alpha test, so early depth still culls what's behind them; two-sided.
-	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA);
 	bgfx::submit(0, s_grassProgram);
 }
@@ -1283,8 +1289,8 @@ void renderSea()
 	bindLighting();
 	// Over the seabed by alpha to coverage, depth-tested, not written: real blending of a screenful of water
 	// into the multisampled float target cost 50-70 ms a frame on the Vega 20 at 4x (High), coverage costs
-	// nothing; it dithers over the MSAA samples, so no MSAA (Low) makes it opaque. ponytail: 24-bit depth,
-	// so a few km out a low shore and the sea can fight (~0.1 m of error at 1 km, see renderBeginFrame).
-	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
+	// nothing; it dithers over the MSAA samples, so no MSAA (Low) makes it opaque. ponytail: a screen door
+	// on the pixels instead was tried and read as polka dots over all the water at 720p; skipped.
+	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
 	bgfx::submit(0, s_waterProgram);
 }
