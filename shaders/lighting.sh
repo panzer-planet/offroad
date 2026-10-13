@@ -21,6 +21,13 @@ SAMPLER2DSHADOW(s_shadowMap0, 7); // stages 7-9: the terrain uses 0-6
 SAMPLER2DSHADOW(s_shadowMap1, 8);
 SAMPLER2DSHADOW(s_shadowMap2, 9);
 
+// Light is linear throughout (the tonemap encodes for the screen); colours picked by eye on sRGB (vertex
+// colours, the paint, foam) go through this. ponytail: the 2.2 power, not sRGB's exact curve.
+vec3 toLinear(vec3 c)
+{
+	return pow(c, vec3_splat(2.2));
+}
+
 // Four hardware-filtered taps, half a texel apart, in one cascade's map.
 float shadowTaps(int cascade, vec3 uvz)
 {

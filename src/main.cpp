@@ -177,7 +177,7 @@ int main(int argc, char** argv)
 				renderResize(width, height);
 				uiSetRenderSize(width, height);
 			}
-			renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane());
+			renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom);
 			Lighting lighting;
 			skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), 2000.0f,
 				lighting);
@@ -294,7 +294,7 @@ int main(int argc, char** argv)
 			}
 		}
 		const uint32_t rough = 0xff00ff00; // glTF metal-rough: green = roughness 1, not metal
-		flatRough = textureCreateRgba8(1, 1, &rough);
+		flatRough = textureCreateRgba8(1, 1, &rough, false);
 		if (modelLoad(OFFROAD_SCENERY_DIR "boulder_karoo.glb", boulder)) {
 			const std::vector<float>& points = modelPositions(boulder, "Boulder");
 			for (const ProvingRock& r : provingRocks()) {
@@ -480,7 +480,7 @@ int main(int argc, char** argv)
 		int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
 		if (const char* forced = std::getenv("OFFROAD_CASCADES")) // for measuring
 			cascades = std::clamp(std::atoi(forced), 0, kMaxCascades);
-		renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane());
+		renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom);
 		worldSetRangeFactor(settingsTerrainRange());
 		scenerySetDetail(settingsFoliageScale());
 		float grassRange, grassDensity;

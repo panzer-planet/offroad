@@ -46,7 +46,8 @@ void main()
 	r.y = abs(r.y); // a wave can't reflect the ground under the horizon; mirror it up
 	vec3 sky = skyColor(r);
 	// The water's own colour: light scattered back up from the deep, lit by sun and sky.
-	vec3 deep = vec3(0.015, 0.06, 0.08) * (u_sunColor * max(u_sun.y, 0.0) + ambientLight(vec3(0.0, 1.0, 0.0)));
+	vec3 deep = vec3(0.0001, 0.002, 0.0039) * // (0.015, 0.06, 0.08) on the old gamma-space screen
+		(u_sunColor * max(u_sun.y, 0.0) + ambientLight(vec3(0.0, 1.0, 0.0)));
 	vec3 h = normalize(u_sun.xyz + v);
 	float glint = pow(max(dot(n, h), 0.0), 400.0) * 60.0 * step(0.0, u_sun.y);
 	vec3 color = mix(deep, sky, fresnel) + u_sunColor * glint * fresnel + headlights(n, v_worldPos, 0.0) * 0.15;

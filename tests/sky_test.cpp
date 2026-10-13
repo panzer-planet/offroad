@@ -19,6 +19,20 @@ static void check(bool ok, const char* what, float value)
 	s_failures += ok ? 0 : 1;
 }
 
+// fs_tonemap's curve, the same maths: AgX's sigmoid on the brightest channel, hue kept, run towards white
+// as it compresses, 2.2-encoded for the screen.
+static void tonemap(const float in[3], float out[3])
+{
+	const float peak = std::max({in[0], in[1], in[2]});
+	const float t = (std::clamp(std::log2(std::max(peak, 1e-10f)), -12.47393f, 4.026069f) + 12.47393f) / 16.5f;
+	const float t2 = t * t, t4 = t2 * t2;
+	const float curve = std::max(15.5f * t4 * t2 - 40.14f * t4 * t + 31.96f * t4 - 6.868f * t2 * t + 0.4298f * t2 + 0.1191f * t - 0.00232f, 0.0f);
+	const float shown = std::pow(curve, 2.2f);
+	const float white = 1.0f - 1.0f / (0.15f * std::max(peak - shown, 0.0f) + 1.0f);
+	for (int c = 0; c < 3; ++c)
+		out[c] = std::pow(in[c] * shown / std::max(peak, 1e-10f) * (1.0f - white) + shown * white, 1.0f / 2.2f);
+}
+
 static double utc(int year, int month, int day, int hour, int minute)
 {
 	std::tm tm{};
@@ -115,7 +129,8 @@ int main()
 			worst = std::max(worst, std::abs(l.sunColor[c] - oldSun[c]));
 		const float ground = (lum(l.sunColor) * day[1] + 0.2126f * (l.ambient[0][0] + l.ambient[0][2]) + 0.7152f * (l.ambient[1][0]
 			+ l.ambient[1][2]) + 0.0722f * (l.ambient[2][0] + l.ambient[2][2])) * l.exposure;
-		check(worst < 0.02f && std::abs(ground - 1.3f) < 0.01f, "midday sun = the old colour, sunlit ground as bright (worst off)", worst);
+		// 1.1x the old 1.3: the linear screen's curve (fs_tonemap) shows the same ground about as bright.
+		check(worst < 0.02f && std::abs(ground - 1.43f) < 0.01f, "midday sun = the old colour, sunlit ground as bright (worst off)", worst);
 		auto ambient = [&](float x, float y, float z) {
 			float out[3];
 			for (int c = 0; c < 3; ++c)
@@ -151,7 +166,32 @@ int main()
 		skyLighting(b, 0.0f, l);
 		check(l.ambient[1][0] + l.ambient[1][2] < 0.003f && l.sunColor[1] == 0.0f, "moonless night: near-black ambient, no key light",
 			l.ambient[1][0] + l.ambient[1][2]);
-		check(l.exposure <= 8.0f, "night exposure lifts at most 3 stops", l.exposure);
+		check(l.exposure <= 20.0f, "night exposure: 2.5x the old 3 stops' lift, the headlights' share", l.exposure);
+	}
+	// The tonemap: black stays black, grey rises steadily, mid grey lands mid screen, nothing clips white
+	// below ~4 (2.5 stops over the sunlit ground); blue sky stays blue, and a sunset's glare runs towards
+	// white (its blue rises) rather than clipping flat orange.
+	{
+		float prev = -1.0f, out[3];
+		bool rising = true;
+		for (float x = 1e-3f; x < 100.0f; x *= 1.1f) { // the log encoding's range: 12.5 stops under mid grey to 4 over
+			const float grey[3] = {x, x, x};
+			tonemap(grey, out);
+			rising = rising && (x < 16.0f ? out[0] > prev : out[0] > prev - 1e-6f && out[0] <= 1.0f);
+			prev = out[0];
+		}
+		const float black[3] = {0.0f, 0.0f, 0.0f}, mid[3] = {0.18f, 0.18f, 0.18f}, bright[3] = {4.0f, 4.0f, 4.0f};
+		tonemap(black, out);
+		check(out[0] == 0.0f && rising, "tonemap: 0 -> 0, grey rising 1e-3 to 16, then flat to 100", out[0]);
+		tonemap(mid, out);
+		check(out[0] > 0.45f && out[0] < 0.55f, "tonemap: mid grey 0.18 mid screen", out[0]);
+		tonemap(bright, out);
+		check(out[0] < 0.97f, "tonemap: 4 not yet white", out[0]);
+		const float sky[3] = {0.25f, 0.4f, 0.58f}, sunset[3] = {3.0f, 1.5f, 0.5f};
+		tonemap(sky, out);
+		check(out[2] > out[1] && out[1] > out[0] && out[2] - out[0] > 0.15f, "tonemap: noon sky stays blue (b - r)", out[2] - out[0]);
+		tonemap(sunset, out);
+		check(out[0] > out[1] && out[1] > out[2] && out[0] < 0.97f && out[2] > 0.5f, "tonemap: sunset glare warm, towards white (b)", out[2]);
 	}
 	std::printf("%d failure(s)\n", s_failures);
 	return s_failures ? 1 : 0;

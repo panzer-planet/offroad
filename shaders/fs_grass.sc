@@ -13,9 +13,9 @@ void main()
 		n = -n; // blades are two-sided
 	float t = v_color0.y, blade = v_color0.z;
 	// Each blade is this season's green or last season's straw; how many are green follows the
-	// season and the ground (grass.sh). A little brightness variation per blade.
-	vec3 albedo = grassColor(step(blade, grassGreen(v_color0.x))) * (0.8 + 0.4 * fract(blade * 7.13));
-	albedo *= mix(0.35, 1.0, smoothstep(0.0, 0.7, t)); // darker towards the root: the clump shades itself
+	// season and the ground (grass.sh). A little brightness variation per blade (factors in linear light).
+	vec3 albedo = grassColor(step(blade, grassGreen(v_color0.x))) * (0.65 + 0.7 * fract(blade * 7.13));
+	albedo *= mix(0.1, 1.0, smoothstep(0.0, 0.7, t)); // darker towards the root: the clump shades itself
 	// Lit through the lighting state only: a soft normal halfway to up (a clump, not a card), the
 	// sun with cascaded shadows, the sky/ground ambient, and light through the blades when the sun
 	// is behind them (strongest at a low sun). And the headlights.

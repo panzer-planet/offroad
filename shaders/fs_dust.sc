@@ -17,5 +17,5 @@ void main()
 	vec3 light = (ambientLight(vec3(0.0, 1.0, 0.0)) + u_sunColor * 0.6) * 0.9 + min(beams * 0.15, vec3_splat(0.4));
 	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float thin = exp(-length(v_worldPos - eye) * 0.006);
-	gl_FragColor = vec4(aerialPerspective(v_color0.rgb * light, v_worldPos), v_color0.a * puff * thin);
+	gl_FragColor = vec4(aerialPerspective(toLinear(v_color0.rgb) * light, v_worldPos), v_color0.a * puff * thin);
 }
