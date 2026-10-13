@@ -501,8 +501,9 @@ The maps are real 1:1 terrain, so time stays 1:1 by default and the player sets 
    counts a full tank, so the body doesn't lighten as it burns (63 kg of 2 t; skipped).
 2. **Payload:** load items (jerry cans, water, tent, recovery kit) as masses at positions on the body,
    chosen before setting off; mass and centre of gravity follow (jerry cans empty as you drive).
-3. **Places:** a few hand-placed fuel stops and towns on the cape (Simon's Town, Kommetjie, ...) as map
-   markers; refuel by stopping there.
+3. **Places:** real fuel stations from OSM (amenity=fuel, imported with the place names) on the map.
+   Refuelling: stop close by and press a button (at most a short cutscene later), nothing fancier.
+   Towns as map labels.
 4. **One journey:** Cape Point to Bloubergstrand off-tar where possible; running dry is a real failure.
 5. **Save/resume** of the journey state (position, fuel, load, time of day).
 Then: roads from OSM and the road autopilot, sim rate, camp and sleep, faults, water and food.
