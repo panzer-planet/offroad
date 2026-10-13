@@ -706,7 +706,7 @@ constant, uniform exponential fog. In order of payoff:
    GPU (cape N2, 1080p): Low 4.6 -> 4.6 ms, Medium 9.1 -> 9.5, High 17.9 -> 19.5 (80 km view).
    Gaps: the pipeline is gamma-space (sRGB textures used as linear, nothing encodes the output), so
    the physical sky shows ~2.2-gamma darker and bluer than it is (deep navy 90 degrees from a high
-   sun) — item 4 should make it linear; far pale-rock faces (the "rock" texture on steep slopes) read
+   sun) — item 4 should make it linear (done, item 4); far pale-rock faces (the "rock" texture on steep slopes) read
    as snow at 20+ km now that the fog no longer hides them (item 5); no god rays, no moonlit
    scattering (moon light is flat), the sea grid ends at 80 km.
 2. **Sky-lit ambient** — done 2026-10-13: L1 spherical harmonics of the sky (48 directions marched on
@@ -719,7 +719,33 @@ constant, uniform exponential fog. In order of payoff:
 3. **Clouds:** ray-marched volumetric on High/Ultra (the tablecloth on Table Mountain, cloud shadows
    over the Flats), 2D layers below that.
 4. **Tonemap/post:** AgX or ACES, bloom; TAA plus MetalFX/FSR upscaling (quality on any GPU, fixes
-   grass shimmer).
+   grass shimmer). First half done 2026-10-13: **linear light** — colour textures sampled as sRGB
+   (textureCreateRgba8's srgb flag; glTF metal-rough, the HDR target, tables and shadow maps stay linear),
+   vertex colours, the paint, foam, grass, foliage and seabed constants and the biome tints (by eye on the
+   old screen) through a 2.2 power (lighting.sh toLinear, or precomputed); glTF base colour factors are
+   linear already. **Tonemap** (fs_tonemap): AgX's curve (Wrensch's fit of Blender's sigmoid) on the
+   brightest channel with the hue kept, run towards white as it compresses (Khronos PBR Neutral's path to
+   white), then 2.2-encoded into the UNORM backbuffer, so ImGui (drawn after it) is unchanged. True per
+   channel AgX was tried first: it greyed the noon sky (the sky sits ~3 stops over the ground, in AgX's
+   shoulder, which squeezes blue and red together) and a saturation look on top turned the straw ground
+   rust-orange (its toe crushes blue in the darks). sky_test checks a CPU copy (0 -> 0, rising, mid grey
+   to mid screen, 4 not white, sky stays blue, sunset glare warm towards white). **Exposure** retuned
+   (sky.cpp, the old eye adaptation kept): ~1.1x the old light at midday (sunlit N2 ground within ~10 %
+   of the old screen; the shade, the truck's back and the sky lift from navy to light blue), down to a
+   quarter in the twilight (fitted so a mid albedo shows as before), 2.5x at night so the headlights
+   light the road as before; the airglow and moonlit sky are a twenty-fifth of the old values and the
+   moon's own light 9x its sky (nearer daylight's sky:sun share), so the moonlit ground, the night sky
+   and the headlit road all match the old screen within a few levels; night hues (moon, airglow) linear.
+   **Bloom** (fs_bloom, Jimenez 2014): 6 levels down from the HDR target (dual-filter taps, Karis-
+   weighted on the first so glints don't flicker), 3x3 tents added back up, 5 % mixed in before the
+   exposure; RG11B10F where renderable. A "Bloom" setting (preset: on for Medium/High, off on Low).
+   GPU (cape N2 12:30, 1080p): Low 4.7 -> 4.6 ms, Medium 9.8 -> 10.1, High 19.6 -> 20.1; no new hitches
+   (40 s drive: the one spike is the old scenery cell stream).
+   Gaps: TAA/upscaling (second half). The sunset is a softer orange than the old clipped yellow-white
+   band; the Cape's haze 5 reads paler now that the sky shows at its real brightness. Far shrub LODs
+   (ShrubFar / impostors 30-150 m) read near-black since graphics 1-2 (the sky-lit ambient), not fixed
+   here. Bright textures (Sani's sand) sit in the curve's shoulder, ~5 % darker than before. The title's
+   below-horizon band is the horizon's colour, now orange at dusk instead of dark red.
 5. **Terrain materials:** normal maps, height-based blending, macro variation, cliff strata, detail
    beyond the 32 m DEM; wet/dusty states.
 6. **Density:** thicker fynbos, more species and colour, rock fields; SSAO, contact shadows, SSR.

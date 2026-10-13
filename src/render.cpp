@@ -30,6 +30,7 @@
 #include <generated/shaders/spirv/vs_grass.sc.bin.h>
 #include <generated/shaders/spirv/fs_grass.sc.bin.h>
 #include <generated/shaders/spirv/fs_tonemap.sc.bin.h>
+#include <generated/shaders/spirv/fs_bloom.sc.bin.h>
 #include <generated/shaders/spirv/vs_water.sc.bin.h>
 #include <generated/shaders/spirv/fs_water.sc.bin.h>
 #include <generated/shaders/spirv/fs_skyview.sc.bin.h>
@@ -54,6 +55,7 @@
 #include <generated/shaders/glsl/vs_grass.sc.bin.h>
 #include <generated/shaders/glsl/fs_grass.sc.bin.h>
 #include <generated/shaders/glsl/fs_tonemap.sc.bin.h>
+#include <generated/shaders/glsl/fs_bloom.sc.bin.h>
 #include <generated/shaders/glsl/vs_water.sc.bin.h>
 #include <generated/shaders/glsl/fs_water.sc.bin.h>
 #include <generated/shaders/glsl/fs_skyview.sc.bin.h>
@@ -78,6 +80,7 @@
 #include <generated/shaders/essl/vs_grass.sc.bin.h>
 #include <generated/shaders/essl/fs_grass.sc.bin.h>
 #include <generated/shaders/essl/fs_tonemap.sc.bin.h>
+#include <generated/shaders/essl/fs_bloom.sc.bin.h>
 #include <generated/shaders/essl/vs_water.sc.bin.h>
 #include <generated/shaders/essl/fs_water.sc.bin.h>
 #include <generated/shaders/essl/fs_skyview.sc.bin.h>
@@ -103,6 +106,7 @@
 #	include <generated/shaders/metal/vs_grass.sc.bin.h>
 #	include <generated/shaders/metal/fs_grass.sc.bin.h>
 #	include <generated/shaders/metal/fs_tonemap.sc.bin.h>
+#	include <generated/shaders/metal/fs_bloom.sc.bin.h>
 #	include <generated/shaders/metal/vs_water.sc.bin.h>
 #	include <generated/shaders/metal/fs_water.sc.bin.h>
 #	include <generated/shaders/metal/fs_skyview.sc.bin.h>
@@ -128,6 +132,7 @@
 #	include <generated/shaders/dxbc/vs_grass.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_grass.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_tonemap.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_bloom.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_water.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_water.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_skyview.sc.bin.h>
@@ -152,6 +157,7 @@
 #	include <generated/shaders/dxil/vs_grass.sc.bin.h>
 #	include <generated/shaders/dxil/fs_grass.sc.bin.h>
 #	include <generated/shaders/dxil/fs_tonemap.sc.bin.h>
+#	include <generated/shaders/dxil/fs_bloom.sc.bin.h>
 #	include <generated/shaders/dxil/vs_water.sc.bin.h>
 #	include <generated/shaders/dxil/fs_water.sc.bin.h>
 #	include <generated/shaders/dxil/fs_skyview.sc.bin.h>
@@ -191,6 +197,7 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(vs_grass),
 	BGFX_EMBEDDED_SHADER(fs_grass),
 	BGFX_EMBEDDED_SHADER(fs_tonemap),
+	BGFX_EMBEDDED_SHADER(fs_bloom),
 	BGFX_EMBEDDED_SHADER(vs_water),
 	BGFX_EMBEDDED_SHADER(fs_water),
 	BGFX_EMBEDDED_SHADER(fs_skyview),
@@ -204,6 +211,11 @@ constexpr bgfx::ViewId kImguiView = 1;
 constexpr bgfx::ViewId kShadowView = 2; // cascade i is view kShadowView + i, drawn first (setViewOrder)
 constexpr bgfx::ViewId kTonemapView = 5; // the scene's float target onto the screen, before the UI
 constexpr bgfx::ViewId kSkyViewView = 6, kAerialView = 7; // the atmosphere's tables, first of all
+// Bloom (fs_bloom): view kBloomView + i draws level i down (half the screen, a quarter, ...), then
+// kBloomView + kMaxBloom + i adds level i + 1's blur up into it, between the scene and the tonemap.
+constexpr int kMaxBloom = 6;
+constexpr bgfx::ViewId kBloomView = 8;
+constexpr float kBloomShare = 0.05f; // of the scene's light spread into the glow (camera lens and eye scatter)
 constexpr uint16_t kSkyViewW = 192, kSkyViewH = 108, kAerialW = 1024, kAerialH = 32; // atmosphere.sh's sizes
 constexpr uint16_t kShadowSize = 2048;  // texels per cascade
 // Cascade ends (m from the eye) per cascade count; each blends into the next over its last 10 %.
@@ -246,6 +258,12 @@ static bgfx::FrameBufferHandle s_hdr = BGFX_INVALID_HANDLE;
 static bgfx::TextureHandle s_hdrColor; // its colour, kept: bgfx::getTexture(s_hdr) crashed in the frame it was made
 static bgfx::ProgramHandle s_tonemapProgram;
 static bgfx::UniformHandle s_hdrSampler, s_tonemapUniform;
+static int s_bloom = kMaxBloom; // levels, 0 off
+static bgfx::FrameBufferHandle s_bloomFb[kMaxBloom];
+static bgfx::TextureHandle s_bloomTex[kMaxBloom];
+static uint16_t s_bloomSize[kMaxBloom][2];
+static bgfx::ProgramHandle s_bloomProgram;
+static bgfx::UniformHandle s_bloomUniform, s_bloomSampler;
 static Mesh s_fullscreen; // one triangle covering the screen in clip space
 // The atmosphere (sky.h): the CPU's two tables, and the sky view and aerial perspective tables rendered
 // from them as the sun and the eye move (fs_skyview, fs_aerial; their textures kept, as s_hdrColor).
@@ -356,6 +374,22 @@ static void createTargets()
 	bgfx::setViewFrameBuffer(kAerialView, s_aerialFb);
 	s_tablesFor[0][2] = 0.0f;
 
+	// Bloom levels, in 11-11-10 floats where the GPU renders to them (half the bandwidth of RGBA16F).
+	const bgfx::TextureFormat::Enum bloomFormat = bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::RG11B10F, BGFX_TEXTURE_RT)
+		? bgfx::TextureFormat::RG11B10F : bgfx::TextureFormat::RGBA16F;
+	for (int i = 0; i < kMaxBloom; ++i) {
+		if (bgfx::isValid(s_bloomFb[i]))
+			bgfx::destroy(s_bloomFb[i]);
+		s_bloomSize[i][0] = uint16_t(std::max(w >> (i + 1), 1));
+		s_bloomSize[i][1] = uint16_t(std::max(h >> (i + 1), 1));
+		s_bloomTex[i] = bgfx::createTexture2D(s_bloomSize[i][0], s_bloomSize[i][1], false, 1, bloomFormat, BGFX_TEXTURE_RT | BGFX_SAMPLER_UVW_CLAMP);
+		s_bloomFb[i] = bgfx::createFrameBuffer(1, &s_bloomTex[i], true);
+		for (bgfx::ViewId view : {bgfx::ViewId(kBloomView + i), bgfx::ViewId(kBloomView + kMaxBloom + i)}) {
+			bgfx::setViewFrameBuffer(view, s_bloomFb[i]);
+			bgfx::setViewRect(view, 0, 0, s_bloomSize[i][0], s_bloomSize[i][1]);
+		}
+	}
+
 	for (int i = 0; i < kMaxCascades; ++i) {
 		if (bgfx::isValid(s_shadowMaps[i]))
 			bgfx::destroy(s_shadowMaps[i]);
@@ -442,6 +476,14 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		true);
 	s_hdrSampler = bgfx::createUniform("s_hdr", bgfx::UniformType::Sampler);
 	s_tonemapUniform = bgfx::createUniform("u_tonemap", bgfx::UniformType::Vec4);
+	s_bloomProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_bloom"),
+		true);
+	s_bloomUniform = bgfx::createUniform("u_bloom", bgfx::UniformType::Vec4);
+	s_bloomSampler = bgfx::createUniform("s_bloom", bgfx::UniformType::Sampler);
+	for (bgfx::FrameBufferHandle& fb : s_bloomFb)
+		fb = BGFX_INVALID_HANDLE;
 	s_skyViewProgram = bgfx::createProgram(
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_skyview"),
@@ -570,8 +612,14 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 			{0.5f, 1.0f, 0.0f, 0, 1, 0, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f, 0, 1, 0, 0.0f, 0.0f}};
 		s_card = meshCreateTextured(card, {0, 1, 2, 0, 2, 3});
 	}
-	const bgfx::ViewId order[] = {kSkyViewView, kAerialView, kShadowView, kShadowView + 1, kShadowView + 2, 0, kTonemapView, kImguiView};
-	bgfx::setViewOrder(0, 8, order);
+	bgfx::ViewId order[8 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kShadowView, kShadowView + 1, kShadowView + 2, 0};
+	for (int i = 0; i < kMaxBloom; ++i) {
+		order[6 + i] = bgfx::ViewId(kBloomView + i);                             // down, largest first
+		order[6 + kMaxBloom + i] = bgfx::ViewId(kBloomView + 2 * kMaxBloom - 1 - i); // up, smallest first
+	}
+	order[6 + 2 * kMaxBloom] = kTonemapView;
+	order[7 + 2 * kMaxBloom] = kImguiView;
+	bgfx::setViewOrder(0, 8 + 2 * kMaxBloom, order);
 	return true;
 }
 
@@ -614,6 +662,11 @@ void renderShutdown()
 	bgfx::destroy(s_tonemapProgram);
 	bgfx::destroy(s_hdrSampler);
 	bgfx::destroy(s_tonemapUniform);
+	for (bgfx::FrameBufferHandle fb : s_bloomFb)
+		bgfx::destroy(fb);
+	bgfx::destroy(s_bloomProgram);
+	bgfx::destroy(s_bloomUniform);
+	bgfx::destroy(s_bloomSampler);
 	bgfx::destroy(s_skyProgram);
 	bgfx::destroy(s_billboardProgram);
 	bgfx::destroy(s_lightMtxUniform);
@@ -682,9 +735,10 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 	std::copy(&spot[0][0], &spot[0][0] + 16, &s_spot[0][0]);
 }
 
-void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane)
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom)
 {
 	s_farPlane = farPlane;
+	s_bloom = bloom ? kMaxBloom : 0;
 	const uint32_t reset = vsync ? BGFX_RESET_VSYNC : 0;
 	msaa = std::clamp(msaa, 0, 3);
 	if (reset != s_reset || msaa != s_msaa) {
@@ -830,11 +884,36 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 
 void renderEndFrame()
 {
-	const float tonemap[4] = {s_light.exposure, 0.0f, 0.0f, 0.0f};
+	// Bloom: down the levels from the scene, then each level's blur added up into the one above.
+	for (int i = 0; i < s_bloom; ++i) {
+		const bool first = i == 0;
+		const float w = first ? float(s_swapChain.width) : float(s_bloomSize[i - 1][0]);
+		const float h = first ? float(s_swapChain.height) : float(s_bloomSize[i - 1][1]);
+		const float bloom[4] = {1.0f / w, 1.0f / h, 1.0f, first ? s_light.exposure : 0.0f};
+		bgfx::setViewTransform(bgfx::ViewId(kBloomView + i), nullptr, nullptr);
+		bgfx::setUniform(s_bloomUniform, bloom);
+		bgfx::setTexture(0, s_bloomSampler, first ? s_hdrColor : s_bloomTex[i - 1]);
+		bgfx::setVertexBuffer(0, s_fullscreen.vb);
+		bgfx::setIndexBuffer(s_fullscreen.ib);
+		bgfx::setState(BGFX_STATE_WRITE_RGB);
+		bgfx::submit(bgfx::ViewId(kBloomView + i), s_bloomProgram);
+	}
+	for (int i = s_bloom - 2; i >= 0; --i) {
+		const float bloom[4] = {1.0f / float(s_bloomSize[i + 1][0]), 1.0f / float(s_bloomSize[i + 1][1]), 0.0f, 0.0f};
+		bgfx::setViewTransform(bgfx::ViewId(kBloomView + kMaxBloom + i), nullptr, nullptr);
+		bgfx::setUniform(s_bloomUniform, bloom);
+		bgfx::setTexture(0, s_bloomSampler, s_bloomTex[i + 1]);
+		bgfx::setVertexBuffer(0, s_fullscreen.vb);
+		bgfx::setIndexBuffer(s_fullscreen.ib);
+		bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_BLEND_ADD);
+		bgfx::submit(bgfx::ViewId(kBloomView + kMaxBloom + i), s_bloomProgram);
+	}
+	const float tonemap[4] = {s_light.exposure, s_bloom ? kBloomShare : 0.0f, s_bloom ? 1.0f / float(s_bloom) : 0.0f, 0.0f};
 	bgfx::setViewRect(kTonemapView, 0, 0, uint16_t(s_swapChain.width), uint16_t(s_swapChain.height));
 	bgfx::setViewTransform(kTonemapView, nullptr, nullptr);
 	bgfx::setUniform(s_tonemapUniform, tonemap);
 	bgfx::setTexture(0, s_hdrSampler, s_hdrColor);
+	bgfx::setTexture(1, s_bloomSampler, s_bloom ? s_bloomTex[0] : s_hdrColor);
 	bgfx::setVertexBuffer(0, s_fullscreen.vb);
 	bgfx::setIndexBuffer(s_fullscreen.ib);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
@@ -1142,7 +1221,7 @@ Mesh meshCreateTextured(const std::vector<TexturedVertex>& verts, const std::vec
 		bgfx::createIndexBuffer(bgfx::copy(indices.data(), uint32_t(indices.size() * sizeof(uint32_t))), BGFX_BUFFER_INDEX32)};
 }
 
-bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels)
+bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels, bool srgb)
 {
 	// Full mip chain, so detailed textures don't shimmer at a distance. Box filter, sRGB-aware.
 	int levels = 1;
@@ -1163,7 +1242,7 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 		src = dst;
 	}
 	return bgfx::createTexture2D(uint16_t(width), uint16_t(height), true, 1, bgfx::TextureFormat::RGBA8,
-		BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC, mem);
+		BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC | (srgb ? BGFX_TEXTURE_SRGB : 0), mem);
 }
 
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,

@@ -596,8 +596,8 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 		kind.trunkHeight = j["trunk"][1].num(2.0f);
 		kind.sink = j["sink"].num(0.0f);
 		kind.budgetTriangles = int(j["budget"].num(400000.0f));
-		for (int c = 0; c < 3; ++c)
-			kind.tint[c] = j["tint"][c].num(1.0f);
+		for (int c = 0; c < 3; ++c) // authored by eye on sRGB colours: to linear light
+			kind.tint[c] = std::pow(j["tint"][c].num(1.0f), 2.2f);
 		kind.surfaces = 0;
 		for (int s = 0; s < kSurfaceCount; ++s)
 			if (j["surfaces"].contains(kSurfaceNames[s]))

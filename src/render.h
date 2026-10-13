@@ -28,8 +28,8 @@ bool renderInit(void* nwh, void* ndt, int width, int height);
 void renderShutdown();
 void renderResize(int width, int height);
 // Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x; farPlane (m): the view distance, the scene fading
-// into the sky over its last quarter.
-void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane);
+// into the sky over its last quarter; bloom: the glow round bright light.
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom);
 // Everything the lit shaders know about the light, set once a frame (before renderBeginFrame) and
 // read by every lit shader through u_light (lighting.sh). The sky model (sky.h skyLighting) fills it
 // from the sun, the moon and the atmosphere. Nothing else may hard-code a light colour. The "sun" is the
@@ -115,7 +115,7 @@ struct TerrainVertex
 };                     // 40 bytes, as before roads stage 3: every 8 more cost ~0.35 ms GPU on the cape (M-series)
 constexpr float kRoadAlongWrap = 3240.0f; // m, a multiple of the dashes' periods (fs_terrain)
 const bgfx::VertexLayout& terrainVertexLayout();
-// JPEG/PNG from disk, mipmapped. Invalid handle if it can't be read.
+// JPEG/PNG colour image from disk (sRGB), mipmapped. Invalid handle if it can't be read.
 bgfx::TextureHandle textureLoadFile(const char* path);
 // One terrain node, its vertices relative to corner (map coordinates). lod: eye xyz relative to the
 // corner, then morph start and 1 / morph length (m).
@@ -168,8 +168,9 @@ Mesh meshBox(float hx, float hy, float hz, uint32_t abgr);
 Mesh meshCylinder(float radius, float halfWidth, uint32_t tread, uint32_t hubA, uint32_t hubB);
 void meshDestroy(const Mesh& mesh);
 Mesh meshCreateTextured(const std::vector<TexturedVertex>& verts, const std::vector<uint32_t>& indices);
-// RGBA8 pixels, top row first; mipmaps are generated.
-bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels);
+// RGBA8 pixels, top row first; mipmaps are generated. srgb: colour (sampled as linear light); false for
+// data (glTF metal-rough).
+bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels, bool srgb = true);
 // material: rgb tints the texture, a is the alpha cut-off (0 for opaque). metalRough is the glTF
 // texture (green roughness, blue metalness), scaled by pbr.x (roughness) and pbr.y (metallic).
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,

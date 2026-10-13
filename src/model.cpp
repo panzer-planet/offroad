@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
-static bgfx::TextureHandle loadTexture(const cgltf_image* image)
+static bgfx::TextureHandle loadTexture(const cgltf_image* image, bool srgb)
 {
 	static bx::DefaultAllocator allocator;
 	if (!image->buffer_view)
@@ -29,7 +29,7 @@ static bgfx::TextureHandle loadTexture(const cgltf_image* image)
 		for (size_t i = 0; i < rgba.size(); ++i)
 			rgba[i] = uint32_t(channels == 2 ? grey[2 * i + 1] : 255) << 24 | uint32_t(grey[channels * i]) * 0x010101u;
 		bimg::imageFree(decoded);
-		return textureCreateRgba8(width, height, rgba.data());
+		return textureCreateRgba8(width, height, rgba.data(), srgb);
 	}
 	if (decoded->m_format != bimg::TextureFormat::RGBA8) {
 		bimg::ImageContainer* converted = bimg::imageConvert(&allocator, bimg::TextureFormat::RGBA8, *decoded);
@@ -38,7 +38,7 @@ static bgfx::TextureHandle loadTexture(const cgltf_image* image)
 		if (!decoded)
 			return BGFX_INVALID_HANDLE;
 	}
-	const bgfx::TextureHandle texture = textureCreateRgba8(int(decoded->m_width), int(decoded->m_height), decoded->m_data);
+	const bgfx::TextureHandle texture = textureCreateRgba8(int(decoded->m_width), int(decoded->m_height), decoded->m_data, srgb);
 	bimg::imageFree(decoded);
 	return texture;
 }
@@ -58,14 +58,14 @@ bool modelLoad(const char* path, Model& model)
 	// and fully rough, non-metallic (green 255, blue 0).
 	const uint32_t white = 0xffffffff, rough = 0xff00ff00;
 	model.textures.push_back(textureCreateRgba8(1, 1, &white));
-	model.textures.push_back(textureCreateRgba8(1, 1, &rough));
+	model.textures.push_back(textureCreateRgba8(1, 1, &rough, false));
 	std::unordered_map<const cgltf_image*, bgfx::TextureHandle> textures;
-	auto texture = [&](const cgltf_texture_view& view) {
+	auto texture = [&](const cgltf_texture_view& view, bool srgb) {
 		if (!view.texture || !view.texture->image)
 			return bgfx::TextureHandle{bgfx::kInvalidHandle};
 		auto [it, isNew] = textures.try_emplace(view.texture->image, bgfx::TextureHandle{bgfx::kInvalidHandle});
 		if (isNew) {
-			it->second = loadTexture(view.texture->image);
+			it->second = loadTexture(view.texture->image, srgb);
 			if (bgfx::isValid(it->second))
 				model.textures.push_back(it->second);
 		}
@@ -128,12 +128,12 @@ bool modelLoad(const char* path, Model& model)
 				// ponytail: blended materials are drawn as cut-outs at 0.5; this truck has none.
 				if (mat->alpha_mode == cgltf_alpha_mode_blend)
 					part.material[3] = 0.5f;
-				if (const bgfx::TextureHandle albedo = texture(*base); bgfx::isValid(albedo))
+				if (const bgfx::TextureHandle albedo = texture(*base, true); bgfx::isValid(albedo))
 					part.texture = albedo;
 				const cgltf_pbr_metallic_roughness& pbr = mat->pbr_metallic_roughness;
 				part.pbr[0] = pbr.roughness_factor;
 				part.pbr[1] = pbr.metallic_factor;
-				if (const bgfx::TextureHandle mr = texture(pbr.metallic_roughness_texture); bgfx::isValid(mr))
+				if (const bgfx::TextureHandle mr = texture(pbr.metallic_roughness_texture, false); bgfx::isValid(mr))
 					part.metalRough = mr;
 			}
 			if (mat && mat->name)

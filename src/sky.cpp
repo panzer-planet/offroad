@@ -159,6 +159,8 @@ static Atmosphere s_atm;
 static Rgb s_sunTop;             // the sun outside the air, in the lighting state's units
 static float s_lift[56];         // twilight lift by sun elevation, -20 .. 90 degrees every 2
 static float s_middayKey;        // what the eye adapts to at the old fixed sun (exposure 1)
+constexpr float kMiddayShown = 1.1f; // midday light x exposure on the linear screen, over the old 1.3
+constexpr float kNightScale = 0.04f;  // the night's airglow and moonlight on the linear screen, over the old
 
 static Medium medium(float h, float haze)
 {
@@ -434,21 +436,27 @@ void skyLighting(const SkyBodies& b, float altitude, Lighting& l)
 	skyAmbient(r, b.sun, c, d);
 
 	// The sky's own light without the sun (no moon) and the floor of a moonless night: airglow and stars.
-	const float kNight[3] = {0.0011f, 0.0014f, 0.0024f};
+	// It and the moonlit sky below are a twenty-fifth of what the old gamma-space screen showed, as the night's
+	// exposure is 2.5x the old (below): the headlights then light the road as brightly as before against as
+	// dark a night. Their hues are the old ones (0.46, 0.58, 1 here) in linear light.
+	const float kNight[3] = {0.00046f * kNightScale, 0.00067f * kNightScale, 0.0024f * kNightScale};
 	// Moon: lit fraction cubed (a half moon gives about a tenth of a full one), dimmed through the
 	// air near the horizon, bluish (how moonlight looks to night-adapted eyes). Full and high it is
-	// about a thirtieth of the midday sun: compressed from the real 1 / 400000 so hills and the track show.
+	// about a hundredth of the midday sun: compressed from the real 1 / 400000 so hills and the track show.
+	// Its sky (moonSky) is a ninth of the old share of it (a twenty-fifth overall, as the airglow), nearer
+	// the daytime sky's share of the sun, so the moonlit ground reads as before under a sky as dark as before.
 	// ponytail: the moon lights the sky and the haze as flat colours, not through the atmosphere's tables.
 	const float moonUp = smoothstep(-0.8f, 4.0f, b.moonElevation);
-	const float moonStrength = 0.035f * b.moonPhase * b.moonPhase * b.moonPhase * moonUp
+	const float moonStrength = 0.035f * 9.0f * kNightScale * b.moonPhase * b.moonPhase * b.moonPhase * moonUp
 		* (0.55f + 0.45f * smoothstep(0.0f, 30.0f, b.moonElevation));
-	const float kMoon[3] = {0.62f, 0.74f, 1.0f};
+	const float moonSky = moonStrength / 9.0f;
+	const float kMoon[3] = {0.35f, 0.52f, 1.0f}; // (0.62, 0.74, 1) on the old screen
 	const float gains[3] = {gain.r, gain.g, gain.b}, cs[3] = {c.r, c.g, c.b};
 	const float ds[3][3] = {{d[0].r, d[1].r, d[2].r}, {d[0].g, d[1].g, d[2].g}, {d[0].b, d[1].b, d[2].b}};
 	for (int k = 0; k < 3; ++k) {
-		l.night[k] = kNight[k] + kMoon[k] * moonStrength * 0.4f;
+		l.night[k] = kNight[k] + kMoon[k] * moonSky * 0.4f;
 		// The night's hemisphere: from above, and less from the ground below.
-		const float above = kNight[k] + kMoon[k] * moonStrength * 0.35f, below = kNight[k] * 0.4f + kMoon[k] * moonStrength * 0.1f;
+		const float above = kNight[k] + kMoon[k] * moonSky * 0.35f, below = kNight[k] * 0.4f + kMoon[k] * moonSky * 0.1f;
 		l.ambient[k][0] = gains[k] * cs[k] + 0.5f * (above + below);
 		l.ambient[k][1] = gains[k] * ds[k][0];
 		l.ambient[k][2] = gains[k] * ds[k][1] + 0.5f * (above - below);
@@ -476,7 +484,7 @@ void skyLighting(const SkyBodies& b, float altitude, Lighting& l)
 		std::copy(b.moon, b.moon + 3, l.sunDir);
 		for (int k = 0; k < 3; ++k) {
 			l.sunColor[k] = kMoon[k] * moonStrength * moonKey;
-			l.glow[k] = kMoon[k] * moonStrength * moonKey * 0.5f;
+			l.glow[k] = kMoon[k] * moonSky * moonKey * 0.5f;
 		}
 		l.sunDisc = 0.0f;
 	}
@@ -484,7 +492,7 @@ void skyLighting(const SkyBodies& b, float altitude, Lighting& l)
 	std::copy(b.sun, b.sun + 3, l.sun);
 	std::copy(b.moon, b.moon + 3, l.moonDir);
 	l.moonDisc = 0.25f * moonUp;
-	l.stars = 0.12f * smoothstep(-7.0f, -14.0f, e);
+	l.stars = 0.05f * smoothstep(-7.0f, -14.0f, e);
 	l.altitude = altitude;
 	l.haze = s_atm.haze;
 	l.skyGain[0] = gain.r;
@@ -500,4 +508,11 @@ void skyLighting(const SkyBodies& b, float altitude, Lighting& l)
 		+ l.sunDir[1] * l.sunDir[1] + l.sunDir[2] * l.sunDir[2]), 0.0f);
 	l.exposure = std::clamp(std::pow(s_middayKey / std::max(key, 1e-6f), 0.8f) * 1.3f / s_middayKey, 0.8f,
 		8.0f + 40.0f * smoothstep(-14.0f, -4.0f, e));
+	// That was for the old gamma-space screen. Light is linear now, through AgX's curve (fs_tonemap), which
+	// shows the dark brighter: the same mid albedo looks as it did with ~1.1x the light at midday and ever
+	// less as the light the eye has adapted to falls (fitted on the curve; PLAN.md graphics 4), down to a
+	// quarter in the twilight, so dusk keeps its old look instead of turning grey. At night the light left is
+	// the headlights' (the airglow and the moon are scaled to match, kNightScale): 2.5x the old exposure
+	// shows the road in them as before.
+	l.exposure *= std::max(kMiddayShown * std::pow(key * l.exposure / 1.3f, 0.75f), 0.25f + 2.25f * smoothstep(-10.0f, -16.0f, e));
 }

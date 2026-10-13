@@ -8,6 +8,7 @@ struct GraphicsSettings
 	bool vsync = true;
 	int frameCap = 1;      // 0 30 fps, 1 60 fps, 2 none
 	bool shadows = true;
+	bool bloom = true;     // the glow round bright light (render.cpp, fs_bloom)
 	int terrainDetail = 1; // 0 low, 1 medium, 2 high (high is for the 30 fps target)
 	int foliageDetail = 1; // 0 low, 1 medium, 2 high
 	int viewDistance = 1;  // 0 near, 1 normal, 2 far

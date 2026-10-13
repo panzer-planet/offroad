@@ -14,6 +14,10 @@ SAMPLER2D(s_gravel, 5);
 uniform vec4 u_origin; // the floating origin (render.cpp): v_worldPos is relative to it
 uniform vec4 u_sea;    // x: sea level (worldHeight's scale), y: 1 with a sea, z: half map size, w: time (s)
 
+// The road paint, linear (sRGB 0.8, 0.8, 0.78 and 0.8, 0.6, 0.12).
+#define kWhitePaint vec3(0.61, 0.61, 0.58)
+#define kYellowPaint vec3(0.61, 0.325, 0.0094)
+
 float hash(vec2 p)
 {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -66,8 +70,8 @@ void main()
 	vec4 w1 = v_color1;
 	// Where the grass field grows, the grass texture takes the field's colour (its root mat, darker
 	// than the lit blades), keeping the texture's detail: the far field reads as the same grass.
-	float detail = dot(grass, vec3(0.3, 0.59, 0.11)) * 2.2;
-	grass = mix(grass, grassColor(grassGreen(w1.w)) * 0.6 * detail, w1.z * 0.85);
+	float detail = dot(grass, vec3(0.3, 0.59, 0.11)) * 5.66; // over its mean, about
+	grass = mix(grass, grassColor(grassGreen(w1.w)) * 0.33 * detail, w1.z * 0.85);
 	// The ground without the roads (a pinch of earth where they cover it all).
 	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + gravel * w1.y + earth * 0.02)
 		/ (w0.x + w0.y + w0.z + w0.w + w1.x + w1.y + 0.02);
@@ -92,16 +96,16 @@ void main()
 		float lanes = mod(style, 8.0), oneway = mod(floor(style / 8.0), 2.0), unpaved = floor(style / 16.0);
 		roadMask = valid ? max(strip(across, 2.0 * halfW, fwX), smoothstep(0.75, 1.0, roadW)) : roadW;
 		float unpavedShare = valid ? unpaved : v_texcoord0.y / max(roadW, 1e-3);
-		float lum1 = dot(gravel, vec3(0.3, 0.59, 0.11));
+		float lum1 = pow(dot(gravel, vec3(0.3, 0.59, 0.11)), 1.0 / 2.2); // as picked, on sRGB
 		// Asphalt (SA's are mostly chip seal): the gravel's stone grain, grey, in blotches of wear and
 		// patching; oil darkening down each lane's middle.
 		float blotch = valueNoise(xz * 0.45) * 0.6 + valueNoise(xz * 1.7) * 0.4;
-		vec3 asphalt = vec3(0.22, 0.22, 0.23) * (0.3 + 1.4 * lum1) * (0.7 + 0.6 * blotch * blotch);
+		vec3 asphalt = toLinear(vec3(0.22, 0.22, 0.23) * (0.3 + 1.4 * lum1) * (0.7 + 0.6 * blotch * blotch));
 		float looseShare = 0.45;
 		if (valid) {
 			float lane = unpaved > 0.5 ? 2.75 : 3.5, width = lanes * 0.5 * lane;
 			float inLane = mod(across + width, lane) - 0.5 * lane; // from the lane's middle
-			asphalt *= 1.0 - 0.1 * (1.0 - smoothstep(0.15, 0.6, abs(inLane))) * step(abs(across), width);
+			asphalt *= 1.0 - 0.2 * (1.0 - smoothstep(0.15, 0.6, abs(inLane))) * step(abs(across), width);
 			// Gravel: one pair of wheel tracks down the crown (everyone drives the middle), soft, fading out
 			// once a pixel is wider than them.
 			float tracks = (1.0 - smoothstep(0.12, 0.4, abs(abs(across) - 0.8))) * (1.0 - smoothstep(0.15, 0.5, fwX));
@@ -126,18 +130,19 @@ void main()
 		vec3 road = asphalt;
 		if (unpavedShare > 0.0) {
 			// Gravel roads: compacted tan in the wheel tracks, loose stones between them and along the edges.
-			vec3 compacted = mix(earth, texture2D(s_gravel, xz / 1.1).rgb, 0.6) * vec3(1.12, 1.06, 0.98);
-			road = mix(road, mix(compacted, gravel * vec3(0.95, 0.93, 0.9), looseShare), unpavedShare);
+			vec3 compacted = mix(earth, texture2D(s_gravel, xz / 1.1).rgb, 0.6) * vec3(1.28, 1.14, 0.96);
+			road = mix(road, mix(compacted, gravel * vec3(0.89, 0.85, 0.79), looseShare), unpavedShare);
 		}
-		road = mix(road, vec3(0.8, 0.8, 0.78), marks.x);
-		road = mix(road, vec3(0.8, 0.6, 0.12), marks.y);
+		road = mix(road, kWhitePaint, marks.x);
+		road = mix(road, kYellowPaint, marks.y);
 		albedo = mix(albedo, road, roadMask);
 		marks *= roadMask;
 	}
 
 	// Large, soft colour variation so the ground doesn't look printed; less on the roads.
 	float patches = valueNoise(xz * 0.03) * 0.6 + valueNoise(xz * 0.11) * 0.4;
-	albedo *= mix(0.8 + 0.4 * patches, 0.9 + 0.2 * patches, roadMask);
+	float vary = mix(0.8 + 0.4 * patches, 0.9 + 0.2 * patches, roadMask);
+	albedo *= vary * vary;
 
 	// The shore: wet sand darker for a metre above the water, the swash's foam line rising and falling
 	// on it, and the seabed fading into the sea's colour with depth (the water drawn over it is
@@ -145,16 +150,16 @@ void main()
 	if (u_sea.y > 0.0) {
 		float depth = u_sea.x - mapPos.y;
 		float swash = 0.04 * sin(u_sea.w * 0.7 + dot(xz, vec2(0.031, 0.047))) + 0.02 * sin(u_sea.w * 1.9 + xz.x * 0.11);
-		albedo *= mix(0.55, 1.0, smoothstep(-0.1, -1.0, depth - swash));
+		albedo *= mix(0.27, 1.0, smoothstep(-0.1, -1.0, depth - swash));
 		float foam = smoothstep(0.07, 0.0, abs(depth - swash)) * smoothstep(0.3, 0.8, valueNoise(xz * vec2(0.6, 2.3) + u_sea.w * 0.3));
-		albedo = mix(albedo, vec3(0.85, 0.88, 0.88), foam * step(-0.06, depth)); // at the water's edge, not up the dry sand
+		albedo = mix(albedo, vec3(0.7, 0.75, 0.75), foam * step(-0.06, depth)); // at the water's edge, not up the dry sand
 		if (depth > 0.0)
-			albedo = mix(albedo * vec3(0.6, 0.85, 0.8), vec3(0.01, 0.05, 0.06), 1.0 - exp(-depth * 0.3));
+			albedo = mix(albedo * vec3(0.33, 0.7, 0.61), vec3(0.0001, 0.0014, 0.002), 1.0 - exp(-depth * 0.3));
 	}
 
 	// Road paint is retroreflective (glass beads): it sends the headlights back towards them.
 	vec3 color = shade(albedo, n, v_worldPos, kGroundRetro, sky);
 	if (marks.x + marks.y > 0.0)
-		color += (vec3(0.8, 0.8, 0.78) * marks.x + vec3(0.8, 0.6, 0.12) * marks.y) * headlights(vec3(0.0, 1.0, 0.0), v_worldPos, kGroundRetro) * 2.0;
+		color += (kWhitePaint * marks.x + kYellowPaint * marks.y) * headlights(vec3(0.0, 1.0, 0.0), v_worldPos, kGroundRetro) * 2.0;
 	gl_FragColor = vec4(color, 1.0);
 }
