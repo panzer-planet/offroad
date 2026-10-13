@@ -562,6 +562,33 @@ HUD top line shows "crawl" after the rpm (`SimStatus::crawl`).
   grounding 1015 -> 809 steps, auto-box hunt 4 -> 3 shifts, LC79 top speed 158.3 -> 157.5 from changed
   state before its wheelspinning run); full-throttle figures (0-100, limiter, climbs) unchanged.
 
+## Roads, autopilot and traffic (plan, 2026-10-13)
+
+From OpenStreetMap, per map, imported offline like places. Stored as a network, not lines: junctions
+shared between ways, and per way class, surface, name, oneway, lanes, maxspeed (OSM tag, else a
+per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map.json` driving side
+(left for South Africa and Lesotho). Cape Town's suburban streets are filtered out at first.
+1. **On the map:** Tab map and minimap styled by class (tar, gravel, track). Right after place names.
+2. **In the ground:** worldHeight carves a flat ribbon along each road (smoothed along it, shouldered),
+   worldSurface returns tarmac (new surface) / gravel / dirt; a grid index keeps the lookup cheap.
+   Sani Pass's switchbacks (beyond the 32 m DEM) are the showcase.
+3. **Visible:** textured ribbons (asphalt with markings, gravel, twin-rut tracks) on the carving,
+   fading into the terrain colour far out; scenery and grass kept off.
+4. **Details:** bridges (embankments first), kerbs, junctions, signs. No tunnels.
+5. **Road driver**, shared by the player's road autopilot (un-parked, the user: "we need it either
+   way") and AI traffic: route search on the network (player picks a point on the Tab map), lane
+   following with the existing pure-pursuit follower at the road's speed, junction rules; hands back
+   to the driver on a puncture, low fuel, an unplanned junction or something in the way.
+6. **AI traffic** (own milestone): many road drivers spawned round the player, gaps, giving way.
+
+## Buildings (long-term goal, 2026-10-13)
+
+The user: "an amazing long term goal". Hand-made icons, not a city: the Cape Point lighthouse, Sani
+Mountain Lodge at the top of the pass, a farm stall or two (overlanding resupply points), placed as
+scenery with colliders. Later, maybe: procedural buildings extruded from OSM footprints (levels or a
+per-type height, simple roofs, per-type textures), streamed per cell, ground levelled under them by the
+same carving as roads; rural first, towns after roads. A recognisable Cape Town is out of scope.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
