@@ -499,6 +499,25 @@ The maps are real 1:1 terrain, so time stays 1:1 by default and the player sets 
 Then: roads from OSM and the road autopilot, sim rate, camp and sleep, faults, water and food.
 Drive anywhere (see Ideas) is worth it once this loop is fun and a map starts to feel small.
 
+### Virtual ECU (next after fuel, 2026-10-13)
+The user: a per-vehicle "virtual ECU" in the vehicle JSON; the Puma's fly-by-wire pedal doesn't map 1:1
+to fuelling, and low-range first has a crawler; a 1960s Land Rover passes the pedal straight through.
+Today the ECU is implicit in `drivetrain()` (idle governor, speed limiter, fuel cut). Planned shape:
+```json
+"ecu": {
+  "pedalMap": {"high": [[0,0],[0.5,0.4],[1,1]], "low": [[0,0],[0.5,0.25],[1,1]]},
+  "idleRpm": 750,
+  "crawl": {"range": "low", "gears": [1, "R"], "rpm": 1100, "moving": true},
+  "speedLimitKmh": 132
+}
+```
+- Puma behaviour (owner reports, no Land Rover spec found; verify): idle raised to ~1100 rpm in
+  low-range 1st and reverse, only while moving (stationary stays ~750-800); low range switches the
+  pedal to a long-travel map for gentle off-road power; any pedal input overrides the crawl
+  (defender2.net post5030/post468462, aulro.com "idle jack dangerous low range reverse puma").
+- No `ecu` block: the pedal is the throttle/fuel rack, no limiter or crawl; idle from the engine's
+  idle screw/mechanical governor (`engine.idleRpm`), so a clumsy clutch stalls it. ABS/TC stay in `aids`.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
