@@ -741,3 +741,24 @@ coordinates as you go, derived data (sea, wetness, biome) without a whole-map pa
 - The flow-accumulation wetness is global; per-region is fine, cross-region rivers will be cut at the
   handover (stage 6).
 - Disk: a whole country is GBs. Keep only the pages near the truck once fetching exists.
+
+### Gameplay loop: exploration + the journey (sketched 2026-10-13, undecided)
+
+The user leans to exploration ("definitely exploration but I also like the journey") but hasn't
+decided. The journey is how you get to new places; exploring is why you set off.
+
+1. **Pick somewhere unvisited.** The Tab map shows what you know; the rest is hints (a pass name,
+   a track, a peak).
+2. **Plan it:** fuel range, daylight, fuel stops, where to camp.
+3. **Drive it:** long road stretches (autopilot, sim rate), then the hard bits where the physics matters.
+4. **Discover:** stopping near a viewpoint / pass / campsite / peak / lighthouse logs it in a journal
+   (date, time, distance, a screenshot) and fills in the map round it.
+5. **Kit widens the range:** long-range tank, jerry cans, roof tent (sleep anywhere), recovery gear.
+
+Stakes are the world, not a score: running dry, nightfall, a puncture far out, stuck alone.
+Data: OSM `tourism=viewpoint`, `tourism=camp_site`, `mountain_pass=yes`, `natural=peak`,
+`man_made=lighthouse`, via `tools/import_places.py`. Smallest slice: import them, "discovered" within
+~100 m when stopped, a journal list, greyed icons on the Tab map until visited.
+Open: a reason to go that isn't a checklist; jobs (deliveries to remote lodges) could layer on if
+exploring alone feels thin. Other loops considered: pure journeys (ETS-style), jobs/contracts,
+trail mastery (MudRunner's ground, "overdone").
