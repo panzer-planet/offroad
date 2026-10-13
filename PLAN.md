@@ -417,7 +417,7 @@ Gaps:
   (tussock), rooibos and Searsia lucida shrubs, sandstone boulders, milkwood-ish trees in the wet
   hollows, open grass at 0.35; the cape's map.json needs `"rainfall": "winter"`. Cost on Sani's
   spawn: GPU +0.2-0.7 ms Medium, +2 ms High; scenery CPU ~0.5 -> ~1.8 ms. Open: real proteas and
-  ericas (CC-BY candidates listed, not imported), denser cover once the CPU visit is cheaper, and
+  ericas (proteas done below), denser cover once the CPU visit is cheaper, and
   tuning on the real map (altitudes, sand by the sea).
 - Triangle counts on the real map (2026-10-13, High, LC79 at the spawn): the milkwood ran 2.1-3.2M
   (High's 0.3 detail scale kept the 7.5k-tri Tree LOD out to ~330 m) and the restio sat on its budget.
@@ -425,6 +425,19 @@ Gaps:
   trees), restio 1111k (over) -> 937k; GPU 16.2 -> 14.8 ms (16.7 -> 15.3 facing the trees), 30 fps
   capped, looks the same. Medium: restio still on its 100k budget (it was before), milkwood 124k.
   Searsia doesn't use its SearsiaFar LOD (2.1k tris) yet.
+- Sketchfab fynbos (2026-10-13, user-approved CC-BY, CREDITS.md): restio.glb (Reed Plants Pack: 12-stem
+  clump 2.1k / 5-stem 0.9k + impostor) replaces the tussock; protea_coastal.glb (Protea 3D, an 853k
+  photogrammetry bush rebuilt as leaf-clump cards from renders of the scan: Protea 2.2k / ProteaFar 0.5k
+  + impostor) as a coastal bush at 1-60 m incl. sand, and its ProteaScrub node (a 92-tri knee-high mound
+  of the same cards + impostor) as dense "scrub" cover, cell 2. Rooibos/Searsia densities unchanged
+  (tried denser: High's GPU over 20 ms for little look), grass 0.35 -> 0.25.
+  Cost (12:30, spawn / coast at 22400,-26752): Medium 59.5 fps GPU 8.5 -> 60 fps 9.0 / 9.5 -> 9.9 ms;
+  High 30 capped, GPU 15.7 -> 16.9 / 15.8 -> 18.4 ms; no new hitches parked or driving.
+  Lessons: alpha-card overdraw, not triangles, is High's GPU cost (scrub's 46-card mesh to 200 m on
+  High cost 2 ms; mesh only above 30 px fixed it); far: true on a dense small kind made scenery CPU
+  spike 25-40 ms (every far-ring instance visited a frame), so scrub/restio are near-ring only.
+  Open: the impostor shader lights brighter than the card meshes (scrub/protea atlases darkened 25% to
+  match); the scrub's colours are the protea scan's, an erica/Leucadendron would vary it.
 
 ## Deliberately deferred
 
