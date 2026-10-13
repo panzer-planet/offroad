@@ -5,6 +5,7 @@
 #include "render.h"
 #include "settings.h"
 #include "sim.h"
+#include "world.h"
 
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -127,8 +128,16 @@ void uiLoadVehicle(const char* path)
 	loadParams("switched to");
 }
 
+// Map: the whole map as one texture built at load (worldMapImage), a corner minimap turning with
+// the truck, and Tab's full map with the trail driven so far.
+static bgfx::TextureHandle s_mapTexture = BGFX_INVALID_HANDLE;
+static bool s_fullMap;
+static std::vector<ImVec2> s_trail; // world x, z every 20 m
+
 void uiShutdown()
 {
+	if (bgfx::isValid(s_mapTexture))
+		bgfx::destroy(s_mapTexture);
 	renderImguiShutdown();
 	ImGui_ImplGlfw_Shutdown();
 	ImPlot::DestroyContext();
@@ -689,7 +698,7 @@ static UiAction pauseMenu()
 			{"L", "low range (part-time 4WD: stop first)"}, {"C", "centre diff lock; 2H / 4H on a part-time 4WD"},
 			{"X / Z", "rear / front diff lock, where fitted: in low range, rear first"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
 			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},
-			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "sound on / off"}, {"H", "headlights: low beam, high beam, off"},
+			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "sound on / off"}, {"H", "headlights: low beam, high beam, off"}, {"Tab", "map (pad: d-pad left)"},
 			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
 			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"Esc", "pause"},
 		};
@@ -792,6 +801,111 @@ static void provingOverlay()
 	s_warning.clear();
 }
 
+void uiMapInit()
+{
+	// ~One texel per DEM sample on the cape (32 m), finer on smaller maps.
+	const int n = std::clamp(int(worldMap().size / 32.0f), 1024, 2048);
+	std::vector<uint32_t> image(size_t(n) * n);
+	worldMapImage(n, image.data());
+	// ponytail: no mips (textureCreateRgba8's took 330 ms at 2048); the full map minifies ~2x, fine for a still image.
+	s_mapTexture = bgfx::createTexture2D(uint16_t(n), uint16_t(n), false, 1, bgfx::TextureFormat::RGBA8,
+		BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP, bgfx::copy(image.data(), uint32_t(image.size() * 4)));
+}
+
+void uiMapToggle()
+{
+	s_fullMap = !s_fullMap;
+}
+
+static void arrow(ImDrawList* dl, ImVec2 c, ImVec2 d, float size) // d: unit screen direction
+{
+	const ImVec2 side(-d.y * 0.6f * size, d.x * 0.6f * size);
+	const ImVec2 tip(c.x + d.x * size, c.y + d.y * size), back(c.x - d.x * 0.6f * size, c.y - d.y * 0.6f * size);
+	const ImVec2 l(back.x + side.x, back.y + side.y), r(back.x - side.x, back.y - side.y);
+	dl->AddTriangleFilled(tip, l, r, IM_COL32(255, 70, 40, 255));
+	dl->AddTriangle(tip, l, r, IM_COL32(20, 20, 20, 255), 1.5f);
+}
+
+static void mapOverlay(bool paused)
+{
+	if (!bgfx::isValid(s_mapTexture))
+		return;
+	float m[16];
+	simBodyTransform(m);
+	const float px = m[12], pz = m[14], flen = std::max(std::hypot(m[8], m[10]), 1e-3f), fx = m[8] / flen, fz = m[10] / flen;
+	// ponytail: capped at 10000 points (200 km), then it stops growing.
+	if (s_trail.size() < 10000 && (s_trail.empty() || std::hypot(px - s_trail.back().x, pz - s_trail.back().y) > 20.0f))
+		s_trail.push_back(ImVec2(px, pz));
+
+	const MapInfo& map = worldMap();
+	const ImVec2 display = ImGui::GetIO().DisplaySize;
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	const ImTextureRef tex(ImTextureID(s_mapTexture.idx));
+	const ImU32 trailColour = IM_COL32(255, 200, 40, 230), frame = IM_COL32(10, 11, 14, 225), white = IM_COL32(255, 255, 255, 255);
+	// The trail through toScreen; segments over 100 m are respawns and teleports, not driven.
+	auto trail = [&](auto toScreen) {
+		for (size_t i = 1; i < s_trail.size(); ++i)
+			if (std::hypot(s_trail[i].x - s_trail[i - 1].x, s_trail[i].y - s_trail[i - 1].y) < 100.0f)
+				dl->AddLine(toScreen(s_trail[i - 1]), toScreen(s_trail[i]), trailColour, 2.5f);
+	};
+
+	if (s_fullMap && !paused) {
+		// North up, west on the left (the image's layout), as big as fits under the stats lines.
+		dl->AddRectFilled(ImVec2(0, 0), display, IM_COL32(0, 0, 0, 170));
+		const float side = std::min(display.x - 80.0f, display.y - 130.0f), k = side / map.size;
+		const ImVec2 p0((display.x - side) * 0.5f, 90.0f);
+		auto toScreen = [&](ImVec2 w) { return ImVec2(p0.x + (0.5f * map.size - w.x) * k, p0.y + (0.5f * map.size - w.y) * k); };
+		dl->AddRect(ImVec2(p0.x - 3, p0.y - 3), ImVec2(p0.x + side + 3, p0.y + side + 3), frame, 0.0f, 0, 6.0f);
+		dl->AddImage(tex, p0, ImVec2(p0.x + side, p0.y + side));
+		trail(toScreen);
+		const ImVec2 spawn = toScreen(ImVec2(map.spawnX, map.spawnZ));
+		dl->AddCircleFilled(spawn, 6.0f, white);
+		dl->AddCircle(spawn, 6.0f, IM_COL32(20, 20, 20, 255), 0, 2.0f);
+		dl->AddText(ImVec2(spawn.x + 9.0f, spawn.y - 8.0f), white, "start");
+		arrow(dl, toScreen(ImVec2(px, pz)), ImVec2(-fx, -fz), 11.0f);
+		// Scale bar: the biggest 1, 2 or 5 x 10^k m up to a fifth of the map.
+		const float most = 0.2f * map.size;
+		float bar = std::pow(10.0f, std::floor(std::log10(most)));
+		bar *= most >= 5.0f * bar ? 5.0f : most >= 2.0f * bar ? 2.0f : 1.0f;
+		const ImVec2 b0(p0.x + 16.0f, p0.y + side - 20.0f), b1(b0.x + bar * k, b0.y);
+		dl->AddRectFilled(ImVec2(b0.x - 8, b0.y - 26), ImVec2(b1.x + 8, b0.y + 10), frame, 6.0f);
+		dl->AddLine(b0, b1, white, 3.0f);
+		for (const ImVec2& e : {b0, b1})
+			dl->AddLine(ImVec2(e.x, e.y - 6), ImVec2(e.x, e.y + 4), white, 2.0f);
+		char label[32];
+		std::snprintf(label, sizeof(label), bar >= 1000.0f ? "%.0f km" : "%.0f m", bar >= 1000.0f ? bar / 1000.0f : bar);
+		dl->AddText(ImVec2(b0.x, b0.y - 23), white, label);
+		dl->AddText(ImVec2(p0.x + 0.5f * side - 4.0f, p0.y + 6.0f), white, "N");
+		dl->AddText(ImVec2(p0.x + side - 90.0f, p0.y + 6.0f), white, "Tab closes");
+		return;
+	}
+
+	// Minimap: 2.4 km across in the bottom-right corner (clear of the centred dashboard), heading up.
+	const float side = 220.0f, h = 0.5f * side, k = side / 2400.0f;
+	const ImVec2 p0(display.x - side - 16.0f, display.y - side - 16.0f), c(p0.x + h, p0.y + h);
+	// Screen right is the truck's right, (-fz, fx) in world x, z; screen up is forward.
+	auto toScreen = [&](ImVec2 w) {
+		const float dx = w.x - px, dz = w.y - pz;
+		return ImVec2(c.x + (dz * fx - dx * fz) * k, c.y - (dx * fx + dz * fz) * k);
+	};
+	auto uv = [&](float sx, float sy) { // a screen offset from the centre, to the map texture
+		const float x = px - (sx * fz + sy * fx) / k, z = pz + (sx * fx - sy * fz) / k;
+		return ImVec2((0.5f * map.size - x) / map.size, (0.5f * map.size - z) / map.size);
+	};
+	dl->AddRectFilled(ImVec2(p0.x - 4, p0.y - 4), ImVec2(p0.x + side + 4, p0.y + side + 4), frame, 8.0f);
+	dl->AddImageQuad(tex, p0, ImVec2(p0.x + side, p0.y), ImVec2(p0.x + side, p0.y + side), ImVec2(p0.x, p0.y + side),
+		uv(-h, -h), uv(h, -h), uv(h, h), uv(-h, h));
+	dl->PushClipRect(p0, ImVec2(p0.x + side, p0.y + side), true);
+	trail(toScreen);
+	dl->AddCircleFilled(toScreen(ImVec2(map.spawnX, map.spawnZ)), 4.0f, white);
+	dl->PopClipRect();
+	arrow(dl, c, ImVec2(0.0f, -1.0f), 9.0f);
+	// N on the rim where north is.
+	const ImVec2 north(c.x + fx * (h - 13.0f), c.y - fz * (h - 13.0f));
+	dl->AddCircleFilled(north, 9.0f, frame);
+	dl->AddText(ImVec2(north.x - 4.0f, north.y - 7.0f), white, "N");
+}
+
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
@@ -825,6 +939,7 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 		provingOverlay(); // first, so the dashboard covers labels behind it
 	s_labels.clear();
 	dashboard(t, autopilot, headlights);
+	mapOverlay(paused);
 	if (paused) {
 		const UiAction chosen = pauseMenu();
 		if (chosen != UiAction::None)

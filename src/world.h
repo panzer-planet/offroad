@@ -2,6 +2,7 @@
 
 #include "sim.h"
 
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -23,6 +24,9 @@ struct MapInfo
 bool worldLoad(const char* name, const char* mapDir);
 void worldUnload(); // also stops the worker pool
 const MapInfo& worldMap();
+// The whole map as an n x n ABGR image, north up and west left: hill-shaded surface colours, the
+// sea tinted by depth, faint contours. Built on the worker pool and drained: call it at load.
+void worldMapImage(int n, uint32_t* abgr);
 
 constexpr float kLeafSize = 64.0f; // m: a physics tile, and the finest render node
 

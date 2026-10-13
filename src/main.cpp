@@ -216,6 +216,7 @@ int main(int argc, char** argv)
 	loadingStep(0.0f);
 	if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
 		return 1;
+	uiMapInit(); // the map image, from the heights
 	loadingStep(0.1f);
 	MapInfo map = worldMap();
 	const bool proving = std::strcmp(map.name, "proving") == 0;
@@ -421,7 +422,8 @@ int main(int argc, char** argv)
 	float keySteer = 0.0f;
 	bool prevLow = false, prevLock = false, prevRearLocker = false, prevFrontLocker = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
 		prevAbs = false, prevTc = false, prevAuto = false,
-		prevAirDown = false, prevAirUp = false, prevMute = false, prevLights = false, prevHandBrake = false, prevEngine = false;
+		prevAirDown = false, prevAirUp = false, prevMute = false, prevLights = false, prevHandBrake = false, prevEngine = false,
+		prevMap = false;
 	bool handBrakeOn = false; // the lever stays where it's put
 	bool prevStation[9] = {};
 	bool autopilot = false;
@@ -462,7 +464,7 @@ int main(int argc, char** argv)
 			shotTimes.push_back(t);
 	}
 	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 t:l ...": at wall time t respawn, pick preset
-	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, set the time of day (0 real, 1-24
+	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, toggle the full map (t:m), set the time of day (0 real, 1-24
 	// the hours 00:00-23:00, as in the pause menu), or press L, C, X or Z.
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
@@ -523,11 +525,12 @@ int main(int argc, char** argv)
 		bool autoKey = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
 		bool muteKey = glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS;
 		bool lightsKey = glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
+		bool mapKey = glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS;
 		if (!keys) {
 			throttle = steer = 0.0f;
 			handBrakeKey = engineKey = false;
 			lowKey = lockKey = rearLockerKey = frontLockerKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = muteKey = false;
-			lightsKey = false;
+			lightsKey = mapKey = false;
 		}
 
 		float padSteer = 0.0f;
@@ -545,6 +548,7 @@ int main(int argc, char** argv)
 			lockKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_X] != 0;
 			rearLockerKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] != 0;
 			frontLockerKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] != 0;
+			mapKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] != 0;
 			recoverKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_BACK] != 0;
 			manualKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_START] != 0;
 			upKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER] != 0;
@@ -590,6 +594,8 @@ int main(int argc, char** argv)
 			std::sscanf(events, "%*f:%c%n", &what, &used);
 			if (what == 'r')
 				respawn();
+			else if (what == 'm')
+				uiMapToggle();
 			else if (what == 'h')
 				headlights = (headlights + 1) % 3;
 			else if (what == 'l' || what == 'c' || what == 'x' || what == 'z') // the drivetrain keys
@@ -639,6 +645,9 @@ int main(int argc, char** argv)
 		if (lightsKey && !prevLights)
 			headlights = (headlights + 1) % 3;
 		prevLights = lightsKey;
+		if (mapKey && !prevMap)
+			uiMapToggle();
+		prevMap = mapKey;
 		prevAirDown = airDownKey;
 		prevAirUp = airUpKey;
 		prevAbs = absKey;
@@ -910,7 +919,7 @@ int main(int argc, char** argv)
 				simParams().absAid == VehicleParams::kAidNone ? "none" : !s.abs ? "off" : s.absActive ? "ACTIVE" : "on",
 				simParams().tcAid == VehicleParams::kAidNone ? "none" : !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 			bgfx::dbgTextPrintf(1, 2, 0x08,
-				"W/S drive  A/D steer  Space handbrake  I engine  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
+				"W/S drive  A/D steer  Space handbrake  I engine  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  Tab map  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
 		}
 		const bgfx::Stats* gpu = bgfx::getStats();
 		const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));
