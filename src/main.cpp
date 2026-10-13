@@ -244,7 +244,8 @@ int main(int argc, char** argv)
 	audioSetPaused(true); // until the loading screen is done
 	// The course, its markers and the scenery are built for the testground; a real map just spawns
 	// the truck where map.json says (scenery streams in stage 4, a course needs real tracks, stage 7).
-	auto respawn = [&] {
+	auto respawn = [&] { // a restart, so with a full tank (shift-R recovers as it is)
+		simSetFuel(simParams().fuelTank);
 		if (course)
 			courseRestart(); // on the run-up to the line, facing down the course
 		else
@@ -465,7 +466,7 @@ int main(int argc, char** argv)
 	}
 	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 t:l ...": at wall time t respawn, pick preset
 	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, toggle the full map (t:m), zoom it in by f about the truck (t:kf), set the minimap range (t:n0-4, as in the menu), set the time of day (0 real, 1-24
-	// the hours 00:00-23:00, as in the pause menu), or press L, C, X or Z.
+	// the hours 00:00-23:00, as in the pause menu), set the fuel in litres (t:f<litres>), or press L, C, X or Z.
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
 	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
@@ -596,6 +597,8 @@ int main(int argc, char** argv)
 				respawn();
 			else if (what == 'm')
 				uiMapToggle();
+			else if (what == 'f' && std::sscanf(events + used, "%f", &a) == 1)
+				simSetFuel(a);
 			else if (what == 'k' && std::sscanf(events + used, "%f", &a) == 1)
 				uiMapZoom(a);
 			else if (what == 'n' && std::sscanf(events + used, "%f", &a) == 1)
@@ -941,11 +944,11 @@ int main(int argc, char** argv)
 			worstMs = std::max(worstMs, f);
 			spikes += f > spikeMs;
 		}
-		char hud[320];
+		char hud[384];
 		std::snprintf(hud, sizeof(hud),
-			"%3.0f fps  frame %5.2f ms  gpu %5.2f ms  physics %5.2f ms (%2d steps)  worst %.0f ms, %d spikes/5 s  dropped %.0f ms  terrain %d nodes %dk tris, %d resident, %d pending  tiles %d, %d stalls",
+			"%3.0f fps  frame %5.2f ms  gpu %5.2f ms  physics %5.2f ms (%2d steps)  worst %.0f ms, %d spikes/5 s  dropped %.0f ms  terrain %d nodes %dk tris, %d resident, %d pending  tiles %d, %d stalls  fuel %.1f L, %.1f L/h",
 			1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, worstMs, spikes, droppedTotalMs,
-			terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls);
+			terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls, s.fuel, s.fuelRate);
 		if (showStats) {
 			bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
 			bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s  %s", sceneryStats(), grassStats());

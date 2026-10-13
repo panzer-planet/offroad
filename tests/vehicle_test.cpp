@@ -70,12 +70,13 @@ static Launch launchOnDirt()
 // Flat out from rest on a flat strip, as a road test is run: the map is 512 m, so a 5 km strip runs south
 // off its edge, above the terrain's waves (<= 0.98 m there), with a ramp up from where the truck starts.
 // The driver steers to hold its centre line, gently, the more so the faster it goes. Returns the time
-// to `kmh` (or `seconds`); the top speed seen and the final transform go in `vmax` and `m`.
+// to `kmh` (or `seconds`); the top speed seen and the final transform go in `vmax` and `m`. With `cruise`,
+// it then holds `kmh` in top gear (manual) for that long, an economy run: fuel used per 100 km in `l100`.
 struct StripRun
 {
-	float t, vmax, m[16];
+	float t, vmax, m[16], l100, coast; // coast: L/h off the throttle in gear after the economy run
 };
-static StripRun stripRun(Surface surface, float kmh, float seconds)
+static StripRun stripRun(Surface surface, float kmh, float seconds, float cruise = 0.0f)
 {
 	std::vector<float> strip = {10.0f, 0.45f, -252.0f, -10.0f, 0.45f, -252.0f};
 	std::vector<uint32_t> tris;
@@ -92,13 +93,38 @@ static StripRun stripRun(Surface surface, float kmh, float seconds)
 	StripRun r = {};
 	DriverInput in;
 	in.forward = 1.0f;
-	for (; r.t < seconds && simStatus().speedKmh < kmh; r.t += kSimStep) {
+	auto step = [&] {
 		simBodyTransform(r.m);
 		const float off = std::remainder(std::atan2(r.m[8], r.m[10]) * 57.2958f - 180.0f - std::atan(r.m[12] / 20.0f) * 57.2958f, 360.0f);
 		const float v = simStatus().speedKmh / 3.6f;
 		in.steer = std::clamp(0.05f * off / (1.0f + v * v / 100.0f), -1.0f, 1.0f);
 		simStep(in);
 		r.vmax = std::max(r.vmax, simStatus().speedKmh);
+	};
+	for (; r.t < seconds && simStatus().speedKmh < kmh; r.t += kSimStep)
+		step();
+	if (cruise > 0.0f) {
+		if (!simStatus().manual)
+			simToggleManual();
+		while (simStatus().gear < simParams().gearCount)
+			simShift(1);
+		float fuel = 0.0f, km = 0.0f, hold = 0.3f;
+		const int settle = int(5.0f / kSimStep); // 5 s to settle, then measure
+		for (int i = 0; i < settle + int(cruise / kSimStep); ++i) {
+			hold = std::clamp(hold + 0.0002f * (kmh - simStatus().speedKmh), 0.0f, 1.0f); // PI cruise control
+			in.forward = std::clamp(hold + 0.1f * (kmh - simStatus().speedKmh), 0.0f, 1.0f);
+			if (i == settle)
+				fuel = simStatus().fuel;
+			step();
+			km += i >= settle ? simStatus().speedKmh / 3600.0f * kSimStep : 0.0f;
+		}
+		r.l100 = (fuel - simStatus().fuel) / km * 100.0f;
+		in.forward = 0.0f;
+		for (int i = 0; i < 2000; ++i) {
+			step();
+			r.coast = std::max(r.coast, i > 500 ? simStatus().fuelRate : 0.0f);
+		}
+		simToggleManual();
 	}
 	simBodyTransform(r.m);
 	simRemoveStatic(road);
@@ -358,6 +384,14 @@ int main()
 	// resistance) stands in for tarmac.
 	float t100 = stripRun(kRock, 100.0f, 30.0f).t;
 	check(std::abs(t100 - 15.8f) < 2.0f, "0-100 km/h (s), Defender 110 2.4: 15.8", t100);
+	// Fuel, from the engine's work: a steady 80 km/h on the flat in 6th, then off the throttle in gear (the
+	// fuel is cut), and idling. Puma 110: 11.1 L/100 km combined (official), owners ~9-11 at a steady 80-90.
+	const StripRun eco = stripRun(kRock, 80.0f, 30.0f, 30.0f);
+	check(eco.l100 > 8.5f && eco.l100 < 11.5f, "fuel at a steady 80 km/h in 6th (L/100 km)", eco.l100);
+	check(eco.coast < 0.01f, "  ...coasting in gear (L/h)", eco.coast);
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(3.0f, {});
+	check(simStatus().fuelRate > 0.6f && simStatus().fuelRate < 1.0f, "fuel idling (L/h), Puma ~0.6-1.0", simStatus().fuelRate);
 	// 80-0 km/h on dirt with ABS (~0.77 g): close to, but not past, peak grip (mu). Measured as the tyres'
 	// share of the stopping energy over the distance, so a slope where braking starts doesn't count.
 	DriverInput stop;
@@ -480,6 +514,19 @@ int main()
 	run(3.0f, floor);
 	simBodyTransform(m);
 	check(m[14] - offZ > 10.0f, "  ...drives off (m)", m[14] - offZ);
+	// Running dry: a few millilitres at idle, then it starves, stops, and won't crank until refuelled.
+	simPlace(0.0f, -240.0f, 0.0f);
+	simSetFuel(0.002f);
+	run(20.0f, {});
+	check(!simStatus().engineOn && simStatus().fuel == 0.0f && simStatus().rpm < 60.0f, "dry tank: engine stopped (rpm)",
+		simStatus().rpm);
+	simToggleEngine();
+	run(2.0f, {});
+	check(!simStatus().engineOn, "  ...won't crank dry", simStatus().rpm);
+	simSetFuel(20.0f);
+	simToggleEngine();
+	run(2.0f, {});
+	check(simStatus().engineRunning, "  ...refuelled, runs (rpm)", simStatus().rpm);
 
 	simShutdown();
 
@@ -496,6 +543,13 @@ int main()
 	// light rear axle spins its wheels and it barely makes 100.
 	t100 = stripRun(kRock, 100.0f, 30.0f).t;
 	check(t100 > 10.9f && t100 < 15.0f, "LC79: 0-100 km/h (s), tests: 13.4-14.5", t100);
+	// Fuel: owners and tests ~12-14 L/100 km combined for the V8; idle ~1.2-1.8 L/h.
+	const StripRun lcEco = stripRun(kRock, 80.0f, 30.0f, 30.0f);
+	check(lcEco.l100 > 10.0f && lcEco.l100 < 14.0f, "LC79: fuel at a steady 80 km/h in 5th (L/100 km)", lcEco.l100);
+	check(lcEco.coast < 0.01f, "  ...coasting in gear (L/h)", lcEco.coast);
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(3.0f, {});
+	check(simStatus().fuelRate > 1.2f && simStatus().fuelRate < 1.8f, "LC79: fuel idling (L/h), ~1.2-1.8", simStatus().fuelRate);
 	// 100-0 km/h with ABS on dirt (mu 0.75): ~0.7 g and drag make about 55 m; no published figure.
 	auto stopFrom100 = [&] {
 		simOverrideSurface(kRock);

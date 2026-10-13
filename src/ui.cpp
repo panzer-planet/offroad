@@ -536,8 +536,23 @@ static void dashboard(float t, bool autopilot, int headlights)
 	gauge(dl, ImVec2(origin.x + 100.0f, origin.y + 100.0f), r, st.rpm, std::ceil((cut + 500.0f) / 1000.0f) * 1000.0f,
 		1000.0f, 4, cut, 1000.0f, "x1000 r/min", text);
 	std::snprintf(text, sizeof(text), "%3.0f km/h", std::abs(st.speedKmh));
-	gauge(dl, ImVec2(origin.x + size.x - 100.0f, origin.y + 100.0f), r, std::abs(st.speedKmh), 160.0f, 20.0f, 2,
-		1e9f, 1.0f, "km/h", text);
+	const ImVec2 speedo(origin.x + size.x - 100.0f, origin.y + 100.0f);
+	gauge(dl, speedo, r, std::abs(st.speedKmh), 160.0f, 20.0f, 2, 1e9f, 1.0f, "km/h", text);
+	// Fuel: a small E-1/2-F bar in the speedo's open bottom, its lamp under it from 10 %.
+	{
+		const float level = st.fuel / simParams().fuelTank, w = 0.3f * r, y = speedo.y + 0.62f * r;
+		const bool low = level < 0.1f;
+		const ImU32 grey = IM_COL32(150, 155, 165, 255);
+		dl->AddRectFilled(ImVec2(speedo.x - w, y), ImVec2(speedo.x + w, y + 5.0f), IM_COL32(38, 40, 46, 255));
+		dl->AddRectFilled(ImVec2(speedo.x - w, y), ImVec2(speedo.x - w + 2.0f * w * level, y + 5.0f),
+			low ? IM_COL32(245, 165, 20, 255) : IM_COL32(230, 230, 230, 255));
+		dl->AddLine(ImVec2(speedo.x, y - 2.0f), ImVec2(speedo.x, y + 7.0f), grey);
+		const float th = ImGui::GetFontSize();
+		dl->AddText(ImVec2(speedo.x - w - ImGui::CalcTextSize("E").x - 4.0f, y + 2.5f - 0.5f * th), grey, "E");
+		dl->AddText(ImVec2(speedo.x + w + 4.0f, y + 2.5f - 0.5f * th), grey, "F");
+		lamp(dl, ImVec2(speedo.x - 0.36f * r, y + 10.0f), ImVec2(0.72f * r, th + 2.0f), "LOW FUEL", low,
+			IM_COL32(245, 165, 20, 255));
+	}
 
 	// Centre column: gear, then the lamps.
 	const float cx = origin.x + size.x * 0.5f;
@@ -556,10 +571,11 @@ static void dashboard(float t, bool autopilot, int headlights)
 	const ImVec2 tyreSize = ImGui::CalcTextSize(tyres);
 	dl->AddText(ImVec2(cx - tyreSize.x * 0.5f, origin.y + 18.0f + big + modeSize.y),
 		st.tyrePressure < simParams().nominalPressure - 0.1f ? IM_COL32(245, 165, 20, 255) : IM_COL32(150, 155, 165, 255), tyres);
-	if (st.flooded) { // water in the air intake: it stalled and won't start until it's out (or R)
-		const ImVec2 floodSize = ImGui::CalcTextSize("ENGINE FLOODED");
-		dl->AddText(ImVec2(cx - floodSize.x * 0.5f, origin.y + 20.0f + big + modeSize.y + tyreSize.y), IM_COL32(225, 45, 35, 255),
-			"ENGINE FLOODED");
+	// Water in the air intake, or a dry tank: it stalled and won't start until it's out, or fuelled (R).
+	if (const char* dead = st.flooded ? "ENGINE FLOODED" : st.fuel <= 0.0f ? "OUT OF FUEL" : nullptr) {
+		const ImVec2 deadSize = ImGui::CalcTextSize(dead);
+		dl->AddText(ImVec2(cx - deadSize.x * 0.5f, origin.y + 20.0f + big + modeSize.y + tyreSize.y), IM_COL32(225, 45, 35, 255),
+			dead);
 	}
 
 	const bool flash = std::fmod(t, 0.5f) < 0.25f; // the real ETC lamp flashes while it works
