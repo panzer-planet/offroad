@@ -202,15 +202,21 @@ int main(int argc, char** argv)
 		if (vehicle != startVehicle)
 			uiLoadVehicle((OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
 	}
-	// The loading screen at once: the synchronous part below (map, textures, models) blocks for a while.
-	for (int i = 0; i < 2; ++i) { // the second frame makes sure the first reached the screen
-		const float origin[3] = {0.0f, 0.0f, 0.0f}, ahead[3] = {1.0f, 0.0f, 0.0f};
-		renderBeginFrame(width, height, origin, ahead, origin);
-		uiLoading(mapName, 0.0f);
-		renderEndFrame();
-	}
+	// The loading screen at once: the synchronous part below (map, textures, models) blocks for a while
+	// (~3 s of ~5 on the cape, most of it sceneryInit), so the bar steps between its pieces to 65 %; the
+	// streaming after it fills the rest. ponytail: fixed shares, nothing moves inside a step.
+	auto loadingStep = [&](float progress) {
+		for (int i = 0; i < 2; ++i) { // the second frame makes sure the first reached the screen
+			const float origin[3] = {0.0f, 0.0f, 0.0f}, ahead[3] = {1.0f, 0.0f, 0.0f};
+			renderBeginFrame(width, height, origin, ahead, origin);
+			uiLoading(mapName, progress);
+			renderEndFrame();
+		}
+	};
+	loadingStep(0.0f);
 	if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
 		return 1;
+	loadingStep(0.1f);
 	MapInfo map = worldMap();
 	const bool proving = std::strcmp(map.name, "proving") == 0;
 	bool course = !map.real && !proving; // the testground circuit, its markers and the autopilot
@@ -232,6 +238,7 @@ int main(int argc, char** argv)
 			ground[i] = textureCreateRgba8(1, 1, &grey);
 		}
 	}
+	loadingStep(0.25f);
 	if (!audioInit())
 		std::fprintf(stderr, "no audio device, running silent\n");
 	audioSetPaused(true); // until the loading screen is done
@@ -298,9 +305,12 @@ int main(int argc, char** argv)
 	}
 	// A map's own biome.json (the Cape's fynbos) replaces the shared table.
 	const std::string mapBiome = OFFROAD_MAP_DIR + mapName + "/biome.json";
+	loadingStep(0.3f);
 	sceneryInit(OFFROAD_SCENERY_DIR, access(mapBiome.c_str(), R_OK) == 0 ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
+	loadingStep(0.6f);
 	terrainInit(); // after the biome, which sets how much of the ground is grass
 	grassInit();
+	loadingStep(0.65f);
 	renderSetSea(worldMap().sea, worldMap().seaLevel, 0.5f * worldMap().size);
 	respawn();
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
@@ -944,7 +954,7 @@ int main(int argc, char** argv)
 		}
 		tick = glfwGetTime();
 		if (loading)
-			uiLoading(mapName, 1.0f - float(pending) / float(loadingMost));
+			uiLoading(mapName, 1.0f - 0.35f * float(pending) / float(loadingMost));
 		else switch (uiFrame(simTime, stats, autopilot, paused, headlights)) {
 		case UiAction::Pause: paused = true; break;
 		case UiAction::Resume: paused = false; break;

@@ -347,8 +347,9 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 - **Grass:** cross-fade the blade LOD (pop at the 12/26 m switch); grass shadows on High.
 - **Night:** headlight shadow map; eye adaptation from the image, not the sky model; far boulders glow
   white at night.
-- **Title and loading:** terrain behind the title screen; the loading bar sits at 0 through the ~4 s
-  synchronous part of loading.
+- **Title and loading:** terrain behind the title screen; ~~the loading bar sits at 0 through the ~4 s
+  synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
+  still one ~1.6 s step on the cape).
 - **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
 - **Dust:** blended billboards are costly on the MSAA float target (see Cape Peninsula gaps).
 
