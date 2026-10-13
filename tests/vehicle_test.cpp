@@ -180,6 +180,8 @@ int main()
 	simSaveParams(path);
 	simParams().mass = 0.0f;
 	check(simLoadParams(path) && simParams().mass == 2345.0f, "params save/load round-trip (kg)", simParams().mass);
+	simParams().mass = defaults.mass;
+	check(simParams() == defaults, "  ...everything else too (ecu block included)", 0.0f);
 	FILE* f = std::fopen(path, "w");
 	std::fputs("{ \"body\": { \"mass\": 99999 }, \"suspension\": { \"rideFrequency\": \"oops\" } }", f);
 	std::fclose(f);
@@ -187,6 +189,8 @@ int main()
 	check(simParams().mass == 3500.0f, "out-of-range mass clamped (kg)", simParams().mass);
 	check(simParams().rideFrequency == defaults.rideFrequency, "bad number ignored (Hz)",
 		simParams().rideFrequency);
+	check(!simParams().ecu && simPedalDemand(simParams(), 0.37f, false) == 0.37f && simParams().speedLimitKmh == 0.0f,
+		"no ecu block: mechanical, pedal straight through", simPedalDemand(simParams(), 0.37f, false));
 	std::remove(path);
 
 	// The vehicle file is the source of truth for tuning, and the code defaults mirror it: loaded over
@@ -360,6 +364,50 @@ int main()
 	check(simStatus().clutch > 0.99f, "  ...clutch stays in", simStatus().clutch);
 	simToggleManual();
 	simToggleCentreDiffLock();
+	simToggleLowRange();
+
+	// Virtual ECU. Pedal maps: the low range one gives half the high one's demand at mid pedal, both full at
+	// full pedal; no ecu block passes the pedal straight through.
+	check(std::abs(simPedalDemand(defaults, 0.5f, true) - 0.2f) < 1e-6f && std::abs(simPedalDemand(defaults, 0.5f, false) - 0.4f) < 1e-6f
+		&& simPedalDemand(defaults, 1.0f, true) > 0.9999f && simPedalDemand(defaults, 1.0f, false) > 0.9999f,
+		"Puma pedal map: mid pedal, low range", simPedalDemand(defaults, 0.5f, true));
+	VehicleParams mechanical = defaults;
+	mechanical.ecu = false;
+	check(simPedalDemand(mechanical, 0.37f, true) == 0.37f, "no ECU: pedal straight through", simPedalDemand(mechanical, 0.37f, true));
+	// Crawl: manual low first on the flat, stopped with the clutch out it idles at 750; rolling with the pedal
+	// released the ECU holds 1100 rpm, 1100 / (5.443 x 3.269 x 3.54) rpm at the wheel (~2.6 km/h).
+	auto crawlAt = [&](float rpm, float ratio) { return rpm / ratio * 2.0f * 3.14159f * simParams().wheelRadius * 60.0f / 1000.0f; };
+	DriverInput nudge;
+	nudge.forward = 0.5f;
+	simPlace(0.0f, 0.0f, 0.0f);
+	simToggleLowRange();
+	simToggleManual();
+	simShift(1);
+	run(2.0f, {});
+	check(!simStatus().crawl && std::abs(simStatus().rpm - 750.0f) < 30.0f && std::abs(simStatus().speedKmh) < 0.3f,
+		"Puma low 1st, stopped: idles (rpm)", simStatus().rpm);
+	run(1.0f, nudge);
+	run(6.0f, {});
+	const float crawl1 = crawlAt(1100.0f, 5.443f * 3.269f * 3.54f);
+	check(simStatus().crawl && std::abs(simStatus().rpm - 1100.0f) < 50.0f, "Puma low 1st, pedal released: crawl (rpm)",
+		simStatus().rpm);
+	check(std::abs(simStatus().speedKmh - crawl1) < 0.06f * crawl1, "  ...crawl speed (km/h), 1100 rpm through the gears",
+		simStatus().speedKmh);
+	DriverInput halt;
+	halt.brake = 1.0f;
+	run(2.0f, halt);
+	simShift(-2); // R
+	run(1.0f, nudge);
+	run(6.0f, {});
+	const float crawlR = -crawlAt(1100.0f, 4.935f * 3.269f * 3.54f);
+	check(simStatus().gear == -1 && simStatus().crawl && std::abs(simStatus().speedKmh - crawlR) < 0.06f * -crawlR,
+		"Puma low reverse, pedal released: crawl (km/h)", simStatus().speedKmh);
+	run(2.0f, halt); // the brakes cancel the crawl
+	check(!simStatus().crawl && std::abs(simStatus().speedKmh) < 0.3f, "  ...braked: stops (km/h)", simStatus().speedKmh);
+	simShift(1); // N
+	run(2.0f, {});
+	check(!simStatus().crawl && std::abs(simStatus().rpm - 750.0f) < 30.0f, "  ...stopped in neutral: idles (rpm)", simStatus().rpm);
+	simToggleManual();
 	simToggleLowRange();
 
 	// Auto box with overlapping shift points doesn't hunt between gears.
@@ -595,6 +643,20 @@ int main()
 	simToggleLowRange(); // 4L -> 4H
 	simToggleCentreDiffLock(); // 4H -> 2H
 	check(!simStatus().lowRange && !simStatus().centreDiffLocked, "LC79: back to 2H", 0.0f);
+	// Its ECU has no crawl: manual 4L first, rolling with the pedal released, it idles along at 650 rpm.
+	simToggleLowRange(); // 2H -> 4L
+	simToggleManual();
+	simShift(1);
+	run(1.0f, nudge);
+	run(6.0f, {});
+	check(!simStatus().crawl && std::abs(simStatus().rpm - 650.0f) < 40.0f && simStatus().speedKmh > 1.0f,
+		"LC79: 4L 1st, pedal released: no crawl (rpm)", simStatus().rpm);
+	check(simPedalDemand(simParams(), 0.3f, false) < 0.1f, "  ...soft pedal, first 30 % of travel", simPedalDemand(simParams(), 0.3f, false));
+	run(2.0f, stop);
+	simShift(-1);
+	simToggleManual();
+	simToggleLowRange(); // 4L -> 4H
+	simToggleCentreDiffLock(); // 4H -> 2H
 
 	// Part-time 4WD on the 10 degree slope, left rear wheel on ice, manual high first. 2H drives the
 	// rear axle alone, so its open diff spins the icy wheel and the truck goes nowhere; 4H ties the

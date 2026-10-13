@@ -920,8 +920,8 @@ int main(int argc, char** argv)
 				std::snprintf(drive, sizeof(drive), "%s range  centre diff %s", s.lowRange ? "LOW" : "HIGH",
 					s.centreDiffLocked ? "LOCKED" : "open");
 			bgfx::dbgTextPrintf(1, 1, 0x0f,
-				"%s  %5.1f km/h  %4.0f rpm  %s %s  clutch %3.0f%%  %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
-				simParams().name, s.speedKmh, s.rpm, s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, drive,
+				"%s  %5.1f km/h  %4.0f rpm%s  %s %s  clutch %3.0f%%  %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
+				simParams().name, s.speedKmh, s.rpm, s.crawl ? " crawl" : "", s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, drive,
 				s.articulationDeg[0], s.articulationDeg[1],
 				simParams().absAid == VehicleParams::kAidNone ? "none" : !s.abs ? "off" : s.absActive ? "ACTIVE" : "on",
 				simParams().tcAid == VehicleParams::kAidNone ? "none" : !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");

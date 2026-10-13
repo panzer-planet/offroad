@@ -40,6 +40,7 @@ struct SimStatus
 	bool flooded;                  // the air intake is under water: stalled, won't start
 	float waterDepth;              // m of water over the ground at the truck (0 on dry land)
 	float fuel, fuelRate;          // litres in the tank (VehicleParams::fuelTank full), and burning now in L/h
+	bool crawl;                    // the ECU's crawl is holding VehicleParams::crawlRpm
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
@@ -155,7 +156,6 @@ struct VehicleParams
 	// boost (below it, proportionally less). The curve is the steady state, so only sudden throttle feels it.
 	float boostTorque = 0.45f;      // 0 = no lag (verify: a guess, like the Land Cruiser's)
 	float fullBoostRpm = 1750.0f;   // Puma: torque builds to its 2000 rpm peak
-	float speedLimitKmh = 132.0f;   // ECU road-speed limiter
 	// Air intake, m above the ground at ride height: under water it swallows it and the engine stops.
 	// Puma: in the front wing, its bottom ~0.9 m up (owners' figure, verify); Land Rover rates it to
 	// wade 0.5 m, the margin being the bow wave and the fan.
@@ -200,6 +200,23 @@ struct VehicleParams
 	enum Aid : uint8_t { kAidNone, kAidOff, kAidOn };
 	Aid absAid = kAidOn, tcAid = kAidOn;
 	EngineSound sound;
+
+	// Virtual ECU, the file's "ecu" block; without one the engine is mechanical: the pedal is the fuel
+	// rack, no road-speed limiter, no crawl, and the same idle governor on engine.idleRpm (a mechanical
+	// diesel's governor holds idle too). ecu.idleRpm, when given, is the same idleRpm field.
+	bool ecu = true;
+	// Pedal -> torque demand, [pedal, demand] 0..1, pedal rising, ending at [1, 1]: [0] high range, [1] low.
+	// Puma: gentle and progressive in high, long-travel and soft in low (guess, tune by feel).
+	float pedalMap[2][kMaxCurvePoints][2] = {{{0.0f, 0.0f}, {0.25f, 0.15f}, {0.5f, 0.4f}, {0.75f, 0.7f}, {1.0f, 1.0f}},
+		{{0.0f, 0.0f}, {0.25f, 0.08f}, {0.5f, 0.2f}, {0.75f, 0.45f}, {1.0f, 1.0f}}};
+	int pedalPoints[2] = {5, 5};
+	// Crawl: with the pedal released in these gears and ranges (and rolling, if crawlMoving), the idle
+	// governor holds crawlRpm instead (Puma: 1100 in low 1st and R, owner reports, verify). 0 = none.
+	float crawlRpm = 1100.0f;
+	uint8_t crawlRanges = 2;      // bit 0 high, bit 1 low
+	uint16_t crawlGears = 3;      // bit 0 reverse, bit g gear g
+	bool crawlMoving = true;
+	float speedLimitKmh = 132.0f; // road-speed limiter, 0 = none
 
 	bool operator==(const VehicleParams&) const = default;
 };
@@ -265,7 +282,6 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("engine.motoringDrag", motoringDrag, 0.0f, 1.0f),
 	VEHICLE_PARAM("engine.boostTorque", boostTorque, 0.0f, 0.9f),
 	VEHICLE_PARAM("engine.fullBoostRpm", fullBoostRpm, 500.0f, 6000.0f),
-	VEHICLE_PARAM("engine.speedLimitKmh", speedLimitKmh, 20.0f, 300.0f),
 	VEHICLE_PARAM("engine.intakeHeight", intakeHeight, 0.3f, 3.0f),
 	VEHICLE_PARAM("engine.fuelTank", fuelTank, 1.0f, 500.0f),
 	VEHICLE_PARAM("engine.displacement", displacement, 0.5f, 10.0f),
@@ -410,11 +426,15 @@ void simRecover();
 // Drops the truck on its wheels at (x, z), heading yawDeg from +Z towards +X, settled to the slope.
 void simPlace(float x, float z, float yawDeg);
 
+// The ECU's torque demand for a pedal position, 0..1 (the pedal itself without an ECU).
+float simPedalDemand(const VehicleParams& p, float pedal, bool lowRange);
+
 // Edit freely, then simApplyParams() rebuilds the truck with them where it stands.
 VehicleParams& simParams();
 void simApplyParams();
 // A vehicle file (grouped JSON; the old flat params file too). Missing keys keep their current value,
-// out-of-range values are clamped and unknown keys warned about. False if unreadable.
+// out-of-range values are clamped and unknown keys warned about; the "ecu" block is all or nothing
+// (without it the engine is mechanical). False if unreadable.
 bool simLoadParams(const char* path);
 bool simSaveParams(const char* path);
 

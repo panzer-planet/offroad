@@ -533,15 +533,25 @@ static float totalRatio()
 	return gear * s_params.axleRatio * (s_lowRange ? s_params.transferLow : s_params.transferHigh);
 }
 
+// Linear between [x, y] points, x rising; held flat past the ends.
+static float interpolate(const float (*points)[2], int n, float x)
+{
+	int k = 1;
+	while (k < n - 1 && points[k][0] < x)
+		++k;
+	const float t = std::clamp((x - points[k - 1][0]) / (points[k][0] - points[k - 1][0]), 0.0f, 1.0f);
+	return points[k - 1][1] + t * (points[k][1] - points[k - 1][1]);
+}
+
+float simPedalDemand(const VehicleParams& p, float pedal, bool lowRange)
+{
+	return p.ecu ? interpolate(p.pedalMap[lowRange], p.pedalPoints[lowRange], pedal) : pedal;
+}
+
 static float engineTorque(float rpm, float throttle)
 {
 	const VehicleParams& p = s_params;
-	const float x = std::clamp(rpm, 0.0f, p.cutRpm);
-	int k = 1;
-	while (k < p.curvePoints - 1 && p.torqueCurve[k][0] < x)
-		++k;
-	const float t = (x - p.torqueCurve[k - 1][0]) / (p.torqueCurve[k][0] - p.torqueCurve[k - 1][0]);
-	const float curve = p.torqueCurve[k - 1][1] + t * (p.torqueCurve[k][1] - p.torqueCurve[k - 1][1]);
+	const float curve = interpolate(p.torqueCurve, p.curvePoints, std::clamp(rpm, 0.0f, p.cutRpm));
 	if (rpm >= p.cutRpm)
 		throttle = 0.0f; // fuel cut at the limiter
 	// Motoring friction of the diesel, rising to its share of peak torque at the limiter.
@@ -567,6 +577,7 @@ static bool s_manual;
 static float s_drivelineRpm;
 static float s_handBrake; // last applied, for the dashboard lamp
 static float s_throttle;  // last applied, for the engine sound
+static bool s_crawl;      // the ECU's crawl is holding crawlRpm
 
 static float forwardSpeed();
 
@@ -628,9 +639,17 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		if (s_starve == 0.0f)
 			s_engineRunning = s_engineOn = false;
 	}
-	const float governor = s_engineRunning ? std::clamp((p.idleRpm - rpm) / 100.0f, 0.0f, 1.0f) : 0.0f;
-	// The road-speed limiter eases the throttle off over the last 2 km/h.
-	const float limited = std::min(throttle, std::clamp((p.speedLimitKmh - 3.6f * forwardSpeed()) / 2.0f, 0.0f, 1.0f));
+	// ECU crawl: pedal released in a crawl gear and range, and (if it wants) rolling, which here means the
+	// wheels turn the engine at least where the auto clutch starts to bite from their side (idle - 200
+	// rpm, ~1 km/h in the Puma's low first). Any pedal hands back to the pedal map over normal idle, and
+	// the brakes cancel it: through the auto clutch, the governor's full torque in low would outpull them.
+	s_crawl = p.ecu && p.crawlRpm > 0.0f && throttle <= 0.0f && brake <= 0.0f && handBrake <= 0.0f && s_gear != 0 && (p.crawlRanges >> int(s_lowRange) & 1)
+		&& (p.crawlGears >> std::max(s_gear, 0) & 1) && (!p.crawlMoving || std::abs(drivelineRpm) > p.idleRpm - 200.0f);
+	const float governor = s_engineRunning ? std::clamp(((s_crawl ? p.crawlRpm : p.idleRpm) - rpm) / 100.0f, 0.0f, 1.0f) : 0.0f;
+	// The ECU maps the pedal to a torque demand, and its road-speed limiter eases it off over the last 2 km/h.
+	float limited = simPedalDemand(p, throttle, s_lowRange);
+	if (p.ecu && p.speedLimitKmh > 0.0f)
+		limited = std::min(limited, std::clamp((p.speedLimitKmh - 3.6f * forwardSpeed()) / 2.0f, 0.0f, 1.0f));
 	const float pedal = s_engineRunning ? s_starve * std::max(shifting ? 0.0f : limited, governor) : 0.0f;
 	// Turbo lag: boost eases towards what this rpm and throttle hold steady; until it's there, the
 	// boost's share of the torque is missing.
@@ -1213,7 +1232,7 @@ void simApplyParams()
 // The vehicle file: kParams' scalars at their dotted paths, plus the arrays and words below.
 static constexpr const char* kArrays[] = {"body.inertiaHalfExtents", "body.shapes", "suspension.axleHalfExtents", "engine.torqueCurve",
 	"transmission.gears", "sound.engine.cylinders", "sound.engine.type", "drivetrain.type", "drivetrain.frontLocker",
-	"drivetrain.rearLocker", "aids.abs", "aids.tractionControl"};
+	"drivetrain.rearLocker", "aids.abs", "aids.tractionControl", "ecu.pedalMap", "ecu.idleRpm", "ecu.crawl", "ecu.speedLimitKmh"};
 static constexpr const char* kAidWords[] = {"none", "off", "on"}; // VehicleParams::Aid
 
 static const Json& lookup(const Json& root, const char* path)
@@ -1261,6 +1280,77 @@ static void readBox(const Json& root, const char* path, float out[3], const char
 	if (lookup(root, path).type != Json::kNull && readNumbers(lookup(root, path), box, 3, file, path))
 		for (int i = 0; i < 3; ++i)
 			out[i] = std::clamp(box[i], 0.01f, 5.0f);
+}
+
+// [x, y] points, x rising, y 0..maxY, into a VehicleParams curve. All of it or none.
+static bool readCurve(const Json& curve, float (*out)[2], int& count, float maxY, const char* file, const char* what)
+{
+	float points[VehicleParams::kMaxCurvePoints][2];
+	const int n = int(curve.items.size());
+	bool ok = curve.type == Json::kArray && n >= 2 && n <= VehicleParams::kMaxCurvePoints;
+	for (int i = 0; ok && i < n; ++i)
+		ok = readNumbers(curve[i], points[i], 2, file, what) && points[i][1] >= 0.0f && points[i][1] <= maxY
+			&& (i == 0 || points[i][0] > points[i - 1][0]);
+	if (ok) {
+		std::copy(&points[0][0], &points[0][0] + 2 * n, &out[0][0]);
+		std::fill(&out[0][0] + 2 * n, &out[0][0] + 2 * VehicleParams::kMaxCurvePoints, 0.0f);
+		count = n;
+	}
+	return ok;
+}
+
+// A straight pedal map: demand = pedal.
+static void straightPedal(VehicleParams& p, int range)
+{
+	std::fill(&p.pedalMap[range][0][0], &p.pedalMap[range][0][0] + 2 * VehicleParams::kMaxCurvePoints, 0.0f);
+	p.pedalMap[range][1][0] = p.pedalMap[range][1][1] = 1.0f;
+	p.pedalPoints[range] = 2;
+}
+
+// The "ecu" block, all of it: what it leaves out isn't fitted (straight pedal, no crawl, no limiter),
+// and without the block the engine is mechanical.
+static void readEcu(const Json& root, VehicleParams& p, const char* path)
+{
+	const Json& ecu = root["ecu"];
+	p.ecu = ecu.type == Json::kObject;
+	straightPedal(p, 0);
+	straightPedal(p, 1);
+	p.crawlRpm = 0.0f;
+	p.crawlRanges = 3;
+	p.crawlGears = 0;
+	p.crawlMoving = false;
+	p.speedLimitKmh = 0.0f;
+	if (!p.ecu)
+		return;
+	// pedalMap: one curve, or {"high": [...], "low": [...]} by transfer range; [pedal, demand], ending at [1, 1].
+	for (int r = 0; r < 2 && ecu["pedalMap"].type != Json::kNull; ++r) {
+		const Json& map = ecu["pedalMap"].type == Json::kObject ? ecu["pedalMap"][r ? "low" : "high"] : ecu["pedalMap"];
+		if (!readCurve(map, p.pedalMap[r], p.pedalPoints[r], 1.0f, path, "ecu.pedalMap point") || p.pedalMap[r][0][0] < 0.0f
+			|| p.pedalMap[r][p.pedalPoints[r] - 1][0] != 1.0f || p.pedalMap[r][p.pedalPoints[r] - 1][1] != 1.0f) {
+			std::fprintf(stderr, "%s: ecu.pedalMap wants [pedal, demand] 0..1 points, pedal rising, ending at [1, 1]"
+				" (or {\"high\": ..., \"low\": ...}); straight\n", path);
+			straightPedal(p, r);
+		}
+	}
+	if (const Json& idle = ecu["idleRpm"]; idle.type == Json::kNumber)
+		p.idleRpm = std::clamp(float(idle.number), 400.0f, 1500.0f);
+	if (const Json& limit = ecu["speedLimitKmh"]; limit.type == Json::kNumber)
+		p.speedLimitKmh = std::clamp(float(limit.number), 0.0f, 300.0f);
+	// crawl: {"range": "low" or "high" (omitted: both), "gears": [1, "R"], "rpm": 1100, "moving": true}
+	if (const Json& crawl = ecu["crawl"]; crawl.type == Json::kObject) {
+		p.crawlRpm = crawl["rpm"].type == Json::kNumber ? std::clamp(float(crawl["rpm"].number), 400.0f, 3000.0f) : 0.0f;
+		p.crawlRanges = crawl["range"].is("low") ? 2 : crawl["range"].is("high") ? 1 : 3;
+		for (const Json& gear : crawl["gears"].items)
+			if (gear.is("R"))
+				p.crawlGears |= 1;
+			else if (gear.type == Json::kNumber && gear.number >= 1 && gear.number <= VehicleParams::kMaxGears)
+				p.crawlGears |= uint16_t(1 << int(gear.number));
+		p.crawlMoving = crawl["moving"].type == Json::kBool && crawl["moving"].number != 0.0;
+		if (p.crawlRpm == 0.0f || p.crawlGears == 0) {
+			std::fprintf(stderr, "%s: ecu.crawl wants an rpm and gears, e.g. [1, \"R\"]; no crawl\n", path);
+			p.crawlRpm = 0.0f;
+		}
+	}
 }
 
 bool simLoadParams(const char* path)
@@ -1327,22 +1417,11 @@ bool simLoadParams(const char* path)
 	}
 
 	// Torque curve: [rpm, fraction of peak] pairs, rpm rising. All of it or none.
-	if (const Json& curve = root["engine"]["torqueCurve"]; curve.type != Json::kNull) {
-		float points[VehicleParams::kMaxCurvePoints][2];
-		const int n = int(curve.items.size());
-		bool ok = curve.type == Json::kArray && n >= 2 && n <= VehicleParams::kMaxCurvePoints;
-		for (int i = 0; ok && i < n; ++i)
-			ok = readNumbers(curve[i], points[i], 2, path, "engine.torqueCurve point") && points[i][1] >= 0.0f
-				&& points[i][1] <= 1.5f && (i == 0 || points[i][0] > points[i - 1][0]);
-		if (ok) {
-			std::copy(&points[0][0], &points[0][0] + 2 * n, &p.torqueCurve[0][0]);
-			std::fill(&p.torqueCurve[0][0] + 2 * n, &p.torqueCurve[0][0] + 2 * VehicleParams::kMaxCurvePoints, 0.0f);
-			p.curvePoints = n;
-		} else {
-			std::fprintf(stderr, "%s: engine.torqueCurve wants 2-%d [rpm, 0..1.5] points, rpm rising; ignored\n", path,
-				VehicleParams::kMaxCurvePoints);
-		}
-	}
+	if (const Json& curve = root["engine"]["torqueCurve"]; curve.type != Json::kNull
+		&& !readCurve(curve, p.torqueCurve, p.curvePoints, 1.5f, path, "engine.torqueCurve point"))
+		std::fprintf(stderr, "%s: engine.torqueCurve wants 2-%d [rpm, 0..1.5] points, rpm rising; ignored\n", path,
+			VehicleParams::kMaxCurvePoints);
+	readEcu(root, p, path);
 	// Gears: 1-10 forward ratios, positive and falling.
 	if (const Json& gears = root["transmission"]["gears"]; gears.type != Json::kNull) {
 		float ratios[VehicleParams::kMaxGears] = {};
@@ -1530,6 +1609,47 @@ bool simSaveParams(const char* path)
 	member(drivetrain, "rearLocker").number = p.rearLocker;
 	const auto brakes = std::find_if(root.items.begin(), root.items.end(), [](const Json& j) { return j.key == "brakes"; });
 	std::rotate(brakes, root.items.end() - 1, root.items.end()); // after the transmission
+	if (p.ecu) { // idle moves into it
+		Json& engineBlock = member(root, "engine");
+		std::erase_if(engineBlock.items, [](const Json& j) { return j.key == "idleRpm"; });
+		Json& ecu = member(root, "ecu");
+		Json& map = member(ecu, "pedalMap");
+		const bool oneMap = p.pedalPoints[0] == p.pedalPoints[1]
+			&& std::equal(&p.pedalMap[0][0][0], &p.pedalMap[0][0][0] + 2 * p.pedalPoints[0], &p.pedalMap[1][0][0]);
+		for (int r = 0; r < (oneMap ? 1 : 2); ++r) {
+			Json& curve = oneMap ? map : member(map, r ? "low" : "high");
+			curve.type = Json::kArray;
+			curve.items.resize(size_t(p.pedalPoints[r]));
+			for (int i = 0; i < p.pedalPoints[r]; ++i)
+				setNumbers(curve.items[size_t(i)], p.pedalMap[r][i], 2);
+		}
+		member(ecu, "idleRpm").type = Json::kNumber;
+		member(ecu, "idleRpm").number = p.idleRpm;
+		if (p.crawlRpm > 0.0f) {
+			Json& crawl = member(ecu, "crawl");
+			if (p.crawlRanges != 3) {
+				member(crawl, "range").type = Json::kString;
+				member(crawl, "range").string = p.crawlRanges == 2 ? "low" : "high";
+			}
+			Json& gears = member(crawl, "gears");
+			gears.type = Json::kArray;
+			for (int g = 1; g <= VehicleParams::kMaxGears + 1; ++g) // reverse (bit 0) last
+				if (p.crawlGears >> (g % (VehicleParams::kMaxGears + 1)) & 1) {
+					gears.items.emplace_back();
+					gears.items.back().type = g <= VehicleParams::kMaxGears ? Json::kNumber : Json::kString;
+					gears.items.back().number = g;
+					gears.items.back().string = "R";
+				}
+			member(crawl, "rpm").type = Json::kNumber;
+			member(crawl, "rpm").number = p.crawlRpm;
+			member(crawl, "moving").type = Json::kBool;
+			member(crawl, "moving").number = p.crawlMoving;
+		}
+		if (p.speedLimitKmh > 0.0f) {
+			member(ecu, "speedLimitKmh").type = Json::kNumber;
+			member(ecu, "speedLimitKmh").number = p.speedLimitKmh;
+		}
+	}
 
 	FILE* f = std::fopen(path, "w");
 	if (!f)
@@ -1569,7 +1689,7 @@ SimStatus simStatus()
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
 		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
-		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_waterDepth, float(s_fuel), s_fuelRate};
+		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_waterDepth, float(s_fuel), s_fuelRate, s_crawl};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)

@@ -508,7 +508,7 @@ The maps are real 1:1 terrain, so time stays 1:1 by default and the player sets 
 Then: roads from OSM and the road autopilot, sim rate, camp and sleep, faults, water and food.
 Drive anywhere (see Ideas) is worth it once this loop is fun and a map starts to feel small.
 
-### Virtual ECU (next after fuel, 2026-10-13)
+### Virtual ECU ✅ (done 2026-10-13)
 The user: a per-vehicle "virtual ECU" in the vehicle JSON; the Puma's fly-by-wire pedal doesn't map 1:1
 to fuelling, and low-range first has a crawler; a 1960s Land Rover passes the pedal straight through.
 Today the ECU is implicit in `drivetrain()` (idle governor, speed limiter, fuel cut). Planned shape:
@@ -530,6 +530,26 @@ Today the ECU is implicit in `drivetrain()` (idle governor, speed limiter, fuel 
   map found. So: one pedalMap with a soft start, no crawl, no limiter (speedLimitKmh 300 today).
 - No `ecu` block: the pedal is the throttle/fuel rack, no limiter or crawl; idle from the engine's
   idle screw/mechanical governor (`engine.idleRpm`), so a clumsy clutch stalls it. ABS/TC stay in `aids`.
+
+Built: `ecu` block read whole by `readEcu` in sim.cpp (what it leaves out isn't fitted: straight pedal, no
+crawl, no limiter; no block = mechanical, `VehicleParams::ecu` false). `ecu.idleRpm` is the same field as
+`engine.idleRpm` (ECU files keep it in `ecu`, saving moves it there); `speedLimitKmh` moved from `engine`
+to `ecu` (0 = none; the old key now warns as unknown). `simPedalDemand()` maps the pedal (straight without
+an ECU); the limiter caps the demand. Crawl: pedal, brake and handbrake released, in a crawl gear/range,
+and with `moving` the wheels turning the engine faster than idle - 200 rpm (where the auto clutch starts
+biting from their side, ~1 km/h in the Puma's low 1st); the governor then targets `crawl.rpm`. The brakes
+cancel it because through the auto clutch the governor's full torque in low out-pulls them. Mechanical
+engines use the same proportional idle governor (a mechanical diesel's governor holds idle too).
+HUD top line shows "crawl" after the rpm (`SimStatus::crawl`).
+- Puma pedal maps (guess, tune by feel): high `[[0,0],[0.25,0.15],[0.5,0.4],[0.75,0.7],[1,1]]`, low
+  `[[0,0],[0.25,0.08],[0.5,0.2],[0.75,0.45],[1,1]]` (half the demand at mid pedal); idle 750, crawl
+  low [1, R] 1100 moving, limiter 132.
+- LC79 (guess, tune by feel): `[[0,0],[0.3,0.08],[0.5,0.3],[0.75,0.65],[1,1]]`, idle 650, no crawl, no limiter.
+- Tests: Puma low 1st crawls at 2.64 km/h (1100 rpm through 5.443 x 3.269 x 3.54: 2.65), low R at 2.91
+  (2.93), idles 750 stopped in gear and in neutral, brakes stop it; LC79 in 4L 1st idles along at 650.
+  Moved numbers: partial-throttle runs only (moguls with TC -51.0 -> -53.9 m, RTI 517 -> 507, crest
+  grounding 1015 -> 809 steps, auto-box hunt 4 -> 3 shifts, LC79 top speed 158.3 -> 157.5 from changed
+  state before its wheelspinning run); full-throttle figures (0-100, limiter, climbs) unchanged.
 
 ## Deliberately deferred
 
