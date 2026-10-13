@@ -20,6 +20,7 @@ struct MapInfo
 	bool winterRain = false;    // map.json "rainfall": "winter" (the Cape) greens in winter; else summer rain
 	bool sea = false;           // map.json "seaLevel": water up to that height, to the horizon
 	float seaLevel = 0.0f;      // m, the same scale as worldHeight
+	bool driveLeft = true;      // map.json "driveOn": "left" (the default) or "right"
 };
 // A map label from assets/maps/<name>/places.json (tools/import_places.py, OpenStreetMap): rank 0 shows
 // on the whole map, higher ranks as the view closes in; the file lists them most important first, then
@@ -32,11 +33,41 @@ struct Place
 	float x, z;
 	int ele; // m, peaks; 0 if unknown
 };
-// mapDir holds <name>/map.json + height.r16 (+ places.json); ignored for "testground". False if the files are missing.
+// The road network from assets/maps/<name>/roads.json (tools/import_roads.py, OpenStreetMap; the format is
+// described there): graph nodes at junctions and way ends, edges between them carrying the polyline (both
+// ends included, a oneway runs a -> b) and its way's attributes, and the junction controls on them.
+struct RoadWay
+{
+	std::string ref, name, highway; // ref "N2" or "M65;R44"; highway the OSM class ("primary", "motorway_link")
+	enum Surface { kPaved, kGravel, kDirt } surface;
+	bool oneway, bridge, tunnel, roundabout;
+	int lanes, maxspeed; // lanes 0 if unknown; km/h, OSM's or a per-class default
+};
+struct RoadEdge
+{
+	int a, b, way;
+	std::vector<float> xz; // x0, z0, x1, z1, ...
+	float minX, minZ, maxX, maxZ;
+};
+struct RoadControl
+{
+	enum Kind { kStop, kGiveWay, kSignals, kMiniRoundabout } kind;
+	float x, z;
+	int edge;
+};
+struct Roads
+{
+	std::vector<float> nodes; // x, z per node
+	std::vector<RoadWay> ways;
+	std::vector<RoadEdge> edges;
+	std::vector<RoadControl> controls;
+};
+// mapDir holds <name>/map.json + height.r16 (+ places.json, roads.json); ignored for "testground". False if the files are missing.
 bool worldLoad(const char* name, const char* mapDir);
 void worldUnload(); // also stops the worker pool
 const MapInfo& worldMap();
 const std::vector<Place>& worldPlaces(); // empty without places.json
+const Roads& worldRoads();               // empty without roads.json
 // The whole map as an n x n ABGR image, north up and west left: hill-shaded surface colours, the
 // sea tinted by depth, faint contours. Built on the worker pool and drained: call it at load. dirt, if
 // given, colours the dirt (thread-safe; spacing is the texel size) in place of its kSurfaces colour.

@@ -2,6 +2,7 @@
 #include "json.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -180,6 +181,7 @@ namespace
 
 static MapInfo s_map;
 static std::vector<Place> s_places;
+static Roads s_roads;
 static std::string s_name;
 static bool s_proving;
 static int s_levels;
@@ -556,6 +558,37 @@ bool worldLoad(const char* name, const char* mapDir)
 			s_places.push_back(std::move(place));
 		}
 	}
+	s_map.driveLeft = !meta["driveOn"].is("right");
+	if (std::ifstream file{dir + "roads.json"}) { // tools/import_roads.py: the format is described there
+		std::stringstream text;
+		text << file.rdbuf();
+		const Json roads = Json::parse(text.str());
+		for (const Json& n : roads["nodes"].items)
+			s_roads.nodes.insert(s_roads.nodes.end(), {n[0].num(), n[1].num()});
+		for (const Json& w : roads["ways"].items) // in wayFields' order
+			s_roads.ways.push_back({w[0].str(), w[1].str(), w[2].str(),
+				w[3].is("paved") ? RoadWay::kPaved : w[3].is("gravel") ? RoadWay::kGravel : RoadWay::kDirt,
+				w[4].num() != 0.0f, w[7].num() != 0.0f, w[8].num() != 0.0f, w[9].num() != 0.0f, int(w[5].num()), int(w[6].num(60.0f))});
+		const size_t nodes = s_roads.nodes.size() / 2;
+		for (const Json& e : roads["edges"].items) { // [a, b, way, the points between]: the ends are the nodes
+			RoadEdge edge{int(e[0].num()), int(e[1].num()), int(e[2].num()), {}, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
+			if (size_t(edge.a) >= nodes || size_t(edge.b) >= nodes || size_t(edge.way) >= s_roads.ways.size())
+				continue; // the file is ours (and tested): a bad index only drops the edge
+			edge.xz = {s_roads.nodes[size_t(edge.a) * 2], s_roads.nodes[size_t(edge.a) * 2 + 1]};
+			for (size_t i = 3; i < e.items.size(); ++i)
+				edge.xz.push_back(e[i].num());
+			edge.xz.insert(edge.xz.end(), {s_roads.nodes[size_t(edge.b) * 2], s_roads.nodes[size_t(edge.b) * 2 + 1]});
+			for (size_t i = 0; i + 1 < edge.xz.size(); i += 2) {
+				edge.minX = std::min(edge.minX, edge.xz[i]);
+				edge.maxX = std::max(edge.maxX, edge.xz[i]);
+				edge.minZ = std::min(edge.minZ, edge.xz[i + 1]);
+				edge.maxZ = std::max(edge.maxZ, edge.xz[i + 1]);
+			}
+			s_roads.edges.push_back(std::move(edge));
+		}
+		for (const Json& c : roads["controls"].items) // kind indexes RoadControl::Kind, as the tool's CONTROLS
+			s_roads.controls.push_back({RoadControl::Kind(std::clamp(int(c[0].num()), 0, 3)), c[1].num(), c[2].num(), int(c[3].num())});
+	}
 	s_levels = int(std::lround(std::log2(s_map.size / kLeafSize)));
 
 	std::vector<uint16_t> raw(size_t(s_demN) * s_demN);
@@ -610,6 +643,11 @@ const MapInfo& worldMap()
 const std::vector<Place>& worldPlaces()
 {
 	return s_places;
+}
+
+const Roads& worldRoads()
+{
+	return s_roads;
 }
 
 void worldMapImage(int n, uint32_t* abgr, uint32_t (*dirt)(float x, float z, float spacing))
@@ -722,6 +760,7 @@ void worldUnload()
 	s_poolQuit = false;
 	s_map = {};
 	s_places.clear();
+	s_roads = {};
 	s_proving = false;
 	s_features.clear();
 	s_dem.clear();

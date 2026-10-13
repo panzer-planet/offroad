@@ -582,7 +582,22 @@ From OpenStreetMap, per map, imported offline like places. Stored as a network, 
 shared between ways, and per way class, surface, name, oneway, lanes, maxspeed (OSM tag, else a
 per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map.json` driving side
 (left for South Africa and Lesotho). Cape Town's suburban streets are filtered out at first.
-1. **On the map:** Tab map and minimap styled by class (tar, gravel, track). Right after place names.
+1. **On the map** (done 2026-10-13): `tools/import_roads.py <map>` writes `assets/maps/<map>/roads.json`
+   (format in the tool's header: graph nodes at junctions / dead ends / attribute changes / map-edge cuts,
+   edges with their polyline simplified to 3 m, shared way attributes: ref, name, class, surface
+   paved|gravel|dirt, oneway (a -> b), lanes, maxspeed (OSM's, else an SA per-class default), bridge,
+   tunnel, roundabout; stop / give_way / signals / mini-roundabout controls with their edge).
+   Which roads, per map in `map.json` `"roads"`: `"classes"` (default motorway, trunk, primary, secondary
+   + their links: works anywhere on earth), `"refs"` (a regex on ref tokens, any road class:
+   `^[NMRP][0-9]` on the SA maps, because the class rule alone misses 141 km of the cape's M routes tagged
+   tertiary / unclassified, some gravel), `"include"` (refs, names or `way/<id>` on top; unused so far:
+   at Sani the pass, the border post and Lesotho's A14 / A31 are all primary, and OSM has no P318).
+   Cape: 2297 km, 9374 nodes, 11266 edges, 2747 controls, 610 KB (210 KB gzipped); Sani: 16 edges.
+   `worldRoads()` loads it with the map (~30 ms on the cape); the maps draw it as chains (edges of one
+   style and route joined through junctions, built at load): casings, then gravel tan, numbered routes
+   yellow, N routes / motorways / trunks orange-red, route shields when zoomed in. `map.json`
+   `"driveOn"` (default left). Open: other countries' route numbering (refs) — the class rule is the
+   fallback; urban speed defaults (60) aren't told apart from rural yet.
 2. **In the ground:** worldHeight carves a flat ribbon along each road (smoothed along it, shouldered),
    worldSurface returns tarmac (new surface) / gravel / dirt; a grid index keeps the lookup cheap.
    Sani Pass's switchbacks (beyond the 32 m DEM) are the showcase.
