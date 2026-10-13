@@ -138,6 +138,7 @@ tests/vehicle_test.cpp  # headless, no bgfx
 | M5 ✅ | Surface materials (rock/gravel/mud/sand), tire pressure | Same hill: easy on rock, hard in mud, airing down helps in sand. |
 | M6 ✅ | Visuals pass: real truck mesh, shadows, dust particles, sound | Looks like a game, not a debug view. |
 | M7 | Vast real-world maps: DEM terrain, streaming, variable LOD (see below) | Drive 8 km across Sani Pass at 60 fps with no holes, pops or hitches. |
+| M8 | Drive anywhere: paged real-world regions, then the world (see below) | Drive Cape Point to Ceres (~150 km) without a loading screen, seam, hitch or wobble. |
 
 ## Validating "accurate"
 
@@ -358,6 +359,7 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
   still one ~1.6 s step on the cape).
 - **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
+- **M8 drive anywhere:** stage 1 (a paged Western Cape region), see below.
 - **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
@@ -445,6 +447,71 @@ Gaps:
   spike 25-40 ms (every far-ring instance visited a frame), so scrub/restio are near-ring only.
   Open: the impostor shader lights brighter than the card meshes (scrub/protea atlases darkened 25% to
   match); the scrub's colours are the protea scan's, an erica/Leucadendron would vary it.
+
+## M8: drive anywhere (plan, 2026-10-13)
+
+Requested: "if the player drives to the edge of the map it could load in the next area from geospatial
+data automatically so you could effectively drive around the whole world". Viable: the precision
+(Jolt doubles, camera-relative rendering) and the streaming (physics tiles, LOD nodes, scenery cells,
+all sampled from `worldHeight`) are built. Missing: data in pages instead of one map, recentring the
+coordinates as you go, derived data (sea, wetness, biome) without a whole-map pass, and fetching.
+
+### Decisions
+- **Regions, then the world.** A region is a few hundred km square in ONE conformal projection
+  (transverse Mercator about its centre: scale error < 0.1 % at 200 km, so no seams between pages and
+  no curvature fix inside it). The whole world is regions handed over at their overlap (stage 6), not a
+  global projection. Poles and the date line are out of scope.
+- **Pages:** 16 km squares of the region's 32 m grid (513² samples, sharing the edge row with the
+  neighbour): `height.r16` (+ per-page offset in the manifest) and `wet.r8` (flow accumulation, computed
+  over the whole region offline so rivers cross pages). ~0.8 MB a page; all-sea pages aren't stored.
+  A region-wide overview grid (256 m) is always resident, so far LOD nodes and the map never wait.
+- **worldHeight keeps its signature.** Map coordinates become region-local minus a page-snapped
+  *rebase origin*; worldHeight/Surface/Wetness look the page up in an LRU cache (5 x 5 around the
+  truck, prefetched along the velocity, loaded on the worker pool) and fall back to the overview if a
+  page isn't in yet (physics never sees the fallback: a missing page under the truck loads inline,
+  counted like a tile stall).
+- **Rebase:** when the truck is > 8 km from the origin, shift it by whole pages: Jolt bodies, physics
+  tiles, LOD node cache, scenery and grass cells (keyed by global page/cell index, so only the offset
+  changes, nothing rebuilds), dust, trail, camera, replay. Float map coordinates then stay within
+  ~12 km (1 mm steps), as on the cape today. Scenery hashes on global cell index so it doesn't reshuffle.
+- **Data stays out of git:** regions live in `.cache/regions/<name>/` (gitignored), built by the
+  importer; git holds only `assets/regions/<name>/region.json` (projection, page list, biome, rainfall,
+  sea level, spawns). Disk is tight (~6 GB): the first region is ~110 MB plus ~400 MB of DEM tiles
+  that are deleted after the build.
+- **Biome per region first** (one biome.json, as maps have now); land-cover-driven biomes later.
+
+### Stages
+1. **Region importer.** `tools/import_region.py <name> <lat> <lon> <size_km> [--sea] [--rainfall]`:
+   GLO-30 tiles -> one TM grid -> sea/seabed (as `--sea` now) -> flow accumulation -> pages + overview +
+   region.json. First region `wcape`: 192 km centred (-33.70, 19.00): Cape Point to Ceres, Worcester and
+   Hermanus (12 x 12 pages, ~half sea). Check: pages stitch exactly (shared edges equal), cape map
+   heights match within a sample where they overlap.
+2. **Paged world.** `worldLoad` takes a region; page cache + overview fallback behind worldHeight /
+   worldSurface / worldWetness / worldAltitude; quadtree root = the region (256 km, 12 levels; far plane
+   stays 20 km so only near nodes matter); edge wall at the region edge. Done when the cape spawn plays
+   as today from the region (same fps, no hitches) and a scripted 30 km drive streams pages in.
+3. **Rebase.** As above, one function `worldRebase(dx, dz)` fanning out to each system's shift hook.
+   vehicle_test: parked across a rebase (no jump, no velocity change, replay still deterministic);
+   a teleport 150 km out holds still. Done when Cape Point -> Ceres drives with no hitch or wobble.
+4. **The game around it.** Minimap/Tab map from the overview (plus per-page images as they load), sun
+   latitude from the truck's position, spawn list per region on the title screen, loading only the
+   pages round the spawn (seconds, not the whole region).
+5. **Fetch on demand (optional).** ponytail first cut: the game runs the importer for the next ring
+   of pages as a background process (needs the Python venv), not a C++ COG/HTTP reader. A real reader
+   (libtiff + deflate, NSURLSession) only if it ships beyond this Mac. Bandwidth is no issue (one
+   1° tile per ~45 min at 150 km/h).
+6. **The world.** Regions on a fixed grid overlapping by one page; at the overlap hand the truck over
+   to the next region's projection (position, and heading rotated by the meridian convergence),
+   rebasing as in stage 3. Biomes from ESA WorldCover / Köppen classes mapped to biome.json files;
+   needs a plant library per climate (desert, forest, tundra...) — the real limit, content not code.
+   Seabed from GEBCO. OSM roads streamed per page (M7 stage 7) fit the same pages.
+
+### Risks
+- Things that assume one map with fixed bounds (map image, edge wall, scenery cell indices, the
+  procedural maps sharing the code path): grep `worldMap().size` before stage 2.
+- The flow-accumulation wetness is global; per-region is fine, cross-region rivers will be cut at the
+  handover (stage 6).
+- Disk: a whole country is GBs. Keep only the pages near the truck once fetching exists.
 
 ## Deliberately deferred
 
