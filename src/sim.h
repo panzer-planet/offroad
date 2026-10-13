@@ -199,7 +199,7 @@ struct VehicleParams
 	// ETC brakes through the ABS modulator's pump, not the pedal: the pressure builds over tcRampTime
 	// and tops out well short of a full stop, so a lifted wheel in a twister is held back only so far
 	// (owner's report: "far less effective in axle twisters", verify).
-	float tcMaxTorque = 600.0f;     // Nm a wheel at most
+	float tcMaxTorque = 900.0f;     // Nm a wheel at most
 	float tcRampTime = 0.4f;        // s from nothing to tcMaxTorque (and back, when the spin stops)
 	// Fitted or not, and on at the start: "on", "off" or "none" in the file (aids.abs, aids.tractionControl).
 	enum Aid : uint8_t { kAidNone, kAidOff, kAidOn };

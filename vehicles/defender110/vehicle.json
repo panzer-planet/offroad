@@ -107,7 +107,7 @@
     "absMinSpeed": 2,
     "tcSlip": 0.15,
     "tcMinSlip": 0.5,
-    "tcMaxTorque": 600,
+    "tcMaxTorque": 900,
     "tcRampTime": 0.4
   },
   "sound": {

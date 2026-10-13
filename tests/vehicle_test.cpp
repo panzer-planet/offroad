@@ -973,8 +973,9 @@ int main()
 		// Severe axle twister (600 mm): diagonal wheels lift. Open axle diffs send the torque to the
 		// lifted wheel, so without traction control it stops on the humps, centre diff locked or not.
 		// Traction control can only hold a lifted wheel back with its capped brake (aids.tcMaxTorque),
-		// so the grounded wheel gets no more than that: on the severe twister it isn't enough either
-		// (owner: "far less effective in axle twisters"). ~700 Nm would tip it across.
+		// so the grounded wheel gets no more than that. Owner: "a little momentum will have the
+		// traction control carry you through, but if you stop dead in an axle twister and try to take
+		// off, it struggles a bit."
 		auto twister = [&](float seconds, int& mostOff) {
 			simPlace(46.5f, -203.0f, 0.0f);
 			for (int i = 0; i < 1000; ++i)
@@ -1000,8 +1001,29 @@ int main()
 		check(off >= 1, "  ...wheels in the air at once", float(off));
 		simToggleTractionControl();
 		simToggleCentreDiffLock();
-		const float tcStuck = twister(45.0f, off);
-		check(tcStuck < -180.0f && m[5] > 0.9f, "proving: twister with traction control: still stuck (z)", tcStuck);
+		const float across = twister(45.0f, off);
+		check(across > -170.0f && m[5] > 0.9f, "proving: twister with traction control: across (z)", across);
+		{ // Stopped dead at the worst spot (diagonal wheels up on the second hump), then floored.
+			simPlace(46.5f, -203.0f, 0.0f);
+			for (int i = 0; i < 1000; ++i)
+				step({});
+			DriverInput in;
+			for (int i = 0; i < int(30.0f / kSimStep) && (simBodyTransform(m), m[14] < -188.0f); ++i) {
+				in.forward = simStatus().speedKmh < 3.0f ? 1.0f : 0.0f;
+				step(in);
+			}
+			in = {};
+			in.brake = 1.0f;
+			run(2.0f, in);
+			in = {};
+			in.forward = 1.0f;
+			simBodyTransform(m);
+			const float z0 = m[14];
+			float took = 0.0f;
+			for (; took < 20.0f && (simBodyTransform(m), m[14] < z0 + 8.0f); took += kSimStep)
+				step(in);
+			check(took > 5.0f && took < 15.0f, "  ...stopped dead in it, floored: struggles, then 8 m (s)", took);
+		}
 
 		// Breakover (body.shapes): the chassis between the axles grounds on a crest of about the real
 		// 110's 25 degrees, not on a 20 degree one. A rock ridge 4 m up and 4 m down, crawled over.
