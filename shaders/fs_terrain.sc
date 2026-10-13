@@ -1,4 +1,4 @@
-$input v_normal, v_worldPos, v_color0, v_color1, v_texcoord0
+$input v_normal, v_worldPos, v_color0, v_color1, v_texcoord0, v_road
 
 #include <bgfx_shader.sh>
 #include "lighting.sh"
@@ -28,6 +28,20 @@ float valueNoise(vec2 p)
 		mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
+// How much of a pixel fw wide, d from the middle of a strip w wide, the strip covers (a box filter).
+float strip(float d, float w, float fw)
+{
+	return max(min(d + 0.5 * fw, 0.5 * w) - max(d - 0.5 * fw, -0.5 * w), 0.0) / fw;
+}
+
+// Dashes length long every period m along, filtered the same way; their mean once a pixel spans a period.
+float dashes(float along, float period, float length, float fw)
+{
+	float p = mod(along, period) - 0.5 * length;
+	p = p > 0.5 * period ? p - period : p;
+	return mix(strip(p, length, fw), length / period, smoothstep(0.25 * period, 0.5 * period, fw));
+}
+
 void main()
 {
 	vec3 n = normalize(v_normal);
@@ -53,15 +67,76 @@ void main()
 	// than the lit blades), keeping the texture's detail: the far field reads as the same grass.
 	float detail = dot(grass, vec3(0.3, 0.59, 0.11)) * 2.2;
 	grass = mix(grass, grassColor(grassGreen(w1.w)) * 0.6 * detail, w1.z * 0.85);
-	// Tarmac (sealed roads): the gravel's grain, grey and dark like worn asphalt. ponytail: no texture of
-	// its own; roads stage 3 draws textured ribbons with markings over it.
-	vec3 tarmac = vec3_splat(dot(gravel, vec3(0.3, 0.59, 0.11))) * vec3(0.36, 0.36, 0.38);
-	float total = max(w0.x + w0.y + w0.z + w0.w + w1.x + w1.y + v_texcoord0.x, 1e-3);
-	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + gravel * w1.y + tarmac * v_texcoord0.x) / total;
+	// The ground without the roads (a pinch of earth where they cover it all).
+	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + gravel * w1.y + earth * 0.02)
+		/ (w0.x + w0.y + w0.z + w0.w + w1.x + w1.y + 0.02);
 
-	// Large, soft colour variation so the ground doesn't look printed.
+	// Roads (PLAN.md roads stage 3), drawn here rather than as ribbons, so they follow every LOD and morph
+	// without z-fighting and take the terrain's shadows: each vertex has its nearest road's frame (across,
+	// along) and code, which interpolate exactly along a straight road, so its edges, lanes and markings
+	// are crisp at any distance (box-filtered by the pixel's footprint, so they fade to their mean far
+	// out instead of shimmering). Where a triangle spans two roads' frames (a junction, a link beside its
+	// freeway, two carriageways whose surfaces overlap) the frame jumps: no markings there and the road's
+	// extent is the blend weights'. Along's wrap (terrain.cpp) isn't a jump: the dashes there take their mean.
+	float across = v_road.x, along = v_road.y, code = v_road.z;
+	float fwX = max(fwidth(across), 1e-4), fwA = max(fwidth(along), 1e-4);
+	float footprint = fwidth(xz.x) + fwidth(xz.y); // a unit-gradient frame changes no faster
+	bool valid = fwidth(code) < 0.5 && fwX < 2.5 * footprint + 1e-3 && (fwA < 2.5 * footprint + 1e-3 || fwA > 1600.0);
+	float roadW = min(v_texcoord0.x + v_texcoord0.y, 1.0);
+	float halfW = floor(code / 256.0) / 8.0;
+	float roadMask = 0.0;
+	vec3 marks = vec3_splat(0.0); // white and yellow lines' coverage, for the headlights' retroreflection
+	if (code > 0.5 && (roadW > 0.003 || abs(across) < halfW + fwX)) {
+		float style = mod(code, 256.0);
+		float lanes = mod(style, 8.0), oneway = mod(floor(style / 8.0), 2.0), unpaved = floor(style / 16.0);
+		roadMask = valid ? max(strip(across, 2.0 * halfW, fwX), smoothstep(0.75, 1.0, roadW)) : roadW;
+		float unpavedShare = valid ? unpaved : v_texcoord0.y / max(roadW, 1e-3);
+		float lum1 = dot(gravel, vec3(0.3, 0.59, 0.11));
+		// Asphalt (SA's are mostly chip seal): the gravel's stone grain, grey, in blotches of wear and
+		// patching; oil darkening down each lane's middle.
+		float blotch = valueNoise(xz * 0.45) * 0.6 + valueNoise(xz * 1.7) * 0.4;
+		vec3 asphalt = vec3(0.22, 0.22, 0.23) * (0.3 + 1.4 * lum1) * (0.7 + 0.6 * blotch * blotch);
+		float looseShare = 0.45;
+		if (valid) {
+			float lane = unpaved > 0.5 ? 2.75 : 3.5, width = lanes * 0.5 * lane;
+			float inLane = mod(across + width, lane) - 0.5 * lane; // from the lane's middle
+			asphalt *= 1.0 - 0.1 * (1.0 - smoothstep(0.15, 0.6, abs(inLane))) * step(abs(across), width);
+			// Gravel: one pair of wheel tracks down the crown (everyone drives the middle), soft, fading out
+			// once a pixel is wider than them.
+			float tracks = (1.0 - smoothstep(0.12, 0.4, abs(abs(across) - 0.8))) * (1.0 - smoothstep(0.15, 0.5, fwX));
+			looseShare = max(smoothstep(halfW - 1.2, halfW, abs(across)), 0.65 * (1.0 - tracks));
+			// SA markings: a yellow edge line on the kerb side, white on a oneway's median side, white lane
+			// lines (3 m in 12, a two-way road's centre 3 m in 9), a solid centre on four lanes and up.
+			float wear = (0.75 + 0.25 * lum1) * (1.0 - unpaved) * v_road.w;
+			float yellow = strip(across - (width - 0.1), 0.15, fwX);
+			float edge2 = strip(across + (width - 0.1), 0.15, fwX);
+			yellow += edge2 * (1.0 - oneway);
+			float white = edge2 * oneway;
+			for (int k = 1; k < 7; ++k) {
+				if (float(k) >= lanes)
+					break;
+				float at = float(k) * lane - width;
+				bool centre = oneway < 0.5 && abs(at) < 0.01;
+				float solid = centre && lanes > 3.5 ? 1.0 : dashes(along, centre ? 9.0 : 12.0, 3.0, fwA);
+				white += strip(across - at, 0.1, fwX) * solid;
+			}
+			marks = vec3(min(white, 1.0), min(yellow, 1.0), 0.0) * wear;
+		}
+		vec3 road = asphalt;
+		if (unpavedShare > 0.0) {
+			// Gravel roads: compacted tan in the wheel tracks, loose stones between them and along the edges.
+			vec3 compacted = mix(earth, texture2D(s_gravel, xz / 1.1).rgb, 0.6) * vec3(1.12, 1.06, 0.98);
+			road = mix(road, mix(compacted, gravel * vec3(0.95, 0.93, 0.9), looseShare), unpavedShare);
+		}
+		road = mix(road, vec3(0.8, 0.8, 0.78), marks.x);
+		road = mix(road, vec3(0.8, 0.6, 0.12), marks.y);
+		albedo = mix(albedo, road, roadMask);
+		marks *= roadMask;
+	}
+
+	// Large, soft colour variation so the ground doesn't look printed; less on the roads.
 	float patches = valueNoise(xz * 0.03) * 0.6 + valueNoise(xz * 0.11) * 0.4;
-	albedo *= 0.8 + 0.4 * patches;
+	albedo *= mix(0.8 + 0.4 * patches, 0.9 + 0.2 * patches, roadMask);
 
 	// The shore: wet sand darker for a metre above the water, the swash's foam line rising and falling
 	// on it, and the seabed fading into the sea's colour with depth (the water drawn over it is
@@ -76,5 +151,9 @@ void main()
 			albedo = mix(albedo * vec3(0.6, 0.85, 0.8), vec3(0.01, 0.05, 0.06), 1.0 - exp(-depth * 0.3));
 	}
 
-	gl_FragColor = vec4(shade(albedo, n, v_worldPos), 1.0);
+	// Road paint is retroreflective (glass beads): it sends the headlights back towards them.
+	vec3 color = shade(albedo, n, v_worldPos);
+	if (marks.x + marks.y > 0.0)
+		color += (vec3(0.8, 0.8, 0.78) * marks.x + vec3(0.8, 0.6, 0.12) * marks.y) * headlights(vec3(0.0, 1.0, 0.0), v_worldPos) * 2.0;
+	gl_FragColor = vec4(color, 1.0);
 }

@@ -617,7 +617,7 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      half width of sealed roads, gravel/dirt on unpaved ones; `worldSurface(x, z, false)` is the ground
      without roads; `worldRoad(x, z, spacing)` the road share of a spacing-wide footprint. Terrain: a 7th
      blend weight in the vertex's spare float, tarmac = the gravel texture's grain, grey and dark
-     (ponytail: no asphalt texture); unpaved roads take the earth texture so they show on Sani's scree.
+     (stage 3 replaced it); unpaved roads took the earth texture so they show on Sani's scree.
      No grass (fading back over 2 m past the edge), no scenery within 3 m of the edge; trees beyond are fine.
      The Tab map keeps the natural surface (roads are drawn over it).
    - *Numbers:* cut/fill at the centreline (cape) median 0.2 m, 99 % 2 m, 99.9 % 6 m, max 41 m (Chapman's
@@ -641,8 +641,36 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      there) until bridges (stage 4). The Copernicus DEM is a surface model: in the city the roads cut
      ~10 m through building bumps. No camber, no per-way width tags, tarmac has no texture of its own,
      worldSlope is still the DEM's (the road's own surface wins on it, the batters keep the DEM's rules).
-3. **Visible:** textured ribbons (asphalt with markings, gravel, twin-rut tracks) on the carving,
-   fading into the terrain colour far out; scenery and grass kept off.
+3. **Visible** (done 2026-10-13): drawn by the terrain shader, not ribbons (`fs_terrain.sc`, `terrain.cpp`).
+   - *Method:* every terrain vertex carries its nearest road's frame (`worldRoad`'s `RoadPoint`: cm across,
+     + on the kerb side by `driveOn`; dm along, wrapped at 3240 m, a multiple of the dash periods) and a code
+     (lanes, oneway, unpaved, half width x 8, a 0-7 junction fade). Distance from a straight line is linear,
+     so the interpolated frame is exact per pixel at every LOD: crisp edges and lines at 1080p, no z-fighting,
+     the geomorph and the shadow cascades for free, no extra draw calls or meshes. Lines are box-filtered by
+     the pixel footprint (`fwidth`), dashes go to their mean once a pixel spans a period, so far roads fade to
+     their mean colour without shimmering. "Nearest" is the most inside road (distance past its edge), so a
+     link doesn't take a freeway's shoulder. Where a triangle spans two frames (junctions, carriageways whose
+     surfaces overlap) the frame's gradient isn't ~1: no markings there and the road's extent falls back to
+     the blend weights. Ribbons were the alternative: they'd need to follow the carving at whatever LOD and
+     morph is drawn (or bias against it), their own shadows and junction sorting.
+   - *Look:* asphalt from the gravel texture's grain, grey, in noise blotches, oil down each lane's middle.
+     SA markings: yellow edge line on the kerb side (both edges of a two-way road), white on a oneway's median
+     side, white lane lines 3 m in 12, a two-way road's centre 3 m in 9 (solid on 4+ lanes); none within
+     2.5 half widths + 5 m of a junction (3+ edges). Paint is retroreflective: it adds the headlights' light
+     back at night. Gravel roads: compacted tan wheel tracks down the crown, loose stones between and along
+     the edges (the twin-rut look; OSM tracks aren't imported, so no separate track style).
+   - *Numbers:* the vertex stays 40 bytes (normal as int16 x4, frame int16 x2): at 52 bytes it cost 0.6-0.9 ms
+     GPU on its own (every 8 bytes ~0.35 ms here). The road shading itself ~0.1 ms. Cape Medium driving the N2:
+     GPU 9.41 vs 9.18 ms (9.09 vs 8.89 in another pair), 60 fps; High 18.0-18.3 vs 17.8, 30 capped; the N1
+     interchange (Medium, driving) 10.26 / 10.33 vs 10.02. No new hitches (scenery colliders and bgfx stalls,
+     both builds; one run showed 4 bgfx stalls of 60 ms, not reproduced in two more). Node builds: one more
+     hypot per vertex.
+   - Tests: the N2's frame 3 m either side of the line (across +/-3 m, along, half width, no junction).
+   - Gaps: OSM polylines are 3 m Douglas-Peucker, so lines kink at their vertices on tight bends (Chapman's
+     Peak); grade-separated crossings (ramps over the N1) blend into one surface and their lines bend across it
+     until bridges; parallel one-lane ramps that overlap (the N1's Waterfront bridges) lose some dashes;
+     junctions are unpainted (no stop lines, gore chevrons, arrows); no wet sheen, no kerbs; urban roads get
+     rural yellow edge lines; right-hand traffic would want the yellow on the median side.
 4. **Details:** bridges (embankments first), kerbs, junctions, signs. No tunnels.
 5. **Road driver**, shared by the player's road autopilot (un-parked, the user: "we need it either
    way") and AI traffic: route search on the network (player picks a point on the Tab map), lane

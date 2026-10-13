@@ -1125,6 +1125,14 @@ int main()
 			Surface beside;
 			check(worldSurface(mid.x, mid.z) == kTarmac && worldRoad(mid.x, mid.z, 1.0f, &beside) == 1.0f && beside == kTarmac
 				&& worldSurface(mid.x + 40.0f * mid.dz, mid.z - 40.0f * mid.dx) != kTarmac, "roads: tarmac on the N2, not 40 m off it", 0.0f);
+			// Stage 3: the frame fs_terrain draws lanes and markings from (terrain.cpp), 3 m either side of the line;
+			// half: 2 lanes and a 2.5 m shoulder, no junction on the 2.5 km straight.
+			RoadPoint left, right;
+			worldRoad(mid.x + 3.0f * mid.dz, mid.z - 3.0f * mid.dx, 1.0f, nullptr, &left);
+			worldRoad(mid.x - 3.0f * mid.dz, mid.z + 3.0f * mid.dx, 1.0f, nullptr, &right);
+			check(left.edge == n2 && right.edge == n2 && std::abs(left.across - 3.0f) < 0.01f && std::abs(right.across + 3.0f) < 0.01f
+				&& std::abs(left.along - 1200.0f) < 0.5f && left.half == 6.0f && left.junction > 1000.0f,
+				"roads: N2 frame 3 m left of the line (across, m)", left.across);
 			// Continuity round every junction node (3+ edges) and attribute-change node (2 edges) of the first 400
 			// on land: along lines 2 m apart through each, every 4 cm step steeper than 1:2 is bisected twice; a
 			// slope's quarters to ~1 cm, a step stays (floats hold ~2 mm 20 km out, so no finer).

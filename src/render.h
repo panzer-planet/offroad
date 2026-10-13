@@ -100,10 +100,13 @@ constexpr int kGroundTextures = 6;
 struct TerrainVertex
 {
 	float x, y, z;
-	float nx, ny, nz;
+	int16_t normal[4]; // x, y, z (normalized), 0
 	uint32_t weights, weights2;
-	float parentY, tarmac; // the geomorph's target height; tarmac's blend weight (fs_terrain)
-};
+	float parentY;     // the geomorph's target height
+	int16_t frame[2];  // the nearest road's frame (worldRoad's RoadPoint): cm across (+ on the kerb side), dm along mod kRoadAlongWrap
+	uint32_t road;     // bytes: unpaved road's blend weight, style (terrain.cpp), road half width x 8, tarmac's weight
+};                     // 40 bytes, as before roads stage 3: every 8 more cost ~0.35 ms GPU on the cape (M-series)
+constexpr float kRoadAlongWrap = 3240.0f; // m, a multiple of the dashes' periods (fs_terrain)
 const bgfx::VertexLayout& terrainVertexLayout();
 // JPEG/PNG from disk, mipmapped. Invalid handle if it can't be read.
 bgfx::TextureHandle textureLoadFile(const char* path);
