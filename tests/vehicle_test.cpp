@@ -4,6 +4,7 @@
 #include "../src/world.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -191,6 +192,85 @@ static int roadsBadEdges()
 		bad += e.xz.size() < 4 || e.xz[0] != r.nodes[size_t(e.a) * 2] || e.xz[1] != r.nodes[size_t(e.a) * 2 + 1]
 			|| e.xz[e.xz.size() - 2] != r.nodes[size_t(e.b) * 2] || e.xz.back() != r.nodes[size_t(e.b) * 2 + 1];
 	return bad;
+}
+
+// Roads stage 2: a point s m along an edge's polyline, with the unit direction of travel there.
+struct RoadAt
+{
+	float x, z, dx, dz;
+};
+static float roadLength(const RoadEdge& e)
+{
+	float l = 0.0f;
+	for (size_t i = 0; i + 3 < e.xz.size(); i += 2)
+		l += std::hypot(e.xz[i + 2] - e.xz[i], e.xz[i + 3] - e.xz[i + 1]);
+	return l;
+}
+static RoadAt roadAt(const RoadEdge& e, float s)
+{
+	for (size_t i = 0; i + 3 < e.xz.size(); i += 2) {
+		const float dx = e.xz[i + 2] - e.xz[i], dz = e.xz[i + 3] - e.xz[i + 1], l = std::hypot(dx, dz);
+		if (s <= l || i + 4 >= e.xz.size()) {
+			const float f = std::clamp(s / std::max(l, 1e-3f), 0.0f, 1.0f);
+			return {e.xz[i] + f * dx, e.xz[i + 1] + f * dz, dx / std::max(l, 1e-3f), dz / std::max(l, 1e-3f)};
+		}
+		s -= l;
+	}
+	return {e.xz[0], e.xz[1], 0.0f, 1.0f};
+}
+
+// Drives along an edge from s0 with pure pursuit (aiming lookahead m ahead on the centreline) and a cruise
+// control at kmh. Returns the distance made good along the road; worst lateral offset from the
+// centreline and worst vertical body acceleration (over 20 ms) go in offLine and accelY.
+static float roadDrive(const RoadEdge& e, float s0, float kmh, float seconds, float& offLine, float& accelY, bool lowRange = false)
+{
+	const RoadAt start = roadAt(e, s0);
+	simPlace(start.x, start.z, std::atan2(start.dx, start.dz) * 57.2958f);
+	run(1.0f, {});
+	if (lowRange)
+		simToggleLowRange();
+	if (simStatus().partTime && lowRange && !simStatus().centreDiffLocked)
+		simToggleCentreDiffLock();
+	float m[16], s = s0, hold = 0.3f, prevY = 0.0f, prevV = 0.0f;
+	offLine = accelY = 0.0f;
+	DriverInput in;
+	const float length = roadLength(e);
+	for (int i = 0; i < int(seconds / kSimStep) && s < length - 30.0f; ++i) {
+		simBodyTransform(m);
+		// Progress: the nearest centreline point a little either side of the last.
+		float best = 1e9f;
+		for (float t = s - 5.0f; t <= s + 5.0f; t += 0.25f) {
+			const RoadAt p = roadAt(e, t);
+			const float d = std::hypot(m[12] - p.x, m[14] - p.z);
+			if (d < best) {
+				best = d;
+				s = std::max(t, s0);
+			}
+		}
+		offLine = std::max(offLine, i > 2000 ? best : 0.0f);
+		const float v = simStatus().speedKmh / 3.6f;
+		// course.cpp's pure pursuit
+		const float lookahead = 6.0f + 0.6f * v;
+		const RoadAt aim = roadAt(e, s + lookahead);
+		const float ax = aim.x - m[12], az = aim.z - m[14], flat = std::max(std::hypot(m[8], m[10]), 1e-3f);
+		const float alpha = std::atan2((m[10] * ax - m[8] * az) / flat, (m[8] * ax + m[10] * az) / flat);
+		const float wheel = std::atan(2.0f * simParams().wheelbase * std::sin(alpha) / lookahead);
+		const float steer = std::clamp(-wheel / (simParams().maxSteer * 3.14159f / 180.0f), -1.0f, 1.0f);
+		in.steer += std::clamp(steer - in.steer, -4.0f * kSimStep, 4.0f * kSimStep);
+		hold = std::clamp(hold + 0.0002f * (kmh - simStatus().speedKmh), 0.0f, 1.0f);
+		in.forward = std::clamp(hold + 0.1f * (kmh - simStatus().speedKmh), 0.0f, 1.0f);
+		in.brake = simStatus().speedKmh > kmh + 8.0f ? 0.3f : 0.0f;
+		simStep(in);
+		if (i % 20 == 0) {
+			simBodyTransform(m);
+			const float vy = (m[13] - prevY) / (20.0f * kSimStep);
+			if (i > 3000 && simStatus().speedKmh > 0.95f * kmh) // at speed, not the gear changes
+				accelY = std::max(accelY, std::abs(vy - prevV) / (20.0f * kSimStep));
+			prevY = m[13];
+			prevV = vy;
+		}
+	}
+	return s - s0;
 }
 
 int main()
@@ -1008,6 +1088,153 @@ int main()
 		check(bad == 0, "cape: LOD selection covers every leaf exactly once", float(bad));
 	} else {
 		check(false, "cape map present (tools/import_dem.py)", 0.0f);
+	}
+
+	// Roads stage 2: roads.json carved into the ground (world.cpp roadSample): flat across, continuous at
+	// seams and junctions, within their grade; tarmac on sealed roads; drivable at speed, and up a pass.
+	if (worldLoad("cape", OFFROAD_MAP_DIR)) {
+		const Roads& r = worldRoads();
+		auto edgeOf = [&](const char* route, auto pred) {
+			for (size_t i = 0; i < r.edges.size(); ++i) {
+				const RoadWay& w = r.ways[size_t(r.edges[i].way)];
+				if ((w.name == route || (";" + w.ref + ";").find(";" + std::string(route) + ";") != std::string::npos) && pred(r.edges[i]))
+					return int(i);
+			}
+			return -1;
+		};
+		// The N2's 2.5 km straight across the Cape Flats (eastbound carriageway), and Chapman's Peak's longest edge.
+		const int n2 = edgeOf("N2", [](const RoadEdge& e) { return roadLength(e) > 2400.0f && e.xz[0] < -6000.0f; });
+		const int chapman = edgeOf("Chapman's Peak Drive", [](const RoadEdge& e) { return e.xz.size() > 80; });
+		check(n2 >= 0 && chapman >= 0, "roads: the N2 straight and Chapman's Peak found (edge)", float(n2));
+		if (n2 >= 0 && chapman >= 0) {
+			const RoadEdge& e = r.edges[size_t(n2)];
+			// Across the lanes (2 x 3.5 m each side of the centre) every 50 m: flat within a few cm.
+			float across = 0.0f;
+			for (float s = 100.0f; s < roadLength(e) - 100.0f; s += 50.0f) {
+				const RoadAt p = roadAt(e, s);
+				float lo = 1e9f, hi = -1e9f;
+				for (float u = -3.5f; u <= 3.5f; u += 0.5f) {
+					const float h = worldHeight(p.x + u * p.dz, p.z - u * p.dx);
+					lo = std::min(lo, h);
+					hi = std::max(hi, h);
+				}
+				across = std::max(across, hi - lo);
+			}
+			check(across < 0.05f, "roads: N2 flat across its lanes, worst (m)", across);
+			const RoadAt mid = roadAt(e, 1200.0f);
+			Surface beside;
+			check(worldSurface(mid.x, mid.z) == kTarmac && worldRoad(mid.x, mid.z, 1.0f, &beside) == 1.0f && beside == kTarmac
+				&& worldSurface(mid.x + 40.0f * mid.dz, mid.z - 40.0f * mid.dx) != kTarmac, "roads: tarmac on the N2, not 40 m off it", 0.0f);
+			// Continuity round every junction node (3+ edges) and attribute-change node (2 edges) of the first 400
+			// on land: along lines 2 m apart through each, every 4 cm step steeper than 1:2 is bisected twice; a
+			// slope's quarters to ~1 cm, a step stays (floats hold ~2 mm 20 km out, so no finer).
+			std::vector<int> degree(r.nodes.size() / 2, 0);
+			for (const RoadEdge& edge : r.edges)
+				++degree[size_t(edge.a)], ++degree[size_t(edge.b)];
+			auto stepAt = [](float x, float z, float dx, float dz) {
+				float h0 = worldHeight(x, z), h1 = worldHeight(x + dx, z + dz);
+				for (int k = 0; k < 2; ++k) {
+					dx *= 0.5f, dz *= 0.5f;
+					const float hm = worldHeight(x + dx, z + dz);
+					if (std::abs(hm - h0) >= std::abs(h1 - hm))
+						h1 = hm;
+					else
+						x += dx, z += dz, h0 = hm;
+				}
+				return std::abs(h1 - h0);
+			};
+			float steepest = 0.0f;
+			int junctions = 0, seams = 0, steps = 0;
+			for (size_t n = 0; n < degree.size() && junctions + seams < 400; ++n) {
+				const float nx = r.nodes[2 * n], nz = r.nodes[2 * n + 1];
+				if (std::abs(nx) > 32000.0f || std::abs(nz) > 32000.0f || worldHeight(nx, nz) < worldMap().seaLevel + 2.0f || degree[n] < 2)
+					continue;
+				junctions += degree[n] >= 3;
+				seams += degree[n] == 2;
+				for (float a = -8.0f; a <= 8.0f; a += 0.04f)
+					for (float b = -8.0f; b <= 8.0f; b += 2.0f) { // lines along z, and along x
+						const float sz = std::abs(worldHeight(nx + b, nz + a + 0.04f) - worldHeight(nx + b, nz + a));
+						const float sx = std::abs(worldHeight(nx + a + 0.04f, nz + b) - worldHeight(nx + a, nz + b));
+						steepest = std::max({steepest, sz / 0.04f, sx / 0.04f});
+						steps += sz > 0.02f && stepAt(nx + b, nz + a, 0.0f, 0.04f) > 0.6f * sz;
+						steps += sx > 0.02f && stepAt(nx + a, nz + b, 0.04f, 0.0f) > 0.6f * sx;
+					}
+			}
+			std::printf("     %d junctions, %d seams sampled; steepest slope %.1f (grade-separated ramps blend: no bridges yet)\n", junctions, seams, steepest);
+			check(steps == 0, "roads: continuous round junctions and seams (steps)", float(steps));
+			// Grade over 20 m along the centreline, freeway and pass (limits 8 and 12 %, a little over at junction pins).
+			auto worstGrade = [&](const RoadEdge& edge) {
+				float g = 0.0f;
+				for (float s = 0.0f; s + 20.0f < roadLength(edge); s += 5.0f) {
+					const RoadAt a = roadAt(edge, s), b = roadAt(edge, s + 20.0f);
+					g = std::max(g, std::abs(worldHeight(b.x, b.z) - worldHeight(a.x, a.z)) / 20.0f);				}
+				return g;
+			};
+			check(worstGrade(e) < 0.09f, "roads: N2 straight, steepest grade over 20 m", worstGrade(e));
+			check(worstGrade(r.edges[size_t(chapman)]) < 0.13f, "roads: Chapman's Peak, steepest grade over 20 m", worstGrade(r.edges[size_t(chapman)]));
+			float cliff = 0.0f; // all of the drive: on its cliff section the DEM and OSM disagree, and the band wins over the grade
+			for (const RoadEdge& edge : r.edges)
+				if (r.ways[size_t(edge.way)].name == "Chapman's Peak Drive" && !r.ways[size_t(edge.way)].tunnel && roadLength(edge) > 25.0f)
+					cliff = std::max(cliff, worstGrade(edge));
+			std::printf("     Chapman's Peak Drive, all of it but its gallery (a tunnel: not carved): steepest %.0f %% over 20 m\n", 100.0f * cliff);
+
+			// worldHeight's cost (it runs ~4k times a physics tile, ~4.5k a render node): on the N2, and off roads.
+			auto bench = [](float x0, float z0, float dx, float dz) {
+				const auto t0 = std::chrono::steady_clock::now();
+				float sum = 0.0f;
+				for (int i = 0; i < 200000; ++i)
+					sum += worldHeight(x0 + dx * float(i % 1000) * 0.01f, z0 + dz * float(i % 1000) * 0.01f + float(i / 1000) * 0.003f);
+				const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / 200000.0;
+				return sum != 0.0f ? float(ns) : 0.0f;
+			};
+			const float onRoad = bench(roadAt(e, 600.0f).x, roadAt(e, 600.0f).z, e.xz[2] - e.xz[0], e.xz[3] - e.xz[1]);
+			const float offRoad = bench(18000.0f, -25000.0f, 50.0f, 30.0f); // the Cape Point reserve
+			std::printf("     worldHeight %.0f ns on the N2, %.0f ns off the roads; a 65 x 65 physics tile %.2f / %.2f ms\n", onRoad, offRoad,
+				onRoad * 4225e-6f, offRoad * 4225e-6f);
+			check(onRoad < 1500.0f && offRoad < 1000.0f, "roads: worldHeight on a road (ns, loose bound)", onRoad);
+
+			// A Defender down the N2 at 100 km/h for 20 s: on its lane, the body riding smoothly.
+			simInit();
+			float off, accel;
+			const float made = roadDrive(e, 50.0f, 100.0f, 25.0f, off, accel);
+			check(made > 500.0f && off < 3.0f, "roads: Defender on the N2 at 100 km/h, worst off the line (m)", off);
+			check(accel < 2.0f, "  ...vertical body acceleration, worst (m/s^2)", accel);
+			std::printf("     %.0f m in 25 s, %.0f km/h\n", made, simStatus().speedKmh);
+			// Up Chapman's Peak Drive from the Noordhoek end at 50 km/h.
+			const RoadEdge& c = r.edges[size_t(chapman)];
+			const float cMade = roadDrive(c, 30.0f, 50.0f, 60.0f, off, accel);
+			check(cMade > 500.0f && off < 2.5f, "roads: Chapman's Peak at 50 km/h, metres in 60 s", cMade);
+			std::printf("     worst %.2f m off the line, %.1f m/s^2 vertical\n", off, accel);
+			simShutdown();
+		}
+	}
+	if (worldLoad("sani", OFFROAD_MAP_DIR)) {
+		const Roads& r = worldRoads();
+		int pass = -1;
+		for (size_t i = 0; i < r.edges.size(); ++i)
+			if (r.ways[size_t(r.edges[i].way)].name == "Sani Pass" && r.edges[i].xz.size() > 200)
+				pass = int(i);
+		check(pass >= 0, "roads: Sani Pass's switchbacks found (edge)", float(pass));
+		if (pass >= 0) {
+			const RoadEdge& e = r.edges[size_t(pass)];
+			const RoadAt p = roadAt(e, 3000.0f);
+			check(worldSurface(p.x, p.z) == kGravel, "roads: Sani Pass is gravel", float(worldSurface(p.x, p.z)));
+			float g = 0.0f, rise = 0.0f;
+			for (float s = 0.0f; s + 20.0f < roadLength(e); s += 5.0f) {
+				const RoadAt a = roadAt(e, s), b = roadAt(e, s + 20.0f);
+				g = std::max(g, std::abs(worldHeight(b.x, b.z) - worldHeight(a.x, a.z)) / 20.0f);
+			}
+			rise = worldHeight(e.xz[e.xz.size() - 2], e.xz.back()) - worldHeight(e.xz[0], e.xz[1]);
+			std::printf("     Sani Pass: %.0f m long, rises %.0f m (mean %.1f %%)\n", roadLength(e), rise, 100.0f * rise / roadLength(e));
+			check(g < 0.28f, "roads: Sani Pass steepest over 20 m (limit 25 %, gravel bumps)", g);
+			// Up the switchbacks at 25 km/h (high range, the auto box picks the gear), from 5 km along (the steep top third).
+			simInit();
+			float off, accel;
+			const float made = roadDrive(e, 5000.0f, 25.0f, 90.0f, off, accel);
+			check(made > 400.0f && off < 3.0f, "roads: Defender up Sani's switchbacks, metres in 90 s", made);
+			std::printf("     worst %.2f m off the line, gear %d\n", off, simStatus().gear);
+			simShutdown();
+		}
 	}
 
 	// Proving ground (assets/maps/proving/obstacles.json). RTI: crawl the left front wheel up the 20 deg

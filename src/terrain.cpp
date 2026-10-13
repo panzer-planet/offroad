@@ -55,7 +55,8 @@ static void buildNode(Node& n)
 	// One sample of border for the normals' central differences.
 	constexpr int kB = kGrid + 2;
 	std::vector<float> h(size_t(kB) * kB);
-	std::vector<std::array<float, kGroundTextures>> base(size_t(kB) * kB);
+	constexpr int kWeights = kGroundTextures + 1; // and tarmac (no texture of its own, fs_terrain)
+	std::vector<std::array<float, kWeights>> base(size_t(kB) * kB);
 	for (int j = 0; j < kB; ++j) {
 		for (int i = 0; i < kB; ++i) {
 			const float x = x0 + float(i - 1) * spacing, z = z0 + float(j - 1) * spacing;
@@ -66,7 +67,7 @@ static void buildNode(Node& n)
 			// level agrees. Blurred over 3x3 below so patch edges blend.
 			auto& w = base[at];
 			w.fill(0.0f);
-			switch (worldSurface(x, z)) {
+			switch (worldSurface(x, z, false)) {
 			case kRock: w[2] = 1.0f; break;
 			case kSand: w[3] = 1.0f; break;
 			case kMud: w[4] = 1.0f; break;
@@ -77,6 +78,13 @@ static void buildNode(Node& n)
 				w[0] = grass;
 				w[1] = 1.0f - grass;
 			}
+			}
+			// A road over it, by how much of this level's sample it covers (so far nodes don't dash it).
+			Surface road;
+			if (const float cover = worldRoad(x, z, spacing, &road); cover > 0.0f) {
+				for (float& v : w)
+					v *= 1.0f - cover;
+				w[road == kTarmac ? 6 : 1] += cover; // unpaved: bare earth, so a gravel road shows on scree
 			}
 		}
 	}
@@ -98,11 +106,11 @@ static void buildNode(Node& n)
 			const float dx = (hb(i + 1, j) - hb(i - 1, j)) / (2.0f * spacing);
 			const float dz = (hb(i, j + 1) - hb(i, j - 1)) / (2.0f * spacing);
 			const float len = std::sqrt(dx * dx + 1.0f + dz * dz);
-			std::array<float, kGroundTextures> w{};
+			std::array<float, kWeights> w{};
 			for (int oz = -1; oz <= 1; ++oz)
 				for (int ox = -1; ox <= 1; ++ox) {
 					const auto& b = base[size_t(j + 1 + oz) * kB + i + 1 + ox];
-					for (int k = 0; k < kGroundTextures; ++k)
+					for (int k = 0; k < kWeights; ++k)
 						w[k] += b[k] / 9.0f;
 				}
 			// The grass field at this vertex (grass.cpp), so the ground under and past the blades
@@ -125,7 +133,7 @@ static void buildNode(Node& n)
 				: (j & 1) ? 0.5f * (p(pi, pj) + p(pi, pj + 1))
 				: p(pi, pj);
 			// Relative to the node's corner (drawn with it as the model translation): small numbers on the GPU.
-			verts->push_back({x - x0, hb(i, j), z - z0, -dx / len, 1.0f / len, -dz / len, packed, packed2, parentY, 0.0f});
+			verts->push_back({x - x0, hb(i, j), z - z0, -dx / len, 1.0f / len, -dz / len, packed, packed2, parentY, w[6]});
 		}
 	}
 	// Skirt: the edge vertices again, dropped by a couple of cells, hiding cracks while a neighbour

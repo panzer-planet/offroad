@@ -598,9 +598,49 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
    yellow, N routes / motorways / trunks orange-red, route shields when zoomed in. `map.json`
    `"driveOn"` (default left). Open: other countries' route numbering (refs) — the class rule is the
    fallback; urban speed defaults (60) aren't told apart from rural yet.
-2. **In the ground:** worldHeight carves a flat ribbon along each road (smoothed along it, shouldered),
-   worldSurface returns tarmac (new surface) / gravel / dirt; a grid index keeps the lookup cheap.
-   Sani Pass's switchbacks (beyond the 32 m DEM) are the showcase.
+2. **In the ground** (done 2026-10-13): `world.cpp` "roads in the ground".
+   - *Profile* at load (on the pool, cape 11266 edges in ~75 ms, Sani 3 ms): each edge resampled every
+     ~4 m; the DEM under the centreline low-passed (a 52 m box twice), grade-limited (motorway/trunk 8 %,
+     other sealed 12 %, gravel/dirt and names with "Pass" 25 %) as the closest profile within the grade
+     (mean of the highest one under it and the lowest over it), then kept within 4 m of the ground 16 m
+     either side at up to twice the grade (30 % at most), else midway. Edges are profiled twice: free,
+     then pinned (a ramp over the edge) to junction heights = the mean of the free profiles' ends, so
+     connected edges meet. Tunnels don't carve; bridges carve as embankments.
+   - *Carving* (`roadSample`): segments indexed per 64 m cell (those within half width + 25 m, by true
+     distance); inside the half width (lanes x 3.5 m / 2 + shoulder 2.5 m freeways, 1 m other sealed;
+     gravel 2.75 m a lane + 0.5 m; lanes from OSM, else 1 oneway / 2) flat at the profile, then a smoothstep
+     back to the ground over a batter of 2.25 x the cut/fill + 1 m (~1:1.5), capped at 25 m, never narrower
+     than 1.5 x the caller's spacing; carving fades out from 16 to 64 m spacing (none on the coarse LODs).
+     Overlaps (junctions, a hairpin's legs, parallel carriageways): the strongest influence carves, to the
+     roads' heights weighted by influence / distance^4. Detail noise: none sealed, 35 % on gravel.
+   - *Surface:* `kTarmac` (mu 1.0, rolling 0.012, no sinkage or dust, map colour dark grey) inside the
+     half width of sealed roads, gravel/dirt on unpaved ones; `worldSurface(x, z, false)` is the ground
+     without roads; `worldRoad(x, z, spacing)` the road share of a spacing-wide footprint. Terrain: a 7th
+     blend weight in the vertex's spare float, tarmac = the gravel texture's grain, grey and dark
+     (ponytail: no asphalt texture); unpaved roads take the earth texture so they show on Sani's scree.
+     No grass (fading back over 2 m past the edge), no scenery within 3 m of the edge; trees beyond are fine.
+     The Tab map keeps the natural surface (roads are drawn over it).
+   - *Numbers:* cut/fill at the centreline (cape) median 0.2 m, 99 % 2 m, 99.9 % 6 m, max 41 m (Chapman's
+     Peak, below); Sani max 9 m. worldHeight ~120 ns on a road vs ~100 off (vehicle_test); a 65 x 65
+     physics tile 0.40 -> 0.5-0.6 ms on roads, 0.9 ms in the city centre; a leaf render node's world calls
+     0.68 -> 1.0-1.1 ms (1.6 city). Cape Medium driving the N2: 60 fps, GPU 9.8 ms (9.8 before), High 30
+     capped, 19.1 ms (19.9); no new hitches (the spikes left are scenery colliders and bgfx stalls, both
+     builds), no physics tile stalls while driving. Memory ~8 MB on the cape (4 MB the cell offsets).
+   - Tests: flat across the N2's lanes (0 cm), continuous round 400 junctions/seams (a bisection step
+     test), N2 grade 1.1 %, Chapman's 11 %, Sani 26 % (25 % + gravel bumps), tarmac / gravel where tagged,
+     a Defender at 100 km/h on the N2 (0.13 m off the line, 0.4 m/s^2 vertical at speed), up Chapman's
+     at 50 and Sani's switchbacks at 25 km/h, a worldHeight microbenchmark.
+   - Screenshot spawns (`--map cape`, `OFFROAD_EVENTS` `t:x,z,heading`; a teleported truck sits in
+     neutral and rolls on a grade): N2 straight across the Cape Flats `-5583,3964,65`; M3 `18983,2767,12`;
+     N1 interchange by the Waterfront `17831,16539,90`; Chapman's Peak `25977,-45,123`, its cliff
+     section `27064,-1470,171`; Sani (`--map sani`) switchbacks `-447,-204,136`, `-1210,-856,63`.
+   - Gaps: OSM's line and the 32 m DEM disagree by tens of metres on Chapman's Peak's cliff section (the
+     centreline "drops" 100 m in 180 m): the road there sits on 20-40 m fills and steepens to 24-35 %; its
+     gallery (tunnel, 185 m) isn't carved, so it is cliff. Grade-separated crossings without a shared
+     node (interchange ramps over a freeway) blend into a ramp between the two profiles (slopes to ~1:0.3
+     there) until bridges (stage 4). The Copernicus DEM is a surface model: in the city the roads cut
+     ~10 m through building bumps. No camber, no per-way width tags, tarmac has no texture of its own,
+     worldSlope is still the DEM's (the road's own surface wins on it, the batters keep the DEM's rules).
 3. **Visible:** textured ribbons (asphalt with markings, gravel, twin-rut tracks) on the carving,
    fading into the terrain colour far out; scenery and grass kept off.
 4. **Details:** bridges (embankments first), kerbs, junctions, signs. No tunnels.

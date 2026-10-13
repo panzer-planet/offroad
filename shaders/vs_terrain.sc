@@ -1,5 +1,5 @@
 $input a_position, a_normal, a_color0, a_color1, a_texcoord1
-$output v_normal, v_worldPos, v_color0, v_color1
+$output v_normal, v_worldPos, v_color0, v_color1, v_texcoord0
 
 #include <bgfx_shader.sh>
 
@@ -18,4 +18,5 @@ void main()
 	v_worldPos = mul(u_model[0], vec4(pos, 1.0)).xyz;
 	v_color0 = a_color0; // blend weights: grass, earth, rock, sand
 	v_color1 = a_color1; // mud, gravel, grass field density, grass colour bias
+	v_texcoord0 = vec2(a_texcoord1.y, 0.0); // tarmac
 }
