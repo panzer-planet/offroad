@@ -339,6 +339,8 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 
 ## Next up
 
+- **Overlanding** (the game's direction): first slice = fuel, payload, fuel stops, one journey, save;
+  then OSM roads with a road autopilot, sim rate, camp and sleep. See below.
 - **M7 stage 6: the map in play** — default map `sani`, map select, soft wall or turn-back at the map
   edge (see M7 above). Minimap and Tab map done.
 - **M7 stage 7 (stretch):** real tracks from OpenStreetMap (the Sani Pass road as gravel), floating origin.
@@ -445,6 +447,44 @@ Gaps:
   spike 25-40 ms (every far-ring instance visited a frame), so scrub/restio are near-ring only.
   Open: the impostor shader lights brighter than the card meshes (scrub/protea atlases darkened 25% to
   match); the scrub's colours are the protea scan's, an erica/Leucadendron would vary it.
+
+## Overlanding (direction, 2026-10-13)
+
+The user: "I'm definitely thinking overlanding. Most of the other types have been overdone." Trail
+challenges, waypoint runs and recovery puzzles are taken; the essence here is endurance, "sometimes
+even boredom", in the spirit of Flight Simulator and Euro Truck Simulator.
+
+### The loop
+Plan a route on the Tab map -> load the truck (fuel, water, spares, recovery gear: weight and space)
+-> drive the stages while fuel, water and daylight run down -> make camp at dusk, or push on in the
+dark -> resupply at towns and farm stalls -> things go wrong (punctures on sharp rock, overheating
+crawling in low range, a flooded engine). What the sim already makes honest: fuel from the engine's
+torque x rpm, payload as real mass and centre of gravity, tyre pressure, surfaces, wading, time of day.
+
+### Time: real, Flight Simulator style (not ETS's 1:20 map and ~15x clock)
+The maps are real 1:1 terrain, so time stays 1:1 by default and the player sets the pacing:
+- **Autopilot on roads** (the user's idea): the existing pure-pursuit follower (`courseAutopilot`)
+  on a road polyline, so tar and gravel transit can be handed over and off-road is always hands-on.
+  It drops out and wakes you at junctions you didn't plan through, low fuel, a fault or anything in
+  the way. Needs roads: OSM (M7 stage 7) becomes part of this direction.
+- **Sim rate** 1x-4x (physics ~0.05 ms a step, 4x ~3 ms a frame), allowed only when it's safe
+  (on autopilot, or on easy ground).
+- **Sleep at camp** skips the night, only once camp is made.
+- **Save and resume mid-journey.**
+- The boredom worth having is good company: wind, the engine settling into a cruise, light moving
+  over the mountains, maybe a radio. Content effort goes there rather than into time tricks.
+
+### First slice (cape map)
+1. **Fuel:** tank size in the vehicle file (Defender ~75 L, LC79 ~130 L, verify), burn from a BSFC
+   map over torque x rpm (check against real L/100 km), dashboard gauge, the engine dies when dry.
+2. **Payload:** load items (jerry cans, water, tent, recovery kit) as masses at positions on the body,
+   chosen before setting off; mass and centre of gravity follow (jerry cans empty as you drive).
+3. **Places:** a few hand-placed fuel stops and towns on the cape (Simon's Town, Kommetjie, ...) as map
+   markers; refuel by stopping there.
+4. **One journey:** Cape Point to Bloubergstrand off-tar where possible; running dry is a real failure.
+5. **Save/resume** of the journey state (position, fuel, load, time of day).
+Then: roads from OSM and the road autopilot, sim rate, camp and sleep, faults, water and food.
+Drive anywhere (see Ideas) is worth it once this loop is fun and a map starts to feel small.
 
 ## Deliberately deferred
 
