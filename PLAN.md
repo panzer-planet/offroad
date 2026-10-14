@@ -337,6 +337,7 @@ max roll, max lateral g, wheels up. vehicle_test drives it by pure pursuit (`OFF
 (gamepad) or ~39 (a hard driver) and rolled at ~79 (the smooth driver; one tuned sharper rolled it from
 ~69, the hardest only slid wide and flattened cones). AMS rolled a
 2007 Puma 110 at 60: ours is a little too stable on its side. The LC79 lifts a side but never rolled to 80.
+The Corolla (quick hands) is clean to ~59 and never lifts a wheel to 80 (see its section).
 Gaps: the 3 m floor on lane 3 and its right-edge alignment are from memory of the standard; tyres pass
 through cones; no ESP (neither truck has it).
 
@@ -393,6 +394,63 @@ Gaps:
   tall tyres make overall gearing 14 % tall (low first crawls faster).
 - Separate front/rear ride rates need a per-axle frequency.
 - ~~Tacho range and redline are the Defender's~~ (done 2026-10-13: from `engine.cutRpm`, red from 4000).
+
+## Toyota Corolla 1.6 (AE101) sedan, FWD ✅ (2026-10-14)
+
+The first non-offroader: a 1992-97 sedan as sold in South Africa, 4A-FE 1.6 16V, 5-speed manual, front-wheel
+drive, no ABS (most SA cars had none). `vehicles/corolla` on `corolla.glb` (`tools/prepare_corolla_model.py`).
+Two new pieces of physics, both off by default so the trucks are bit-identical (every Defender/LC79 line of
+vehicle_test unchanged; elk cone counts vary run to run with the same binary, as before):
+- **Independent suspension**, per axle: `suspension.front.type` / `rear.type` "solidAxle" (default) or
+  "independent". Each wheel on its own light hub body (half of `suspension.axle.mass`) on a SixDOF joint that
+  only slides along the body's up axis; spring, damper, bump stop and droop strap at the wheel (wheel rates,
+  from the same ride frequency), the anti-roll bar a spring on the left-right travel difference with the
+  same Nm/rad meaning (k / track^2). The hub's collider is a box inside the rim (a rim strike), so with no
+  axle housing it's the body boxes that ground: sump, exhaust, silencer and floor in `chassis.shapes`.
+- **FWD**: `drivetrain.type` "fwd": the clutch row drives the front wheels' mean through the open front diff
+  (2H the other way round); no transfer box, so no low range or centre diff (L / C do nothing, their
+  lamps are hidden; the ABS lamps too when `aids.abs.mode` is "none"); the handbrake is a drum per rear wheel.
+- `engine.fuel` "petrol" | "diesel" (fuel burn: petrol's density and heating value, indicated efficiency 0.33);
+  `tyres.grip.surface.{rock,gravel,mud,sand,tarmac}` scales kSurfaces' mu for this tyre (1 for the A/Ts).
+- Sound: the same synth with no clatter or pilot knock, a brighter low-pass, the silencer opening with revs,
+  no turbo whistle, and the "turbo" whoosh standing in for intake roar from 2500 rpm (tune by ear).
+
+| Item | Ours | Real | Status |
+|---|---|---|---|
+| Engine | 84 kW @ 6000, 145 Nm @ 4800, cut 7200 | 84 kW (115 PS) / ~145-147 Nm (Europe and Japan) | **verify** SA rating |
+| Gearbox, final drive | C52 3.545 / 1.904 / 1.310 / 0.969 / 0.815, R 3.25, 3.722 | as left (NA 4A-FE, ecomodder); R from memory | **verify** SA final drive |
+| Kerb mass, split | 1070 kg, 61/39 | 1024-1090 kg by market and trim | **verify** |
+| Wheelbase / track | 2.424 / 1.430 m (the model's) | 2.465 / 1.46 / 1.45 m | model is 1.7 % short |
+| Tyres | 175/65R14, 2.1 bar, tarmac x1.0, gravel 0.85, mud 0.6, sand 0.7, dirt mu 0.6 | 175/65R14 | grip **verify** |
+| 0-100 km/h | 10.6 s (flat tarmac strip) | 10.0 (Toyota Europe), ~10.5-11.5 road tests | ✔ |
+| Top speed | 201 km/h in 5th | 195 (Toyota Europe) | ✔ (CdA 0.65 **verify**) |
+| 100-0 km/h | 48 m, wheels locked, straight (3 deg) | none found | plausible |
+| Turning circle | 9.75 m (outer tyre, 42 deg inner lock) | 9.6-9.8 m | ✔ |
+| Steady circle | 0.82 g | ~0.8 g (period road tests of the 1.8) | ✔ |
+| Fuel | 7.0 L/100 km at 80, 0.86 L/h idle, 50 L tank | ~6-7 at a steady 90 | ✔ |
+| Clearance | 150 mm (sump, exhaust, silencer), floor 180 mm | ~150 mm | **verify** |
+| Ride, damping, rates | 1.4 Hz, 0.3, bars 9000 / 3000 Nm/rad, 70 kg unsprung per axle | | **verify** |
+
+Handling (vehicle_test, on the elk map's flat ground as tarmac): on power past the limit the fronts slide
+(13 deg slip vs 2.4 at the rear, 0.35 g as it ploughs), and lifting off tucks the nose in (2.5x the
+curvature): the understeer and lift-off tuck come from the tyre model, nothing faked. The 40 km/h flick
+stays upright (up.y 0.98). Elk: clean to ~59 km/h with quick hands (the 110 ~44, the LC79 ~49), never a
+wheel up to 80 km/h with any driver, max roll 7 deg. Off the road: flat out on flat sand or mud it digs in
+and goes nowhere (the 110 makes 32 and 17 km/h, the LC79 in 2H is as stuck); gravel 31 km/h in 6 s. A 12 deg
+crest clears; a 20 deg one (nothing to the 110) beaches it.
+
+Gaps:
+- Struts are a vertical slide: no camber or toe change with travel, no static camber, no roll centre height
+  (side force reaches the body at ground level), no anti-dive/squat, no compliance. No torque steer (the
+  drive torque doesn't act through angled shafts) and no self-aligning torque.
+- The elk's gamepad driver (1.7/s, look 0.6 s) clips lane 1's last left cone at every speed from 40 up: its
+  lazy path, not grip; the quick drivers are clean.
+- kSurfaces' tarmac 0.9 is generous for an A/T: the Corolla's road tyre sits at the same mu (x1.0) and
+  out-corners the trucks through its low CoG and light load, not a stickier compound. Lower the A/T's when
+  the trucks are re-validated.
+- Fuel burn has one indicated efficiency per fuel (no part-load pumping losses for petrol). The physics view's
+  axle boxes are hidden for independent axles; the hubs aren't drawn. Proving panel still shows range/centre.
+- `suspension.axle.halfExtents`, `coilSpacing` and the transfer ratios are in the file but unused for this car.
 
 ## Drivetrain types: part-time 4WD and axle lockers ✅
 
