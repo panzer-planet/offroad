@@ -207,7 +207,10 @@ int main(int argc, char** argv)
 	// The loading screen at once: the synchronous part below (map, textures, models) blocks for a while
 	// (~3 s of ~5 on the cape, most of it sceneryInit), so the bar steps between its pieces to 65 %; the
 	// streaming after it fills the rest. ponytail: fixed shares, nothing moves inside a step.
+	const bool logLoad = std::getenv("OFFROAD_STATS") != nullptr;
 	auto loadingStep = [&](float progress) {
+		if (logLoad)
+			std::fprintf(stderr, "load %.2f s: %.0f %%\n", glfwGetTime(), 100.0f * progress);
 		for (int i = 0; i < 2; ++i) { // the second frame makes sure the first reached the screen
 			const float origin[3] = {0.0f, 0.0f, 0.0f}, ahead[3] = {1.0f, 0.0f, 0.0f};
 			renderBeginFrame(width, height, origin, ahead, origin);
@@ -844,7 +847,8 @@ int main(int argc, char** argv)
 			// ponytail: a 20 s timeout in case something never settles (a cell that keeps re-queuing).
 			loading = ++loadingFrames < 5 || (pending > 0 && glfwGetTime() - loadingStart < 20.0);
 			if (!loading)
-				std::fprintf(stderr, "loaded in %.1f s (%d frames, %d still pending)\n", glfwGetTime() - loadingStart, loadingFrames, pending);
+				std::fprintf(stderr, "loaded in %.1f s (%d frames, %d still pending), first live frame at %.2f s\n", glfwGetTime() - loadingStart,
+						loadingFrames, pending, glfwGetTime());
 		}
 		tick = glfwGetTime();
 		if (!(simParams() == meshParams))
