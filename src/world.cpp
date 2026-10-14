@@ -1075,10 +1075,15 @@ bool worldLoad(const char* name, const char* mapDir)
 	// Flow accumulation: every sample sends its catchment to its steepest lower neighbour, highest
 	// samples first, so each sample ends up with the number of cells draining through it.
 	s_demFlow.assign(raw.size(), 1.0f);
-	std::vector<int> order(raw.size());
-	for (size_t i = 0; i < order.size(); ++i)
-		order[i] = int(i);
-	std::sort(order.begin(), order.end(), [](int a, int b) { return s_dem[size_t(a)] > s_dem[size_t(b)]; });
+	// Highest first by a counting sort on the raw samples (a comparison sort of the cape's 4.2M took
+	// ~0.3 s of the load). Ties in any order: equal samples never drain into each other.
+	std::vector<int> start(65537, 0), order(raw.size());
+	for (const uint16_t r : raw)
+		++start[65535 - r + 1];
+	for (size_t b = 1; b < start.size(); ++b)
+		start[b] += start[b - 1];
+	for (size_t i = 0; i < raw.size(); ++i)
+		order[size_t(start[65535 - raw[i]]++)] = int(i);
 	for (const int i : order) {
 		const int ix = i % s_demN, iz = i / s_demN;
 		int best = -1;
