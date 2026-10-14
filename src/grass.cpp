@@ -275,6 +275,8 @@ void grassShutdown()
 	for (auto& [key, c] : s_cells)
 		destroyCell(*c);
 	s_cells.clear();
+	std::fill(std::begin(s_trail), std::end(s_trail), TrailPoint{}); // the last map's, as at startup
+	s_trailAt = 0;
 	for (Mesh& m : s_lods)
 		if (bgfx::isValid(m.vb))
 			meshDestroy(m);

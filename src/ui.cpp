@@ -149,8 +149,7 @@ static std::vector<ImVec2> s_trail; // world x, z every 20 m
 
 void uiShutdown()
 {
-	if (bgfx::isValid(s_mapTexture))
-		bgfx::destroy(s_mapTexture);
+	uiMapShutdown();
 	renderImguiShutdown();
 	ImGui_ImplGlfw_Shutdown();
 	ImPlot::DestroyContext();
@@ -640,6 +639,7 @@ static void dashboard(float t, bool autopilot, int headlights)
 
 // Pause menu: a main page plus graphics and controls pages.
 static int s_page; // 0 main, 1 graphics, 2 controls
+static bool s_choosing; // the title's Play pressed: the map and vehicle picker
 static int s_renderWidth = 1920, s_renderHeight = 1080;
 
 void uiSetRenderSize(int width, int height)
@@ -687,8 +687,10 @@ static UiAction pauseMenu()
 		if (menuButton("Controls"))
 			s_page = 2;
 		ImGui::Separator();
-		if (menuButton("Main menu"))
+		if (menuButton("Main menu")) {
 			action = UiAction::Title;
+			s_choosing = false; // the title opens on its first page, as at startup
+		}
 		if (menuButton("Quit"))
 			action = UiAction::Quit;
 	} else if (s_page == 1) {
@@ -1037,6 +1039,16 @@ void uiMapInit()
 	}
 	s_mapTexture = bgfx::createTexture2D(uint16_t(n), uint16_t(n), true, 1, bgfx::TextureFormat::RGBA8,
 		BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP, bgfx::copy(image.data(), uint32_t(image.size() * 4)));
+}
+
+void uiMapShutdown()
+{
+	if (bgfx::isValid(s_mapTexture))
+		bgfx::destroy(s_mapTexture);
+	s_mapTexture = BGFX_INVALID_HANDLE;
+	s_fullMap = false;
+	s_trail.clear();
+	s_roadChains.clear();
 }
 
 void uiMapToggle()
@@ -1446,17 +1458,16 @@ UiAction uiTitle(std::string& map, std::string& vehicle)
 	const ImGuiIO& io = ImGui::GetIO();
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 60));
 	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-	static bool choosing = false; // Play pressed: the map and vehicle picker
-	ImGui::SetNextWindowSize(ImVec2(choosing ? 560.0f : 300.0f, 0.0f));
+	ImGui::SetNextWindowSize(ImVec2(s_choosing ? 560.0f : 300.0f, 0.0f));
 	ImGui::Begin("##title", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 	ImGui::SetWindowFontScale(2.4f);
 	ImGui::TextUnformatted("OFFROAD");
 	ImGui::SetWindowFontScale(1.3f);
 	ImGui::Separator();
 	UiAction action = UiAction::None;
-	if (!choosing) {
+	if (!s_choosing) {
 		if (menuButton("Play") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
-			choosing = true;
+			s_choosing = true;
 		if (menuButton("Graphics"))
 			s_page = 1;
 		if (menuButton("Sound"))
@@ -1483,7 +1494,7 @@ UiAction uiTitle(std::string& map, std::string& vehicle)
 		if (menuButton("Drive") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
 			action = UiAction::Drive;
 		if (menuButton("Back") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-			choosing = false;
+			s_choosing = false;
 	}
 	ImGui::End();
 	ImGui::Render();

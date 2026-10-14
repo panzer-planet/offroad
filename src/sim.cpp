@@ -1025,6 +1025,7 @@ void simShutdown()
 	worldPoolDrain(); // tiles still being built would be freed under the pool's feet
 	s_tiles.clear();
 	s_lookTx = INT_MIN;
+	s_tileStalls = 0;
 	s_hulls.clear();
 	s_physics.reset();
 	s_objectVsBroadPhaseFilter.reset();

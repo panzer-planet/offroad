@@ -31,6 +31,8 @@ void uiSetRenderSize(int width, int height);
 // in by factor about the truck. While it is open it takes the mouse (uiWantsMouse), the right stick
 // and the triggers.
 void uiMapInit();
+// Frees the map's image and forgets the trail and the full map's view, before another map's uiMapInit.
+void uiMapShutdown();
 void uiMapToggle();
 void uiMapZoom(float factor);
 bool uiMapOpen();

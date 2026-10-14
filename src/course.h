@@ -22,6 +22,8 @@ struct CourseDriving
 	float mogulKmh = 20.0f;
 };
 void courseInit(const CourseDriving& driving = {}); // after simInit, it needs the terrain
+// Forgets the course before another map: the dashboard's lap strip and the bare track in the grass go by its path.
+void courseShutdown();
 const std::vector<CoursePoint>& coursePath();
 
 // Lap timing, fed every physics step. Flying laps: the clock starts the first time you cross the line,

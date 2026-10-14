@@ -54,6 +54,12 @@ static float random01()
 	return float(s_seed >> 8) / float(1u << 24);
 }
 
+void dustClear()
+{
+	s_particles.clear();
+	std::fill(std::begin(s_debt), std::end(s_debt), 0.0f);
+}
+
 void dustUpdate(float dt)
 {
 	for (int i = 0; i < kNumWheels; ++i) {

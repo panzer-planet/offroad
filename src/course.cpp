@@ -76,6 +76,14 @@ void courseInit(const CourseDriving& driving)
 	s_laps = {};
 }
 
+void courseShutdown()
+{
+	s_path.clear();
+	s_index = s_driven = 0;
+	s_lapStart = -1.0;
+	s_laps = {};
+}
+
 const std::vector<CoursePoint>& coursePath()
 {
 	return s_path;

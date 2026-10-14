@@ -4,3 +4,5 @@
 void dustUpdate(float dt);
 // Draw after everything solid.
 void dustDraw();
+// Drops every puff, before another map: they'd hang over the new one at the old one's coordinates.
+void dustClear();
