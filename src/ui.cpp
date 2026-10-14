@@ -479,7 +479,8 @@ static void gauge(ImDrawList* dl, ImVec2 c, float r, float value, float maxValue
 	dl->AddText(ImVec2(c.x - size.x * 0.5f, c.y - r * 0.38f), IM_COL32(150, 155, 165, 255), title);
 	size = ImGui::CalcTextSize(readout);
 	dl->AddText(ImVec2(c.x - size.x * 0.5f, c.y + r * 0.42f), IM_COL32(255, 255, 255, 255), readout);
-	const float a = angle(value);
+	// At rest the needle lies on a stop pin just below 0, clear of its label, and lifts off it by 3 % of the dial.
+	const float a = angle(value) - 0.2f * std::max(1.0f - value / (0.03f * maxValue), 0.0f);
 	dl->AddLine(at(a + 3.14159265f, r * 0.12f), at(a, r * 0.86f), IM_COL32(255, 120, 30, 255), 3.0f);
 	dl->AddCircleFilled(c, r * 0.07f, IM_COL32(60, 60, 64, 255));
 }
