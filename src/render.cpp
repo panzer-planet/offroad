@@ -1262,7 +1262,7 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	bgfx::setUniform(s_pbr, pbr);
 	// No culling: the glTF materials are two-sided.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
-		| BGFX_STATE_MSAA);
+		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
 	bgfx::submit(0, s_texProgram);
 }
 
