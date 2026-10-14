@@ -290,7 +290,8 @@ static float s_tablesFor[2][4];     // the u_atmos they were last drawn with (ze
 // Clouds (sky.h; lighting.sh u_clouds): the weather map and 3D noise, and two targets fs_clouds draws
 // into in turn (each frame's march blended into the other's), fs_sky laying the latest over the sky.
 static int s_cloudMode = 1;
-static float s_clouds[3][4];
+static float s_clouds[4][4];
+static float s_cloudsUp = -100.0f; // s_time when the maps came up, to fade them in (long before: from the cache)
 static bgfx::UniformHandle s_cloudsUniform, s_cloudRayUniform, s_cloudSamplers[4]; // s_weather, s_cloudNoise, s_cloudMap, s_cloudHistory
 static std::future<void> s_cloudMaps; // with no cache, generated off the main thread (~0.6 s); no clouds until they're up
 static bgfx::TextureHandle s_weather = BGFX_INVALID_HANDLE, s_cloudNoise = BGFX_INVALID_HANDLE, s_cloudTex[2];
@@ -546,7 +547,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_clouds"),
 		true);
-	s_cloudsUniform = bgfx::createUniform("u_clouds", bgfx::UniformType::Vec4, 3);
+	s_cloudsUniform = bgfx::createUniform("u_clouds", bgfx::UniformType::Vec4, 4);
 	s_cloudRayUniform = bgfx::createUniform("u_cloudRay", bgfx::UniformType::Vec4, 7);
 	static const char* const kCloudNames[4] = {"s_weather", "s_cloudNoise", "s_cloudMap", "s_cloudHistory"};
 	for (int i = 0; i < 4; ++i)
@@ -975,8 +976,11 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 
 	// Clouds: the weather map drifting on the wind (the Cape's summer south-easter, ~10 m/s towards the
 	// north-west), placed relative to the origin. ponytail: one wind on every map, on the real clock.
-	if (!bgfx::isValid(s_weather) && s_cloudMaps.valid() && s_cloudMaps.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+	// Generated (no cache) they turn up a moment after the title: they and their shadows fade in over 1.5 s.
+	if (!bgfx::isValid(s_weather) && s_cloudMaps.valid() && s_cloudMaps.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 		uploadClouds(cloudWeather(), cloudNoise());
+		s_cloudsUp = s_time;
+	}
 	const int cloudMode = bgfx::isValid(s_weather) ? s_cloudMode : 0;
 	{
 		constexpr double kWind[2] = {7.0, 7.0}; // m/s, +x west, +z north
@@ -987,6 +991,8 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		const float clouds[2][4] = {{s_light.cloudBase, s_light.cloudBase + 1500.0f, 1.0f / kCloudWeatherSpan, s_time},
 			{s_light.sunTop[0], s_light.sunTop[1], s_light.sunTop[2], float(s_cloudFrame++ % 1024)}};
 		std::copy(&clouds[0][0], &clouds[0][0] + 8, &s_clouds[1][0]);
+		const float fade = std::clamp((s_time - s_cloudsUp) / 1.5f, 0.0f, 1.0f);
+		s_clouds[3][0] = fade * fade * (3.0f - 2.0f * fade);
 	}
 	const int cloudTarget = s_cloudFrame & 1;
 	if (cloudMode > 0) {
@@ -1264,7 +1270,7 @@ static void bindLighting()
 		bgfx::setTexture(uint8_t(7 + i), s_shadowSamplers[i], bgfx::getTexture(s_shadowMaps[i]));
 	bgfx::setTexture(10, s_tableSamplers[2], s_skyView);
 	bgfx::setTexture(11, s_tableSamplers[3], s_aerial);
-	bgfx::setUniform(s_cloudsUniform, s_clouds, 3);
+	bgfx::setUniform(s_cloudsUniform, s_clouds, 4);
 	bgfx::setTexture(12, s_cloudSamplers[0], s_weather);
 }
 

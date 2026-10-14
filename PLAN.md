@@ -945,7 +945,9 @@ constant, uniform exponential fog. In order of payoff:
    finer Worley, then Worley at three sizes), both generated off the main thread the first time (~0.6 s on
    every core) and cached in `.cache/clouds.bin` (9 MB: a header with sky.cpp kCloudVersion, bumped with
    the generator, and the sizes; written to a temp file and renamed), read in ~5 ms before the first frame
-   after that; sky_test checks the round trip and that a stale or short file is refused. They drift on one wind
+   after that; sky_test checks the round trip and that a stale or short file is refused. Generated (no
+   cache), they and their shadows fade in over 1.5 s when they come up (u_clouds[3].x), and High's march
+   takes no history while it has none (not even a 0 x NaN from a new target). They drift on one wind
    (the south-easter, ~10 m/s to the north-west, real clock); the noise also evolves slowly. One pass
    (fs_clouds, view kCloudView after the atmosphere tables) into a float target fs_sky lays over the sky,
    sun, moon and stars: **High** marches the layer (1.5 km thick from map.json "cloudBase", default 1500 m
