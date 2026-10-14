@@ -67,10 +67,18 @@ shrub_searsia.glb, restio.glb and protea_coastal.glb (the bush and the scrub mou
 ## Map data
 
 Place names and fuel stations (`assets/maps/*/places.json`, `tools/import_places.py`) and the road network
-(`assets/maps/*/roads.json`, `tools/import_roads.py`), via the
+(`assets/maps/*/roads.json`, `tools/import_roads.py`), the Swartberg map's OSM buildings, landuse and
+waterways (`assets/maps/swartberg/buildings.json`, `landuse.json`; `tools/import_buildings.py`,
+`tools/import_landuse.py`), via the
 [Overpass API](https://overpass-api.de): © [OpenStreetMap](https://www.openstreetmap.org/copyright)
 contributors, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
 The Tab map shows "© OpenStreetMap contributors" in its corner.
+
+Building footprints (`assets/maps/swartberg/buildings.json`, those not in OpenStreetMap):
+[Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints),
+© Microsoft, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
+Simplified, deduplicated against OSM's and classified by `tools/import_buildings.py`; the derived
+buildings.json is offered under the same licence.
 
 ## Elevation data
 
@@ -80,3 +88,5 @@ The Tab map shows "© OpenStreetMap contributors" in its corner.
   the public [AWS Open Data bucket](https://registry.opendata.aws/copernicus-dem/).
 - **Cape Peninsula** (`assets/maps/cape/`): the same source and terms, four GLO-30 tiles (S34/S35,
   E018/E019); the seabed is made up from the distance to the shore by `tools/import_dem.py --sea`.
+- **Prince Albert and the Swartberg Pass** (`assets/maps/swartberg/`): the same source and terms, 64 km
+  round (-33.30, 21.92).

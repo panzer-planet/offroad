@@ -906,7 +906,8 @@ static void provingFootprints(int n, uint32_t* abgr)
 }
 
 // Dirt on the map as the game draws it (fs_terrain, grass.sh): the grass field's colour for the season
-// and how wet the place is (not its patches: camouflage from above), from straw to the surface table's green.
+// and how wet the place is (not its patches: camouflage from above), from straw to the surface table's green;
+// bare earth (map.json bareGround, the Karoo's ochre) over it on wild land.
 static float s_mapSeason;
 static uint32_t mapDirt(float x, float z, float spacing)
 {
@@ -914,14 +915,18 @@ static uint32_t mapDirt(float x, float z, float spacing)
 	const float t = std::clamp((green - 0.3f) / 0.3f, 0.0f, 1.0f); // ponytail: by eye; half green already reads green from above
 	const uint32_t straw = 0xff3c6a82, lush = kSurfaces[kDirt].abgr;
 	uint32_t c = 0xff000000u;
-	for (int sh = 0; sh < 24; sh += 8)
-		c |= uint32_t(float(straw >> sh & 255) + t * (float(lush >> sh & 255) - float(straw >> sh & 255))) << sh;
+	const float bare = (worldLanduse(x, z) & 7) == kWild ? worldMap().bareGround : 0.0f;
+	const uint32_t earth = 0xff4a72a8; // sRGB 168, 114, 74
+	for (int sh = 0; sh < 24; sh += 8) {
+		const float v = float(straw >> sh & 255) + t * (float(lush >> sh & 255) - float(straw >> sh & 255));
+		c |= uint32_t(v + bare * (float(earth >> sh & 255) - v)) << sh;
+	}
 	return c;
 }
 
 // The roads as the maps draw them: edges of one style and route joined end to end through the junctions
-// (greedily), so the whole cape is a few hundred polylines, not 8000 mostly two-point ones. Style 0 gravel and
-// dirt, 1 the other roads, 2 the N routes, motorways and trunks.
+// (greedily), so the whole cape is a few hundred polylines, not 8000 mostly two-point ones. Style 0 town streets,
+// yards and tracks, 1 gravel and dirt, 2 the other roads, 3 the N routes, motorways and trunks.
 struct RoadChain
 {
 	int style;
@@ -1440,6 +1445,7 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 // ponytail: the maps are a fixed list; scan assets/maps once maps carry their own title and blurb.
 static constexpr const char* kMaps[][3] = {
 	{"sani", "Sani Pass", "16 km of the Drakensberg from satellite heights: grassland, streams, the escarpment."},
+	{"swartberg", "Prince Albert and the Swartberg", "A Karoo town, every street of it, and the gravel Swartberg Pass over the mountains to Die Top; the road into Gamkaskloof (Die Hel). 64 km from satellite heights."},
 	{"cape", "Cape Peninsula", "64 km from Cape Point to Table Mountain and the Hottentots Holland. The sea wades, until the air intake goes under."},
 	{"proving", "Proving ground", "Nine obstacle stations: twisters, ramps, side slopes, steps, rocks, mud. Keys 1-9 jump."},
 	{"elk", "Elk test", "ISO 3888-2 obstacle avoidance: a cone-lined swerve on flat tarmac. Lift off at the first gate."},
