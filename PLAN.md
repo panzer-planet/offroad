@@ -252,6 +252,60 @@ Gaps:
   streaming < 1 ms main thread per frame; physics never waits more than one step for a tile.
 - Memory: render node cache <= ~150 MB, physics tiles trivial.
 
+### Frame spikes and loading (2026-10-14)
+`tools/spike_bench.py <binary> n2|chap|tele|load|sani <preset>`: one scripted, unfocused 1080p run
+(OFFROAD_STATS), printing when the first live frame landed, fps/GPU, and the SPIKE lines after it split
+into driving and the 3 s after a teleport, with the biggest phase of each. Spikes over 1.5 x the period,
+so on High (30 capped) only frames over 50 ms count.
+- **Scenery colliders** (the 20-47 ms "scenery ... colliders +8" frames while driving and after a
+  teleport): each boulder built a convex hull from its model's vertices, ~2-3 ms each. Now one hull per
+  point set, cached in sim.cpp, under a per-rock `ScaledShape`: ~20 us a collider, the cap went 8 -> 32 a
+  frame. vehicle_test drives over a 10 cm and into a 1.5 m boulder of the same points.
+- **Scenery draw lists** were made and freed every frame (a few MB): now and then the free cost a
+  15-45 ms "scenery" frame with nothing streaming. Kept between frames.
+- **Loading**, cape 7.7 s -> 1.9-2.5 s to the first live frame (Sani 5.5-5.8 -> 1.1-1.6 s):
+  - the Defender's 46 images decoded one after another (2.7 s, on the main thread after everything
+    else): `modelLoad` decodes a model's images on up to 6 threads; the truck, the ground textures, the
+    sound device (~0.4 s) and then the scenery kinds (one thread each, joined in file order: the order
+    salts the placement hash) load beside the map. bgfx's create calls take its resource lock, so worker
+    threads make the textures and buffers directly.
+  - the camera eased in from the map's centre during loading, so the loading screen streamed terrain
+    and grass under a camera flying 7 km across the map: it now sits behind the truck from frame one.
+  - behind the loading screen the scenery and grass stream without their per-frame caps; scenery's
+    pending also counts the ring not yet queued and near cells without colliders (the old count let the
+    game start with colliders still missing), and the terrain's counts before the frame's uploads (it read
+    0 while the quadtree still had levels to split: a coarse road in the first second).
+  - the DEM's flow order is a counting sort on the raw samples (a comparison sort was ~0.3 s).
+  - the bar's shares follow the new times (map 35 %, ground 50, scenery 70, terrain 80, streaming).
+- **Numbers** (Medium unless noted; base = main 2d51e51 with the load log; interleaved runs, the machine
+  noisier in the second pair):
+
+  | Run | base spikes (worst) | new spikes (worst) | base first frame | new first frame |
+  |---|---|---|---|---|
+  | N2 60 s | 27 / 28 / 44 (52) | 6 / 11 / 29 (50) | 7.5-7.7 s | 1.9-2.5 s |
+  | Chapman's 45 s | 34 / 47 / 48 (57) | 12 / 26 / 32 (54) | 8.0-8.2 s | 1.8-2.6 s |
+  | N2 + 2 teleports: driving | 5 / 35 / 51 (63) | 1 / 25 / 26 (50) | 7.7-7.8 s | 1.7-2.4 s |
+  | ... 3 s after the teleports | 10 / 21 / 27 (64) | 0 / 0 / 4 (33) | | |
+  | High N2 / Chapman's / teleports | 0 / 0 / 5 (58) | 0-1 / 0 / 0-1 (61) | 9.6-11.4 s | 1.7-3.3 s |
+
+  Spikes by phase, base: scenery 4-41 a run, bgfx the rest; new: scenery 0-2, bgfx the rest. Averages
+  unchanged (N2 59.4-60 fps, GPU 10.8-11.1 ms; High 30 capped, 19-21 ms).
+- **Left:**
+  - "bgfx" spikes, now nearly all of them: ~33 ms frames (one missed vsync, a few 40-50) where
+    `bgfx::frame` waits while the GPU frame was 10-13 ms (median 11.8): the drawable wait, not a GPU
+    overrun; how many varies with the machine's load (6-29 a minute on the N2, the base build 8-42 alongside).
+    Chapman's adds real GPU overruns (15-20 ms frames looking along the coast). Metal fills no per-view
+    GPU times in bgfx, so the next step there is Instruments (or bgfx on a render thread so `frame` stops
+    serialising encode + present on the main thread).
+  - once only, the first run after a cold boot/build: a 0.4 s pipeline stall behind the loading screen,
+    ~4 s at 30 fps with the GPU at 28 ms, and a 1.0 s `nextDrawable` timeout (shader cache and/or GPU clocks
+    ramping). Not reproduced warm; prewarming every program x state behind the loading screen would hide it.
+  - whole-frame slowdowns where every phase takes 2-4x (a busy machine), seen in both builds.
+  - the scenery visit loop is a steady ~2-5 ms on Medium, ~8 ms on High (every instance in the far ring
+    every frame); a per-cell LOD summary if High's 33 ms gets tight.
+  - loading is now CPU bound (12 threads busy for ~1 s): the map's 0.5 s (roads 0.1, the rest DEM
+    derivatives and JSON) is next if it matters.
+
 ## Proving ground map (stations 1-9 built)
 
 Requested: "a contrived obstacle course ... the classic axle twister tests etc." `--map proving`, keys
@@ -393,8 +447,8 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   ~30 m of flat ground, exactly where the main beam reaches, while a boulder facing the lamps took it in
   full. Faded over 0.003 rad now; boulders sit ~2x the ground beside them, as facing vs retro should).
 - **Title and loading:** terrain behind the title screen; ~~the loading bar sits at 0 through the ~4 s
-  synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
-  still one ~1.6 s step on the cape).
+  synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces); ~~cape ~7.7 s
+  to the first live frame~~ (1.9-2.5 s, 2026-10-14, see "Frame spikes and loading" under M7).
 - **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
 - **Visual sweep leftovers (2026-10-14):** Sani's far roads and river line (at about the eye's height) show
   black 1-3 px dashes, terrain fragments already dark before the aerial perspective where a road code is
