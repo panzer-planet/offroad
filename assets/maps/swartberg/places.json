@@ -1,0 +1,14 @@
+[
+{"name": "Calitzdorp", "kind": "town", "rank": 2, "x": 21598, "z": -25901},
+{"name": "Oudtshoorn", "kind": "town", "rank": 2, "x": -26443, "z": -32316},
+{"name": "Prince Albert", "kind": "town", "rank": 2, "x": -10265, "z": 8613},
+{"name": "TotalEnergies", "kind": "fuel", "rank": 3, "x": -26630, "z": -32669},
+{"name": "TotalEnergies", "kind": "fuel", "rank": 3, "x": -25468, "z": -32465},
+{"name": "Engen", "kind": "fuel", "rank": 3, "x": -25441, "z": -32420},
+{"name": "Caltex", "kind": "fuel", "rank": 3, "x": -26343, "z": -32368},
+{"name": "TotalEnergies", "kind": "fuel", "rank": 3, "x": -26375, "z": -31902},
+{"name": "Caltex", "kind": "fuel", "rank": 3, "x": 21997, "z": -26727},
+{"name": "Astron Energy", "kind": "fuel", "rank": 3, "x": 21608, "z": -25611},
+{"name": "Techron", "kind": "fuel", "rank": 3, "x": -10113, "z": 8923},
+{"name": "BP", "kind": "fuel", "rank": 3, "x": -10088, "z": 9559}
+]

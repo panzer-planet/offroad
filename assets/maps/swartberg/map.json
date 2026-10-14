@@ -1,0 +1,21 @@
+{
+ "name": "swartberg",
+ "lat": -33.3,
+ "lon": 21.92,
+ "size": 65536,
+ "spacing": 32.0,
+ "samples": 2049,
+ "heightOffset": 200.0,
+ "heightScale": 0.03,
+ "spawn": [
+  -10281.1,
+  9072.6
+ ],
+ "heading": 180.0,
+ "rainfall": "winter",
+ "attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
+ "driveOn": "left",
+ "roads": {
+  "refs": "^[NMRP][0-9]"
+ }
+}
