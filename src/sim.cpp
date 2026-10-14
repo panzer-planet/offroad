@@ -442,6 +442,31 @@ static float magicFormula(float slip, float b, float c, float drop)
 	return x > 0.5f * JPH_PI ? 1.0f - drop * (1.0f - std::sin(x)) : std::sin(x);
 }
 
+// The wheels are no bodies (tyreForces queries the ground), so a cone wouldn't feel them: each cone a
+// wheel overlaps gets the push that stops it closing on the tyre, plus a little more so it flies, at the
+// tyre's surface so it tips. Nothing goes back to the truck (a 1 kg cone, see Touches).
+static void knockCones(int i)
+{
+	const Body& axle = *s_axles[i / 2].body;
+	const RMat44 frame = wheelFrame(i);
+	AllHitCollisionCollector<CollideShapeCollector> hits;
+	s_physics->GetNarrowPhaseQueryNoLock().CollideShape(s_wheelShape, Vec3::sOne(),
+		frame * Mat44::sRotationZ(0.5f * JPH_PI), CollideShapeSettings(), frame.GetTranslation(), hits, {},
+		SpecifiedObjectLayerFilter(Layers::kCone));
+	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
+	for (const CollideShapeResult& hit : hits.mHits) {
+		const RVec3 point = frame.GetTranslation() + hit.mContactPointOn2;
+		const Vec3 n = hit.mPenetrationAxis.NormalizedOr(Vec3::sAxisX()); // from the tyre into the cone
+		const float closing = (axle.GetPointVelocity(point) - bodies.GetPointVelocity(hit.mBodyID2, point)).Dot(n);
+		if (closing <= 0.0f)
+			continue;
+		float mass = 1.0f;
+		if (BodyLockRead lock(s_physics->GetBodyLockInterfaceNoLock(), hit.mBodyID2); lock.Succeeded())
+			mass = 1.0f / lock.GetBody().GetMotionProperties()->GetInverseMass();
+		bodies.AddImpulse(hit.mBodyID2, 1.3f * mass * closing * n, point);
+	}
+}
+
 // Contact and tyre forces for one wheel, applied to its axle. Returns the tyre's torque on the wheel.
 static float tyreForces(int i)
 {
@@ -1029,8 +1054,10 @@ void simStep(const DriverInput& input)
 	suspension(0);
 	suspension(1);
 	float tyreTorque[kNumWheels];
-	for (int i = 0; i < kNumWheels; ++i)
+	for (int i = 0; i < kNumWheels; ++i) {
 		tyreTorque[i] = tyreForces(i);
+		knockCones(i);
+	}
 	s_handBrake = input.handBrake;
 	s_throttle = std::abs(forward);
 	drivetrain(std::abs(forward), brake, input.handBrake, tyreTorque);

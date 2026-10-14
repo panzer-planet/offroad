@@ -457,7 +457,7 @@ static void buildElk(const Station& st)
 		s_elk.lanes[l][2] = right[l] + 0.5f * width[l];
 		s_elk.lanes[l][3] = width[l];
 		for (int k = 0; k < 5; ++k)
-			for (float u : {right[l], right[l] + width[l]}) {
+			for (float u : {right[l] - 0.5f * kConeBase, right[l] + width[l] + 0.5f * kConeBase}) { // the width is the gap between them
 				float x, z;
 				f.world(u, kElkLead + from[l] + length[l] * float(k) / 4.0f, x, z);
 				s_elk.coneXz.insert(s_elk.coneXz.end(), {x, z});
@@ -597,12 +597,12 @@ const ProvingElk* provingElk()
 void provingElkDriver(float kmh, float rate, float look, DriverInput& in)
 {
 	const ProvingElk& e = s_elk;
-	// The path: each lane's centre line, joined by smoothsteps that start half a body length past a lane's
-	// end (sooner and the tail cuts the corner into its cones).
+	// The path: each lane's centre line, joined by smoothsteps from one lane's end to the next one's start
+	// (the look-ahead turns in early; best of a sweep of start, end and look-ahead).
 	auto laneU = [&](float v) {
 		float u = e.lanes[0][2];
 		for (int l = 1; l < 3; ++l) {
-			const float a0 = e.lanes[l - 1][1] + simParams().halfExtents[2], a1 = e.lanes[l][0];
+			const float a0 = e.lanes[l - 1][1], a1 = e.lanes[l][0];
 			const float t = std::clamp((v - a0) / (a1 - a0), 0.0f, 1.0f);
 			u += (e.lanes[l][2] - e.lanes[l - 1][2]) * t * t * (3.0f - 2.0f * t);
 		}
