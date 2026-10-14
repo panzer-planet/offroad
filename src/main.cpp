@@ -582,12 +582,12 @@ int main(int argc, char** argv)
 			const float stick = padStick = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
 			// Past a 7 % dead zone (an Xbox 360 stick rests within ~5 %), a quarter linear and three quarters
 			// cubed: fine about the centre, yet a slight tilt still turns the wheel. The stick's full throw narrows
-			// with speed (half the lock at 50 km/h, a fifth from 100), as hands do on a real wheel: full lock
+			// with speed (half the lock at 70 km/h, a third at 100, never under 30 %), as hands do on a real wheel: full lock
 			// at speed is far past what the tyres can use, so on a pad every correction overshot.
 			// ponytail: one curve for every vehicle; per-vehicle steering ratio if they need different feel.
 			const float s = std::max(std::abs(stick) - 0.07f, 0.0f) / 0.93f;
-			const float kmh = std::abs(simStatus().speedKmh) / 50.0f;
-			padTarget = std::copysign(0.25f * s + 0.75f * s * s * s, stick) * std::max(1.0f / (1.0f + kmh * kmh), 0.2f);
+			const float kmh = std::abs(simStatus().speedKmh) / 70.0f;
+			padTarget = std::copysign(0.25f * s + 0.75f * s * s * s, stick) * std::max(1.0f / (1.0f + kmh * kmh), 0.3f);
 			handBrakeKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_A] != 0;
 			engineKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_B] != 0;
 			lowKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_Y] != 0;
