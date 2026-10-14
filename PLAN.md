@@ -817,7 +817,8 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      centreline "drops" 100 m in 180 m): the road there sits on 20-40 m fills and steepens to 24-35 %; its
      gallery (tunnel, 185 m) isn't carved, so it is cliff. Grade-separated crossings without a shared
      node (interchange ramps over a freeway) blend into a ramp between the two profiles (slopes to ~1:0.3
-     there) until bridges (stage 4). The Copernicus DEM is a surface model: in the city the roads cut
+     there) until bridges (stage 4). Repro (2026-10-14): on the N2 past the end of the 2.5 km straight, ~(-3670, 4870), both the
+     Defender and the Corolla are launched ~9 m and roll at speed. The Copernicus DEM is a surface model: in the city the roads cut
      ~10 m through building bumps. No camber, no per-way width tags, tarmac has no texture of its own,
      worldSlope is still the DEM's (the road's own surface wins on it, the batters keep the DEM's rules).
 3. **Visible** (done 2026-10-13): drawn by the terrain shader, not ribbons (`fs_terrain.sc`, `terrain.cpp`).
