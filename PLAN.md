@@ -1126,7 +1126,24 @@ constant, uniform exponential fog. In order of payoff:
    exposure; RG11B10F where renderable. A "Bloom" setting (preset: on for Medium/High, off on Low).
    GPU (cape N2 12:30, 1080p): Low 4.7 -> 4.6 ms, Medium 9.8 -> 10.1, High 19.6 -> 20.1; no new hitches
    (40 s drive: the one spike is the old scenery cell stream).
-   Gaps: TAA/upscaling (second half). The sunset is a softer orange than the old clipped yellow-white
+   **TAA** done 2026-10-15, an "Anti-aliasing" choice beside Off and MSAA 2x/4x/8x (no preset uses it yet):
+   the scene's projection jittered along Halton(2, 3) over 8 frames (the scene view only: shadows, clouds
+   and UI unjittered); fs_taa, between the scene and the bloom, reprojects the history by depth (nearest
+   of five) and last frame's view-projection (camera motion only, across origin jumps), clips it to the
+   3x3's variance box in YCoCg (Salvi, clipped towards the centre), samples it Catmull-Rom (5 taps), and
+   blends at 0.9, less the further outside the box it fell; all in HDR weighted by 1 / (1 + luma). The
+   tonemap adds a light unsharp mask, held in the neighbours' range. MSAA is off under it (the depth
+   readable instead). The screen-door fades (fs_lit's far town, fs_foliage, fs_impostor) walk their
+   dither by the golden ratio per frame under TAA, so a fade resolves to a blend. Cuts reset the history:
+   the renderer sees the eye jump over 4 m or turn 12 degrees in a frame, or the field of view change
+   (teleport, respawn, map load, the title's director). GPU at Medium, 1080p: Cape roadside off 9.8,
+   MSAA 4x 10.8, TAA 10.7 ms; Prince Albert off 11.1, MSAA 4x 12.6, TAA ~11.8 (the resolve ~0.6 ms, the
+   readable depth and sharpen ~0.25). The restio stems' sparkle and the fynbos' cut-out edges calm; edges
+   as clean as MSAA 4x. Gaps: no per-object motion vectors, so the truck (a chase camera keeps it still on
+   screen while the world moves under it) relies on the clip: no trail seen at 40 km/h, but its rolling
+   wheels soften; same for swaying grass. Upscaling (MetalFX/FSR) still open, TAA's jitter and history
+   are its base. The flat cloud layer's quarter-res stair-steps are untouched (not scene geometry).
+   The sunset is a softer orange than the old clipped yellow-white
    band; the Cape's haze 5 reads paler now that the sky shows at its real brightness. ~~Far shrub LODs
    (ShrubFar / impostors 30-150 m) read near-black since graphics 1-2 (the sky-lit ambient)~~ (fixed
    2026-10-14: they were the impostors, lit by one normal leaning towards the eye, which got no sun at all
