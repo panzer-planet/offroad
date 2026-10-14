@@ -473,6 +473,10 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   flatter close up); ~~the speedo needle at rest lies over its "0" label~~ (a stop pin below 0); ~~a ragged
   patch in the Defender's rear window~~ (its glass alpha is grime across the cut-off: alpha to coverage);
   ~~the elk strip a flat grey box~~ (the terrain's asphalt); ~~the lap strip on every map~~ (testground only).
+- **Off-road micro relief (user, 2026-10-14):** off-road ground is too easy to cruise over; real veld has
+  little ditches, mounds, ruts and rocks underfoot. Add metre-scale height noise (a few cm to ~0.3 m, more on
+  rough biomes, none on roads and their verges) to the physics heightfield and the render mesh alike, so wheels
+  and eye agree. Check the DEM's 32 m grid doesn't alias it, and tune the comfort speed against real tracks.
 - **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
