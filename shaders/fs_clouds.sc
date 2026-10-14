@@ -25,8 +25,11 @@ float cloudDensity(vec3 p, float h, bool fine)
 	float w = cloudThickness(p.xz);
 	if (w <= 0.0)
 		return 0.0;
-	// A flat base and a dome, most cells a few hundred m thick, their cores towering through the layer.
-	float shape = smoothstep(0.0, 0.03, h) * clamp((w * (0.3 + 0.7 * w * w) - h) * 4.0, 0.0, 1.0) * smoothstep(0.0, 0.2, w);
+	// A flat base and a dome, small cells some hundreds of m tall, the biggest through the layer. The weather
+	// map is ranked flat, which turns each cell's Worley cone into a paraboloid, w ~ 1 - (r/R)^2, so sqrt(w)
+	// is a round dome: sides steep off the base, rounding over on top. (w (0.3 + 0.7 w^2) made a wide thin brim with
+	// a spire in the middle, which from below read as mushrooms: near cells' bright brims over far spires.)
+	float shape = smoothstep(0.0, 0.03, h) * clamp((sqrt(w) * (0.5 + 0.5 * w) - h) * 4.0, 0.0, 1.0) * smoothstep(0.0, 0.2, w);
 	vec3 q = (vec3(p.x + u_clouds[0].x, p.y, p.z + u_clouds[0].y) + vec3(0.4, 0.8, 0.2) * u_clouds[1].w) / kNoiseSpan;
 	float base = texture3DLod(s_cloudNoise, q, 0.0).r;
 	float d = clamp((base - (1.0 - shape)) / max(shape, 0.01), 0.0, 1.0); // Schneider's remap: billows eaten into the edges
