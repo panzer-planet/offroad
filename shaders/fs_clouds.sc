@@ -27,9 +27,11 @@ float cloudDensity(vec3 p, float h, bool fine)
 		return 0.0;
 	// A flat base and a dome, small cells some hundreds of m tall, the biggest through the layer. The weather
 	// map is ranked flat, which turns each cell's Worley cone into a paraboloid, w ~ 1 - (r/R)^2, so sqrt(w)
-	// is a round dome: sides steep off the base, rounding over on top. (w (0.3 + 0.7 w^2) made a wide thin brim with
-	// a spire in the middle, which from below read as mushrooms: near cells' bright brims over far spires.)
-	float shape = smoothstep(0.0, 0.03, h) * clamp((sqrt(w) * (0.5 + 0.5 * w) - h) * 4.0, 0.0, 1.0) * smoothstep(0.0, 0.2, w);
+	// is a round dome: sides steep off the base, rounding over on top. (w (0.3 + 0.7 w^2) made a wide thin
+	// brim with a spire in the middle, which from below read as mushrooms: near cells' brims over far spires.)
+	// The shape fades over the outer half of the layer's height inside the dome, so the remap below eats
+	// billows deep into it; a thinner fade left smooth bells the noise only roughened.
+	float shape = smoothstep(0.0, 0.03, h) * clamp((sqrt(w) * (0.5 + 0.5 * w) - h) * 2.0, 0.0, 1.0) * smoothstep(0.0, 0.2, w);
 	vec3 q = (vec3(p.x + u_clouds[0].x, p.y, p.z + u_clouds[0].y) + vec3(0.4, 0.8, 0.2) * u_clouds[1].w) / kNoiseSpan;
 	float base = texture3DLod(s_cloudNoise, q, 0.0).r;
 	float d = clamp((base - (1.0 - shape)) / max(shape, 0.01), 0.0, 1.0); // Schneider's remap: billows eaten into the edges
@@ -71,7 +73,10 @@ vec4 march(vec3 eye, vec3 dir, float jitter)
 	vec3 sun = cloudSunLight(mix(base, top, 0.5));
 	vec3 ambientUp = ambientLight(vec3(0.0, 1.0, 0.0)), ambientDown = ambientLight(vec3(0.0, -1.0, 0.0));
 	// Multiple scattering (Wrenninge 2013): octaves of ever weaker light, less extinguished and less
-	// forward-scattered; the phase a forward lobe (the silver lining) and a little back-scatter.
+	// forward-scattered; the phase a forward lobe (the silver lining) and a little back-scatter. Three
+	// octaves catch only part of what a km of cloud scatters, which left sunlit domes no brighter than the
+	// sky and as grey as the bases under them, so the eye couldn't tell top from bottom; 2.5x brings a
+	// sunlit top near a white surface in the sun (shade's albedo 1), the bases staying grey.
 	float c = dot(dir, u_sun.xyz);
 	float phase[3];
 	for (int k = 0; k < 3; ++k) {
@@ -88,7 +93,7 @@ vec4 march(vec3 eye, vec3 dir, float jitter)
 		if (d > 0.0) {
 			float od = lightDepth(p);
 			float scatter = phase[0] * exp(-od) + 0.5 * phase[1] * exp(-0.5 * od) + 0.25 * phase[2] * exp(-0.25 * od);
-			vec3 source = sun * (kPi * scatter) + mix(ambientDown, ambientUp, h);
+			vec3 source = sun * (2.5 * kPi * scatter) + mix(ambientDown, ambientUp, h);
 			float through = exp(-d * kSigma * dt);
 			float share = transmittance * (1.0 - through);
 			light += source * share; // energy-conserving (Hillaire 2016), single-scattering albedo 1
