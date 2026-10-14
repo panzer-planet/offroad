@@ -56,6 +56,13 @@
     "grip": {
       "dirtMu": 0.75,
       "maxSlip": 1,
+      "surface": {
+        "rock": 1,
+        "gravel": 1,
+        "mud": 1,
+        "sand": 1,
+        "tarmac": 1
+      },
       "longitudinal": {
         "b": 17,
         "c": 1.5
@@ -74,6 +81,7 @@
     "maxSteer": 35
   },
   "engine": {
+    "fuel": "diesel",
     "displacement": 2.4,
     "peakTorque": 360,
     "torqueCurve": [[0, 0.5], [750, 0.55], [1500, 0.85], [2000, 1], [2500, 0.94], [3000, 0.79], [3500, 0.68], [4000, 0.57], [4400, 0.5]],

@@ -1,0 +1,140 @@
+{
+  "name": "Toyota Corolla 1.6 (AE101) sedan",
+  "model": "corolla_ae101.glb",
+  "chassis": {
+    "mass": 1070,
+    "frontWeightShare": 0.61,
+    "cogHeight": 0.52,
+    "inertiaHalfExtents": [0.84, 0.5, 1.95],
+    "dragArea": 0.65,
+    "shapes": [
+      {"centre": [0, -0.13, 0], "halfExtents": [0.84, 0.38, 2.135]},
+      {"centre": [0, 0.44, -0.2], "halfExtents": [0.68, 0.19, 1.15]},
+      {"centre": [0, -0.54, 0], "halfExtents": [0.7, 0.03, 1]},
+      {"centre": [0, -0.55, 1.2], "halfExtents": [0.35, 0.05, 0.3]},
+      {"centre": [0.1, -0.575, -0.4], "halfExtents": [0.1, 0.025, 1.3]},
+      {"centre": [0.3, -0.52, -1.35], "halfExtents": [0.25, 0.08, 0.3]}
+    ]
+  },
+  "dimensions": {
+    "wheelbase": 2.465,
+    "track": 1.455,
+    "frontAxleOffset": 1.285,
+    "bodyCentreHeight": 0.75
+  },
+  "suspension": {
+    "rideFrequency": 1.4,
+    "dampingRatio": 0.3,
+    "coilSpacing": 1,
+    "front": {
+      "type": "independent",
+      "bump": 0.08,
+      "droop": 0.09,
+      "antiRoll": 9000
+    },
+    "rear": {
+      "type": "independent",
+      "bump": 0.09,
+      "droop": 0.1,
+      "antiRoll": 3000
+    },
+    "bumpStops": {
+      "rate": 150000,
+      "ramp": 0.02,
+      "damping": 2500
+    },
+    "axle": {
+      "mass": 70,
+      "halfExtents": [0.6, 0.1, 0.1]
+    }
+  },
+  "tyres": {
+    "radius": 0.29,
+    "width": 0.175,
+    "wheelInertia": 0.9,
+    "nominalPressure": 2.1,
+    "carcass": {
+      "stiffness": 200000,
+      "verticalDamping": 600,
+      "relaxationLength": 0.25
+    },
+    "grip": {
+      "dirtMu": 0.6,
+      "maxSlip": 1,
+      "surface": {
+        "rock": 0.95,
+        "gravel": 0.85,
+        "mud": 0.6,
+        "sand": 0.7,
+        "tarmac": 1.1
+      },
+      "longitudinal": {
+        "b": 20,
+        "c": 1.5
+      },
+      "lateral": {
+        "b": 20,
+        "c": 1.3
+      }
+    },
+    "lowSpeed": {
+      "speed": 2,
+      "damping": 0.5
+    }
+  },
+  "steering": {
+    "maxSteer": 42
+  },
+  "engine": {
+    "fuel": "petrol",
+    "displacement": 1.587,
+    "peakTorque": 145,
+    "torqueCurve": [[0, 0.5], [800, 0.62], [1500, 0.74], [2500, 0.84], [3500, 0.92], [4800, 1], [5500, 0.98], [6000, 0.92], [6600, 0.8], [7200, 0.66]],
+    "idleRpm": 800,
+    "cutRpm": 7200,
+    "inertia": 0.12,
+    "motoringDrag": 0.3,
+    "turbo": {
+      "boostTorque": 0,
+      "fullBoostRpm": 500
+    },
+    "intakeHeight": 0.7
+  },
+  "fuel": {
+    "tank": 50
+  },
+  "gearbox": {
+    "gears": [3.545, 1.904, 1.31, 0.969, 0.815],
+    "reverse": 3.25,
+    "clutchCapacity": 1.4,
+    "shiftTime": 0.3,
+    "shiftUpRpm": 6500,
+    "shiftDownRpm": 2500
+  },
+  "drivetrain": {
+    "type": "fwd",
+    "efficiency": 0.95,
+    "transferHigh": 1,
+    "transferLow": 1.5,
+    "axleRatio": 3.722,
+    "frontLocker": false,
+    "rearLocker": false
+  },
+  "brakes": {
+    "front": 1300,
+    "rear": 300,
+    "handBrake": 600
+  },
+  "aids": {
+    "abs": {
+      "mode": "none",
+      "slip": 0.07,
+      "minSpeed": 2
+    },
+    "tractionControl": {
+      "mode": "none",
+      "slip": 0.15,
+      "minSlip": 0.5
+    }
+  }
+}

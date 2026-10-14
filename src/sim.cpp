@@ -107,6 +107,11 @@ static float s_crankTime;     // s on the starter
 constexpr float kDieselLhv = 42.6e6f;        // J/kg
 constexpr float kDieselDensity = 0.835f;     // kg/L
 constexpr float kIndicatedEfficiency = 0.42f;
+// Petrol: a little more energy a kilogram, a lighter litre, and a throttled spark-ignition engine burns it
+// less well (verify: a textbook ~0.3-0.35 indicated at part load).
+constexpr float kPetrolLhv = 43.4e6f;
+constexpr float kPetrolDensity = 0.745f;
+constexpr float kPetrolIndicatedEfficiency = 0.33f;
 constexpr float kBaseFmep = 2.4e5f;          // Pa: friction, pumping and accessories (fan, alternator) at idle
 static double s_fuel = VehicleParams{}.fuelTank; // L; a double, as a step burns ~1e-6 of 75
 static float s_fuelRate;                        // L/h
@@ -601,7 +606,7 @@ static float tyreForces(int i)
 	const float kappa = w.u / sigma, tanAlpha = w.v / sigma;
 
 	// Combined slip: one total slip, each direction keeps its own curve shape.
-	float mu = w.surface == kDirt ? p.surfaceMu : ground.mu;
+	float mu = w.surface == kDirt ? p.surfaceMu : ground.mu * p.surfaceGrip[w.surface];
 	if (w.surface == kRock)
 		mu *= 1.0f + 0.25f * std::max(0.0f, 1.0f - inflation); // aired down, the tread wraps over edges
 	// Load sensitivity: a tyre pressed harder grips less per newton (~10 % less at twice its share of the
@@ -791,11 +796,13 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// is minus the motoring drag. ponytail: one indicated efficiency for all loads and both engines.
 	const bool fuelled = s_engineRunning && s_fuel > 0.0f && rpm < p.cutRpm && (pedal > 0.0f || rpm < p.idleRpm + 250.0f);
 	const float baseFriction = kBaseFmep * p.displacement * 1e-3f / (4.0f * JPH_PI);
+	const float burnt = p.petrol ? kPetrolIndicatedEfficiency * kPetrolLhv : kIndicatedEfficiency * kDieselLhv;
+	const float density = p.petrol ? kPetrolDensity : kDieselDensity;
 	const float fuelKgS = fuelled
-		? std::max(te - engineTorque(rpm, 0.0f) + baseFriction, 0.0f) * s_engineOmega / (kIndicatedEfficiency * kDieselLhv)
+		? std::max(te - engineTorque(rpm, 0.0f) + baseFriction, 0.0f) * s_engineOmega / burnt
 		: 0.0f;
-	s_fuelRate = fuelKgS / kDieselDensity * 3600.0f;
-	s_fuel = std::max(0.0, s_fuel - fuelKgS / kDieselDensity * kSimStep);
+	s_fuelRate = fuelKgS / density * 3600.0f;
+	s_fuel = std::max(0.0, s_fuel - fuelKgS / density * kSimStep);
 	if (!s_engineRunning) {
 		te -= 0.1f * p.maxTorque * std::clamp(rpm / 50.0f, -1.0f, 1.0f);
 		if (s_engineOn)
@@ -1428,7 +1435,7 @@ void simApplyParams()
 static constexpr const char* kArrays[] = {"chassis.inertiaHalfExtents", "chassis.shapes", "suspension.axle.halfExtents",
 	"engine.torqueCurve", "gearbox.gears", "sound.engine.cylinders", "sound.engine.type", "drivetrain.type",
 	"drivetrain.frontLocker", "drivetrain.rearLocker", "aids.abs.mode", "aids.tractionControl.mode", "ecu.pedalMap",
-	"ecu.idleRpm", "ecu.crawl", "ecu.speedLimitKmh", "suspension.front.type", "suspension.rear.type"};
+	"ecu.idleRpm", "ecu.crawl", "ecu.speedLimitKmh", "suspension.front.type", "suspension.rear.type", "engine.fuel"};
 static constexpr const char* kAidWords[] = {"none", "off", "on"}; // VehicleParams::Aid
 
 static const Json& lookup(const Json& root, const char* path)
@@ -1665,6 +1672,10 @@ bool simLoadParams(const char* path)
 			std::fprintf(stderr, "%s: sound.engine.cylinders wants 1-%d strike levels; ignored\n", path, EngineSound::kMaxCylinders);
 		}
 	}
+	if (const Json& fuel = lookup(root, "engine.fuel"); fuel.is("petrol") || fuel.is("diesel"))
+		p.petrol = fuel.is("petrol");
+	else if (fuel.type != Json::kNull)
+		std::fprintf(stderr, "%s: engine.fuel wants \"petrol\" or \"diesel\"; ignored\n", path);
 	// Suspension per axle, as words.
 	for (int a = 0; a < 2; ++a) {
 		const char* key = a ? "suspension.rear.type" : "suspension.front.type";
@@ -1836,6 +1847,8 @@ bool simSaveParams(const char* path)
 		member(axle, "type").string = p.independent[a] ? "independent" : "solidAxle";
 		std::rotate(axle.items.begin(), axle.items.end() - 1, axle.items.end()); // type first
 	}
+	member(root, "engine.fuel").type = Json::kString;
+	member(root, "engine.fuel").string = p.petrol ? "petrol" : "diesel";
 	Json& drivetrain = member(root, "drivetrain");
 	member(drivetrain, "type").type = Json::kString;
 	member(drivetrain, "type").string = p.fwd ? "fwd" : p.partTime ? "partTime" : "permanent";
