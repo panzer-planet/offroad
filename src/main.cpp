@@ -111,6 +111,11 @@ int main(int argc, char** argv)
 		std::fprintf(stderr, "glfwInit failed\n");
 		return 1;
 	}
+	// GLFW's table knows the wired Xbox 360 pad's firmware versions 0 and 1 on macOS, not 0x110 (a
+	// generic 360 pad on the dev Mac): same layout. ponytail: one line per pad that turns up.
+	glfwUpdateGamepadMappings("030000005e0400008e02000010010000,X360 Controller,a:b0,b:b1,back:b9,dpdown:b12,dpleft:b13,dpright:b14,"
+		"dpup:b11,guide:b10,leftshoulder:b4,leftstick:b6,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b7,"
+		"righttrigger:a5,rightx:a3,righty:a4,start:b8,x:b2,y:b3,platform:Mac OS X,");
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 	// 85% of the main screen's usable area, centred: room for both panels and the dashboard.
 	int areaX = 0, areaY = 0, areaW = 1280, areaH = 720;
