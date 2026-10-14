@@ -285,7 +285,8 @@ namespace
 	struct RoadShape                     // per edge
 	{
 		float half;           // m either side of the centreline that is flat road (lanes and shoulders)
-		float noise;          // share of the detail noise left on it: none sealed, a little on gravel
+		float noise;          // share of the detail noise left on it: none sealed, a little on gravel, more on tracks
+		float batter;         // m of batter per m of cut or fill: 2.25 (~1:1.5 slopes), a pass's walled ledges 1
 		Surface surface;
 		float step;           // m between samples of h
 		std::vector<float> h; // the centreline's height, a to b
@@ -368,7 +369,7 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 		const int i = std::clamp(int(at), 0, int(e.h.size()) - 2);
 		const float p = e.h[size_t(i)] + (e.h[size_t(i) + 1] - e.h[size_t(i)]) * (at - float(i));
 		// Cut and fill at ~1:1.5 (smoothstep's steepest is 1.5 x its mean), never sharper than the caller samples.
-		const float batter = std::min(std::max(2.25f * std::abs(p - *ground) + 1.0f, 1.5f * spacing), kBatterMax);
+		const float batter = std::min(std::max(e.batter * std::abs(p - *ground) + 1.0f, 1.5f * spacing), kBatterMax);
 		const float w = 1.0f - smoothstep(e.half, e.half + batter, d);
 		if (w <= 0.0f)
 			continue;
@@ -397,13 +398,22 @@ static std::vector<float> envelope(std::vector<float> v, float rise, bool over)
 }
 
 // m either side of the centreline that is flat road (lanes and shoulders). Widths: SA lanes ~3.5 m, freeway
-// shoulders ~2.5 m, other roads ~1 m; gravel ~2.75 m a lane. ponytail: by class and lanes only; OSM width
-// tags when a road looks wrong.
+// shoulders ~2.5 m, other roads ~1 m; gravel ~2.75 m a lane. Town streets and yards are narrower (3 m lanes,
+// no shoulder), a farm track is one vehicle wide. ponytail: by class and lanes only; OSM width tags when a road
+// looks wrong.
+static bool roadMinor(const RoadWay& way)
+{
+	return way.highway == "residential" || way.highway == "living_street" || way.highway == "service" || way.highway == "track";
+}
 static float roadHalf(const RoadWay& way)
 {
+	if (way.highway == "track")
+		return 1.4f;
 	const bool paved = way.surface == RoadWay::kPaved;
 	const bool major = way.highway.starts_with("motorway") || way.highway.starts_with("trunk");
-	const int lanes = way.lanes > 0 ? way.lanes : way.oneway ? 1 : 2;
+	const int lanes = way.lanes > 0 ? way.lanes : way.oneway || way.highway == "service" ? 1 : 2;
+	if (roadMinor(way))
+		return 0.5f * float(lanes) * (paved ? 3.0f : 2.75f) + 0.5f;
 	return 0.5f * float(lanes) * (paved ? 3.5f : 2.75f) + (paved ? (major ? 2.5f : 1.0f) : 0.5f);
 }
 
@@ -542,10 +552,16 @@ static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pi
 	const bool paved = way.surface == RoadWay::kPaved;
 	const bool major = way.highway.starts_with("motorway") || way.highway.starts_with("trunk");
 	out.half = roadHalf(way);
-	out.noise = paved ? 0.0f : 0.35f;
+	// A farm track was never built: it follows the ground (a short low-pass, steep, within 1.5 m of the DEM)
+	// and keeps most of its bumps.
+	const bool track = way.highway == "track", pass = way.name.find("Pass") != std::string::npos;
+	out.noise = paved ? 0.0f : track ? 0.7f : 0.35f;
 	out.surface = paved ? kTarmac : way.surface == RoadWay::kGravel ? kGravel : kDirt;
-	// Steepest grade: freeways ~8 %, other sealed roads ~12 %, passes and gravel 25 % (Sani's hairpins).
-	const float grade = !paved || way.name.find("Pass") != std::string::npos ? 0.25f : major ? 0.08f : 0.12f;
+	// A pass's road is a ledge held up by drystone walls (the Swartberg's), not a cut with wide batters: on the
+	// 32 m DEM, steep and narrow keeps its switchbacks apart.
+	out.batter = pass ? 1.0f : 2.25f;
+	// Steepest grade: freeways ~8 %, other sealed roads ~12 %, passes and gravel 25 % (Sani's hairpins), tracks 40 %.
+	const float grade = track ? 0.4f : !paved || pass ? 0.25f : major ? 0.08f : 0.12f;
 	const size_t points = edge.xz.size() / 2;
 	std::vector<float> along(points, 0.0f);
 	for (size_t i = 1; i < points; ++i)
@@ -589,11 +605,11 @@ static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pi
 		for (int i = 0; i <= n; ++i)
 			h[size_t(i)] += da + (db - da) * float(i) / float(n);
 	};
-	// Low-passed (a 52 m box twice, a ~100 m triangle), pinned, then the closest profile within the grade:
+	// Low-passed (a 52 m box twice, a ~100 m triangle; a track 20 m), pinned, then the closest profile within the grade:
 	// the mean of the highest one under it and the lowest over it, re-pinned; a few rounds settle the
 	// pins' share. An edge too short for its ends' difference gets the grade it needs.
-	lowPass(6);
-	lowPass(6);
+	lowPass(track ? 2 : 6);
+	lowPass(track ? 2 : 6);
 	pin();
 	const float rise = std::max(grade, pins ? 1.02f * std::abs(pins[1] - pins[0]) / length : 0.0f) * out.step;
 	for (int round = 0; round < 4; ++round) {
@@ -602,13 +618,13 @@ static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pi
 			h[size_t(i)] = 0.5f * (under[size_t(i)] + over[size_t(i)]);
 		pin();
 	}
-	// Then within 4 m of the ground 16 m either side, at up to twice the grade (30 % at most): where OSM's
+	// Then within 4 m (a track 1.5) of the ground 16 m either side, at up to twice the grade (30 % at most): where OSM's
 	// line and the 32 m DEM disagree on a steep face (Chapman's Peak's centreline drops 100 m in 180 m),
 	// holding the grade left the road on a 50 m embankment. The band's bottom and top as the closest
 	// profiles within that grade; where even those cross, midway (all three stay within it).
 	const float steep = std::max(rise, std::min(2.0f * grade, 0.3f) * out.step);
 	for (int i = 0; i <= n; ++i)
-		lo[size_t(i)] -= 4.0f, hi[size_t(i)] += 4.0f;
+		lo[size_t(i)] -= track ? 1.5f : 4.0f, hi[size_t(i)] += track ? 1.5f : 4.0f;
 	lo = envelope(lo, steep, true);
 	hi = envelope(hi, steep, false);
 	for (int i = 0; i <= n; ++i)

@@ -162,6 +162,13 @@ void main()
 			// once a pixel is wider than them.
 			float tracks = (1.0 - smoothstep(0.12, 0.4, abs(abs(across) - 0.8))) * (1.0 - smoothstep(0.15, 0.5, fwX));
 			looseShare = max(smoothstep(halfW - 1.2, halfW, abs(across)), 0.65 * (1.0 - tracks));
+			// A single lane of dirt (a farm track, a yard): just the two ruts worn bare, the veld between and
+			// beside them; their mean once a pixel is wider than a rut.
+			if (unpaved > 0.5 && lanes < 1.5 && oneway < 0.5) {
+				float ruts = 1.0 - smoothstep(0.2, 0.45, abs(abs(across) - 0.8));
+				roadMask *= 0.3 + 0.7 * mix(ruts, 0.5, smoothstep(0.15, 0.5, fwX));
+				looseShare *= 0.5;
+			}
 			// SA markings: a yellow edge line on the kerb side, white on a oneway's median side, white lane
 			// lines (3 m in 12, a two-way road's centre 3 m in 9), a solid centre on four lanes and up.
 			float wear = (0.75 + 0.25 * lum1) * (1.0 - unpaved) * v_road.w;

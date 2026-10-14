@@ -936,7 +936,8 @@ static void buildRoadChains()
 	const Roads& r = worldRoads();
 	auto style = [&](const RoadEdge& e) {
 		const RoadWay& w = r.ways[size_t(e.way)];
-		return w.surface != RoadWay::kPaved ? 0 : w.ref[0] == 'N' || w.highway.starts_with("motorway") || w.highway.starts_with("trunk") ? 2 : 1;
+		const bool minor = w.highway == "residential" || w.highway == "living_street" || w.highway == "service" || w.highway == "track";
+		return minor ? 0 : w.surface != RoadWay::kPaved ? 1 : w.ref[0] == 'N' || w.highway.starts_with("motorway") || w.highway.starts_with("trunk") ? 3 : 2;
 	};
 	auto ref = [&](const RoadEdge& e) { const std::string& s = r.ways[size_t(e.way)].ref; return s.substr(0, s.find(';')); };
 	std::vector<std::vector<int>> at(r.nodes.size() / 2);
@@ -1124,12 +1125,14 @@ static void mapOverlay(bool paused)
 		return true;
 	};
 	// Roads (s_roadChains) through toScreen, chains outside the world box lo..hi skipped: dark casings under
-	// everything, then gravel and dirt tan, the other roads yellow, on top the N routes, motorways
-	// and trunks orange-red; width is the main roads' in px. A point per 2 px, like the trail.
+	// everything, then town streets and farm tracks thin and pale, gravel and dirt tan, the other roads yellow,
+	// on top the N routes, motorways and trunks orange-red; width is the main roads' in px. A point per 2 px,
+	// like the trail.
 	auto roads = [&](auto toScreen, ImVec2 lo, ImVec2 hi, float width) {
 		static std::vector<ImVec2> line;
-		static constexpr ImU32 kColours[] = {IM_COL32(235, 180, 115, 255), IM_COL32(250, 215, 90, 255), IM_COL32(240, 95, 50, 255)};
-		for (int pass = -1; pass < 3; ++pass)
+		static constexpr ImU32 kColours[] = {IM_COL32(225, 205, 175, 255), IM_COL32(235, 180, 115, 255), IM_COL32(250, 215, 90, 255),
+			IM_COL32(240, 95, 50, 255)};
+		for (int pass = -1; pass < 4; ++pass)
 			for (const RoadChain& c : s_roadChains) {
 				if (c.box.z < lo.x || c.box.x > hi.x || c.box.w < lo.y || c.box.y > hi.y || (pass >= 0 && c.style != pass))
 					continue;
@@ -1139,7 +1142,7 @@ static void mapOverlay(bool paused)
 					if (line.empty() || std::abs(p.x - line.back().x) + std::abs(p.y - line.back().y) > 2.0f || i + 1 == c.xz.size())
 						line.push_back(p);
 				}
-				const float wide = c.style == 2 ? width : 0.75f * width;
+				const float wide = c.style == 3 ? width : c.style == 0 ? 0.4f * width : 0.75f * width;
 				dl->AddPolyline(line.data(), int(line.size()), pass < 0 ? IM_COL32(25, 20, 15, 230) : kColours[pass], 0, pass < 0 ? wide + 2.0f : wide);
 			}
 	};
@@ -1169,7 +1172,7 @@ static void mapOverlay(bool paused)
 				along = 400.0f;
 				taken.push_back(box);
 				drawn.emplace_back(&c.ref, at);
-				dl->AddRectFilled(ImVec2(box.x, box.y), ImVec2(box.z, box.w), c.style == 2 ? IM_COL32(170, 50, 30, 240) : IM_COL32(40, 40, 45, 240), 3.0f);
+				dl->AddRectFilled(ImVec2(box.x, box.y), ImVec2(box.z, box.w), c.style == 3 ? IM_COL32(170, 50, 30, 240) : IM_COL32(40, 40, 45, 240), 3.0f);
 				dl->AddRect(ImVec2(box.x, box.y), ImVec2(box.z, box.w), IM_COL32(255, 255, 255, 220), 3.0f, 0, 1.0f);
 				dl->AddText(ImVec2(box.x + 4.0f, box.y + 2.0f), IM_COL32(255, 255, 255, 255), c.ref.c_str());
 			}
