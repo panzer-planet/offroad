@@ -172,9 +172,12 @@ int main(int argc, char** argv)
 
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
-	// pitch distance" sets the orbit (radians, m).
-	if (const char* preset = std::getenv("OFFROAD_PRESET"))
+	// pitch distance" sets the orbit (radians, m), OFFROAD_AA=0-4 the anti-aliasing (with a preset, so unsaved).
+	if (const char* preset = std::getenv("OFFROAD_PRESET")) {
 		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
+		if (const char* aa = std::getenv("OFFROAD_AA"))
+			settings().antiAliasing = std::clamp(std::atoi(aa), 0, 4);
+	}
 	// OFFROAD_SHOTS="prefix t1 t2 ...": a screenshot at each wall time (s), as <prefix><t>.tga.
 	char shotPrefix[256] = "";
 	std::vector<float> shotTimes;

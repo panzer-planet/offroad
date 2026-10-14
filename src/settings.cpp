@@ -40,7 +40,7 @@ bool settingsLoad(const char* path)
 	GraphicsSettings& s = s_settings;
 	auto level = [&](const char* key, int value, int max) { return std::clamp(int(j[key].num(float(value))), 0, max); };
 	s.resolution = level("resolution", s.resolution, 2);
-	s.antiAliasing = level("antiAliasing", s.antiAliasing, 3);
+	s.antiAliasing = level("antiAliasing", s.antiAliasing, 4);
 	s.vsync = j["vsync"].num(s.vsync) != 0.0f;
 	s.frameCap = level("frameCap", s.frameCap, 2);
 	s.shadows = j["shadows"].num(s.shadows) != 0.0f;

@@ -27,7 +27,7 @@ struct Mesh
 bool renderInit(void* nwh, void* ndt, int width, int height);
 void renderShutdown();
 void renderResize(int width, int height);
-// Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x; farPlane (m): the view distance, the scene fading
+// Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x, 4 TAA (temporal, without MSAA); farPlane (m): the view distance, the scene fading
 // into the sky over its last quarter; bloom: the glow round bright light; clouds 0 none, 1 a flat layer,
 // 2 volumetric.
 void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds);

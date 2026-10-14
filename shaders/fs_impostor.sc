@@ -23,7 +23,7 @@ void main()
 	if (texel.a < 0.4)
 		discard;
 	float fade = v_color0.x;
-	float noise = gradientNoise(gl_FragCoord.xy);
+	float noise = fract(gradientNoise(gl_FragCoord.xy) + u_far.z); // moving under TAA, so a fade resolves to a blend
 	if ((fade > 0.0 && noise >= fade) || (fade < 0.0 && noise < -fade))
 		discard;
 	// The sun on a clump of two-sided leaf cards (the mesh LODs), not on the card's one normal: half its top,

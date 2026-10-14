@@ -10,7 +10,8 @@ uniform vec4 u_light[10];
 #define u_night u_light[6]         // rgb: airglow and the moonlit sky, on the sky and the haze; w: star brightness
 #define u_moon u_light[7]          // xyz: direction towards the moon, w: disc brightness
 #define u_realSun u_light[8]       // xyz: the sun itself (u_sun is the moon at night), w: disc brightness
-#define u_far u_light[9]           // x: the view distance (m), y: the aerial perspective table's reach (m)
+#define u_far u_light[9]           // x: the view distance (m), y: the aerial perspective table's reach (m),
+                                   // z: the screen-door dithers' offset this frame (TAA's golden-ratio walk, else 0)
 SAMPLER2D(s_skyView, 10);          // the atmosphere's tables (render.cpp, atmosphere.sh)
 SAMPLER2D(s_aerial, 11);
 uniform vec4 u_spot[6];     // headlights: lamp xyz + low beam strength, lamp xyz + cos outer, aim + cos inner,
