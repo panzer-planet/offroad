@@ -749,7 +749,7 @@ Built:
   landuse.json, rasterised at load on an 8 m grid (`worldLanduse`, ~16 MB over the streets box): lucerne
   fields are the grass field, green in any season; canals, furrows and streams make the ground wet (trees
   along the leiwater furrows). map.json: `"soil"` tints earth and gravel ochre, `"bareGround"` 0.85 draws
-  the flats as earth rather than the grass texture, rock 108/82/66 with strata 1, summer rainfall (Prince
+  the flats as earth rather than the grass texture, rock 104/93/84 with strata 1, summer rainfall (Prince
   Albert's driest months are June-August), haze 0.5, clouds 0.15 at 3000 m.
 - **Places:** Prince Albert, Swartberg Pass (label on its northern switchbacks), Die Top (the summit saddle),
   Gamkaskloof (by hand: not in the cached query), Oudtshoorn, Calitzdorp, hamlets, the ten highest peaks;
@@ -775,7 +775,9 @@ Gaps:
 - The play area's wall is invisible; no "turn back" message or fence.
 - Places: re-running import_places.py for cape/sani here needs their caches (not in this checkout); the saddle
   rule (natural=saddle -> pass) would apply to them too.
-- Karoo colours are by eye on one GPU; the mountains still lean orange in low sun.
+- Karoo colours are by eye on one GPU. The mountains' orange in low sun was mostly the soil tint on their earth
+  (the 32 m DEM leaves few true rock faces): soil 245/212/182 -> 226/208/194 and rock 108/82/66 -> 104/93/84, a
+  weathered grey-ochre at noon, still warm at 17:30. No reddish strata of their own (the bands only shade).
 
 ## Overlanding (direction, 2026-10-13)
 
