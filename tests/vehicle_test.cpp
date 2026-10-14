@@ -1588,13 +1588,16 @@ int main()
 		// Traction control can only hold a lifted wheel back with its capped brake (aids.tcMaxTorque),
 		// so the grounded wheel gets no more than that. Owner: "a little momentum will have the
 		// traction control carry you through, but if you stop dead in an axle twister and try to take
-		// off, it struggles a bit."
+		// off, it struggles a bit." The ladder frame's twist (chassis.torsionStiffness) keeps the lifting
+		// wheels loaded for longer, so creeping, it gets across in the end; without the frame it stuck at -185.
+		float frameTwist = 0.0f; // most seen in the last run, deg
 		auto twister = [&](float seconds, int& mostOff, float holdKmh = 3.0f, float pedal = 0.6f) {
 			simPlace(46.5f, -203.0f, 0.0f);
 			for (int i = 0; i < 1000; ++i)
 				step({});
 			DriverInput in;
 			mostOff = 0;
+			frameTwist = 0.0f;
 			for (int i = 0; i < int(seconds / kSimStep); ++i) {
 				in.forward = simStatus().speedKmh < holdKmh ? pedal : 0.0f;
 				step(in);
@@ -1602,6 +1605,7 @@ int main()
 				for (int w = 0; w < kNumWheels; ++w)
 					off += !simWheelTelemetry(w).contact;
 				mostOff = std::max(mostOff, off);
+				frameTwist = std::max(frameTwist, std::abs(simStatus().frameTwistDeg));
 			}
 			simBodyTransform(m);
 			return m[14];
@@ -1612,10 +1616,11 @@ int main()
 		const float stuck = twister(40.0f, off);
 		check(stuck < -180.0f, "proving: twister, no TC, centre locked: stuck at (z)", stuck);
 		check(off >= 1, "  ...wheels in the air at once", float(off));
+		check(frameTwist > 1.0f && frameTwist < 6.0f, "  ...the frame twists a few degrees (deg)", frameTwist);
 		simToggleTractionControl();
 		simToggleCentreDiffLock();
 		const float creep = twister(45.0f, off);
-		check(creep < -180.0f, "proving: twister with traction control, creeping: stuck (z)", creep);
+		check(creep > -170.0f && creep < -160.0f, "proving: twister with TC, creeping: across, slowly (z)", creep);
 		const float across = twister(30.0f, off, 6.0f, 1.0f);
 		check(across > -170.0f && m[5] > 0.9f, "  ...with momentum: across (z)", across);
 		{ // Stopped dead at the worst spot (diagonal wheels up on the second hump), then floored.

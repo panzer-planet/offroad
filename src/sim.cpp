@@ -62,6 +62,7 @@ struct Axle
 	bool independent;  // VehicleParams::independent
 	Body* hubs[2];     // independent: left and right hub, each carrying its wheel
 	Ref<Constraint> hubJoints[2];
+	Body* chassis;     // what it hangs from: the chassis, or with a flexing frame the half over it
 	float z;           // chassis frame
 	float rideY;       // chassis frame, axle centre at ride height
 	float coilPreload; // N per coil at ride height (independent: per corner)
@@ -90,7 +91,12 @@ static std::unique_ptr<ObjectLayerPairFilterTable> s_objectLayerFilter;
 static std::unique_ptr<ObjectVsBroadPhaseLayerFilterTable> s_objectVsBroadPhaseFilter;
 static std::unique_ptr<PhysicsSystem> s_physics;
 static VehicleParams s_params;
-static Body* s_chassis;
+static Body* s_chassis; // with a flexing frame (VehicleParams::torsionStiffness), its front half
+static Body* s_rear;    // the frame's rear half, or none
+static Ref<Constraint> s_flexJoint;
+static float s_twistRate, s_twistDamping; // Nm/rad, Nm s/rad
+static float s_frontShare = 1.0f;         // of the chassis' mass, in the front half
+static float s_splitZ;                    // body frame z where the halves meet
 static Axle s_axles[2];
 static WheelState s_wheels[kNumWheels];
 static RefConst<Shape> s_wheelShape;
@@ -266,7 +272,7 @@ class Touches : public ContactListener
 		const Body& mine = a.IsStatic() ? b : a;
 		if (!(a.IsStatic() || b.IsStatic()) || mine.GetObjectLayer() == Layers::kCone)
 			return;
-		(&mine == s_chassis ? s_chassisTouch : s_axleTouch) = true;
+		(&mine == s_chassis || &mine == s_rear ? s_chassisTouch : s_axleTouch) = true;
 	}
 	void OnContactAdded(const Body& a, const Body& b, const ContactManifold&, ContactSettings& s) override { note(a, b, s); }
 	void OnContactPersisted(const Body& a, const Body& b, const ContactManifold&, ContactSettings& s) override { note(a, b, s); }
@@ -305,7 +311,7 @@ static void createHubs(Axle& axle)
 			joint.MakeFixedAxis(axis);
 		// Hard backstops just past the bump stops and the strut's full droop, which are springs below.
 		joint.SetLimitedAxis(SixDOFConstraintSettings::TranslationY, -axle.droop - 0.05f, axle.bump + 0.05f);
-		axle.hubJoints[side] = joint.Create(*s_chassis, *axle.hubs[side]);
+		axle.hubJoints[side] = joint.Create(*axle.chassis, *axle.hubs[side]);
 		s_physics->AddConstraint(axle.hubJoints[side]);
 	}
 }
@@ -326,34 +332,101 @@ static void createVehicle()
 	const float comZ = rearAxleZ + p.wheelbase * (p.frontWeightShare * p.mass - p.axleMass) / chassisMass;
 	const float comY = (p.cogHeight * p.mass - 2.0f * p.axleMass * p.wheelRadius) / chassisMass - p.bodyCentreHeight;
 	const Vec3 com(0.0f, comY, comZ);
-	RefConst<Shape> box = OffsetCenterOfMassShapeSettings(com,
-		new BoxShape(Vec3(p.halfExtents[0], p.halfExtents[1], p.halfExtents[2]))).Create().Get();
-	// Collides as its boxes (tub, chassis, crossmember...); weighs and turns like the box above.
-	StaticCompoundShapeSettings boxes;
-	for (int i = 0; i < p.shapeCount; ++i) {
-		const BodyShape& b = p.shapes[i];
-		boxes.AddShape(Vec3(b.centre[0], b.centre[1], b.centre[2]),
-			Quat::sEulerAngles(Vec3(b.rotation[0], b.rotation[1], b.rotation[2]) * (JPH_PI / 180.0f)),
-			new BoxShape(Vec3(b.halfExtents[0], b.halfExtents[1], b.halfExtents[2])));
+	// One body of the chassis: collides as its boxes (tub, chassis, crossmember...), or `solid` without any;
+	// weighs and turns as `mass` about `centre`, whatever the boxes' shape.
+	auto chassisBody = [&](const std::vector<BodyShape>& list, RefConst<Shape> solid, Vec3Arg centre, const MassProperties& mass) {
+		StaticCompoundShapeSettings boxes;
+		for (const BodyShape& b : list)
+			boxes.AddShape(Vec3(b.centre[0], b.centre[1], b.centre[2]),
+				Quat::sEulerAngles(Vec3(b.rotation[0], b.rotation[1], b.rotation[2]) * (JPH_PI / 180.0f)),
+				new BoxShape(Vec3(b.halfExtents[0], b.halfExtents[1], b.halfExtents[2])));
+		RefConst<Shape> shape = list.empty() ? solid : boxes.Create().Get();
+		// The compound's own CoG is where its volume is; move it onto the body's.
+		shape = OffsetCenterOfMassShapeSettings(centre - shape->GetCenterOfMass(), shape).Create().Get();
+		BodyCreationSettings settings(shape, RVec3::sZero(), Quat::sIdentity(), EMotionType::Dynamic, Layers::kChassis);
+		settings.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+		settings.mMassPropertiesOverride = mass;
+		settings.mAllowSleeping = false;
+		// Jolt's default damping is a hidden ~2.4 kN brake at 80 km/h; drag and losses are modelled instead.
+		settings.mLinearDamping = settings.mAngularDamping = 0.0f;
+		Body* body = bodies.CreateBody(settings);
+		bodies.AddBody(body->GetID(), EActivation::Activate);
+		return body;
+	};
+	const std::vector<BodyShape> shapes(p.shapes, p.shapes + p.shapeCount);
+	// A ladder frame twists: split mid-wheelbase, the inertia box cut there into a front and a rear slice
+	// (each keeps its share of the mass where it was, so the truck's CoG and weight split don't move).
+	const float splitZ = p.frontAxleOffset - 0.5f * p.wheelbase, hz = p.halfExtents[2];
+	const float frontLength = comZ + hz - splitZ;
+	s_rear = nullptr;
+	s_frontShare = 1.0f;
+	s_splitZ = splitZ;
+	if (p.torsionStiffness > 0.0f && frontLength > 0.2f * hz && frontLength < 1.8f * hz) {
+		// Boxes go to the half their centre is over; one across the split is cut in two there.
+		// ponytail: a rotated box isn't cut, it goes whole to the half its centre is in.
+		std::vector<BodyShape> halves[2]; // front, rear
+		const std::vector<BodyShape> all = p.shapeCount ? shapes
+			: std::vector<BodyShape>{{{}, {p.halfExtents[0], p.halfExtents[1], p.halfExtents[2]}, {}}};
+		for (const BodyShape& b : all) {
+			const float lo = b.centre[2] - b.halfExtents[2], hi = b.centre[2] + b.halfExtents[2];
+			const bool turned = b.rotation[0] != 0.0f || b.rotation[1] != 0.0f || b.rotation[2] != 0.0f;
+			if (turned || lo >= splitZ || hi <= splitZ) {
+				halves[b.centre[2] >= splitZ ? 0 : 1].push_back(b);
+				continue;
+			}
+			BodyShape front = b, rear = b;
+			front.centre[2] = 0.5f * (splitZ + hi);
+			front.halfExtents[2] = 0.5f * (hi - splitZ);
+			rear.centre[2] = 0.5f * (lo + splitZ);
+			rear.halfExtents[2] = 0.5f * (splitZ - lo);
+			halves[0].push_back(front);
+			halves[1].push_back(rear);
+		}
+		s_frontShare = frontLength / (2.0f * hz);
+		Body* half[2];
+		for (int h = 0; h < 2; ++h) {
+			const float length = h == 0 ? frontLength : 2.0f * hz - frontLength;
+			const float centreZ = h == 0 ? splitZ + 0.5f * length : splitZ - 0.5f * length;
+			MassProperties mass;
+			mass.SetMassAndInertiaOfSolidBox(Vec3(2.0f * p.halfExtents[0], 2.0f * p.halfExtents[1], length), 1.0f);
+			mass.ScaleToMass(chassisMass * (h == 0 ? s_frontShare : 1.0f - s_frontShare));
+			if (halves[h].empty()) // no box over this half: it collides as its slice
+				halves[h].push_back({{0.0f, comY, centreZ}, {p.halfExtents[0], p.halfExtents[1], 0.5f * length}, {}});
+			half[h] = chassisBody(halves[h], nullptr, Vec3(0.0f, comY, centreZ), mass);
+		}
+		s_chassis = half[0];
+		s_rear = half[1];
+		// The halves turn on each other about the truck's length only, at the CoG's height (a frame twists
+		// about a line near its rails, a little lower); the spring and damper are forces (flexFrame).
+		SixDOFConstraintSettings joint;
+		joint.mPosition1 = joint.mPosition2 = RVec3(0.0f, comY, splitZ);
+		joint.mAxisX1 = joint.mAxisX2 = Vec3::sAxisZ();
+		joint.mAxisY1 = joint.mAxisY2 = Vec3::sAxisY();
+		for (auto axis : {SixDOFConstraintSettings::TranslationX, SixDOFConstraintSettings::TranslationY,
+				SixDOFConstraintSettings::TranslationZ, SixDOFConstraintSettings::RotationY, SixDOFConstraintSettings::RotationZ})
+			joint.MakeFixedAxis(axis);
+		joint.SetLimitedAxis(SixDOFConstraintSettings::RotationX, -DegreesToRadians(15.0f), DegreesToRadians(15.0f)); // backstop
+		s_flexJoint = joint.Create(*s_chassis, *s_rear);
+		s_physics->AddConstraint(s_flexJoint);
+		// Damping on the halves' relative roll: their inertias about the length, in series.
+		const float roll = (4.0f * p.halfExtents[0] * p.halfExtents[0] + 4.0f * p.halfExtents[1] * p.halfExtents[1]) / 12.0f;
+		const float inertia = chassisMass * s_frontShare * (1.0f - s_frontShare) * roll;
+		s_twistRate = RadiansToDegrees(p.torsionStiffness); // Nm/deg -> Nm/rad
+		s_twistDamping = 2.0f * p.torsionDamping * std::sqrt(s_twistRate * inertia);
+	} else {
+		RefConst<Shape> box = OffsetCenterOfMassShapeSettings(com,
+			new BoxShape(Vec3(p.halfExtents[0], p.halfExtents[1], p.halfExtents[2]))).Create().Get();
+		MassProperties mass = box->GetMassProperties();
+		mass.ScaleToMass(chassisMass);
+		mass.mInertia(3, 3) = 1.0f;
+		s_chassis = chassisBody(shapes, box, com, mass);
 	}
-	RefConst<Shape> shape = p.shapeCount ? boxes.Create().Get() : box;
-	// The compound's own CoG is where its volume is; move it onto the truck's.
-	shape = OffsetCenterOfMassShapeSettings(com - shape->GetCenterOfMass(), shape).Create().Get();
-	BodyCreationSettings chassis(shape, RVec3::sZero(), Quat::sIdentity(), EMotionType::Dynamic, Layers::kChassis);
-	chassis.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
-	chassis.mMassPropertiesOverride = box->GetMassProperties();
-	chassis.mMassPropertiesOverride.ScaleToMass(chassisMass);
-	chassis.mMassPropertiesOverride.mInertia(3, 3) = 1.0f;
-	chassis.mAllowSleeping = false;
-	// Jolt's default damping is a hidden ~2.4 kN brake at 80 km/h; drag and losses are modelled instead.
-	chassis.mLinearDamping = chassis.mAngularDamping = 0.0f;
-	s_chassis = bodies.CreateBody(chassis);
-	bodies.AddBody(s_chassis->GetID(), EActivation::Activate);
 
 	const float omega = 2.0f * JPH_PI * p.rideFrequency;
 	for (int a = 0; a < 2; ++a) {
 		Axle& axle = s_axles[a];
 		const bool front = a == 0;
+		axle.chassis = front || !s_rear ? s_chassis : s_rear;
 		const float cornerLoad = 0.5f * kGravity * p.mass * (front ? p.frontWeightShare : 1.0f - p.frontWeightShare);
 		axle.z = front ? p.frontAxleOffset : rearAxleZ;
 		// Body box centre lands at ride height once the tyres squash under the corner load.
@@ -395,7 +468,7 @@ static void createVehicle()
 		// Hard backstops just past the bump stops and straps, which are springs below.
 		joint.SetLimitedAxis(SixDOFConstraintSettings::TranslationY, -axle.droop - 0.05f, axle.bump + 0.05f);
 		joint.SetLimitedAxis(SixDOFConstraintSettings::RotationX, -DegreesToRadians(30.0f), DegreesToRadians(30.0f));
-		axle.joint = joint.Create(*s_chassis, *axle.body);
+		axle.joint = joint.Create(*axle.chassis, *axle.body);
 		s_physics->AddConstraint(axle.joint);
 	}
 
@@ -422,6 +495,13 @@ static void destroyVehicle()
 		bodies.RemoveBody(axle.body->GetID());
 		bodies.DestroyBody(axle.body->GetID());
 	}
+	if (s_rear) {
+		s_physics->RemoveConstraint(s_flexJoint);
+		s_flexJoint = nullptr;
+		bodies.RemoveBody(s_rear->GetID());
+		bodies.DestroyBody(s_rear->GetID());
+		s_rear = nullptr;
+	}
 	bodies.RemoveBody(s_chassis->GetID());
 	bodies.DestroyBody(s_chassis->GetID());
 	s_wheelShape = nullptr;
@@ -431,9 +511,9 @@ static void destroyVehicle()
 static RVec3 travel(const Axle& axle, const Body& body, float x, float& d, float& rate)
 {
 	const RVec3 point = body.GetWorldTransform() * Vec3(x, 0.0f, 0.0f);
-	const RMat44 chassis = s_chassis->GetWorldTransform();
+	const RMat44 chassis = axle.chassis->GetWorldTransform();
 	d = Vec3(chassis.InversedRotationTranslation() * point).GetY() - axle.rideY;
-	rate = chassis.GetAxisY().Dot(body.GetPointVelocity(point) - s_chassis->GetPointVelocity(point));
+	rate = chassis.GetAxisY().Dot(body.GetPointVelocity(point) - axle.chassis->GetPointVelocity(point));
 	return point;
 }
 
@@ -450,7 +530,8 @@ static void suspension(int a)
 {
 	const VehicleParams& p = s_params;
 	Axle& axle = s_axles[a];
-	const Vec3 up = s_chassis->GetWorldTransform().GetAxisY();
+	Body& chassis = *axle.chassis;
+	const Vec3 up = chassis.GetWorldTransform().GetAxisY();
 	// Anti-roll bar: a torsion spring between the axle and the body, resisting their relative roll.
 	// It's what stops the body leaning ~20 deg/g on its coils alone, at some cost to articulation.
 	const float antiRoll = a == 0 ? p.frontAntiRoll : p.rearAntiRoll;
@@ -463,14 +544,14 @@ static void suspension(int a)
 			(void)travel(axle, *axle.hubs[side], 0.0f, d[side], rate);
 		bar = antiRoll / (p.track * p.track) * (d[0] - d[1]);
 	} else {
-		const Vec3 rollTorque = s_chassis->GetWorldTransform().GetAxisZ() * (antiRoll * DegreesToRadians(articulation(a)));
+		const Vec3 rollTorque = chassis.GetWorldTransform().GetAxisZ() * (antiRoll * DegreesToRadians(articulation(a)));
 		axle.body->AddTorque(-rollTorque);
-		s_chassis->AddTorque(rollTorque);
+		chassis.AddTorque(rollTorque);
 	}
 	for (int side = 0; side < 2; ++side) {
 		Body& body = wheelBody(2 * a + side);
 		auto push = [&](RVec3Arg point, float force) {
-			s_chassis->AddForce(up * force, point);
+			chassis.AddForce(up * force, point);
 			body.AddForce(-up * force, point);
 		};
 		const float sign = side == 0 ? 1.0f : -1.0f; // left, right
@@ -1082,6 +1163,34 @@ static void wadeBox(Body& body, RMat44Arg frame, Vec3Arg half, float displacemen
 	body.AddForce(force, at);
 }
 
+// A force at the chassis' centre of mass: with a flexing frame, each half's share at its own.
+static void pushChassis(Vec3Arg force)
+{
+	if (!s_rear) {
+		s_chassis->AddForce(force);
+		return;
+	}
+	s_chassis->AddForce(force * s_frontShare);
+	s_rear->AddForce(force * (1.0f - s_frontShare));
+}
+
+// The rear half's roll on the front's about the truck's length, rad (+ = its left side up).
+static float frameTwist()
+{
+	const Vec3 across = s_chassis->GetWorldTransform().Multiply3x3Transposed(s_rear->GetWorldTransform().GetAxisX());
+	return std::atan2(across.GetY(), across.GetX());
+}
+
+// The frame's torsion spring and damper between the halves, like an anti-roll bar's.
+static void flexFrame()
+{
+	const Vec3 axis = s_chassis->GetWorldTransform().GetAxisZ();
+	const float rate = axis.Dot(s_rear->GetAngularVelocity() - s_chassis->GetAngularVelocity());
+	const Vec3 torque = axis * (s_twistRate * frameTwist() + s_twistDamping * rate);
+	s_rear->AddTorque(-torque);
+	s_chassis->AddTorque(torque);
+}
+
 // The map's edge (M7 stage 6): an invisible soft wall 100 m inside it on a real map, so the land cut at
 // the edge isn't a cliff to fall off, or round its play area (map.json "playArea": the Swartberg's town, pass
 // and Gamkaskloof road; past it is scenery). A spring that stops 140 km/h in ~10 m, critically damped, towards
@@ -1108,7 +1217,7 @@ static void edgeWall()
 	if (over <= 0.0f)
 		return;
 	const Vec3 in((nx - px) / over, 0.0f, (nz - pz) / over), vel = s_chassis->GetLinearVelocity();
-	s_chassis->AddForce(in * (k * over - c * vel.Dot(in)));
+	pushChassis(in * (k * over - c * vel.Dot(in)));
 }
 
 static void wade()
@@ -1123,9 +1232,11 @@ static void wade()
 	const RMat44 chassis = s_chassis->GetWorldTransform();
 	for (int i = 0; i < p.shapeCount; ++i) {
 		const BodyShape& b = p.shapes[i];
+		// A flexing frame: on the half under the box's centre, whole (the halves only differ in roll).
+		Body& body = s_rear && b.centre[2] < s_splitZ ? *s_rear : *s_chassis;
 		const Mat44 local = Mat44::sRotationTranslation(
 			Quat::sEulerAngles(Vec3(b.rotation[0], b.rotation[1], b.rotation[2]) * (JPH_PI / 180.0f)), Vec3(b.centre[0], b.centre[1], b.centre[2]));
-		wadeBox(*s_chassis, chassis * local, Vec3(b.halfExtents[0], b.halfExtents[1], b.halfExtents[2]), kBodyDisplacement);
+		wadeBox(body, body.GetWorldTransform() * local, Vec3(b.halfExtents[0], b.halfExtents[1], b.halfExtents[2]), kBodyDisplacement);
 	}
 	for (Axle& axle : s_axles) // ponytail: an independent axle's hubs, struts and arms float as their tyres only
 		if (!axle.independent)
@@ -1169,6 +1280,8 @@ void simStep(const DriverInput& input)
 	steer(input.steer);
 	suspension(0);
 	suspension(1);
+	if (s_rear)
+		flexFrame();
 	float tyreTorque[kNumWheels];
 	for (int i = 0; i < kNumWheels; ++i) {
 		tyreTorque[i] = tyreForces(i);
@@ -1181,7 +1294,7 @@ void simStep(const DriverInput& input)
 	// Aero drag at the centre of mass, so it adds no pitch moment. ponytail: no lift, no crosswind,
 	// and real drag acts above the CoG and would lift the nose a touch.
 	const Vec3 v = s_chassis->GetLinearVelocity();
-	s_chassis->AddForce(-0.5f * kAirDensity * s_params.dragArea * v.Length() * v, s_chassis->GetCenterOfMassPosition());
+	pushChassis(-0.5f * kAirDensity * s_params.dragArea * v.Length() * v);
 
 	s_chassisTouch = s_axleTouch = false;
 	s_physics->Update(kSimStep, 1, s_tempAllocator.get(), s_jobSystem.get());
@@ -1401,6 +1514,10 @@ void simPlace(float x, float z, float yawDeg)
 	const RMat44 frame = RMat44::sRotationTranslation(rot, pos);
 	bodies.SetPositionAndRotation(s_chassis->GetID(), pos, rot, EActivation::Activate);
 	bodies.SetLinearAndAngularVelocity(s_chassis->GetID(), Vec3::sZero(), Vec3::sZero());
+	if (s_rear) { // both halves are built in the truck's frame
+		bodies.SetPositionAndRotation(s_rear->GetID(), pos, rot, EActivation::Activate);
+		bodies.SetLinearAndAngularVelocity(s_rear->GetID(), Vec3::sZero(), Vec3::sZero());
+	}
 	for (const Axle& axle : s_axles) {
 		if (axle.independent) {
 			for (int side = 0; side < 2; ++side) {
@@ -1635,6 +1752,8 @@ bool simLoadParams(const char* path)
 	}
 	if (lookup(root, "gearbox.shiftUpLightRpm").type == Json::kNull) // not the last vehicle's
 		p.shiftUpLightRpm = 0.0f;
+	if (lookup(root, "chassis.torsionStiffness").type == Json::kNull) // a monocoque, not the last truck's frame
+		p.torsionStiffness = 0.0f;
 	if (legacy)
 		std::fprintf(stderr, "%s: old flat params file, read anyway; saving writes the grouped form\n", path);
 	readBox(root, "chassis.inertiaHalfExtents", p.halfExtents, path);
@@ -1966,7 +2085,7 @@ static float articulation(int a)
 		const float left = s_wheels[2 * a].travel, right = s_wheels[2 * a + 1].travel;
 		return RadiansToDegrees(std::atan2(left - right, s_params.track));
 	}
-	const Vec3 across = s_chassis->GetWorldTransform().Multiply3x3Transposed(
+	const Vec3 across = s_axles[a].chassis->GetWorldTransform().Multiply3x3Transposed(
 		s_axles[a].body->GetWorldTransform().GetAxisX());
 	return RadiansToDegrees(std::atan2(across.GetY(), across.GetX()));
 }
@@ -1977,7 +2096,8 @@ SimStatus simStatus()
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
 		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
-		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_waterDepth, float(s_fuel), s_fuelRate, s_crawl};
+		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_waterDepth, float(s_fuel), s_fuelRate, s_crawl,
+		s_rear ? RadiansToDegrees(frameTwist()) : 0.0f};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)
@@ -2024,6 +2144,6 @@ void simAxleTransform(int axle, float out[16])
 {
 	// Independent: no housing; the body's frame at the axle line at ride height.
 	const Axle& a = s_axles[axle];
-	storeTransform(a.independent ? s_chassis->GetWorldTransform() * Mat44::sTranslation(Vec3(0.0f, a.rideY, a.z))
+	storeTransform(a.independent ? a.chassis->GetWorldTransform() * Mat44::sTranslation(Vec3(0.0f, a.rideY, a.z))
 		: a.body->GetWorldTransform(), out);
 }
