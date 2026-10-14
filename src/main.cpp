@@ -183,7 +183,7 @@ int main(int argc, char** argv)
 				renderResize(width, height);
 				uiSetRenderSize(width, height);
 			}
-			renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom);
+			renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom, settings().clouds);
 			Lighting lighting;
 			skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), 2000.0f,
 				lighting);
@@ -515,7 +515,7 @@ int main(int argc, char** argv)
 		int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
 		if (const char* forced = std::getenv("OFFROAD_CASCADES")) // for measuring
 			cascades = std::clamp(std::atoi(forced), 0, kMaxCascades);
-		renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom);
+		renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom, gs.clouds);
 		worldSetRangeFactor(settingsTerrainRange());
 		scenerySetDetail(settingsFoliageScale());
 		float grassRange, grassDensity;
@@ -837,6 +837,8 @@ int main(int argc, char** argv)
 		const SkyBodies sky = skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, map.lon), map.lat, map.lon);
 		Lighting lighting;
 		skyLighting(sky, eye[1] + map.altitude, lighting);
+		lighting.clouds = map.clouds;
+		lighting.cloudBase = map.cloudBase - map.altitude;
 		// Eye adaptation: exposure eases towards the sky model's in log space, quickly when it gets
 		// brighter (the eye stops down in a second or so), slowly into the dark.
 		// ponytail: metered from the sky model, not the image, so it ignores the headlights and a

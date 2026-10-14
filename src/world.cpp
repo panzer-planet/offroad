@@ -1029,6 +1029,8 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.driveLeft = !meta["driveOn"].is("right");
 	s_map.altitude = s_demOffset;
 	s_map.haze = meta["haze"].num(1.0f);
+	s_map.clouds = std::clamp(meta["clouds"].num(0.35f), 0.0f, 1.0f);
+	s_map.cloudBase = meta["cloudBase"].num(1500.0f);
 	if (std::ifstream file{dir + "roads.json"}) { // tools/import_roads.py: the format is described there
 		std::stringstream text;
 		text << file.rdbuf();

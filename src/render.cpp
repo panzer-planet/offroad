@@ -35,6 +35,7 @@
 #include <generated/shaders/spirv/fs_water.sc.bin.h>
 #include <generated/shaders/spirv/fs_skyview.sc.bin.h>
 #include <generated/shaders/spirv/fs_aerial.sc.bin.h>
+#include <generated/shaders/spirv/fs_clouds.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -60,6 +61,7 @@
 #include <generated/shaders/glsl/fs_water.sc.bin.h>
 #include <generated/shaders/glsl/fs_skyview.sc.bin.h>
 #include <generated/shaders/glsl/fs_aerial.sc.bin.h>
+#include <generated/shaders/glsl/fs_clouds.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -85,6 +87,7 @@
 #include <generated/shaders/essl/fs_water.sc.bin.h>
 #include <generated/shaders/essl/fs_skyview.sc.bin.h>
 #include <generated/shaders/essl/fs_aerial.sc.bin.h>
+#include <generated/shaders/essl/fs_clouds.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -111,6 +114,7 @@
 #	include <generated/shaders/metal/fs_water.sc.bin.h>
 #	include <generated/shaders/metal/fs_skyview.sc.bin.h>
 #	include <generated/shaders/metal/fs_aerial.sc.bin.h>
+#	include <generated/shaders/metal/fs_clouds.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -137,6 +141,7 @@
 #	include <generated/shaders/dxbc/fs_water.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_skyview.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_aerial.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_clouds.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -162,6 +167,7 @@
 #	include <generated/shaders/dxil/fs_water.sc.bin.h>
 #	include <generated/shaders/dxil/fs_skyview.sc.bin.h>
 #	include <generated/shaders/dxil/fs_aerial.sc.bin.h>
+#	include <generated/shaders/dxil/fs_clouds.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -175,6 +181,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 
 static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(vs_lit),
@@ -202,6 +209,7 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_water),
 	BGFX_EMBEDDED_SHADER(fs_skyview),
 	BGFX_EMBEDDED_SHADER(fs_aerial),
+	BGFX_EMBEDDED_SHADER(fs_clouds),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -215,6 +223,7 @@ constexpr bgfx::ViewId kSkyViewView = 6, kAerialView = 7; // the atmosphere's ta
 // kBloomView + kMaxBloom + i adds level i + 1's blur up into it, between the scene and the tonemap.
 constexpr int kMaxBloom = 6;
 constexpr bgfx::ViewId kBloomView = 8;
+constexpr bgfx::ViewId kCloudView = kBloomView + 2 * kMaxBloom; // the clouds (fs_clouds), after the tables
 constexpr float kBloomShare = 0.05f; // of the scene's light spread into the glow (camera lens and eye scatter)
 constexpr uint16_t kSkyViewW = 192, kSkyViewH = 108, kAerialW = 1024, kAerialH = 32; // atmosphere.sh's sizes
 constexpr uint16_t kShadowSize = 2048;  // texels per cascade
@@ -274,6 +283,18 @@ static bgfx::ProgramHandle s_skyViewProgram, s_aerialProgram;
 static bgfx::UniformHandle s_atmosUniform, s_tableSamplers[4]; // s_transmittance, s_multiScatter, s_skyView, s_aerial
 static float s_farPlane = 24000.0f; // m, also the aerial perspective table's reach
 static float s_tablesFor[2][4];     // the u_atmos they were last drawn with (zero: never, or lost in a reset)
+// Clouds (sky.h; lighting.sh u_clouds): the weather map and 3D noise, and two targets fs_clouds draws
+// into in turn (each frame's march blended into the other's), fs_sky laying the latest over the sky.
+static int s_cloudMode = 1;
+static float s_clouds[3][4];
+static bgfx::UniformHandle s_cloudsUniform, s_cloudRayUniform, s_cloudSamplers[4]; // s_weather, s_cloudNoise, s_cloudMap, s_cloudHistory
+static std::future<void> s_cloudMaps; // generated off the main thread (~0.8 s); no clouds until they're up
+static bgfx::TextureHandle s_weather = BGFX_INVALID_HANDLE, s_cloudNoise = BGFX_INVALID_HANDLE, s_cloudTex[2];
+static bgfx::FrameBufferHandle s_cloudFb[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+static uint16_t s_cloudSize[2]; // the targets' size; 0 to remake them
+static uint32_t s_cloudFrame;
+static float s_cloudPrev[3][4]; // last frame's forward, right / tan, up / tan; zero: no history
+static bgfx::ProgramHandle s_cloudProgram;
 static bgfx::VertexLayout s_billboardLayout;
 static bgfx::ProgramHandle s_billboardProgram;
 static float s_view[16]; // this frame's camera, for facing billboards at it
@@ -373,6 +394,12 @@ static void createTargets()
 	bgfx::setViewFrameBuffer(kSkyViewView, s_skyViewFb);
 	bgfx::setViewFrameBuffer(kAerialView, s_aerialFb);
 	s_tablesFor[0][2] = 0.0f;
+	for (bgfx::FrameBufferHandle& fb : s_cloudFb)
+		if (bgfx::isValid(fb)) {
+			bgfx::destroy(fb);
+			fb = BGFX_INVALID_HANDLE;
+		}
+	s_cloudSize[0] = 0;
 
 	// Bloom levels, in 11-11-10 floats where the GPU renders to them (half the bandwidth of RGBA16F).
 	const bgfx::TextureFormat::Enum bloomFormat = bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::RG11B10F, BGFX_TEXTURE_RT)
@@ -498,6 +525,19 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		s_tableSamplers[i] = bgfx::createUniform(kTableNames[i], bgfx::UniformType::Sampler);
 	bgfx::setViewRect(kSkyViewView, 0, 0, kSkyViewW, kSkyViewH);
 	bgfx::setViewRect(kAerialView, 0, 0, kAerialW, kAerialH);
+	s_cloudProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_clouds"),
+		true);
+	s_cloudsUniform = bgfx::createUniform("u_clouds", bgfx::UniformType::Vec4, 3);
+	s_cloudRayUniform = bgfx::createUniform("u_cloudRay", bgfx::UniformType::Vec4, 7);
+	static const char* const kCloudNames[4] = {"s_weather", "s_cloudNoise", "s_cloudMap", "s_cloudHistory"};
+	for (int i = 0; i < 4; ++i)
+		s_cloudSamplers[i] = bgfx::createUniform(kCloudNames[i], bgfx::UniformType::Sampler);
+	s_cloudMaps = std::async(std::launch::async, [] {
+		cloudWeather();
+		cloudNoise();
+	});
 	createTargets();
 	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 10);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
@@ -612,14 +652,14 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 			{0.5f, 1.0f, 0.0f, 0, 1, 0, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f, 0, 1, 0, 0.0f, 0.0f}};
 		s_card = meshCreateTextured(card, {0, 1, 2, 0, 2, 3});
 	}
-	bgfx::ViewId order[8 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kShadowView, kShadowView + 1, kShadowView + 2, 0};
+	bgfx::ViewId order[9 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kCloudView, kShadowView, kShadowView + 1, kShadowView + 2, 0};
 	for (int i = 0; i < kMaxBloom; ++i) {
-		order[6 + i] = bgfx::ViewId(kBloomView + i);                             // down, largest first
-		order[6 + kMaxBloom + i] = bgfx::ViewId(kBloomView + 2 * kMaxBloom - 1 - i); // up, smallest first
+		order[7 + i] = bgfx::ViewId(kBloomView + i);                             // down, largest first
+		order[7 + kMaxBloom + i] = bgfx::ViewId(kBloomView + 2 * kMaxBloom - 1 - i); // up, smallest first
 	}
-	order[6 + 2 * kMaxBloom] = kTonemapView;
-	order[7 + 2 * kMaxBloom] = kImguiView;
-	bgfx::setViewOrder(0, 8 + 2 * kMaxBloom, order);
+	order[7 + 2 * kMaxBloom] = kTonemapView;
+	order[8 + 2 * kMaxBloom] = kImguiView;
+	bgfx::setViewOrder(0, 9 + 2 * kMaxBloom, order);
 	return true;
 }
 
@@ -655,6 +695,18 @@ void renderShutdown()
 	bgfx::destroy(s_aerialFb);
 	bgfx::destroy(s_skyViewProgram);
 	bgfx::destroy(s_aerialProgram);
+	bgfx::destroy(s_cloudProgram);
+	bgfx::destroy(s_cloudsUniform);
+	bgfx::destroy(s_cloudRayUniform);
+	for (bgfx::UniformHandle u : s_cloudSamplers)
+		bgfx::destroy(u);
+	if (bgfx::isValid(s_weather)) {
+		bgfx::destroy(s_weather);
+		bgfx::destroy(s_cloudNoise);
+	}
+	for (bgfx::FrameBufferHandle fb : s_cloudFb)
+		if (bgfx::isValid(fb))
+			bgfx::destroy(fb);
 	bgfx::destroy(s_atmosUniform);
 	for (bgfx::UniformHandle u : s_tableSamplers)
 		bgfx::destroy(u);
@@ -735,9 +787,10 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 	std::copy(&spot[0][0], &spot[0][0] + 16, &s_spot[0][0]);
 }
 
-void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom)
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds)
 {
 	s_farPlane = farPlane;
+	s_cloudMode = clouds;
 	s_bloom = bloom ? kMaxBloom : 0;
 	const uint32_t reset = vsync ? BGFX_RESET_VSYNC : 0;
 	msaa = std::clamp(msaa, 0, 3);
@@ -870,6 +923,67 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		}
 	}
 
+	// Clouds: the weather map drifting on the wind (the Cape's summer south-easter, ~10 m/s towards the
+	// north-west), placed relative to the origin. ponytail: one wind on every map, on the real clock.
+	if (!bgfx::isValid(s_weather) && s_cloudMaps.valid() && s_cloudMaps.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+		const std::vector<unsigned char>& weather = cloudWeather();
+		s_weather = bgfx::createTexture2D(kCloudWeatherSize, kCloudWeatherSize, false, 1, bgfx::TextureFormat::R8, 0,
+			bgfx::copy(weather.data(), uint32_t(weather.size())));
+		const std::vector<unsigned char>& noise = cloudNoise();
+		s_cloudNoise = bgfx::createTexture3D(kCloudNoiseSize, kCloudNoiseSize, kCloudNoiseSize, false, bgfx::TextureFormat::RGBA8, 0,
+			bgfx::copy(noise.data(), uint32_t(noise.size())));
+	}
+	const int cloudMode = bgfx::isValid(s_weather) ? s_cloudMode : 0;
+	{
+		constexpr double kWind[2] = {7.0, 7.0}; // m/s, +x west, +z north
+		for (int k = 0; k < 2; ++k)
+			s_clouds[0][k] = float(std::fmod(double(s_origin[2 * k]) - kWind[k] * double(s_time), double(kCloudWeatherSpan)));
+		s_clouds[0][2] = s_light.clouds;
+		s_clouds[0][3] = float(cloudMode);
+		const float clouds[2][4] = {{s_light.cloudBase, s_light.cloudBase + 1500.0f, 1.0f / kCloudWeatherSpan, s_time},
+			{s_light.sunTop[0], s_light.sunTop[1], s_light.sunTop[2], float(s_cloudFrame++ % 1024)}};
+		std::copy(&clouds[0][0], &clouds[0][0] + 8, &s_clouds[1][0]);
+	}
+	const int cloudTarget = s_cloudFrame & 1;
+	if (cloudMode > 0) {
+		// The flat layer at a quarter of the screen's size, the volumetric clouds marched at half it into
+		// this frame's target, the other one last frame's.
+		const int scale = cloudMode == 2 ? 2 : 4;
+		const uint16_t w = uint16_t((width + scale - 1) / scale), h = uint16_t((height + scale - 1) / scale);
+		if (w != s_cloudSize[0] || h != s_cloudSize[1]) {
+			for (int i = 0; i < 2; ++i) {
+				if (bgfx::isValid(s_cloudFb[i]))
+					bgfx::destroy(s_cloudFb[i]);
+				s_cloudTex[i] = bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | BGFX_SAMPLER_UVW_CLAMP);
+				s_cloudFb[i] = bgfx::createFrameBuffer(1, &s_cloudTex[i], true);
+			}
+			s_cloudSize[0] = w;
+			s_cloudSize[1] = h;
+			s_cloudPrev[0][0] = s_cloudPrev[0][1] = s_cloudPrev[0][2] = 0.0f;
+		}
+		const bool fresh = cloudMode < 2 || s_cloudPrev[0][0] == 0.0f && s_cloudPrev[0][1] == 0.0f && s_cloudPrev[0][2] == 0.0f;
+		const float ray[7][4] = {{forward.x, forward.y, forward.z, bgfx::getCaps()->originBottomLeft ? -1.0f : 1.0f},
+			{right.x * tanX, right.y * tanX, right.z * tanX, 0.0f}, {upV.x * tanY, upV.y * tanY, upV.z * tanY, 0.0f},
+			{s_cloudPrev[0][0], s_cloudPrev[0][1], s_cloudPrev[0][2], 0.0f}, {s_cloudPrev[1][0], s_cloudPrev[1][1], s_cloudPrev[1][2], 0.0f},
+			{s_cloudPrev[2][0], s_cloudPrev[2][1], s_cloudPrev[2][2], fresh ? 1.0f : 0.2f}, {eyeV.x, eyeV.y, eyeV.z, 0.0f}};
+		const float prev[3][4] = {{forward.x, forward.y, forward.z, 0.0f}, {right.x / tanX, right.y / tanX, right.z / tanX, 0.0f},
+			{upV.x / tanY, upV.y / tanY, upV.z / tanY, 0.0f}};
+		std::copy(&prev[0][0], &prev[0][0] + 12, &s_cloudPrev[0][0]);
+		bgfx::setViewFrameBuffer(kCloudView, s_cloudFb[cloudTarget]);
+		bgfx::setViewRect(kCloudView, 0, 0, w, h);
+		bgfx::setViewTransform(kCloudView, nullptr, nullptr);
+		bindLighting();
+		bgfx::setUniform(s_cloudRayUniform, ray, 7);
+		bgfx::setTexture(0, s_tableSamplers[0], s_transmittance);
+		bgfx::setTexture(2, s_cloudSamplers[1], s_cloudNoise);
+		bgfx::setTexture(3, s_cloudSamplers[3], s_cloudTex[cloudTarget ^ 1]);
+		bgfx::setVertexBuffer(0, s_fullscreen.vb);
+		bgfx::setIndexBuffer(s_fullscreen.ib);
+		bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+		bgfx::submit(kCloudView, s_cloudProgram);
+	} else
+		s_cloudPrev[0][0] = s_cloudPrev[0][1] = s_cloudPrev[0][2] = 0.0f;
+
 	// Sky first: a dome centred on the eye, behind everything (no depth write).
 	float dome[16];
 	bx::mtxTranslate(dome, eyeV.x, eyeV.y, eyeV.z);
@@ -877,6 +991,7 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	bgfx::setVertexBuffer(0, s_skyDome.vb);
 	bgfx::setIndexBuffer(s_skyDome.ib);
 	bindLighting();
+	bgfx::setTexture(3, s_cloudSamplers[2], cloudMode > 0 ? s_cloudTex[cloudTarget] : s_weather);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_MSAA);
 	bgfx::submit(0, s_skyProgram);
 	bgfx::dbgTextClear();
@@ -1105,6 +1220,8 @@ static void bindLighting()
 		bgfx::setTexture(uint8_t(7 + i), s_shadowSamplers[i], bgfx::getTexture(s_shadowMaps[i]));
 	bgfx::setTexture(10, s_tableSamplers[2], s_skyView);
 	bgfx::setTexture(11, s_tableSamplers[3], s_aerial);
+	bgfx::setUniform(s_cloudsUniform, s_clouds, 3);
+	bgfx::setTexture(12, s_cloudSamplers[0], s_weather);
 }
 
 void meshDraw(const Mesh& mesh, const float model[16], float opacity)

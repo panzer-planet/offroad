@@ -2,6 +2,8 @@
 #include "render.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <utility>
 
 #include <cmath>
 #include <cstdio>
@@ -498,6 +500,9 @@ void skyLighting(const SkyBodies& b, float altitude, Lighting& l)
 	l.skyGain[0] = gain.r;
 	l.skyGain[1] = gain.g;
 	l.skyGain[2] = gain.b;
+	l.sunTop[0] = s_sunTop.r;
+	l.sunTop[1] = s_sunTop.g;
+	l.sunTop[2] = s_sunTop.b;
 
 	// What the eye adapts to: the light falling on level ground, relative to midday, lifted part of the
 	// way (power 0.8): up to 5.6 stops in the twilight (the sun gone, the dim sky is all the light there
@@ -515,4 +520,110 @@ void skyLighting(const SkyBodies& b, float altitude, Lighting& l)
 	// the headlights' (the airglow and the moon are scaled to match, kNightScale): 2.5x the old exposure
 	// shows the road in them as before.
 	l.exposure *= std::max(kMiddayShown * std::pow(key * l.exposure / 1.3f, 0.75f), 0.25f + 2.25f * smoothstep(-10.0f, -16.0f, e));
+}
+
+// Clouds' maps: tiling noise from hashed lattices (period cells across), all in 0..1.
+static float hash01(uint32_t x, uint32_t y, uint32_t z, uint32_t seed)
+{
+	uint32_t h = x * 0x8da6b343u ^ y * 0xd8163841u ^ z * 0xcb1ab31fu ^ seed * 0x165667b1u;
+	h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+	h = (h ^ (h >> 12)) * 0x297a2d39u;
+	return float((h ^ (h >> 15)) & 0xffffff) / 16777216.0f;
+}
+
+// 1 at the feature points of a tiling Worley grid, falling to 0 a cell away (cells across the tile; 2D if
+// the tile is flat: z = 0, cells along z ignored).
+static float worley(float x, float y, float z, int cells, bool flat, uint32_t seed)
+{
+	x *= float(cells), y *= float(cells), z *= flat ? 0.0f : float(cells);
+	const int ix = int(std::floor(x)), iy = int(std::floor(y)), iz = int(std::floor(z));
+	float best = 1.0f;
+	for (int k = flat ? 0 : -1; k <= (flat ? 0 : 1); ++k)
+		for (int j = -1; j <= 1; ++j)
+			for (int i = -1; i <= 1; ++i) {
+				const uint32_t cx = uint32_t((ix + i + cells) % cells), cy = uint32_t((iy + j + cells) % cells),
+					cz = uint32_t((iz + k + cells) % cells);
+				const float px = float(ix + i) + hash01(cx, cy, cz, seed) - x, py = float(iy + j) + hash01(cx, cy, cz, seed + 1) - y,
+					pz = flat ? 0.0f : float(iz + k) + hash01(cx, cy, cz, seed + 2) - z;
+				best = std::min(best, px * px + py * py + pz * pz);
+			}
+	return 1.0f - std::min(std::sqrt(best), 1.0f);
+}
+
+// Tiling value noise, smoothly interpolated (2D when flat).
+static float valueNoise(float x, float y, float z, int cells, bool flat, uint32_t seed)
+{
+	x *= float(cells), y *= float(cells), z *= flat ? 0.0f : float(cells);
+	const int ix = int(std::floor(x)), iy = int(std::floor(y)), iz = int(std::floor(z));
+	auto s = [](float t) { return t * t * (3.0f - 2.0f * t); };
+	const float fx = s(x - float(ix)), fy = s(y - float(iy)), fz = s(z - float(iz));
+	auto at = [&](int i, int j, int k) {
+		return hash01(uint32_t((ix + i) % cells), uint32_t((iy + j) % cells), uint32_t((iz + k) % cells), seed);
+	};
+	float v[2];
+	for (int k = 0; k < 2; ++k)
+		v[k] = (at(0, 0, k) * (1 - fx) + at(1, 0, k) * fx) * (1 - fy) + (at(0, 1, k) * (1 - fx) + at(1, 1, k) * fx) * fy;
+	return v[0] * (1 - fz) + v[1] * fz;
+}
+
+const std::vector<unsigned char>& cloudWeather()
+{
+	static std::vector<unsigned char> map;
+	if (!map.empty())
+		return map;
+	// Cumulus cells ~2 km apart (16 to the tile) with smaller ones between, clustered by a few km of
+	// value noise, then ranked so the values are evenly spread (coverage c is then a share c of the sky).
+	constexpr int n = kCloudWeatherSize;
+	std::vector<std::pair<float, int>> field(size_t(n) * n);
+	for (int j = 0; j < n; ++j)
+		for (int i = 0; i < n; ++i) {
+			const float x = (float(i) + 0.5f) / n, y = (float(j) + 0.5f) / n;
+			const float cells = 0.6f * worley(x, y, 0.0f, 16, true, 1) + 0.25f * worley(x, y, 0.0f, 37, true, 2);
+			const float clusters = 0.6f * valueNoise(x, y, 0.0f, 5, true, 3) + 0.4f * valueNoise(x, y, 0.0f, 11, true, 4);
+			field[size_t(j) * n + i] = {cells + 0.45f * clusters, j * n + i};
+		}
+	std::sort(field.begin(), field.end());
+	map.resize(field.size());
+	for (size_t k = 0; k < field.size(); ++k)
+		map[size_t(field[k].second)] = static_cast<unsigned char>(k * 256 / field.size());
+	return map;
+}
+
+const std::vector<unsigned char>& cloudNoise()
+{
+	static std::vector<unsigned char> noise;
+	if (!noise.empty())
+		return noise;
+	constexpr int n = kCloudNoiseSize;
+	noise.resize(size_t(n) * n * n * 4);
+	for (int k = 0; k < n; ++k)
+		for (int j = 0; j < n; ++j)
+			for (int i = 0; i < n; ++i) {
+				const float x = (float(i) + 0.5f) / n, y = (float(j) + 0.5f) / n, z = (float(k) + 0.5f) / n;
+				const float c[4] = {
+					0.55f * worley(x, y, z, 4, false, 10) + 0.45f * (0.6f * valueNoise(x, y, z, 6, false, 11) + 0.4f * valueNoise(x, y, z, 12, false, 12)),
+					worley(x, y, z, 8, false, 13), worley(x, y, z, 12, false, 14), worley(x, y, z, 16, false, 15)};
+				unsigned char* p = &noise[((size_t(k) * n + j) * n + i) * 4];
+				for (int ch = 0; ch < 4; ++ch)
+					p[ch] = static_cast<unsigned char>(std::lround(std::clamp(c[ch], 0.0f, 1.0f) * 255.0f));
+			}
+	return noise;
+}
+
+float cloudThickness(float x, float z, float coverage)
+{
+	// Bilinear, wrapping, texel centres at half texels (the GPU's R8 sampler, which reads byte / 255).
+	const std::vector<unsigned char>& map = cloudWeather();
+	constexpr int n = kCloudWeatherSize;
+	const float u = x / kCloudWeatherSpan * n - 0.5f, v = z / kCloudWeatherSpan * n - 0.5f;
+	const float fu = u - std::floor(u), fv = v - std::floor(v);
+	const int i = (int(std::floor(u)) % n + n) % n, j = (int(std::floor(v)) % n + n) % n, i1 = (i + 1) % n, j1 = (j + 1) % n;
+	auto at = [&](int a, int b) { return float(map[size_t(b) * n + a]) / 255.0f; };
+	const float w = (at(i, j) * (1 - fu) + at(i1, j) * fu) * (1 - fv) + (at(i, j1) * (1 - fu) + at(i1, j1) * fu) * fv;
+	return std::clamp((w - 1.0f + coverage) / std::max(coverage, 0.01f), 0.0f, 1.0f);
+}
+
+float cloudShadow(float thickness)
+{
+	return 1.0f - 0.9f * smoothstep(0.0f, 0.35f, thickness);
 }

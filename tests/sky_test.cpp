@@ -193,6 +193,24 @@ int main()
 		tonemap(sunset, out);
 		check(out[0] > out[1] && out[1] > out[2] && out[0] < 0.97f && out[2] > 0.5f, "tonemap: sunset glare warm, towards white (b)", out[2]);
 	}
+	// Clouds (lighting.sh's copy of the weather map's maths): none at coverage 0, so the sky (which takes
+	// the clouds' light and transmittance from it) and the ground are as without; at 0.35 about that share
+	// of the sky covered, and the ground under the thick of a cell mostly in shade.
+	{
+		float most = 0.0f, thickest = 0.0f;
+		int covered = 0, samples = 0;
+		for (float z = 0.0f; z < kCloudWeatherSpan; z += 97.0f)
+			for (float x = 0.0f; x < kCloudWeatherSpan; x += 97.0f, ++samples) {
+				most = std::max(most, cloudThickness(x, z, 0.0f));
+				const float w = cloudThickness(x, z, 0.35f);
+				covered += w > 0.0f;
+				thickest = std::max(thickest, w);
+			}
+		check(most == 0.0f && cloudShadow(most) == 1.0f, "clouds: coverage 0 leaves sky and sun as they were", most);
+		const float share = float(covered) / float(samples);
+		check(std::abs(share - 0.35f) < 0.05f, "clouds: coverage 0.35 covers ~35 % of the sky (share)", share);
+		check(cloudShadow(thickest) < 0.2f && cloudShadow(0.0f) == 1.0f, "clouds: their shadow darkens the ground under them", cloudShadow(thickest));
+	}
 	std::printf("%d failure(s)\n", s_failures);
 	return s_failures ? 1 : 0;
 }
