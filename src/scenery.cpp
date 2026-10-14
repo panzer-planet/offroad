@@ -394,9 +394,15 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 	const int cascades = renderShadowCascades();
 	for (int c = 0; c < cascades; ++c)
 		renderShadowSphere(c, cascadeCentre[c], cascadeRadius[c]);
-	std::vector<std::vector<List>> lists(s_kinds.size());
+	// Kept from frame to frame: made and freed each frame, the few MB of lists cost 10-40 ms frames
+	// now and then (freeing them back to the system).
+	static std::vector<std::vector<List>> lists;
+	lists.resize(s_kinds.size());
 	for (size_t k = 0; k < s_kinds.size(); ++k) {
 		lists[k].resize(s_kinds[k].lods.size());
+		for (List& l : lists[k])
+			for (std::vector<Instance>& v : l.lists)
+				v.clear();
 		s_kinds[k].instances = s_kinds[k].triangles = 0;
 	}
 	// Projected height in pixels = height / distance x pixels per radian (viewport height / fov).
