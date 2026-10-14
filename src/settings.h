@@ -4,7 +4,7 @@
 struct GraphicsSettings
 {
 	int resolution = 2;    // render size cap: 0 1280x720, 1 1600x900, 2 1920x1080
-	int antiAliasing = 2;  // 0 off, 1 MSAA 2x, 2 MSAA 4x, 3 MSAA 8x
+	int antiAliasing = 2;  // 0 off, 1 MSAA 2x, 2 MSAA 4x, 3 MSAA 8x, 4 TAA (no MSAA)
 	bool vsync = true;
 	int frameCap = 1;      // 0 30 fps, 1 60 fps, 2 none
 	bool shadows = true;
