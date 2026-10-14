@@ -723,7 +723,7 @@ static UiAction pauseMenu()
 		ImGui::PushItemWidth(200.0f);
 		ImGui::Combo("Frame rate cap", &s.frameCap, kCaps, 3);
 		ImGui::PopItemWidth();
-		ImGui::Checkbox("Performance stats", &s.showStats);
+		ImGui::Checkbox("Debug text (status, keys, stats)", &s.showStats);
 		static const char* const kMinimap[] = {"Off", "2.4 km", "8 km", "25 km", "Whole map"};
 		ImGui::PushItemWidth(200.0f);
 		ImGui::Combo("Minimap", &s.minimap, kMinimap, 5);
