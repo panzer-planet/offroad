@@ -1054,6 +1054,14 @@ same carving as roads; rural first, towns after roads. A recognisable Cape Town 
 
 ## Ideas
 
+### Cinematic title screen (sketched 2026-10-14, on hold by the user's choice)
+
+Instead of the sky-only title: a real map behind the menu (Chapman's Peak at golden hour first; the N1 with
+Table Mountain, Sani's switchbacks on later loops), the vehicles taking turns on the road autopilot, and a
+camera director cutting every 6-10 s between a low roadside pass, a drone orbit, a long-lens track, a
+wheel-level close-up and a wide establishing shot. Picking the loaded map starts instantly. Needs the
+in-process back-to-title (done 2026-10-14) and a short startup splash while the map loads.
+
 ### Import cars from Automation (user idea, 2026-10-14; not on the roadmap)
 
 Automation (the car-company game) exports to BeamNG.drive as a mod zip: a `.dae` body mesh plus `.jbeam`
