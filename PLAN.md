@@ -475,8 +475,8 @@ Gaps:
   Lessons: alpha-card overdraw, not triangles, is High's GPU cost (scrub's 46-card mesh to 200 m on
   High cost 2 ms; mesh only above 30 px fixed it); far: true on a dense small kind made scenery CPU
   spike 25-40 ms (every far-ring instance visited a frame), so scrub/restio are near-ring only.
-  Open: the impostor shader lights brighter than the card meshes (scrub/protea atlases darkened 25% to
-  match); the scrub's colours are the protea scan's, an erica/Leucadendron would vary it.
+  Open: ~~the impostor shader lights brighter than the card meshes~~ (scrub/protea atlases darkened 25% to
+  match; the clump lighting of 2026-10-14 matches the meshes both ways with them as they are); the scrub's colours are the protea scan's, an erica/Leucadendron would vary it.
 
 ## Overlanding (direction, 2026-10-13)
 
@@ -742,9 +742,12 @@ constant, uniform exponential fog. In order of payoff:
    GPU (cape N2 12:30, 1080p): Low 4.7 -> 4.6 ms, Medium 9.8 -> 10.1, High 19.6 -> 20.1; no new hitches
    (40 s drive: the one spike is the old scenery cell stream).
    Gaps: TAA/upscaling (second half). The sunset is a softer orange than the old clipped yellow-white
-   band; the Cape's haze 5 reads paler now that the sky shows at its real brightness. Far shrub LODs
-   (ShrubFar / impostors 30-150 m) read near-black since graphics 1-2 (the sky-lit ambient), not fixed
-   here. Bright textures (Sani's sand) sit in the curve's shoulder, ~5 % darker than before. The title's
+   band; the Cape's haze 5 reads paler now that the sky shows at its real brightness. ~~Far shrub LODs
+   (ShrubFar / impostors 30-150 m) read near-black since graphics 1-2 (the sky-lit ambient)~~ (fixed
+   2026-10-14: they were the impostors, lit by one normal leaning towards the eye, which got no sun at all
+   looking towards it, and the sky's real ambient alone is dark; fs_impostor now lights the card as a clump
+   of two-sided leaf cards, like the mesh it stands in for: Flats into the sun, impostors-only vs meshes-only
+   mean 55 -> 80 vs 75 (sRGB), sun behind 98 -> 94 vs 95). Bright textures (Sani's sand) sit in the curve's shoulder, ~5 % darker than before. The title's
    below-horizon band is the horizon's colour, now orange at dusk instead of dark red.
 5. **Terrain materials:** normal maps, height-based blending, macro variation, cliff strata, detail
    beyond the 32 m DEM; wet/dusty states.
