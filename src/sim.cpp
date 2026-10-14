@@ -740,17 +740,22 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	const float drivelineRpm = meanOmega * ratio * kRpm; // what the engine would turn with the clutch in
 	s_drivelineRpm = drivelineRpm;
 
-	// ponytail: auto box shifts on rpm thresholds with a fixed torque gap; no kickdown or hill logic.
+	// ponytail: auto box shifts on rpm thresholds with a fixed torque gap; no hill logic.
 	// It reads road speed, not wheel speed, so a wheel spinning in the air doesn't upshift it.
 	// A shift only happens if the rpm it lands on doesn't trigger the opposite shift, so any pair of
 	// shift points works without hunting. Upshift a little under the limiter, which holds rpm below it.
+	// Given shiftUpLightRpm, it changes up there up to half pedal, rising to shiftUpRpm flat out, like an auto's
+	// shift map. The downshift point moves in proportion: a fixed one would leave the early upshift landing
+	// under it, so it wouldn't happen, and pressing harder raises it, which is the kickdown.
 	s_shiftTimer = std::max(0.0f, s_shiftTimer - kSimStep);
 	if (!s_manual && s_shiftTimer == 0.0f && s_gear > 0) {
 		const float roadRpm = forwardSpeed() / p.wheelRadius * ratio * kRpm;
-		const float upAt = std::min(p.shiftUpRpm, p.cutRpm - 150.0f);
-		if (s_gear < p.gearCount && roadRpm > upAt && roadRpm * p.gears[s_gear] / p.gears[s_gear - 1] > p.shiftDownRpm + 100.0f)
+		const float light = 1.0f - smoothstep(0.5f, 1.0f, simPedalDemand(p, throttle, s_lowRange));
+		const float scale = p.shiftUpLightRpm > 0.0f ? 1.0f + (p.shiftUpLightRpm / p.shiftUpRpm - 1.0f) * light : 1.0f;
+		const float upAt = std::min(p.shiftUpRpm * scale, p.cutRpm - 150.0f), downAt = p.shiftDownRpm * scale;
+		if (s_gear < p.gearCount && roadRpm > upAt && roadRpm * p.gears[s_gear] / p.gears[s_gear - 1] > downAt + 100.0f)
 			changeGear(s_gear + 1);
-		else if (s_gear > 1 && roadRpm < p.shiftDownRpm
+		else if (s_gear > 1 && roadRpm < downAt
 			&& roadRpm * p.gears[s_gear - 2] / p.gears[s_gear - 1] < upAt - 100.0f)
 			changeGear(s_gear - 1);
 	}
@@ -1609,6 +1614,8 @@ bool simLoadParams(const char* path)
 			std::fprintf(stderr, "%s: %s = %g clamped to [%g, %g]\n", path, info.path, value, info.min, info.max);
 		paramRef(p, info) = std::clamp(value, info.min, info.max);
 	}
+	if (lookup(root, "gearbox.shiftUpLightRpm").type == Json::kNull) // not the last vehicle's
+		p.shiftUpLightRpm = 0.0f;
 	if (legacy)
 		std::fprintf(stderr, "%s: old flat params file, read anyway; saving writes the grouped form\n", path);
 	readBox(root, "chassis.inertiaHalfExtents", p.halfExtents, path);

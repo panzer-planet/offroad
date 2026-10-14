@@ -193,7 +193,8 @@ struct VehicleParams
 	float clutchCapacity = 1.4f;    // x max engine torque
 	float efficiency = 0.92f;       // gearbox, transfer box and axles together, of the torque through the clutch (verify)
 	float shiftTime = 0.25f;        // s with the clutch out for a gear change
-	float shiftUpRpm = 3200.0f, shiftDownRpm = 1400.0f; // auto mode shift points
+	float shiftUpRpm = 3200.0f, shiftDownRpm = 1400.0f; // auto mode shift points, flat out
+	float shiftUpLightRpm = 0.0f; // auto: upshift up to half pedal; 0 = shiftUpRpm whatever the pedal
 	// drivetrain. Permanent (the Defender's LT230): open centre diff, C locks it. Part-time: 2H drives the
 	// rear axle only, 4H and 4L tie the front prop shaft rigidly to the rear one, no centre diff.
 	bool partTime = false;
@@ -314,6 +315,7 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("gearbox.shiftTime", shiftTime, 0.0f, 1.5f),
 	VEHICLE_PARAM("gearbox.shiftUpRpm", shiftUpRpm, 1500.0f, 8000.0f, "shiftUpRpm"),
 	VEHICLE_PARAM("gearbox.shiftDownRpm", shiftDownRpm, 800.0f, 5000.0f, "shiftDownRpm"),
+	VEHICLE_PARAM("gearbox.shiftUpLightRpm", shiftUpLightRpm, 0.0f, 8000.0f),
 	VEHICLE_PARAM("drivetrain.efficiency", efficiency, 0.5f, 1.0f),
 	VEHICLE_PARAM("drivetrain.transferHigh", transferHigh, 0.8f, 2.0f, "transferHigh"),
 	VEHICLE_PARAM("drivetrain.transferLow", transferLow, 1.5f, 5.0f, "transferLow"),

@@ -381,6 +381,21 @@ static void corolla()
 	check(onSand < 5.0f && onMud < 5.0f, "Corolla: flat out on sand, stuck (km/h after 6 s)", onSand);
 	check(onGravel > 25.0f, "  ...on gravel (km/h after 6 s)", onGravel);
 
+	// The auto box with a light foot: at half pedal it changes up at ~2800 rpm, 2nd by ~23 km/h (flat out
+	// it holds 1st to ~54), as an automatic's shift map does.
+	simOverrideSurface(kTarmac);
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	DriverInput half;
+	half.forward = 0.5f;
+	float second = 0.0f;
+	for (int i = 0; i < 20000 && second == 0.0f; ++i) {
+		simStep(half);
+		second = simStatus().gear == 2 ? simStatus().speedKmh : 0.0f;
+	}
+	check(second > 15.0f && second < 25.0f, "Corolla: half pedal, auto into 2nd at (km/h), under 25", second);
+	simOverrideSurface(-1);
+
 	// Top speed, flat out in 5th on tarmac (before the strip runs out). Toyota (Europe, 84 kW): 195 km/h.
 	const StripRun top = stripRun(kTarmac, 1000.0f, 85.0f);
 	check(simStatus().gear == simParams().gearCount && std::abs(top.vmax - 195.0f) < 10.0f, "Corolla: top speed in 5th (km/h), Toyota: 195",
@@ -1468,6 +1483,17 @@ int main()
 			const float cMade = roadDrive(c, 30.0f, 50.0f, 60.0f, off, accel);
 			check(cMade > 500.0f && off < 2.5f, "roads: Chapman's Peak at 50 km/h, metres in 60 s", cMade);
 			std::printf("     worst %.2f m off the line, %.1f m/s^2 vertical\n", off, accel);
+			// The Corolla flat out down the N2 straight to 180 km/h: planted. (Its "hop and flip at 125 km/h" from
+			// the N1 spawn was the car running straight on where the road bends, into the veld's hummocks.)
+			simLoadParams(OFFROAD_VEHICLE_DIR "corolla/vehicle.json");
+			simApplyParams();
+			const int grounded = simStatus().chassisContacts;
+			const float fast = roadDrive(e, 50.0f, 180.0f, 70.0f, off, accel);
+			simBodyTransform(m);
+			check(simStatus().speedKmh > 175.0f && off < 3.0f && m[5] > 0.99f && simStatus().chassisContacts == grounded,
+				"roads: Corolla on the N2 at 180 km/h, on its lane and upright (km/h)", simStatus().speedKmh);
+			check(accel < 2.0f, "  ...vertical body acceleration at 180, worst (m/s^2)", accel);
+			std::printf("     %.0f m, worst %.2f m off the line\n", fast, off);
 			simShutdown();
 		}
 	}
