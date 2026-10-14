@@ -107,6 +107,9 @@ float worldBuildingDistance(float x, float z, float reach);
 enum Landuse { kWild, kFarmland, kOrchard, kOlive, kVineyard };
 constexpr int kNearWater = 8;
 int worldLanduse(float x, float z);
+// The direction an orchard's or vineyard's rows run at (x, z): radians from +x towards +z, 0..pi, along the
+// field's long axis; -1 outside them.
+float worldRowAngle(float x, float z);
 // The whole map as an n x n ABGR image, north up and west left: hill-shaded surface colours, the
 // sea tinted by depth, faint contours. Built on the worker pool and drained: call it at load. dirt, if
 // given, colours the dirt (thread-safe; spacing is the texel size) in place of its kSurfaces colour.

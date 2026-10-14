@@ -768,7 +768,7 @@ Gaps:
   colliders are the minimum rectangle (an L-shaped house's yard is solid). No impostors past 7 km: the town
   is gone from Die Top (15 km). The Tab map and minimap draw the footprints, pale cream under the roads, from 0.08 px a metre (the minimap's 2.4 km range, the Tab map from ~12 km across; it now zooms to 1.5 km, where its 32 m texels go blocky). Tank and shed kinds are guesses by size.
 - No poplars (no model: the trees are the syringa tinted), no lucerne or vine model of their own (grass and
-  shrubs), orchards' rows are on the world axes, not the field's. Fruit trees sit over their triangle budget.
+  shrubs), Orchards' and vineyards' rows run along each field's long axis (its minimum bounding rectangle, rasterised as worldRowAngle beside the landuse grid, +16 MB); fruit and olive trees thin at distance like the bush.
 - Farm dams and reservoirs aren't water (no inland water yet); the furrows are only wet ground.
 - The pass on the 32 m DEM: the ledges are steep batters, not walls (no wall geometry, no parapets); Die Hel's
   descent (the Elands Pass's hairpins) not checked closely.
