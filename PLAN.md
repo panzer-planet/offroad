@@ -305,6 +305,31 @@ so on High (30 capped) only frames over 50 ms count.
     every frame); a per-cell LOD summary if High's 33 ms gets tight.
   - loading is now CPU bound (12 threads busy for ~1 s): the map's 0.5 s (roads 0.1, the rest DEM
     derivatives and JSON) is next if it matters.
+- **Title screen** (the user: the clouds take a few seconds and it jitters; OFFROAD_STATS logs the title's
+  first frame, when the clouds come up, a line a second and SPIKE lines with phases):
+  - the jitter: the menu's 60 fps sleep ran 1/60 s from each frame's start in 1 ms sleeps, so every frame
+    was 17.2-17.9 ms, 58 fps on the 60 Hz screen (a frame shown twice every half second, smooth-drifting
+    clouds make it plain). Metal's vsync doesn't hold the loop back (~350 fps without the sleep), so the
+    sleep stays but on a deadline, as the drive loop's cap: 60 frames every second, worst 17.1-17.3 ms.
+  - with every core busy (12 `yes`, as a build) the clouds' generator (every core, same priority) left
+    the main thread unscheduled for one 47-89 ms frame a run; at macOS's utility QoS, 19-29 ms.
+  - the clouds came up 0.35-0.55 s after the first frame (0.55-0.8 s after launch) quiet, later loaded:
+    now cached (graphics 3), there from the first frame.
+  - the window sat blank for the sky's tables (skyAtmosphere, ~0.14 s), and the title's first frame was
+    ~24 ms (the window's first events, the pipelines built). A splash at process start only (main.cpp,
+    uiLoading with no map): dark from the window's first frames (~0.06 s), the name and a bar if the clouds
+    are being made or it runs past 0.5 s, and frames of the title's own sky and clouds behind it so their
+    pipelines are built there. After a build that changes the shaders, the first run stalled 2.3 s on its
+    first cloud frames (Metal compiling); that now lands behind the splash too.
+  - numbers (High, 1080p unfocused, 3 runs each; before = main f1334c1, frame gaps from the first title frame):
+
+    | | splash | title's first frame | clouds | title 0-10 s |
+    |---|---|---|---|---|
+    | before, no cache | none (blank to 0.20 s) | 0.19-0.20 s | pop in at 0.55-0.56 s | 58 fps, 17.2-17.9 ms, first 24-30 ms |
+    | before, 12 cores busy | none | 0.24-0.26 s | 0.76-0.79 s | one 47-89 ms frame a run |
+    | no cache | 0.05 s, named | 0.58-0.62 s | fade in from there | 60 fps, worst 17.1-17.3 ms, no spikes |
+    | cached | 0.06 s, dark only | 0.28 s | from the first frame | 60 fps, worst 17.1-17.4 ms, no spikes |
+    | no cache, 12 cores busy | 0.07 s | 0.75-0.76 s | fade in | worst 17.4-19.4 ms, no spikes |
 
 ## Proving ground map (stations 1-9 built)
 
@@ -932,8 +957,12 @@ constant, uniform exponential fog. In order of payoff:
    thickness = (map - 1 + c) / c): R the flat layer's Worley cells ~2 km apart plus value-noise clusters,
    G the volumetric clouds' puffs of three sizes (1.4 km to 300 m) summed and crowded by a few km of
    Perlin noise, B how tall they grow; and a 128^3 RGBA noise (Nubis's base shape, Perlin-Worley worn by
-   finer Worley, then Worley at three sizes), both generated off the main thread at start (~0.6 s on
-   every core, no clouds until they're up; load time unchanged). They drift on one wind
+   finer Worley, then Worley at three sizes), both generated off the main thread the first time (~0.6 s on
+   every core) and cached in `.cache/clouds.bin` (9 MB: a header with sky.cpp kCloudVersion, bumped with
+   the generator, and the sizes; written to a temp file and renamed), read in ~5 ms before the first frame
+   after that; sky_test checks the round trip and that a stale or short file is refused. Generated (no
+   cache), they and their shadows fade in over 1.5 s when they come up (u_clouds[3].x), and High's march
+   takes no history while it has none (not even a 0 x NaN from a new target). They drift on one wind
    (the south-easter, ~10 m/s to the north-west, real clock); the noise also evolves slowly. One pass
    (fs_clouds, view kCloudView after the atmosphere tables) into a float target fs_sky lays over the sky,
    sun, moon and stars: **High** marches the layer (1.5 km thick from map.json "cloudBase", default 1500 m

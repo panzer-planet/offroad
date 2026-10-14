@@ -42,10 +42,10 @@ void main()
 		float star = step(0.993, fract(h * 197.3)) * smoothstep(0.35, 0.0, length(p - at));
 		color += vec3(0.9, 0.95, 1.0) * star * u_night.w * (0.3 + 0.7 * fract(h * 31.1)) * smoothstep(0.0, 0.25, dir.y);
 	}
-	// The clouds over the sun, the moon and the stars.
+	// The clouds over the sun, the moon and the stars, as far as they've faded in.
 	if (u_clouds[0].w > 0.5) {
 		vec4 cloud = texture2D(s_cloudMap, gl_FragCoord.xy * u_viewTexel.xy);
-		color = color * cloud.a + cloud.rgb;
+		color = color * mix(1.0, cloud.a, u_clouds[3].x) + cloud.rgb * u_clouds[3].x;
 	}
 	gl_FragColor = vec4(color, 1.0);
 }

@@ -179,6 +179,13 @@ int main(int argc, char** argv)
 		for (std::sscanf(shots, "%255s%n", shotPrefix, &used); std::sscanf(shots += used, "%f%n", &t, &used) == 1;)
 			shotTimes.push_back(t);
 	}
+	auto takeShots = [&](double wall) { // before renderEndFrame: the shot is of the frame it ends
+		if (!shotTimes.empty() && wall >= shotTimes.front()) {
+			const std::string path = shotPrefix + std::to_string(int(shotTimes.front())) + ".tga";
+			renderScreenshot(path.c_str());
+			shotTimes.erase(shotTimes.begin());
+		}
+	};
 	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 t:l ...": at wall time t respawn, pick preset
 	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, toggle the full map (t:m), zoom it in by f about the truck (t:kf), set the minimap range (t:n0-4, as in the menu), set the time of day (0 real, 1-24
 	// the hours 00:00-23:00, as in the pause menu), set the fuel in litres (t:f<litres>), run the elk test's driver at a speed (t:e<km/h>), or press L, C, X or Z.
@@ -189,6 +196,53 @@ int main(int argc, char** argv)
 	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
 	std::future<bool> audioLoading; // the sound device opens once, beside the first map's load
 
+	// The title's backdrop, set up and begun for one frame: the sky over Sani right now, looking east.
+	auto titleSky = [&] {
+		renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom, settings().clouds);
+		Lighting lighting;
+		skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), 2000.0f,
+			lighting);
+		renderSetLighting(lighting);
+		const float eye[3] = {0.0f, 0.0f, 0.0f}, at[3] = {1.0f, 0.25f, 0.0f};
+		renderBeginFrame(width, height, eye, at, eye);
+	};
+	// The splash, at process start only (not back from a map): from the window's first frames until the
+	// title can run smoothly. Behind it the sky's tables (~0.15 s), the first time the clouds' maps being made
+	// (~0.5 s, the cache has them after that), then a few frames of the title's own sky and clouds, so their
+	// pipelines are built here (the first run after the shaders change, seconds of them). With the clouds
+	// cached that's 0.2-0.3 s, so it's just the dark unless it runs past 0.5 s: no name and bar flashing up.
+	// ponytail: the bar's shares are fixed guesses, as the loading screen's.
+	if (title) {
+		const bool logSplash = std::getenv("OFFROAD_STATS") != nullptr;
+		const double from = glfwGetTime();
+		bool named = !renderCloudsReady();
+		auto splash = [&](float progress) {
+			takeShots(glfwGetTime());
+			named = named || glfwGetTime() - from > 0.5;
+			uiLoading("", named ? progress : -1.0f);
+			renderEndFrame();
+		};
+		for (int i = 0; i < 2; ++i) { // the second makes sure the first reached the screen
+			const float origin[3] = {0.0f, 0.0f, 0.0f}, ahead[3] = {1.0f, 0.0f, 0.0f};
+			renderBeginFrame(width, height, origin, ahead, origin);
+			splash(0.0f);
+		}
+		if (logSplash)
+			std::fprintf(stderr, "splash: first frame t=%.2f\n", from);
+		renderSetAtmosphere(skyAtmosphere(1.0f));
+		for (int warm = 0; warm < 3 && !glfwWindowShouldClose(window);) {
+			glfwPollEvents();
+			titleSky();
+			const float waited = float(glfwGetTime() - from);
+			splash(renderCloudsReady() ? 0.9f + 0.03f * float(warm) : 0.3f + 0.5f * std::min(waited / 0.8f, 1.0f));
+			// Frames with the clouds (or, on a machine so busy they take 5 s, without: they'll fade in on the title).
+			warm += renderCloudsReady() || waited > 5.0f;
+			std::this_thread::sleep_for(std::chrono::milliseconds(15)); // ponytail: no frame cap here, just not spinning
+		}
+		if (logSplash)
+			std::fprintf(stderr, "splash: done t=%.2f\n", glfwGetTime());
+	}
+
 	// Title, map, title again: the window, renderer, UI and sound live through every round trip; the world,
 	// physics and everything built for the map are torn down and loaded again as at startup.
 	for (bool first = true;; first = false) {
@@ -198,9 +252,19 @@ int main(int argc, char** argv)
 			const std::string startVehicle = vehicle;
 			UiAction chosen = UiAction::None;
 			GraphicsSettings saved = settings();
+			double nextTitleFrame = 0.0;
+			// OFFROAD_STATS=1: when the first frame and the clouds turn up, once a second the frames and the longest
+			// gap, and as the drive loop's SPIKE lines every gap over 1.5 x the 60 fps period, with the phases.
+			const bool logTitle = std::getenv("OFFROAD_STATS") != nullptr;
+			double lastStart = 0.0;
+			char lastPhases[128] = "";
+			double worstGap = 0.0, nextSummary = 0.0;
+			int frames = 0;
+			bool clouds = renderCloudsReady();
 			while (chosen == UiAction::None && !glfwWindowShouldClose(window)) {
 				const double frameStart = glfwGetTime();
 				glfwPollEvents();
+				const double polled = glfwGetTime();
 				// The Graphics page works here too: resolution, MSAA and vsync apply live, and are saved.
 				int w, h;
 				renderSize(w, h);
@@ -210,15 +274,37 @@ int main(int argc, char** argv)
 					renderResize(width, height);
 					uiSetRenderSize(width, height);
 				}
-				renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom, settings().clouds);
-				Lighting lighting;
-				skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), 2000.0f,
-					lighting);
-				renderSetLighting(lighting);
-				const float eye[3] = {0.0f, 0.0f, 0.0f}, at[3] = {1.0f, 0.25f, 0.0f};
-				renderBeginFrame(width, height, eye, at, eye);
+				titleSky();
+				const double begun = glfwGetTime();
 				chosen = uiTitle(mapName, vehicle);
+				const double drawn = glfwGetTime();
+				takeShots(drawn);
 				renderEndFrame();
+				if (logTitle) { // the gap to this frame's start is the last frame's: its work, then the frame cap's sleep
+					const double ended = glfwGetTime();
+					if (lastStart == 0.0)
+						std::fprintf(stderr, "title: first frame t=%.2f\n", frameStart);
+					else if (frameStart - lastStart > 1.5 / 60.0)
+						std::fprintf(stderr, "SPIKE t=%.2f title frame %.1f ms: %s\n", lastStart, 1000.0 * (frameStart - lastStart), lastPhases);
+					const bgfx::Stats* gpu = bgfx::getStats();
+					const double gpuMs = 1000.0 * double(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / double(std::max<int64_t>(gpu->gpuTimerFreq, 1));
+					std::snprintf(lastPhases, sizeof(lastPhases), "input %.1f  sky %.1f  ui %.1f  bgfx %.1f  gpu %.1f",
+						1000.0 * (polled - frameStart), 1000.0 * (begun - polled), 1000.0 * (drawn - begun),
+						1000.0 * (ended - drawn), gpuMs);
+					if (lastStart > 0.0)
+						worstGap = std::max(worstGap, frameStart - lastStart);
+					++frames;
+					if (frameStart >= nextSummary) { // once a second: how many frames, the longest gap
+						std::fprintf(stderr, "title t=%.0f: %d frames, worst %.1f ms, gpu %.1f ms\n", frameStart, frames, 1000.0 * worstGap, gpuMs);
+						nextSummary = std::floor(frameStart) + 1.0;
+						frames = 0;
+						worstGap = 0.0;
+					}
+					if (!clouds && renderCloudsReady())
+						std::fprintf(stderr, "title: clouds up t=%.2f\n", frameStart);
+					clouds = renderCloudsReady();
+					lastStart = frameStart;
+				}
 				if (!(settings() == saved) && !std::getenv("OFFROAD_PRESET")) {
 					settingsSave(OFFROAD_SETTINGS_FILE);
 					saved = settings();
@@ -233,9 +319,13 @@ int main(int argc, char** argv)
 					}
 					events = std::strchr(events, ' ') ? std::strchr(events, ' ') + 1 : "";
 				}
-				// ponytail: a plain 60 fps sleep, so the menu doesn't spin the GPU with vsync off.
-				while (glfwGetTime() < frameStart + 1.0 / 60.0)
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				// 60 fps, so the menu doesn't spin the GPU (Metal's vsync doesn't hold it back, ~350 fps). On a deadline,
+				// as the drive loop's cap: 1/60 s from each frame's start, overshooting by up to 1 ms, made 17-18 ms
+				// frames, 58 fps on a 60 Hz screen, so a frame showed twice every half second: the title's jitter.
+				// ponytail: sleep-based, ~1 ms jitter.
+				nextTitleFrame = std::max(nextTitleFrame + 1.0 / 60.0, glfwGetTime() - 1.0 / 60.0);
+				while (glfwGetTime() < nextTitleFrame)
+					std::this_thread::sleep_for(std::chrono::microseconds(500));
 			}
 			if (chosen != UiAction::Drive)
 				break;
@@ -1079,11 +1169,7 @@ int main(int argc, char** argv)
 				saved = settings();
 			}
 			lastUiMs = float(1000.0 * (glfwGetTime() - tick));
-			if (!shotTimes.empty() && wall >= shotTimes.front()) {
-				const std::string path = shotPrefix + std::to_string(int(shotTimes.front())) + ".tga";
-				renderScreenshot(path.c_str());
-				shotTimes.erase(shotTimes.begin());
-			}
+			takeShots(wall);
 			tick = glfwGetTime();
 			renderEndFrame();
 			lastFrameMs = float(1000.0 * (glfwGetTime() - tick)); // bgfx::frame: submit + the vsync wait

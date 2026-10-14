@@ -23,8 +23,9 @@ SAMPLER2DSHADOW(s_shadowMap2, 9);
 // Clouds (sky.h, render.cpp): [0] xy: added to a position (relative to the origin) to give its place on the
 // weather map (the origin, less the wind's drift), z: coverage, w: 0 none, 1 a flat layer, 2 volumetric;
 // [1] x, y: the layer's base and top (m), z: 1 / the weather map's span (m), w: time (s); [2] rgb: the sun
-// outside the air, w: this frame's number (the volumetric clouds' jitter).
-uniform vec4 u_clouds[3];
+// outside the air, w: this frame's number (the volumetric clouds' jitter); [3] x: how far they've faded in
+// (0..1, render.cpp: over 1.5 s when the maps are generated at start).
+uniform vec4 u_clouds[4];
 SAMPLER2D(s_weather, 12);
 
 // Light is linear throughout (the tonemap encodes for the screen); colours picked by eye on sRGB (vertex
@@ -92,7 +93,7 @@ float cloudShadow(vec3 worldPos)
 	if (u_clouds[0].w < 0.5 || low < 0.0)
 		return 1.0;
 	float w = cloudThickness(worldPos.xz + u_sun.xz * (low / max(u_sun.y, 0.05)));
-	return 1.0 - 0.9 * smoothstep(0.0, 0.35, w);
+	return 1.0 - 0.9 * u_clouds[3].x * smoothstep(0.0, 0.35, w);
 }
 
 // Picks the cascade by distance from the eye, blending into the next (or into daylight after the

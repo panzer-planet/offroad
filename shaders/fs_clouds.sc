@@ -163,6 +163,10 @@ void main()
 	vec2 was = vec2(dot(dir, u_cloudRay[4].xyz), dot(dir, u_cloudRay[5].xyz)) / max(ahead, 1e-4);
 	if (ahead <= 0.0 || abs(was.x) > 1.0 || abs(was.y) > 1.0)
 		keep = 1.0;
+	if (keep >= 1.0) { // no history (the first frame, or new targets: unwritten, maybe NaNs that a mix would keep)
+		gl_FragColor = now;
+		return;
+	}
 	vec4 history = texture2DLod(s_cloudHistory, vec2(0.5 + 0.5 * was.x, 0.5 - 0.5 * u_cloudRay[0].w * was.y), 0.0);
 	gl_FragColor = mix(history, now, keep);
 }
