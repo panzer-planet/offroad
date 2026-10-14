@@ -839,15 +839,21 @@ constant, uniform exponential fog. In order of payoff:
    540 m, 1 - sin^2 averaged, carried as the terrain normal's length (no extra bytes). Gap: the
    horizons themselves would also shadow far hills past the cascades at a low sun (needs 8 bytes a
    vertex, ~0.35 ms here).
-3. **Clouds** — done 2026-10-14 (not the tablecloth). A tiling weather map (sky.cpp: Worley cumulus cells
-   ~2 km apart plus value-noise clusters, 512^2 over 32.8 km, ranked so its values are uniform: coverage c
-   covers a share c of the sky; thickness = (map - 1 + c) / c) and a 64^3 RGBA Worley/value noise, both
-   generated off the main thread at start (~0.8 s, no clouds until they're up). They drift on one wind
+3. **Clouds** — done 2026-10-14 (not the tablecloth). A tiling RGBA weather map (sky.cpp, 512^2 over
+   32.8 km, each channel ranked so its values are uniform: coverage c covers a share c of the sky;
+   thickness = (map - 1 + c) / c): R the flat layer's Worley cells ~2 km apart plus value-noise clusters,
+   G the volumetric clouds' puffs of three sizes (1.4 km to 300 m) summed and crowded by a few km of
+   Perlin noise, B how tall they grow; and a 128^3 RGBA noise (Nubis's base shape, Perlin-Worley worn by
+   finer Worley, then Worley at three sizes), both generated off the main thread at start (~0.6 s on
+   every core, no clouds until they're up; load time unchanged). They drift on one wind
    (the south-easter, ~10 m/s to the north-west, real clock); the noise also evolves slowly. One pass
    (fs_clouds, view kCloudView after the atmosphere tables) into a float target fs_sky lays over the sky,
    sun, moon and stars: **High** marches the layer (1.5 km thick from map.json "cloudBase", default 1500 m
    above sea level; Sani 4200) at half the screen's size, 40 steps over the curved Earth (the layer meets
-   the horizon), the cell a dome eroded by Schneider's remap and finer Worley, 4 light steps towards the
+   the horizon), after Nubis: G's coverage, narrowing with height up to a top set by B and the clump's
+   core, thresholds the base shape (2 km period), so clumps rise in turrets of different heights off a
+   flat base, then a 4x finer copy's Worley erodes billows above and wisps at the base (each cell one
+   smooth dome made rows of lampshades, mushrooms from below, the user's "odd" clouds), 4 light steps towards the
    key light, Wrenninge's 3 scattering octaves on a two-lobe phase, ambient from the sky SH (down to up
    with height), Hillaire's energy-conserving step; each ray jittered (interleaved gradient noise x golden
    ratio) and blended 1:4 into last frame's, reprojected by direction (the clouds are km away). **Low and
@@ -860,11 +866,13 @@ constant, uniform exponential fog. In order of payoff:
    the truck) times one weather-map tap where the ray to the key light crosses the layer's lower quarter,
    up to 90 % of the direct light. map.json "clouds" (0..1, default 0.35, the Cape 0.35), a "Clouds"
    setting (Off / Flat / Volumetric; preset Flat on Low and Medium, Volumetric on High). sky_test: coverage
-   0 leaves sky and sun as they were, 0.35 covers 35 % of the sky, the shadow under a cell lets 10 % through.
+   0 leaves sky and sun as they were, 0.35 covers 35 % of the sky, the shadow under a cell lets 10 % through
+   (both the flat and the volumetric cells; the shadows follow High's cells there).
    GPU (cape N2 12:30, 1080p, median of 15 s, two interleaved A/B rounds): Low 5.17 -> 5.34 ms, Medium
    10.3 -> 10.5, High 19.65 -> 20.85 (at coverage 0.7 looking up: +1.2 ms still). No new hitches (spike
    bench n2: the only big ones are ~1 s bgfx::frame stalls that the old build shows too, the machine
-   loaded by other builds).
+   loaded by other builds). With the Nubis shapes, High's clouds cost 1.2 ms over Clouds off (21.7 ->
+   22.8; the domes cost 0.6), Medium unchanged.
    Gaps: no tablecloth on Table Mountain (needs the terrain's height in the cloud pass); clouds seen from
    below only (no flying above them); cloud shadows are the cells' shape, not the eroded volume, and the
    weather map has no mips (far shadows alias a little); the flat layer's edges show the quarter-res

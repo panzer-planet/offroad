@@ -958,7 +958,7 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	// north-west), placed relative to the origin. ponytail: one wind on every map, on the real clock.
 	if (!bgfx::isValid(s_weather) && s_cloudMaps.valid() && s_cloudMaps.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 		const std::vector<unsigned char>& weather = cloudWeather();
-		s_weather = bgfx::createTexture2D(kCloudWeatherSize, kCloudWeatherSize, false, 1, bgfx::TextureFormat::R8, 0,
+		s_weather = bgfx::createTexture2D(kCloudWeatherSize, kCloudWeatherSize, false, 1, bgfx::TextureFormat::RGBA8, 0,
 			bgfx::copy(weather.data(), uint32_t(weather.size())));
 		const std::vector<unsigned char>& noise = cloudNoise();
 		s_cloudNoise = bgfx::createTexture3D(kCloudNoiseSize, kCloudNoiseSize, kCloudNoiseSize, false, bgfx::TextureFormat::RGBA8, 0,

@@ -74,10 +74,12 @@ float cascadeVisibility(int cascade, vec3 worldPos, vec3 n, float ndotl)
 	return shadowTaps(cascade, vec3(uvz.xy, uvz.z - bias));
 }
 
-// The cloud layer's thickness over xz (relative to the origin), 0 clear .. 1 a tall cell (sky.cpp's copy).
+// The cloud layer's thickness over xz (relative to the origin), 0 clear .. 1 a tall cell (sky.cpp's copy):
+// the flat layer's cells, or the volumetric clouds' (High), so the shadows fall where those are.
 float cloudThickness(vec2 xz)
 {
-	float w = texture2DLod(s_weather, (xz + u_clouds[0].xy) * u_clouds[1].z, 0.0).r;
+	vec4 map = texture2DLod(s_weather, (xz + u_clouds[0].xy) * u_clouds[1].z, 0.0);
+	float w = u_clouds[0].w > 1.5 ? map.g : map.r;
 	return clamp((w - 1.0 + u_clouds[0].z) / max(u_clouds[0].z, 0.01), 0.0, 1.0);
 }
 
