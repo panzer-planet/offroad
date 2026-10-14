@@ -315,6 +315,21 @@ so on High (30 capped) only frames over 50 ms count.
     the main thread unscheduled for one 47-89 ms frame a run; at macOS's utility QoS, 19-29 ms.
   - the clouds came up 0.35-0.55 s after the first frame (0.55-0.8 s after launch) quiet, later loaded:
     now cached (graphics 3), there from the first frame.
+  - the window sat blank for the sky's tables (skyAtmosphere, ~0.14 s), and the title's first frame was
+    ~24 ms (the window's first events, the pipelines built). A splash at process start only (main.cpp,
+    uiLoading with no map): dark from the window's first frames (~0.06 s), the name and a bar if the clouds
+    are being made or it runs past 0.5 s, and frames of the title's own sky and clouds behind it so their
+    pipelines are built there. After a build that changes the shaders, the first run stalled 2.3 s on its
+    first cloud frames (Metal compiling); that now lands behind the splash too.
+  - numbers (High, 1080p unfocused, 3 runs each; before = main f1334c1, frame gaps from the first title frame):
+
+    | | splash | title's first frame | clouds | title 0-10 s |
+    |---|---|---|---|---|
+    | before, no cache | none (blank to 0.20 s) | 0.19-0.20 s | pop in at 0.55-0.56 s | 58 fps, 17.2-17.9 ms, first 24-30 ms |
+    | before, 12 cores busy | none | 0.24-0.26 s | 0.76-0.79 s | one 47-89 ms frame a run |
+    | no cache | 0.05 s, named | 0.58-0.62 s | fade in from there | 60 fps, worst 17.1-17.3 ms, no spikes |
+    | cached | 0.06 s, dark only | 0.28 s | from the first frame | 60 fps, worst 17.1-17.4 ms, no spikes |
+    | no cache, 12 cores busy | 0.07 s | 0.75-0.76 s | fade in | worst 17.4-19.4 ms, no spikes |
 
 ## Proving ground map (stations 1-9 built)
 

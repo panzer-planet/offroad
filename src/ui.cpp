@@ -1511,14 +1511,19 @@ void uiLoading(const std::string& map, float progress)
 	newFrame();
 	const ImGuiIO& io = ImGui::GetIO();
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(18, 20, 24, 255));
-	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-	ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f));
-	ImGui::Begin("##loading", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
-		| ImGuiWindowFlags_NoBackground);
-	ImGui::SetWindowFontScale(1.6f);
-	ImGui::Text("Loading %s", name);
-	ImGui::ProgressBar(std::clamp(progress, 0.0f, 1.0f), ImVec2(-FLT_MIN, 0.0f), "");
-	ImGui::End();
+	if (progress >= 0.0f) {
+		ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+		ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f));
+		ImGui::Begin("##loading", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
+			| ImGuiWindowFlags_NoBackground);
+		ImGui::SetWindowFontScale(1.6f);
+		if (map.empty())
+			ImGui::TextUnformatted("OFFROAD");
+		else
+			ImGui::Text("Loading %s", name);
+		ImGui::ProgressBar(std::min(progress, 1.0f), ImVec2(-FLT_MIN, 0.0f), "");
+		ImGui::End();
+	}
 	ImGui::Render();
 	renderImgui(ImGui::GetDrawData());
 }

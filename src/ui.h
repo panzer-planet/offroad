@@ -51,5 +51,6 @@ void uiPanel(const char* text, const char* warning);
 // The title screen, one frame: pick a map and a vehicle (ids in, the chosen ids out). Returns Drive
 // or Quit when chosen. Call between renderBeginFrame and renderEndFrame, after uiInit.
 UiAction uiTitle(std::string& map, std::string& vehicle);
-// The loading screen, one frame: the map's name and a bar (0..1) over everything.
+// The loading screen, one frame: the map's name and a bar (0..1) over everything; no map: the startup
+// splash (the game's name); a progress under 0: only the dark background.
 void uiLoading(const std::string& map, float progress);
