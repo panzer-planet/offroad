@@ -984,7 +984,9 @@ int main(int argc, char** argv)
 		const bool showStats = settings().showStats && !loading; // graphics setting: the debug text lines
 		if (showStats) {
 			char drive[48]; // the transfer and diffs
-			if (s.partTime)
+			if (simParams().fwd)
+				std::snprintf(drive, sizeof(drive), "FWD");
+			else if (s.partTime)
 				std::snprintf(drive, sizeof(drive), "%s  diff locks %s", s.lowRange ? "4L" : s.centreDiffLocked ? "4H" : "2H",
 					s.frontLocked ? "F+R" : s.rearLocked ? "R" : "off");
 			else

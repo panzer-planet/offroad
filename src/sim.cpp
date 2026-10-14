@@ -654,6 +654,8 @@ static float tyreForces(int i)
 static float totalRatio()
 {
 	const float gear = s_gear > 0 ? s_params.gears[s_gear - 1] : s_gear < 0 ? -s_params.reverse : 0.0f;
+	if (s_params.fwd) // the final drive is all there is after the gearbox
+		return gear * s_params.axleRatio;
 	return gear * s_params.axleRatio * (s_lowRange ? s_params.transferLow : s_params.transferHigh);
 }
 
@@ -723,7 +725,9 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// shafts and prop spun by the wheels add no drag (the SA V8 has auto hubs that free them in 2H).
 	const bool twoWheel = p.partTime && !s_centreDiffLocked;
 	float meanOmega = 0.0f;
-	if (twoWheel)
+	if (p.fwd)
+		meanOmega = 0.5f * (s_wheels[0].omega + s_wheels[1].omega);
+	else if (twoWheel)
 		meanOmega = 0.5f * (s_wheels[2].omega + s_wheels[3].omega);
 	else
 		for (const WheelState& w : s_wheels)
@@ -830,7 +834,8 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		: std::max(smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
 			smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm)));
 	if (s_clutch > 0.0f) {
-		const float q = -0.25f * ratio, front = twoWheel ? 0.0f : q, rear = twoWheel ? 2.0f * q : q;
+		// FWD: through the front diff alone, like 2H the other way round.
+		const float q = -0.25f * ratio, front = twoWheel ? 0.0f : p.fwd ? 2.0f * q : q, rear = twoWheel ? 2.0f * q : p.fwd ? 0.0f : q;
 		const float cap = s_clutch * p.clutchCapacity * p.maxTorque * kSimStep;
 		rows[count++] = {{1.0f, front, front, rear, rear}, -cap, cap, 0.0f, 0.0f};
 	}
@@ -884,7 +889,14 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// The Defender handbrake is one drum on the transfer box's rear output: it stops the rear prop,
 	// i.e. the rear axle's mean wheel speed, and reaches the front only through the centre diff and
 	// gearbox. A wheel on ice still turns through its open diff.
-	if (handBrake > 0.0f)
+	// FWD: a drum on each rear wheel, nothing between them, so each holds its own wheel up to its torque.
+	if (handBrake > 0.0f && p.fwd)
+		for (int i = 2; i < kNumWheels; ++i) {
+			const float cap = handBrake * p.handBrakeTorque * kSimStep;
+			rows[count] = {{}, -cap, cap, 0.0f, 0.0f};
+			rows[count++].j[i + 1] = 1.0f;
+		}
+	else if (handBrake > 0.0f)
 	{
 		const float cap = handBrake * 4.0f * p.handBrakeTorque * kSimStep;
 		rows[count++] = {{0.0f, 0.0f, 0.0f, 0.5f, 0.5f}, -cap, cap, 0.0f, 0.0f};
@@ -942,7 +954,7 @@ static void steer(float input)
 static int s_controlsFor; // the drivetrain and aids they were set for
 static int controlsKey(const VehicleParams& p)
 {
-	return p.partTime | p.frontLocker << 1 | p.rearLocker << 2 | p.absAid << 3 | p.tcAid << 5;
+	return p.partTime | p.frontLocker << 1 | p.rearLocker << 2 | p.absAid << 3 | p.tcAid << 5 | p.fwd << 7;
 }
 
 static void resetControls()
@@ -1154,6 +1166,8 @@ void simStep(const DriverInput& input)
 
 void simToggleLowRange()
 {
+	if (s_params.fwd)
+		return; // no transfer box
 	if (s_params.partTime) {
 		// Toyota: stop to shift into or out of L4 (approximated as under 2 km/h). The lever goes from 2H
 		// or 4H to 4L, and from 4L back to 4H.
@@ -1170,7 +1184,7 @@ void simToggleCentreDiffLock()
 {
 	// Part-time: 2H <-> 4H on the move with the hubs locked, up to 100 km/h (a 79 fleet driving guide's figure
 	// for it); 4L comes out through the range lever, not this.
-	if (s_params.partTime && (s_lowRange || std::abs(forwardSpeed()) * 3.6f > 100.0f))
+	if (s_params.fwd || (s_params.partTime && (s_lowRange || std::abs(forwardSpeed()) * 3.6f > 100.0f)))
 		return;
 	s_centreDiffLocked = !s_centreDiffLocked;
 }
@@ -1660,10 +1674,12 @@ bool simLoadParams(const char* path)
 			std::fprintf(stderr, "%s: %s wants \"solidAxle\" or \"independent\"; ignored\n", path, key);
 	}
 	// Drivetrain type, lockers fitted, and the aids as words.
-	if (const Json& type = lookup(root, "drivetrain.type"); type.is("permanent") || type.is("partTime"))
+	if (const Json& type = lookup(root, "drivetrain.type"); type.is("permanent") || type.is("partTime") || type.is("fwd")) {
 		p.partTime = type.is("partTime");
-	else if (type.type != Json::kNull)
-		std::fprintf(stderr, "%s: drivetrain.type wants \"permanent\" or \"partTime\"; ignored\n", path);
+		p.fwd = type.is("fwd");
+	} else if (type.type != Json::kNull) {
+		std::fprintf(stderr, "%s: drivetrain.type wants \"permanent\", \"partTime\" or \"fwd\"; ignored\n", path);
+	}
 	for (auto [key, fitted] : {std::pair{"drivetrain.frontLocker", &p.frontLocker}, {"drivetrain.rearLocker", &p.rearLocker}}) {
 		if (const Json& j = lookup(root, key); j.type == Json::kBool)
 			*fitted = j.number != 0.0;
@@ -1822,7 +1838,7 @@ bool simSaveParams(const char* path)
 	}
 	Json& drivetrain = member(root, "drivetrain");
 	member(drivetrain, "type").type = Json::kString;
-	member(drivetrain, "type").string = p.partTime ? "partTime" : "permanent";
+	member(drivetrain, "type").string = p.fwd ? "fwd" : p.partTime ? "partTime" : "permanent";
 	member(drivetrain, "frontLocker").type = Json::kBool;
 	member(drivetrain, "frontLocker").number = p.frontLocker;
 	member(drivetrain, "rearLocker").type = Json::kBool;

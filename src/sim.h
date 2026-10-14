@@ -193,6 +193,9 @@ struct VehicleParams
 	// drivetrain. Permanent (the Defender's LT230): open centre diff, C locks it. Part-time: 2H drives the
 	// rear axle only, 4H and 4L tie the front prop shaft rigidly to the rear one, no centre diff.
 	bool partTime = false;
+	// Front-wheel drive (drivetrain.type "fwd"): the gearbox drives the front axle's open diff directly. No
+	// transfer box (transferHigh/Low unused), so no low range and no centre diff; the handbrake is on the rear wheels.
+	bool fwd = false;
 	bool frontLocker = false, rearLocker = false; // axle diff locks fitted
 	// brakes
 	float frontBrakeTorque = 2500.0f, rearBrakeTorque = 1700.0f; // Nm
@@ -393,9 +396,9 @@ void simShutdown();
 void simStep(const DriverInput& input);
 constexpr float kSimStep = 1.0f / 1000.0f;
 
-// Low range. Part-time: only stopped (under 2 km/h), into 4L from 2H or 4H, and back out to 4H.
+// Low range. Part-time: only stopped (under 2 km/h), into 4L from 2H or 4H, and back out to 4H. FWD: none.
 void simToggleLowRange();
-// Permanent 4WD: the centre diff lock. Part-time: 2H <-> 4H, under 100 km/h and not in 4L.
+// Permanent 4WD: the centre diff lock. Part-time: 2H <-> 4H, under 100 km/h and not in 4L. FWD: none.
 void simToggleCentreDiffLock();
 // Axle diff locks, where fitted, Toyota's rules: only in 4L (low range) and under 8 km/h to engage, the
 // front only with the rear locked; unlocking the rear unlocks both. Either one switches ABS and
