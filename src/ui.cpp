@@ -1151,6 +1151,28 @@ static void mapOverlay(bool paused)
 				dl->AddPolyline(line.data(), int(line.size()), pass < 0 ? IM_COL32(25, 20, 15, 230) : kColours[pass], 0, pass < 0 ? wide + 2.0f : wide);
 			}
 	};
+	// Building footprints (worldBuildings) through toScreen inside the world box lo..hi, pale cream, under the
+	// roads; only from k 0.08 px a metre (a 10 m house ~1 px), and a dot when a building is under ~2 px.
+	// ponytail: a box test over every building a frame (18,000, ~0.1 ms); bucket them if a map has far more.
+	auto buildings = [&](auto toScreen, ImVec2 lo, ImVec2 hi, float k) {
+		if (k < 0.08f)
+			return;
+		static std::vector<ImVec2> ring;
+		const ImU32 fill = IM_COL32(232, 224, 204, 255);
+		for (const Building& b : worldBuildings()) {
+			if (b.maxX < lo.x || b.minX > hi.x || b.maxZ < lo.y || b.minZ > hi.y)
+				continue;
+			if ((b.maxX - b.minX + b.maxZ - b.minZ) * k < 4.0f) {
+				const ImVec2 c = toScreen(ImVec2(0.5f * (b.minX + b.maxX), 0.5f * (b.minZ + b.maxZ)));
+				dl->AddRectFilled(ImVec2(c.x - 0.7f, c.y - 0.7f), ImVec2(c.x + 0.7f, c.y + 0.7f), fill);
+				continue;
+			}
+			ring.clear();
+			for (size_t i = 0; i + 1 < b.xz.size(); i += 2)
+				ring.push_back(toScreen(ImVec2(b.xz[i], b.xz[i + 1])));
+			dl->AddConcavePolyFilled(ring.data(), int(ring.size()), fill);
+		}
+	};
 	// Route shields ("N2", "M6") every 400 px along the chains, among the place names (after them, so names
 	// win), the same route no closer than 250 px to itself.
 	auto shields = [&](auto toScreen, ImVec2 lo, ImVec2 hi, ImVec2 clip0, ImVec2 clip1) {
@@ -1269,7 +1291,7 @@ static void mapOverlay(bool paused)
 		auto zoom = [&](float factor, ImVec2 at) {
 			const ImVec2 w = toWorld(at);
 			s_viewSpan /= factor;
-			s_viewSpan = std::clamp(s_viewSpan, std::min(4000.0f, map.size), map.size);
+			s_viewSpan = std::clamp(s_viewSpan, std::min(1500.0f, map.size), map.size);
 			k = side / s_viewSpan;
 			s_viewX = w.x - 0.5f * s_viewSpan + (at.x - p0.x) / k;
 			s_viewZ = w.y - 0.5f * s_viewSpan + (at.y - p0.y) / k;
@@ -1304,7 +1326,7 @@ static void mapOverlay(bool paused)
 			s_viewX = px;
 			s_viewZ = pz;
 		}
-		s_viewSpan = std::clamp(s_viewSpan, std::min(4000.0f, map.size), map.size);
+		s_viewSpan = std::clamp(s_viewSpan, std::min(1500.0f, map.size), map.size);
 		const float lim = 0.5f * (map.size - s_viewSpan);
 		s_viewX = std::clamp(s_viewX, -lim, lim);
 		s_viewZ = std::clamp(s_viewZ, -lim, lim);
@@ -1315,6 +1337,7 @@ static void mapOverlay(bool paused)
 		dl->AddImage(tex, p0, p1, uv0, uv1);
 		dl->PushClipRect(p0, p1, true);
 		const ImVec2 lo(s_viewX - 0.5f * s_viewSpan, s_viewZ - 0.5f * s_viewSpan), hi(s_viewX + 0.5f * s_viewSpan, s_viewZ + 0.5f * s_viewSpan);
+		buildings(toScreen, lo, hi, k);
 		roads(toScreen, lo, hi, std::clamp(1.5f + 0.5f * std::log2(map.size / s_viewSpan), 2.0f, 4.0f));
 		// Clear of the help line and the scale bar.
 		places(toScreen, ImVec2(p0.x, p0.y + 22.0f), p1, ImVec4(p0.x, p1.y - 52.0f, p0.x + 130.0f, p1.y), s_viewSpan > 40000.0f ? 1 : s_viewSpan > 20000.0f ? 2 : 3, false,
@@ -1378,6 +1401,7 @@ static void mapOverlay(bool paused)
 	dl->AddImageQuad(tex, p0, ImVec2(p0.x + side, p0.y), ImVec2(p0.x + side, p0.y + side), ImVec2(p0.x, p0.y + side),
 		uv(-h, -h), uv(h, -h), uv(h, h), uv(-h, h));
 	dl->PushClipRect(p0, ImVec2(p0.x + side, p0.y + side), true);
+	buildings(toScreen, ImVec2(px - 0.71f * across, pz - 0.71f * across), ImVec2(px + 0.71f * across, pz + 0.71f * across), k);
 	roads(toScreen, ImVec2(px - 0.71f * across, pz - 0.71f * across), ImVec2(px + 0.71f * across, pz + 0.71f * across), 2.0f);
 	places(toScreen, ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p0.x + side - 2.0f, p0.y + side - 2.0f),
 		ImVec4(p0.x, p0.y + side - 22.0f, p0.x + 54.0f, p0.y + side), across <= 8000.0f ? 3 : across <= 25000.0f ? 1 : 0, true,
@@ -1394,6 +1418,68 @@ static void mapOverlay(bool paused)
 	std::snprintf(label, sizeof(label), range == 4 ? "map" : "%.*f km", across < 5000.0f ? 1 : 0, across / 1000.0f);
 	dl->AddRectFilled(ImVec2(p0.x, p0.y + side - 20.0f), ImVec2(p0.x + 52.0f, p0.y + side), frame, 4.0f);
 	dl->AddText(ImVec2(p0.x + 5.0f, p0.y + side - 18.0f), white, label);
+}
+
+// How far (x, z) is inside the drivable area that sim.cpp's edgeWall holds the truck in (map.json "playArea",
+// else 100 m inside the map's edge), 0 outside: the distance to the nearest stretch of a box's side that isn't
+// shared with another box (the Swartberg's town box and Gamkaskloof corridor meet along x = 2 km).
+static float playAreaInside(float x, float z)
+{
+	const MapInfo& map = worldMap();
+	const float edge = 0.5f * map.size - 100.0f;
+	std::vector<float> boxes = map.playArea;
+	if (boxes.empty())
+		boxes = {-edge, -edge, edge, edge};
+	bool inside = false;
+	for (size_t b = 0; b + 3 < boxes.size(); b += 4)
+		inside |= x >= boxes[b] && x <= boxes[b + 2] && z >= boxes[b + 1] && z <= boxes[b + 3];
+	if (!inside)
+		return 0.0f;
+	const float p[2] = {x, z};
+	float best = FLT_MAX;
+	std::vector<std::pair<float, float>> open, left;
+	for (size_t b = 0; b + 3 < boxes.size(); b += 4)
+		for (int axis = 0; axis < 2; ++axis) // the side's fixed coordinate: 0 a west or east side, 1 south or north
+			for (int end = 0; end < 2; ++end) {
+				const float c = boxes[b + size_t(axis + 2 * end)];
+				open.assign(1, {boxes[b + size_t(1 - axis)], boxes[b + size_t(3 - axis)]});
+				for (size_t o = 0; o + 3 < boxes.size(); o += 4) { // less the stretches another box covers
+					if (o == b || c < boxes[o + size_t(axis)] || c > boxes[o + size_t(axis + 2)])
+						continue;
+					const float lo = boxes[o + size_t(1 - axis)], hi = boxes[o + size_t(3 - axis)];
+					left.clear();
+					for (const auto& [a, e] : open) {
+						if (a < lo)
+							left.emplace_back(a, std::min(e, lo));
+						if (e > hi)
+							left.emplace_back(std::max(a, hi), e);
+					}
+					open.swap(left);
+				}
+				for (const auto& [a, e] : open)
+					best = std::min(best, std::hypot(p[axis] - c, p[1 - axis] - std::clamp(p[1 - axis], a, e)));
+			}
+	return best;
+}
+
+// "Turn back" over the last 150 m before the edge wall, fading in as it nears, in the dashboard's dark
+// rounded panel and amber.
+static void edgeMessage()
+{
+	if (!worldMap().real || s_fullMap)
+		return;
+	float m[16];
+	simBodyTransform(m);
+	const float alpha = std::clamp(1.0f - playAreaInside(m[12], m[14]) / 150.0f, 0.0f, 1.0f);
+	if (alpha <= 0.0f)
+		return;
+	const char* text = "Turn back: edge of the map";
+	const float size = ImGui::GetFontSize() * 1.4f;
+	const ImVec2 extent = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, text), display = ImGui::GetIO().DisplaySize;
+	const ImVec2 p0((display.x - extent.x) * 0.5f - 18.0f, display.y * 0.28f);
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	dl->AddRectFilled(p0, ImVec2(p0.x + extent.x + 36.0f, p0.y + extent.y + 16.0f), IM_COL32(10, 11, 14, int(225.0f * alpha)), 10.0f);
+	dl->AddText(ImGui::GetFont(), size, ImVec2(p0.x + 18.0f, p0.y + 8.0f), IM_COL32(245, 165, 20, int(255.0f * alpha)), text);
 }
 
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights)
@@ -1429,6 +1515,8 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 		provingOverlay(); // first, so the dashboard covers labels behind it
 	s_labels.clear();
 	dashboard(t, autopilot, headlights);
+	if (!paused)
+		edgeMessage();
 	mapOverlay(paused);
 	if (paused) {
 		const UiAction chosen = pauseMenu();

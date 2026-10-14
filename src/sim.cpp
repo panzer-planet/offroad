@@ -1085,7 +1085,7 @@ static void wadeBox(Body& body, RMat44Arg frame, Vec3Arg half, float displacemen
 // The map's edge (M7 stage 6): an invisible soft wall 100 m inside it on a real map, so the land cut at
 // the edge isn't a cliff to fall off, or round its play area (map.json "playArea": the Swartberg's town, pass
 // and Gamkaskloof road; past it is scenery). A spring that stops 140 km/h in ~10 m, critically damped, towards
-// the nearest point inside, its damping on the speed that way. ponytail: invisible, no sign or turn-back message.
+// the nearest point inside, its damping on the speed that way. Invisible: ui.cpp says "turn back" over the last 150 m.
 static void edgeWall()
 {
 	const MapInfo& map = worldMap();

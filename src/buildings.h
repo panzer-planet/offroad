@@ -3,7 +3,8 @@
 // The map's buildings (world.h worldBuildings, from buildings.json): extruded from their footprints with a roof
 // by kind and size, vertex-coloured (whitewashed and cream plaster, corrugated iron roofs, iron sheds, a church
 // steeple), merged per 256 m chunk into one mesh per detail level, built on the world pool as the eye comes
-// within range and dropped behind it; box colliders for those near the truck. See PLAN.md, Swartberg map.
+// within range and dropped behind it; past that a far town of plain boxes; box colliders for those near the truck.
+// See PLAN.md, Swartberg map.
 void buildingsInit(); // after worldLoad and simInit
 void buildingsShutdown();
 // Streams chunks round eye, colliders round focus (the truck); glow 0..1 lights the windows (night).

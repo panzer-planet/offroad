@@ -856,6 +856,7 @@ static void loadBuildings(const std::string& path)
 constexpr float kLanduseCell = 8.0f;
 constexpr float kWaterReach = 12.0f; // m either side of a water line that counts as by the water
 static std::vector<uint8_t> s_landuse;
+static std::vector<uint8_t> s_rowAngle; // orchards and vineyards: their rows' angle in 1..255 for 0..pi, 0 elsewhere
 static float s_landuseX0, s_landuseZ0;
 static int s_landuseW, s_landuseH;
 
@@ -863,6 +864,15 @@ int worldLanduse(float x, float z)
 {
 	const int i = int(std::floor((x - s_landuseX0) / kLanduseCell)), j = int(std::floor((z - s_landuseZ0) / kLanduseCell));
 	return i < 0 || j < 0 || i >= s_landuseW || j >= s_landuseH ? kWild : s_landuse[size_t(j) * size_t(s_landuseW) + size_t(i)];
+}
+
+float worldRowAngle(float x, float z)
+{
+	const int i = int(std::floor((x - s_landuseX0) / kLanduseCell)), j = int(std::floor((z - s_landuseZ0) / kLanduseCell));
+	if (s_rowAngle.empty() || i < 0 || j < 0 || i >= s_landuseW || j >= s_landuseH)
+		return -1.0f;
+	const uint8_t a = s_rowAngle[size_t(j) * size_t(s_landuseW) + size_t(i)];
+	return a ? float(a - 1) * 3.14159265f / 254.0f : -1.0f;
 }
 
 static void loadLanduse(const std::string& path)
@@ -890,6 +900,32 @@ static void loadLanduse(const std::string& path)
 	for (const Json& a : json["areas"].items) {
 		const uint8_t kind = uint8_t(std::clamp(int(a[0].num()) + 1, 1, 4));
 		const size_t n = (a.items.size() - 1) / 2;
+		// Orchards and vineyards are planted in rows along the field: its minimum bounding rectangle's long side
+		// (which lies along one of its edges, near enough for a field's few).
+		uint8_t angle = 0;
+		if (kind >= kOrchard && n >= 3) {
+			float best = FLT_MAX;
+			for (size_t p = 0, q = n - 1; p < n; q = p++) {
+				float ux = a[1 + 2 * p].num() - a[1 + 2 * q].num(), uz = a[2 + 2 * p].num() - a[2 + 2 * q].num();
+				const float len = std::hypot(ux, uz);
+				if (len < 1.0f)
+					continue;
+				ux /= len, uz /= len;
+				float u0 = FLT_MAX, u1 = -FLT_MAX, v0 = FLT_MAX, v1 = -FLT_MAX;
+				for (size_t r = 0; r < n; ++r) {
+					const float x = a[1 + 2 * r].num(), z = a[2 + 2 * r].num(), u = x * ux + z * uz, v = z * ux - x * uz;
+					u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, v), v1 = std::max(v1, v);
+				}
+				if ((u1 - u0) * (v1 - v0) < best) {
+					best = (u1 - u0) * (v1 - v0);
+					float radians = std::atan2(uz, ux) + (u1 - u0 < v1 - v0 ? 1.5707963f : 0.0f);
+					radians = std::fmod(radians + 6.2831853f, 3.14159265f);
+					angle = uint8_t(1 + std::lround(radians / 3.14159265f * 254.0f) % 255);
+				}
+			}
+			if (s_rowAngle.empty())
+				s_rowAngle.assign(s_landuse.size(), 0);
+		}
 		for (int j = 0; j < s_landuseH; ++j) {
 			const float z = s_landuseZ0 + (float(j) + 0.5f) * kLanduseCell;
 			cross.clear();
@@ -900,8 +936,11 @@ static void loadLanduse(const std::string& path)
 			}
 			std::sort(cross.begin(), cross.end());
 			for (size_t k = 0; k + 1 < cross.size(); k += 2)
-				for (int i = std::max(0, int((cross[k] - s_landuseX0) / kLanduseCell)); i < std::min(s_landuseW, int((cross[k + 1] - s_landuseX0) / kLanduseCell) + 1); ++i)
+				for (int i = std::max(0, int((cross[k] - s_landuseX0) / kLanduseCell)); i < std::min(s_landuseW, int((cross[k + 1] - s_landuseX0) / kLanduseCell) + 1); ++i) {
 					s_landuse[size_t(j) * size_t(s_landuseW) + size_t(i)] = kind;
+					if (!s_rowAngle.empty())
+						s_rowAngle[size_t(j) * size_t(s_landuseW) + size_t(i)] = angle;
+				}
 		}
 	}
 	// Water lines: every cell within reach of a segment.
@@ -1546,6 +1585,7 @@ void worldUnload()
 	s_buildFirst.clear();
 	s_buildIds.clear();
 	s_landuse.clear();
+	s_rowAngle.clear();
 	s_landuseW = s_landuseH = 0;
 	s_proving = false;
 	s_features.clear();

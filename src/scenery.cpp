@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -51,7 +52,7 @@ namespace
 		int wet;          // 0 anywhere, 1 only wet ground, -1 only dry
 		uint32_t landuse; // bit per world.h Landuse it grows on (default wild land only)
 		float nearBuildings; // m: only within this of a building (yards, farmsteads); 0 anywhere
-		bool thin, far, shadow, rows; // rows: on its cell grid without jitter (orchards, vineyards)
+		bool thin, far, shadow, rows; // rows: on a grid along the field's rows (worldRowAngle), little jitter (orchards, vineyards)
 		enum Collider { kNoCollider, kTrunk, kHull } collider;
 		float trunkRadius, trunkHeight, sink;
 		uint32_t surfaces; // bit per Surface
@@ -124,60 +125,90 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 	const MapInfo& map = worldMap();
 	const int n = std::max(1, int(std::lround(kLeafSize / kind.cell)));
 	const float sub = kLeafSize / float(n);
-	for (int j = 0; j < n; ++j) {
-		for (int i = 0; i < n; ++i) {
-			const int sx = cx * n + i, sz = cz * n + j;
-			const uint32_t salt = uint32_t(k) * 7u;
-			const float x = float(cx) * kLeafSize + (float(i) + (kind.rows ? 0.5f + 0.1f * (cellRandom(sx, sz, salt + 2u) - 0.5f) : cellRandom(sx, sz, salt + 2u))) * sub;
-			const float z = float(cz) * kLeafSize + (float(j) + (kind.rows ? 0.5f + 0.1f * (cellRandom(sx, sz, salt + 3u) - 0.5f) : cellRandom(sx, sz, salt + 3u))) * sub;
-			if (!(kind.landuse & 1u << (worldLanduse(x, z) & 7)))
-				continue;
-			const Surface ground = worldSurface(x, z);
-			if (!(kind.surfaces & (1u << ground)))
-				continue;
-			if (cellRandom(sx, sz, salt + 1u) >= (ground == kRock ? kind.chanceOnRock : kind.chance))
-				continue;
-			if (worldSlope(x, z) > kind.slopeMax)
-				continue;
-			if (worldRoad(x, z, 6.0f) > 0.0f)
-				continue; // off the road and its first 3 m (a 6 m footprint reaches 3 m past its edge)
-			// Nor in or against a building: a tree's trunk a third of its height out, so the crown mostly clears the roof.
-			const float clear = 2.0f + 0.3f * kind.height * kind.scaleMax;
-			if (worldBuildingDistance(x, z, std::max(clear + 1.0f, kind.nearBuildings)) < clear)
-				continue;
-			if (kind.nearBuildings > 0.0f && worldBuildingDistance(x, z, kind.nearBuildings) >= kind.nearBuildings)
-				continue;
-			const float altitude = worldAltitude(x, z);
-			if (altitude < kind.altMin || altitude > kind.altMax)
-				continue;
-			if (map.sea && worldHeight(x, z) < map.seaLevel + 0.3f)
-				continue; // nothing grows (or lies) under the sea
-			// Riparian: wet-loving kinds thin out away from the stream lines, dry ones towards them.
-			const float wet = worldWetness(x, z);
-			if (kind.wet > 0 && cellRandom(sx, sz, salt + 7u) > std::clamp((wet - 0.25f) / 0.4f, 0.0f, 1.0f))
-				continue;
-			if (kind.wet < 0 && cellRandom(sx, sz, salt + 7u) > std::clamp((0.75f - wet) / 0.4f, 0.0f, 1.0f))
-				continue;
-			const float dsx = x - map.spawnX, dsz = z - map.spawnZ;
-			if (dsx * dsx + dsz * dsz < std::max(8.0f, kind.keepClear) * std::max(8.0f, kind.keepClear))
-				continue; // the spawn stays clear: the truck shouldn't land in a shrub
-			if (!coursePath().empty() && courseDistance(x, z) < kind.keepClear)
-				continue;
-			bool excluded = false;
-			for (const auto& r : kind.exclude)
-				excluded |= x > r[0] && z > r[1] && x < r[2] && z < r[3];
-			if (excluded)
-				continue;
-			Inst inst;
-			inst.x = x;
-			inst.z = z;
-			inst.y = worldHeight(x, z);
-			inst.yaw = 360.0f * cellRandom(sx, sz, salt + 4u);
-			inst.scale = kind.scaleMin + (kind.scaleMax - kind.scaleMin) * cellRandom(sx, sz, salt + 5u);
-			inst.rnd = cellRandom(sx, sz, salt + 6u);
-			inst.kind = uint8_t(k);
-			out.push_back(inst);
-		}
+	const uint32_t salt = uint32_t(k) * 7u;
+	// One at (x, z), its randoms by (sx, sz), if everything there allows it.
+	auto at = [&](float x, float z, int sx, int sz) {
+		if (!(kind.landuse & 1u << (worldLanduse(x, z) & 7)))
+			return;
+		const Surface ground = worldSurface(x, z);
+		if (!(kind.surfaces & (1u << ground)))
+			return;
+		if (cellRandom(sx, sz, salt + 1u) >= (ground == kRock ? kind.chanceOnRock : kind.chance))
+			return;
+		if (worldSlope(x, z) > kind.slopeMax)
+			return;
+		if (worldRoad(x, z, 6.0f) > 0.0f)
+			return; // off the road and its first 3 m (a 6 m footprint reaches 3 m past its edge)
+		// Nor in or against a building: a tree's trunk a third of its height out, so the crown mostly clears the roof.
+		const float clear = 2.0f + 0.3f * kind.height * kind.scaleMax;
+		if (worldBuildingDistance(x, z, std::max(clear + 1.0f, kind.nearBuildings)) < clear)
+			return;
+		if (kind.nearBuildings > 0.0f && worldBuildingDistance(x, z, kind.nearBuildings) >= kind.nearBuildings)
+			return;
+		const float altitude = worldAltitude(x, z);
+		if (altitude < kind.altMin || altitude > kind.altMax)
+			return;
+		if (map.sea && worldHeight(x, z) < map.seaLevel + 0.3f)
+			return; // nothing grows (or lies) under the sea
+		// Riparian: wet-loving kinds thin out away from the stream lines, dry ones towards them.
+		const float wet = worldWetness(x, z);
+		if (kind.wet > 0 && cellRandom(sx, sz, salt + 7u) > std::clamp((wet - 0.25f) / 0.4f, 0.0f, 1.0f))
+			return;
+		if (kind.wet < 0 && cellRandom(sx, sz, salt + 7u) > std::clamp((0.75f - wet) / 0.4f, 0.0f, 1.0f))
+			return;
+		const float dsx = x - map.spawnX, dsz = z - map.spawnZ;
+		if (dsx * dsx + dsz * dsz < std::max(8.0f, kind.keepClear) * std::max(8.0f, kind.keepClear))
+			return; // the spawn stays clear: the truck shouldn't land in a shrub
+		if (!coursePath().empty() && courseDistance(x, z) < kind.keepClear)
+			return;
+		bool excluded = false;
+		for (const auto& r : kind.exclude)
+			excluded |= x > r[0] && z > r[1] && x < r[2] && z < r[3];
+		if (excluded)
+			return;
+		Inst inst;
+		inst.x = x;
+		inst.z = z;
+		inst.y = worldHeight(x, z);
+		inst.yaw = 360.0f * cellRandom(sx, sz, salt + 4u);
+		inst.scale = kind.scaleMin + (kind.scaleMax - kind.scaleMin) * cellRandom(sx, sz, salt + 5u);
+		inst.rnd = cellRandom(sx, sz, salt + 6u);
+		inst.kind = uint8_t(k);
+		out.push_back(inst);
+	};
+	if (!kind.rows) { // one a sub-cell, anywhere in it
+		for (int j = 0; j < n; ++j)
+			for (int i = 0; i < n; ++i) {
+				const int sx = cx * n + i, sz = cz * n + j;
+				at(float(cx) * kLeafSize + (float(i) + cellRandom(sx, sz, salt + 2u)) * sub, float(cz) * kLeafSize + (float(j) + cellRandom(sx, sz, salt + 3u)) * sub, sx, sz);
+			}
+		return;
+	}
+	// Rows: on a grid turned to each field's rows (worldRowAngle), so a leaf takes the points of each field's
+	// grid that fall inside it and inside that field.
+	const float x0 = float(cx) * kLeafSize, z0 = float(cz) * kLeafSize;
+	float angles[8];
+	int count = 0;
+	for (float sz = 4.0f; sz < kLeafSize; sz += 8.0f) // the landuse grid's cells
+		for (float sx = 4.0f; sx < kLeafSize; sx += 8.0f)
+			if (const float a = worldRowAngle(x0 + sx, z0 + sz); a >= 0.0f && count < 8 && std::find(angles, angles + count, a) == angles + count)
+				angles[count++] = a;
+	for (int f = 0; f < count; ++f) {
+		const float ux = std::cos(angles[f]), uz = std::sin(angles[f]); // along the rows; v = (-uz, ux) across
+		float u0 = FLT_MAX, u1 = -FLT_MAX, v0 = FLT_MAX, v1 = -FLT_MAX;
+		for (const float x : {x0, x0 + kLeafSize})
+			for (const float z : {z0, z0 + kLeafSize}) {
+				const float u = x * ux + z * uz, v = z * ux - x * uz;
+				u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, v), v1 = std::max(v1, v);
+			}
+		for (int iv = int(std::floor(v0 / sub)); iv <= int(std::floor(v1 / sub)); ++iv)
+			for (int iu = int(std::floor(u0 / sub)); iu <= int(std::floor(u1 / sub)); ++iu) {
+				const float u = (float(iu) + 0.5f + 0.1f * (cellRandom(iu, iv, salt + 2u) - 0.5f)) * sub;
+				const float v = (float(iv) + 0.5f + 0.1f * (cellRandom(iu, iv, salt + 3u) - 0.5f)) * sub;
+				const float x = u * ux - v * uz, z = u * uz + v * ux;
+				if (x >= x0 && x < x0 + kLeafSize && z >= z0 && z < z0 + kLeafSize && worldRowAngle(x, z) == angles[f])
+					at(x, z, iu, iv);
+			}
 	}
 }
 

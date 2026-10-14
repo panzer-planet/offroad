@@ -749,7 +749,7 @@ Built:
   landuse.json, rasterised at load on an 8 m grid (`worldLanduse`, ~16 MB over the streets box): lucerne
   fields are the grass field, green in any season; canals, furrows and streams make the ground wet (trees
   along the leiwater furrows). map.json: `"soil"` tints earth and gravel ochre, `"bareGround"` 0.85 draws
-  the flats as earth rather than the grass texture, rock 108/82/66 with strata 1, summer rainfall (Prince
+  the flats as earth rather than the grass texture, rock 104/93/84 with strata 1, summer rainfall (Prince
   Albert's driest months are June-August), haze 0.5, clouds 0.15 at 3000 m.
 - **Places:** Prince Albert, Swartberg Pass (label on its northern switchbacks), Die Top (the summit saddle),
   Gamkaskloof (by hand: not in the cached query), Oudtshoorn, Calitzdorp, hamlets, the ten highest peaks;
@@ -763,19 +763,27 @@ Built:
   hitches (one bgfx stall). Load 0.9 s; roads 42 ms, buildings 90 ms. Cape and Sani unchanged (60 fps).
 
 Gaps:
-- Buildings: vertex colours only (no corrugation, plaster or window textures), no verandas (stoeps) or
-  chimneys, footprints that aren't rectangles get a flat roof, a church's transepts are lost in its box,
-  colliders are the minimum rectangle (an L-shaped house's yard is solid). No impostors past 7 km: the town
-  is gone from Die Top (15 km). Buildings aren't on the Tab map. Tank and shed kinds are guesses by size.
+- Buildings: no textures; fs_lit gives the iron (vertex alpha 128: roofs, sheds, tanks) 76 mm corrugations from a
+  tilted normal, gone under ~4 px a ridge, and the plaster a soft mottle, with a dusty band up the walls' foot (vertex
+  colour). No window textures, no verandas (stoeps) or chimneys, footprints that aren't rectangles get a flat roof, a
+  church's transepts are lost in its box, colliders are the minimum rectangle (an L-shaped house's yard is solid). Past
+  7 km a far town: every building a plain whitewashed box (its rectangle a quarter bigger), merged per 2 km tile (349
+  meshes, ~10 triangles a building, made at load), the chunks and boxes cross-fading by a per-pixel dither over
+  6.5-7 km; it reads as white specks at 14 km. But in this DEM no point of the pass road sees the town, Die Top
+  included (the front ridge is in the way); the ridge 1.8 km west of it (-13250, -5500) does. The Tab map and minimap draw the footprints, pale cream
+  under the roads, from 0.08 px a metre (the minimap's 2.4 km range, the Tab map from ~12 km across; it now zooms to
+  1.5 km, where its 32 m texels go blocky). Tank and shed kinds are guesses by size.
 - No poplars (no model: the trees are the syringa tinted), no lucerne or vine model of their own (grass and
-  shrubs), orchards' rows are on the world axes, not the field's. Fruit trees sit over their triangle budget.
+  shrubs), Orchards' and vineyards' rows run along each field's long axis (its minimum bounding rectangle, rasterised as worldRowAngle beside the landuse grid, +16 MB); fruit and olive trees thin at distance like the bush.
 - Farm dams and reservoirs aren't water (no inland water yet); the furrows are only wet ground.
 - The pass on the 32 m DEM: the ledges are steep batters, not walls (no wall geometry, no parapets); Die Hel's
   descent (the Elands Pass's hairpins) not checked closely.
-- The play area's wall is invisible; no "turn back" message or fence.
+- The play area's wall is invisible, no fence; ui.cpp fades in "Turn back: edge of the map" over its last 150 m.
 - Places: re-running import_places.py for cape/sani here needs their caches (not in this checkout); the saddle
   rule (natural=saddle -> pass) would apply to them too.
-- Karoo colours are by eye on one GPU; the mountains still lean orange in low sun.
+- Karoo colours are by eye on one GPU. The mountains' orange in low sun was mostly the soil tint on their earth
+  (the 32 m DEM leaves few true rock faces): soil 245/212/182 -> 226/208/194 and rock 108/82/66 -> 104/93/84, a
+  weathered grey-ochre at noon, still warm at 17:30. No reddish strata of their own (the bands only shade).
 
 ## Overlanding (direction, 2026-10-13)
 
