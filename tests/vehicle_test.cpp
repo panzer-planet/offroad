@@ -1468,6 +1468,17 @@ int main()
 			const float cMade = roadDrive(c, 30.0f, 50.0f, 60.0f, off, accel);
 			check(cMade > 500.0f && off < 2.5f, "roads: Chapman's Peak at 50 km/h, metres in 60 s", cMade);
 			std::printf("     worst %.2f m off the line, %.1f m/s^2 vertical\n", off, accel);
+			// The Corolla flat out down the N2 straight to 180 km/h: planted. (Its "hop and flip at 125 km/h" from
+			// the N1 spawn was the car running straight on where the road bends, into the veld's hummocks.)
+			simLoadParams(OFFROAD_VEHICLE_DIR "corolla/vehicle.json");
+			simApplyParams();
+			const int grounded = simStatus().chassisContacts;
+			const float fast = roadDrive(e, 50.0f, 180.0f, 70.0f, off, accel);
+			simBodyTransform(m);
+			check(simStatus().speedKmh > 175.0f && off < 3.0f && m[5] > 0.99f && simStatus().chassisContacts == grounded,
+				"roads: Corolla on the N2 at 180 km/h, on its lane and upright (km/h)", simStatus().speedKmh);
+			check(accel < 2.0f, "  ...vertical body acceleration at 180, worst (m/s^2)", accel);
+			std::printf("     %.0f m, worst %.2f m off the line\n", fast, off);
 			simShutdown();
 		}
 	}

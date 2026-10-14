@@ -439,6 +439,15 @@ wheel up to 80 km/h with any driver, max roll 7 deg. Off the road: flat out on f
 and goes nowhere (the 110 makes 32 and 17 km/h, the LC79 in 2H is as stuck); gravel 31 km/h in 6 s. A 12 deg
 crest clears; a 20 deg one (nothing to the 110) beaches it.
 
+At speed (2026-10-14, "hops and flips at 125 km/h"): flat out down the N2 straight it holds 180 km/h on its
+lane, body within 2 cm of ride height, worst vertical body acceleration 1.1 m/s^2, no grounding (vehicle_test);
+with a 1 m weave too, to 196 km/h. The report's run (full throttle, no steering, from the N1 spawn) leaves the
+tarmac where the road bends, ~13 s in at 120 km/h; the hop starts there, on the veld's hummocks (0.1-0.4 m),
+and at 130 the floor and then a rim hit one and it goes over nose first. Same at a 0.5 ms step (flips at 17.3 s
+vs 17.5), so not wheel hop the step can't resolve (the hub's ~13 Hz is 0.08 rad a step). The 110 crosses the
+same veld at 120 on 21 cm more clearance. Across the veld at 40-60 km/h it bounces and scrapes but stays
+upright (up.y >= 0.99); at 90 it can go over.
+
 Gaps:
 - Struts are a vertical slide: no camber or toe change with travel, no static camber, no roll centre height
   (side force reaches the body at ground level), no anti-dive/squat, no compliance. No torque steer (the
