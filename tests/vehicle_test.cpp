@@ -1423,6 +1423,26 @@ int main()
 		const float grounded = crest(26.0f);
 		check(grounded > 0.0f, "proving: 26 deg crest grounds (steps)", grounded);
 
+		// Boulders from the same points share one hull (sim.cpp), scaled per rock: a 10 cm one under one
+		// side's wheels is driven over, a 1.5 m one stops the truck. Returns how far past the rock it got (m).
+		auto boulder = [&](float scale) {
+			const float z0 = -60.0f;
+			const float cube[] = {-1, 0, -1, 1, 0, -1, -1, 0, 1, 1, 0, 1, -1, 1, -1, 1, 1, -1, -1, 1, 1, 1, 1, 1};
+			const uint32_t rock = simAddBoulder(0.75f, z0, 30.0f, scale, 0.0f, cube, 8);
+			simPlace(0.0f, z0 - 8.0f, 0.0f);
+			DriverInput in;
+			for (int i = 0; i < 15000; ++i) {
+				in.forward = simStatus().speedKmh < 5.0f ? 0.6f : 0.0f;
+				step(in);
+			}
+			simBodyTransform(m);
+			simRemoveStatic(rock);
+			return m[14] - z0;
+		};
+		const float over = boulder(0.1f), blocked = boulder(1.5f);
+		check(over > 5.0f, "proving: over a 10 cm boulder (m past it)", over);
+		check(blocked < -2.0f, "proving: stopped by a 1.5 m boulder of the same points (m past it)", blocked);
+
 		// The LC79 on the twister in 4L. Its 3.03 m wheelbase doesn't match the humps (built to the
 		// Defender's 2.79), so it lifts wheels but rolls across on open diffs; ice on the diagonal pair
 		// (left front, right rear) stands in for hanging them in the air. Then open diffs and no

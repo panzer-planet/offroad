@@ -33,6 +33,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -205,9 +206,13 @@ int main(int argc, char** argv)
 			uiLoadVehicle((OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
 	}
 	// The loading screen at once: the synchronous part below (map, textures, models) blocks for a while
-	// (~3 s of ~5 on the cape, most of it sceneryInit), so the bar steps between its pieces to 65 %; the
-	// streaming after it fills the rest. ponytail: fixed shares, nothing moves inside a step.
+	// (~1.7 s of ~2.1 on the cape: the map ~0.7, then waiting on the scenery's models), so the bar steps
+	// between its pieces to 80 %, about in proportion; the streaming after it fills the rest.
+	// ponytail: fixed shares, nothing moves inside a step.
+	const bool logLoad = std::getenv("OFFROAD_STATS") != nullptr;
 	auto loadingStep = [&](float progress) {
+		if (logLoad)
+			std::fprintf(stderr, "load %.2f s: %.0f %%\n", glfwGetTime(), 100.0f * progress);
 		for (int i = 0; i < 2; ++i) { // the second frame makes sure the first reached the screen
 			const float origin[3] = {0.0f, 0.0f, 0.0f}, ahead[3] = {1.0f, 0.0f, 0.0f};
 			renderBeginFrame(width, height, origin, ahead, origin);
@@ -216,9 +221,29 @@ int main(int argc, char** argv)
 		}
 	};
 	loadingStep(0.0f);
+	// The slow loads run beside each other: the sound, the truck's model and the ground textures from here, the
+	// scenery's models once the map is in. Mostly image decoding; bgfx's create calls take its
+	// resource lock, so any thread may make them.
+	audioSetPaused(true); // until the loading screen is done
+	std::future<bool> audioLoading = std::async(std::launch::async, audioInit); // ~0.4 s opening the device
+	Model truck;
+	std::future<bool> truckLoading = std::async(std::launch::async, [&truck, path = std::string(OFFROAD_MODEL_DIR) + simParams().model] {
+		return modelLoad(path.c_str(), truck);
+	});
+	static const char* const kGroundNames[kGroundTextures] = {"grass", "earth", "rock", "sand", "mud", "gravel"};
+	std::future<bgfx::TextureHandle> groundLoading[kGroundTextures];
+	for (int i = 0; i < kGroundTextures; ++i)
+		groundLoading[i] = std::async(std::launch::async, [i] {
+			return textureLoadFile((std::string(OFFROAD_TEXTURE_DIR) + kGroundNames[i] + ".jpg").c_str());
+		});
 	if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
 		return 1;
-	loadingStep(0.1f);
+	// A map's own biome.json (the Cape's fynbos) replaces the shared table.
+	const std::string mapBiome = OFFROAD_MAP_DIR + mapName + "/biome.json";
+	std::future<void> sceneryLoading = std::async(std::launch::async, [&mapBiome] {
+		sceneryInit(OFFROAD_SCENERY_DIR, access(mapBiome.c_str(), R_OK) == 0 ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
+	});
+	loadingStep(0.35f);
 	MapInfo map = worldMap();
 	renderSetAtmosphere(skyAtmosphere(map.haze));
 	const bool proving = std::strcmp(map.name, "proving") == 0;
@@ -232,19 +257,16 @@ int main(int argc, char** argv)
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
 	bgfx::TextureHandle ground[kGroundTextures];
 	for (int i = 0; i < kGroundTextures; ++i) {
-		static const char* const kNames[kGroundTextures] = {"grass", "earth", "rock", "sand", "mud", "gravel"};
-		const std::string path = std::string(OFFROAD_TEXTURE_DIR) + kNames[i] + ".jpg";
-		ground[i] = textureLoadFile(path.c_str());
+		ground[i] = groundLoading[i].get();
 		if (!bgfx::isValid(ground[i])) {
-			std::fprintf(stderr, "can't load %s\n", path.c_str());
+			std::fprintf(stderr, "can't load %s%s.jpg\n", OFFROAD_TEXTURE_DIR, kGroundNames[i]);
 			const uint32_t grey = 0xff808080;
 			ground[i] = textureCreateRgba8(1, 1, &grey);
 		}
 	}
-	loadingStep(0.25f);
-	if (!audioInit())
+	loadingStep(0.5f);
+	if (!audioLoading.get())
 		std::fprintf(stderr, "no audio device, running silent\n");
-	audioSetPaused(true); // until the loading screen is done
 	// The course, its markers and the scenery are built for the testground; a real map just spawns
 	// the truck where map.json says (scenery streams in stage 4, a course needs real tracks, stage 7).
 	auto respawn = [&] { // a restart, so with a full tank (shift-R recovers as it is)
@@ -307,15 +329,13 @@ int main(int argc, char** argv)
 			}
 		}
 	}
-	// A map's own biome.json (the Cape's fynbos) replaces the shared table.
-	const std::string mapBiome = OFFROAD_MAP_DIR + mapName + "/biome.json";
-	loadingStep(0.3f);
-	sceneryInit(OFFROAD_SCENERY_DIR, access(mapBiome.c_str(), R_OK) == 0 ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
-	loadingStep(0.6f);
+	loadingStep(0.55f);
+	sceneryLoading.get();
+	loadingStep(0.7f);
 	terrainInit(); // after the biome, which sets how much of the ground is grass
 	grassInit();
 	uiMapInit(); // the map image, from the heights (and the proving ground's obstacles)
-	loadingStep(0.65f);
+	loadingStep(0.8f);
 	renderSetSea(worldMap().sea, worldMap().seaLevel, 0.5f * worldMap().size);
 	respawn();
 	// Course markers: poles either side of the track every 15 m, alternating orange and white,
@@ -368,15 +388,16 @@ int main(int argc, char** argv)
 	// The Defender (see CREDITS.md). Without it, or with F3, the physics shapes are drawn instead.
 	// The vehicle's model (vehicle.json "model", see CREDITS.md), loaded again when another vehicle
 	// is picked. Without one, or with F3, the physics shapes are drawn instead.
-	Model truck;
 	std::string truckFile;
 	float lampLocal[2][3]; // headlamps in the body's frame
 	auto loadTruckModel = [&] {
-		modelDestroy(truck);
-		truck = {};
+		if (!truckLoading.valid()) { // the first is already loading
+			modelDestroy(truck);
+			truck = {};
+		}
 		truckFile = simParams().model;
 		const std::string path = OFFROAD_MODEL_DIR + truckFile;
-		if (!modelLoad(path.c_str(), truck))
+		if (!(truckLoading.valid() ? truckLoading.get() : modelLoad(path.c_str(), truck)))
 			std::fprintf(stderr, "can't load %s, drawing the physics shapes\n", path.c_str());
 		// The round main lamps (material Main_Headlights, both in one primitive) are as tall as they
 		// are wide, so each centre is a half-height in from the outer edge.
@@ -771,8 +792,10 @@ int main(int argc, char** argv)
 		desired[1] = std::max(desired[1], simTerrainHeight(desired[0], desired[2]) + 1.5f);
 		if (map.sea)
 			desired[1] = std::max(desired[1], map.seaLevel + 1.0f); // never under the water plane
-		// Smooth chase, but the camera tracks a drag directly so orbiting doesn't feel laggy.
-		const float follow = dragging || stickOrbit ? 1.0f : 1.0f - std::exp(-4.0f * frameDt);
+		// Smooth chase, but the camera tracks a drag directly so orbiting doesn't feel laggy, and sits behind
+		// the truck from the first loading frame (easing in from the map's centre streamed the ground under a
+		// camera flying across it).
+		const float follow = dragging || stickOrbit || loading ? 1.0f : 1.0f - std::exp(-4.0f * frameDt);
 		for (int i = 0; i < 3; ++i)
 			eye[i] += (desired[i] - eye[i]) * follow;
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
@@ -815,6 +838,7 @@ int main(int argc, char** argv)
 			}
 			const float b[4] = {bodyMtx[12], bodyMtx[13], bodyMtx[14], 1.9f};
 			std::copy(b, b + 4, pushers[kNumWheels]);
+			grassSetLoading(loading);
 			grassDraw(eye, pushers, kNumWheels + 1, now);
 		}
 		const float grassMs = float(1000.0 * (glfwGetTime() - tick));
@@ -835,6 +859,7 @@ int main(int argc, char** argv)
 				modelDraw(boulder, "Boulder", r.mtx, kShadowNear);
 		}
 		tick = glfwGetTime();
+		scenerySetLoading(loading);
 		sceneryDraw(eye, pos, now);
 		const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
 		int pending = 0;
@@ -844,7 +869,8 @@ int main(int argc, char** argv)
 			// ponytail: a 20 s timeout in case something never settles (a cell that keeps re-queuing).
 			loading = ++loadingFrames < 5 || (pending > 0 && glfwGetTime() - loadingStart < 20.0);
 			if (!loading)
-				std::fprintf(stderr, "loaded in %.1f s (%d frames, %d still pending)\n", glfwGetTime() - loadingStart, loadingFrames, pending);
+				std::fprintf(stderr, "loaded in %.1f s (%d frames, %d still pending), first live frame at %.2f s\n", glfwGetTime() - loadingStart,
+						loadingFrames, pending, glfwGetTime());
 		}
 		tick = glfwGetTime();
 		if (!(simParams() == meshParams))
@@ -972,7 +998,7 @@ int main(int argc, char** argv)
 		}
 		tick = glfwGetTime();
 		if (loading)
-			uiLoading(mapName, 1.0f - 0.35f * float(pending) / float(loadingMost));
+			uiLoading(mapName, 1.0f - 0.2f * float(pending) / float(loadingMost));
 		else switch (uiFrame(simTime, stats, autopilot, paused, headlights)) {
 		case UiAction::Pause: paused = true; break;
 		case UiAction::Resume: paused = false; break;

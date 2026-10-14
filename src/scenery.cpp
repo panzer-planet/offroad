@@ -15,6 +15,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -28,9 +29,10 @@ namespace
 	constexpr float kFovDeg = 60.0f;      // render.cpp's projection
 	constexpr int kMaxInstances = 60000;  // per draw list, keeps the transient buffer bounded
 	// Ring changes are spread over frames so a teleport (spawn, R) doesn't create thousands of
-	// cells and a hundred Jolt bodies in one frame: a 128 ms hitch measured.
-	constexpr int kCellsPerFrame = 120;   // new or dropped cells
-	constexpr int kCollidersPerFrame = 8;  // Jolt bodies added or removed (hull creation is the cost)
+	// cells and a hundred Jolt bodies in one frame: a 128 ms hitch measured. Behind the loading
+	// screen there is no cap.
+	constexpr int kCellsPerFrame = 120;    // new or dropped cells
+	constexpr int kCollidersPerFrame = 32; // Jolt bodies added or removed (~20 us each with the hulls shared)
 
 	struct Lod
 	{
@@ -89,6 +91,7 @@ static bool s_ringDirty; // cells still to create or drop for the current ring
 static std::vector<Instance> s_draw;
 static char s_stats[512];
 static SceneryFrame s_frame;
+static bool s_loading;
 
 static float cellRandom(int x, int z, uint32_t salt)
 {
@@ -256,7 +259,7 @@ static void updateRings(const float focus[3])
 	}
 	if (s_ringDirty) {
 		// Nearest ring first, a few hundred cells a frame; the near ring always lands in the first.
-		int budget = kCellsPerFrame;
+		int budget = s_loading ? INT32_MAX : kCellsPerFrame;
 		for (int r = 0; r <= kFarCells && budget > 0; ++r)
 			for (int j = -r; j <= r && budget > 0; ++j)
 				for (int i = -r; i <= r && budget > 0; ++i) {
@@ -283,7 +286,7 @@ static void updateRings(const float focus[3])
 		}
 		s_ringDirty = budget <= 0;
 	}
-	int colliderBudget = kCollidersPerFrame;
+	int colliderBudget = s_loading ? INT32_MAX : kCollidersPerFrame;
 	for (auto& [key, slot] : s_cells) {
 		Cell& c = *slot;
 		if (c.state.load(std::memory_order_acquire) != 2)
@@ -391,9 +394,15 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 	const int cascades = renderShadowCascades();
 	for (int c = 0; c < cascades; ++c)
 		renderShadowSphere(c, cascadeCentre[c], cascadeRadius[c]);
-	std::vector<std::vector<List>> lists(s_kinds.size());
+	// Kept from frame to frame: made and freed each frame, the few MB of lists cost 10-40 ms frames
+	// now and then (freeing them back to the system).
+	static std::vector<std::vector<List>> lists;
+	lists.resize(s_kinds.size());
 	for (size_t k = 0; k < s_kinds.size(); ++k) {
 		lists[k].resize(s_kinds[k].lods.size());
+		for (List& l : lists[k])
+			for (std::vector<Instance>& v : l.lists)
+				v.clear();
 		s_kinds[k].instances = s_kinds[k].triangles = 0;
 	}
 	// Projected height in pixels = height / distance x pixels per radian (viewport height / fov).
@@ -546,13 +555,14 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 	if (table.type != Json::kArray)
 		std::fprintf(stderr, "%s: no scenery for map %s\n", biomeFile, worldMap().name);
 	static const char* const kSurfaceNames[kSurfaceCount] = {"dirt", "rock", "gravel", "mud", "sand", "tarmac"};
-	for (const Json& j : table.items) {
-		Kind kind;
+	// Each kind's model and impostor load on a thread of their own (~1 s one after another, mostly
+	// decoding images), then join the table in file order: the order salts the placement hash.
+	auto load = [&](const Json& j, Kind& kind) {
 		kind.name = j["name"].str();
 		kind.file = j["file"].str();
 		if (modelDir && !modelLoad((std::string(modelDir) + kind.file).c_str(), kind.model)) {
 			std::fprintf(stderr, "can't load %s%s\n", modelDir, kind.file.c_str());
-			continue;
+			return false;
 		}
 		for (const Json& l : j["lods"].items) {
 			const int index = modelDir ? modelNode(kind.model, l[0].str()) : 0;
@@ -563,7 +573,7 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 			kind.lods.push_back({l[0].str(), l[1].num(1.0f), index, modelDir ? kind.model.triangles[size_t(index)] : 0});
 		}
 		if (kind.lods.empty())
-			continue;
+			return false;
 		if (!modelDir && j["impostor"].type == Json::kString) {
 			kind.lods.push_back({"impostor", j["impostorPixels"].num(2.0f), -1, 2});
 		} else if (j["impostor"].type == Json::kString) {
@@ -604,8 +614,18 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 				kind.surfaces |= 1u << s;
 		for (const Json& r : j["exclude"].items)
 			kind.exclude.push_back({r[0].num(), r[1].num(), r[2].num(), r[3].num()});
-		s_kinds.push_back(std::move(kind));
-	}
+		return true;
+	};
+	std::vector<Kind> kinds(table.items.size());
+	std::vector<char> ok(kinds.size());
+	std::vector<std::thread> threads;
+	for (size_t k = 0; k < kinds.size(); ++k)
+		threads.emplace_back([&, k] { ok[k] = load(table.items[k], kinds[k]); });
+	for (std::thread& t : threads)
+		t.join();
+	for (size_t k = 0; k < kinds.size(); ++k)
+		if (ok[k])
+			s_kinds.push_back(std::move(kinds[k]));
 	s_ringCx = INT32_MIN;
 	s_stats[0] = 0;
 }
@@ -624,10 +644,15 @@ void sceneryShutdown()
 	s_kinds.clear();
 }
 
+void scenerySetLoading(bool loading)
+{
+	s_loading = loading;
+}
+
 int sceneryPending()
 {
-	int n = 0;
+	int n = s_ringDirty; // cells not even queued yet
 	for (const auto& [key, c] : s_cells)
-		n += c->state.load(std::memory_order_acquire) != 2;
+		n += c->state.load(std::memory_order_acquire) != 2 || (c->wantNear && (!c->colliders || c->nearState.load(std::memory_order_acquire) != 2));
 	return n;
 }

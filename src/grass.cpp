@@ -285,6 +285,13 @@ void grassSetCover(float cover)
 	s_cover = cover;
 }
 
+static bool s_loading;
+
+void grassSetLoading(bool loading)
+{
+	s_loading = loading;
+}
+
 void grassSetDetail(float range, float density)
 {
 	s_range = range;
@@ -357,7 +364,7 @@ void grassDraw(const float eye[3], const float pushers[][4], int pusherCount, do
 			++removals;
 			continue;
 		}
-		if (c.state.load(std::memory_order_acquire) == 2 && uploads < kUploadsPerFrame) {
+		if (c.state.load(std::memory_order_acquire) == 2 && (uploads < kUploadsPerFrame || s_loading)) {
 			for (Clump& k : c.clumps) { // relative to the cell's corner, which the draw adds back
 				k.x -= float(c.cx) * kGrassCell;
 				k.z -= float(c.cz) * kGrassCell;

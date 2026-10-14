@@ -6,7 +6,9 @@
 #include <bimg/decode.h>
 #include <bx/allocator.h>
 
+#include <atomic>
 #include <cstdio>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -59,17 +61,36 @@ bool modelLoad(const char* path, Model& model)
 	const uint32_t white = 0xffffffff, rough = 0xff00ff00;
 	model.textures.push_back(textureCreateRgba8(1, 1, &white));
 	model.textures.push_back(textureCreateRgba8(1, 1, &rough, false));
+	// Every material's images, decoded (and mipped) on a few threads at once: the Defender's 46 took
+	// ~2.5 s one after another. bgfx's create calls take its resource lock, so any thread may make them.
 	std::unordered_map<const cgltf_image*, bgfx::TextureHandle> textures;
-	auto texture = [&](const cgltf_texture_view& view, bool srgb) {
-		if (!view.texture || !view.texture->image)
-			return bgfx::TextureHandle{bgfx::kInvalidHandle};
-		auto [it, isNew] = textures.try_emplace(view.texture->image, bgfx::TextureHandle{bgfx::kInvalidHandle});
-		if (isNew) {
-			it->second = loadTexture(view.texture->image, srgb);
-			if (bgfx::isValid(it->second))
-				model.textures.push_back(it->second);
-		}
-		return it->second;
+	std::vector<std::pair<const cgltf_image*, bool>> images; // image, sRGB
+	for (size_t m = 0; m < data->materials_count; ++m) {
+		const cgltf_pbr_metallic_roughness& pbr = data->materials[m].pbr_metallic_roughness;
+		for (const auto& [view, srgb] : {std::pair{&pbr.base_color_texture, true}, std::pair{&pbr.metallic_roughness_texture, false}})
+			if (view->texture && view->texture->image && textures.try_emplace(view->texture->image, bgfx::TextureHandle{bgfx::kInvalidHandle}).second)
+				images.push_back({view->texture->image, srgb});
+	}
+	std::vector<bgfx::TextureHandle> loaded(images.size(), BGFX_INVALID_HANDLE);
+	std::atomic<size_t> next{0};
+	auto decode = [&] {
+		for (size_t i; (i = next++) < images.size();)
+			loaded[i] = loadTexture(images[i].first, images[i].second);
+	};
+	std::vector<std::thread> threads;
+	for (size_t i = 1; i < std::min<size_t>(images.size(), 6); ++i) // ponytail: a thread per call, ~1 ms to start
+		threads.emplace_back(decode);
+	decode();
+	for (std::thread& t : threads)
+		t.join();
+	for (size_t i = 0; i < images.size(); ++i) {
+		textures[images[i].first] = loaded[i];
+		if (bgfx::isValid(loaded[i]))
+			model.textures.push_back(loaded[i]);
+	}
+	auto texture = [&](const cgltf_texture_view& view, bool) {
+		const auto it = view.texture ? textures.find(view.texture->image) : textures.end();
+		return it == textures.end() ? bgfx::TextureHandle{bgfx::kInvalidHandle} : it->second;
 	};
 
 	for (size_t n = 0; n < data->nodes_count; ++n) {

@@ -18,8 +18,11 @@ struct SceneryFrame
 	int cellsAdded, cellsRemoved, collidersAdded, collidersRemoved;
 };
 SceneryFrame sceneryFrame();
-// Cells queued or still building on the pool (the loading screen waits for 0).
+// Cells queued or still building on the pool, or near ones without their colliders or near kinds yet
+// (the loading screen waits for 0).
 int sceneryPending();
+// Behind the loading screen: no cap on the cells and colliders streamed a frame.
+void scenerySetLoading(bool loading);
 
 // Test hooks: the instances a cell would hold (x, z, yaw, scale per instance, flattened), and the
 // LOD level picked for a projected size with hysteresis from the current level.
