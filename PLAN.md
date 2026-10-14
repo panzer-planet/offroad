@@ -485,6 +485,13 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   0.18/0.54/1.06 -> 1.16/2.34/3.71. 60 still holds. ponytail: gullies follow noise, not the fall line; down
   the DEM's flow if they look wrong. The autopilot driver hits the odd gully bank at 40+ (peaks ~4 g): a
   driver who steers round them won't. Tile build 0.45 -> 0.88 ms (worker pool), no change in n2 frame spikes.
+- **Chassis flex (next physics item after the Corolla, agreed 2026-10-14):** no soft body (the user and I
+  agreed it'd cost the tyre model and every validated test for crumple). Instead split the ladder-frame
+  chassis into front and rear rigid bodies on a torsion spring (rate per vehicle.json, from published
+  frame torsional stiffness where findable; the monocoque Corolla stays one body). Check: wheels stay
+  planted longer on a cross-axle ditch / the twister, the body visibly racks, elk and flick unchanged.
+- **Damage (later):** rigid physics with the mesh dented where it hits (bumper, doors, glass), then damage
+  that matters for overlanding: bent tie-rod pulls the steering, holed sump leaks oil, broken spring sags.
 - **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
@@ -973,6 +980,20 @@ same carving as roads; rural first, towns after roads. A recognisable Cape Town 
   curve; get it right in M0 so it never bites again.
 
 ## Ideas
+
+### Import cars from Automation (user idea, 2026-10-14; not on the roadmap)
+
+Automation (the car-company game) exports to BeamNG.drive as a mod zip: a `.dae` body mesh plus `.jbeam`
+JSON(ish) files (nodes and beams, the engine's torque curve, gearbox and final drive ratios, mass, brakes,
+tyre sizes, suspension geometry and spring/damper rates) and a materials file. A `tools/import_automation.py`
+could turn one into `vehicles/<name>/vehicle.json` + `sound.json` + a game-ready `.glb` (Blender headless, as
+`tools/prepare_corolla_model.py` does, whose source was itself a BeamNG export):
+- Mesh: drop the jbeam-flexbody split into one rigid body + Wheel_* nodes; pick the default parts config.
+- Physics: map what our model has (mass and CoG from the node masses, wheelbase/track from wheel nodes,
+  torque curve, ratios, tyre size, spring rates -> ride frequency, drive layout, ABS/TC) and print what it
+  can't (jbeam is a soft-body truss; ours is rigid body + axles, so chassis flex and damage are dropped).
+- Needs: jbeam's relaxed JSON (comments, trailing commas, missing commas), the "slots" part tree, and
+  Automation's per-export file names. Engine sound: map its cylinder count/layout to our synth.
 
 Not committed to; parked here until wanted.
 
