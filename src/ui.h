@@ -14,7 +14,7 @@ struct FrameStats
 };
 
 // Telemetry plots and the params panel. F1 toggles them. The panel edits vehicles/<id>/vehicle.json
-// (hot reloaded when it changes on disk) and switches to the other vehicles next to it.
+// and sound.json (hot reloaded when it changes on disk) and switches to the other vehicles next to it.
 void uiInit(GLFWwindow* window, const char* vehicleFile);
 // Switches to another vehicle file: the truck is rebuilt where it stands.
 void uiLoadVehicle(const char* vehicleFile);

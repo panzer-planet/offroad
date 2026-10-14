@@ -362,13 +362,14 @@ Gaps:
 
 ## Vehicle definitions ✅ (except the model/dashboard step)
 
-Every vehicle-specific number lives in `vehicles/<id>/vehicle.json`, grouped (`body`, `suspension`,
-`tyres`, `steering`, `engine`, `transmission`, `drivetrain`, `brakes`, `aids`, `sound.engine`), read with
+Every vehicle-specific number lives in `vehicles/<id>/vehicle.json`, grouped (`chassis`, `dimensions`,
+`suspension`, `tyres`, `steering`, `engine`, `fuel`, `ecu`, `gearbox`, `drivetrain`, `brakes`, `aids`), and
+its engine sound in `sound.json` next to it (`engine`; `sound.engine.*` in `kParams`), read with
 `src/json.h`; `kParams` is a table of dotted paths (~110 scalars) plus hand-validated arrays (torque curve,
 gears, body shapes). Unknown keys warned, out-of-range clamped. Code defaults mirror the Defender and a
 test checks `vehicles/defender110/vehicle.json` == defaults. `--vehicle <id>` and a combo in the params
 panel (switches in ~0.3 ms where the truck stands); torque curve draggable on a torque/power plot. The
-audio thread gets an immutable `EngineSound` copy through an atomic pointer. `body.shapes` is a list of
+audio thread gets an immutable `EngineSound` copy through an atomic pointer. `chassis.shapes` is a list of
 boxes, so the Defender grounds at 25 / 49 / 34 deg breakover / approach / departure (real ~25 / 49 / 34).
 
 Gaps:

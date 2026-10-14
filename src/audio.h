@@ -1,6 +1,6 @@
 #pragma once
 
-// The engine synth's voice, every number of it: sound.engine in the vehicle file (sim.h has the paths).
+// The engine synth's voice, every number of it: "engine" in the vehicle's sound.json (sim.h has the paths).
 // Defaults are the Defender's 2.4 Puma, a four-cylinder common-rail diesel.
 struct EngineSound
 {

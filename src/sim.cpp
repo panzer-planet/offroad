@@ -33,6 +33,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -1295,10 +1296,12 @@ void simApplyParams()
 	simPlace(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())));
 }
 
-// The vehicle file: kParams' scalars at their dotted paths, plus the arrays and words below.
-static constexpr const char* kArrays[] = {"body.inertiaHalfExtents", "body.shapes", "suspension.axleHalfExtents", "engine.torqueCurve",
-	"transmission.gears", "sound.engine.cylinders", "sound.engine.type", "drivetrain.type", "drivetrain.frontLocker",
-	"drivetrain.rearLocker", "aids.abs", "aids.tractionControl", "ecu.pedalMap", "ecu.idleRpm", "ecu.crawl", "ecu.speedLimitKmh"};
+// The vehicle file: kParams' scalars at their dotted paths, plus the arrays and words below. sound.json
+// next to it is read in as its "sound" member.
+static constexpr const char* kArrays[] = {"chassis.inertiaHalfExtents", "chassis.shapes", "suspension.axle.halfExtents",
+	"engine.torqueCurve", "gearbox.gears", "sound.engine.cylinders", "sound.engine.type", "drivetrain.type",
+	"drivetrain.frontLocker", "drivetrain.rearLocker", "aids.abs.mode", "aids.tractionControl.mode", "ecu.pedalMap",
+	"ecu.idleRpm", "ecu.crawl", "ecu.speedLimitKmh"};
 static constexpr const char* kAidWords[] = {"none", "off", "on"}; // VehicleParams::Aid
 
 static const Json& lookup(const Json& root, const char* path)
@@ -1426,12 +1429,29 @@ bool simLoadParams(const char* path)
 		return false;
 	std::stringstream buffer;
 	buffer << file.rdbuf();
-	const Json root = Json::parse(buffer.str());
+	Json root = Json::parse(buffer.str());
 	if (root.type != Json::kObject) {
 		std::fprintf(stderr, "%s: not a JSON object, ignored\n", path);
 		return false;
 	}
+	if (root["sound"].type != Json::kNull)
+		std::fprintf(stderr, "%s: sound belongs in sound.json next to it; ignored\n", path);
+	std::erase_if(root.items, [](const Json& j) { return j.key == "sound"; });
 	warnUnknown(root, "", path);
+	// The sound, if the vehicle has a sound.json; without one it keeps what it had (defaults, from the panel).
+	const std::string soundPath = (std::filesystem::path(path).parent_path() / "sound.json").string();
+	if (std::ifstream soundFile(soundPath); soundFile) {
+		std::stringstream text;
+		text << soundFile.rdbuf();
+		Json sound = Json::parse(text.str());
+		if (sound.type == Json::kObject) {
+			warnUnknown(sound, "sound.", soundPath.c_str());
+			sound.key = "sound";
+			root.items.push_back(std::move(sound));
+		} else {
+			std::fprintf(stderr, "%s: not a JSON object, ignored\n", soundPath.c_str());
+		}
+	}
 	VehicleParams& p = s_params;
 	if (root["name"].type == Json::kString)
 		std::strncpy(p.name, root["name"].str(), sizeof(p.name) - 1);
@@ -1457,19 +1477,19 @@ bool simLoadParams(const char* path)
 	}
 	if (legacy)
 		std::fprintf(stderr, "%s: old flat params file, read anyway; saving writes the grouped form\n", path);
-	readBox(root, "body.inertiaHalfExtents", p.halfExtents, path);
-	readBox(root, "suspension.axleHalfExtents", p.axleHalfExtents, path);
+	readBox(root, "chassis.inertiaHalfExtents", p.halfExtents, path);
+	readBox(root, "suspension.axle.halfExtents", p.axleHalfExtents, path);
 	// Collider boxes: centre, halfExtents and an optional rotation each. All of them or none.
-	if (const Json& shapes = root["body"]["shapes"]; shapes.type != Json::kNull) {
+	if (const Json& shapes = root["chassis"]["shapes"]; shapes.type != Json::kNull) {
 		BodyShape boxes[VehicleParams::kMaxShapes] = {};
 		const int n = int(shapes.items.size());
 		bool ok = n >= 1 && n <= VehicleParams::kMaxShapes;
 		for (int i = 0; ok && i < n; ++i) {
 			BodyShape& b = boxes[i];
-			ok = readNumbers(shapes[i]["centre"], b.centre, 3, path, "body.shapes centre")
-				&& readNumbers(shapes[i]["halfExtents"], b.halfExtents, 3, path, "body.shapes halfExtents")
+			ok = readNumbers(shapes[i]["centre"], b.centre, 3, path, "chassis.shapes centre")
+				&& readNumbers(shapes[i]["halfExtents"], b.halfExtents, 3, path, "chassis.shapes halfExtents")
 				&& (shapes[i]["rotation"].type == Json::kNull
-					|| readNumbers(shapes[i]["rotation"], b.rotation, 3, path, "body.shapes rotation"));
+					|| readNumbers(shapes[i]["rotation"], b.rotation, 3, path, "chassis.shapes rotation"));
 			for (int k = 0; ok && k < 3; ++k)
 				ok = b.halfExtents[k] > 0.0f && std::abs(b.centre[k]) < 10.0f;
 		}
@@ -1477,7 +1497,7 @@ bool simLoadParams(const char* path)
 			std::copy(std::begin(boxes), std::end(boxes), p.shapes);
 			p.shapeCount = n;
 		} else {
-			std::fprintf(stderr, "%s: body.shapes wants 1-%d boxes of centre, positive halfExtents and an optional"
+			std::fprintf(stderr, "%s: chassis.shapes wants 1-%d boxes of centre, positive halfExtents and an optional"
 				" rotation; ignored\n", path, VehicleParams::kMaxShapes);
 		}
 	}
@@ -1489,17 +1509,17 @@ bool simLoadParams(const char* path)
 			VehicleParams::kMaxCurvePoints);
 	readEcu(root, p, path);
 	// Gears: 1-10 forward ratios, positive and falling.
-	if (const Json& gears = root["transmission"]["gears"]; gears.type != Json::kNull) {
+	if (const Json& gears = root["gearbox"]["gears"]; gears.type != Json::kNull) {
 		float ratios[VehicleParams::kMaxGears] = {};
 		const int n = int(gears.items.size());
-		bool ok = n >= 1 && n <= VehicleParams::kMaxGears && readNumbers(gears, ratios, size_t(n), path, "transmission.gears");
+		bool ok = n >= 1 && n <= VehicleParams::kMaxGears && readNumbers(gears, ratios, size_t(n), path, "gearbox.gears");
 		for (int i = 0; ok && i < n; ++i)
 			ok = ratios[i] > 0.0f && (i == 0 || ratios[i] < ratios[i - 1]);
 		if (ok) {
 			std::copy(std::begin(ratios), std::end(ratios), p.gears);
 			p.gearCount = n;
 		} else {
-			std::fprintf(stderr, "%s: transmission.gears wants 1-%d ratios, positive and falling; ignored\n", path,
+			std::fprintf(stderr, "%s: gearbox.gears wants 1-%d ratios, positive and falling; ignored\n", path,
 				VehicleParams::kMaxGears);
 		}
 	}
@@ -1529,7 +1549,7 @@ bool simLoadParams(const char* path)
 		else if (j.type != Json::kNull)
 			std::fprintf(stderr, "%s: %s wants true or false; ignored\n", path, key);
 	}
-	for (auto [key, aid] : {std::pair{"aids.abs", &p.absAid}, {"aids.tractionControl", &p.tcAid}}) {
+	for (auto [key, aid] : {std::pair{"aids.abs.mode", &p.absAid}, {"aids.tractionControl.mode", &p.tcAid}}) {
 		const Json& j = lookup(root, key);
 		int k = 0;
 		while (k < 3 && !j.is(kAidWords[k]))
@@ -1632,13 +1652,22 @@ bool simSaveParams(const char* path)
 	member(root, "name").string = p.name;
 	member(root, "model").type = Json::kString;
 	member(root, "model").string = p.model;
+	// What isn't a kParams scalar goes in ahead of the scalar it comes before in the file; the rest
+	// lands at the end of its object.
+	static constexpr std::pair<const char*, const char*> kBefore[] = {{"chassis.inertiaHalfExtents", "chassis.dragArea"},
+		{"engine.torqueCurve", "engine.idleRpm"}, {"ecu", "gearbox.reverse"}, {"gearbox.gears", "gearbox.reverse"},
+		{"drivetrain.type", "drivetrain.efficiency"}, {"aids.abs.mode", "aids.abs.slip"},
+		{"aids.tractionControl.mode", "aids.tractionControl.slip"}};
 	for (const ParamInfo& info : kParams) {
+		for (auto [key, before] : kBefore)
+			if (std::strcmp(before, info.path) == 0)
+				member(root, key);
 		Json& j = member(root, info.path);
 		j.type = Json::kNumber;
 		j.number = paramRef(p, info);
 	}
-	setNumbers(member(root, "body.inertiaHalfExtents"), p.halfExtents, 3);
-	Json& shapes = member(root, "body.shapes");
+	setNumbers(member(root, "chassis.inertiaHalfExtents"), p.halfExtents, 3);
+	Json& shapes = member(root, "chassis.shapes");
 	shapes.type = Json::kArray;
 	shapes.items.resize(size_t(p.shapeCount));
 	for (int i = 0; i < p.shapeCount; ++i) {
@@ -1648,24 +1677,22 @@ bool simSaveParams(const char* path)
 		if (b.rotation[0] != 0.0f || b.rotation[1] != 0.0f || b.rotation[2] != 0.0f)
 			setNumbers(member(shapes.items[size_t(i)], "rotation"), b.rotation, 3);
 	}
-	setNumbers(member(root, "suspension.axleHalfExtents"), p.axleHalfExtents, 3);
+	setNumbers(member(root, "suspension.axle.halfExtents"), p.axleHalfExtents, 3);
 	Json& curve = member(root, "engine.torqueCurve");
 	curve.type = Json::kArray;
 	curve.items.resize(size_t(p.curvePoints));
 	for (int i = 0; i < p.curvePoints; ++i)
 		setNumbers(curve.items[size_t(i)], p.torqueCurve[i], 2);
-	setNumbers(member(root, "transmission.gears"), p.gears, p.gearCount);
+	setNumbers(member(root, "gearbox.gears"), p.gears, p.gearCount);
 	setNumbers(member(root, "sound.engine.cylinders"), p.sound.cylinderLevels, p.sound.cylinders);
 	Json& engine = member(root, "sound.engine");
 	member(engine, "type").type = Json::kString;
 	member(engine, "type").string = "synth"; // the only kind so far
 	std::rotate(engine.items.begin(), engine.items.end() - 1, engine.items.end()); // type first
-	Json& aids = member(root, "aids");
-	member(aids, "abs").type = Json::kString;
-	member(aids, "abs").string = kAidWords[p.absAid];
-	member(aids, "tractionControl").type = Json::kString;
-	member(aids, "tractionControl").string = kAidWords[p.tcAid];
-	std::rotate(aids.items.begin(), aids.items.end() - 2, aids.items.end()); // switches first
+	member(root, "aids.abs.mode").type = Json::kString;
+	member(root, "aids.abs.mode").string = kAidWords[p.absAid];
+	member(root, "aids.tractionControl.mode").type = Json::kString;
+	member(root, "aids.tractionControl.mode").string = kAidWords[p.tcAid];
 	Json& drivetrain = member(root, "drivetrain");
 	member(drivetrain, "type").type = Json::kString;
 	member(drivetrain, "type").string = p.partTime ? "partTime" : "permanent";
@@ -1673,9 +1700,9 @@ bool simSaveParams(const char* path)
 	member(drivetrain, "frontLocker").number = p.frontLocker;
 	member(drivetrain, "rearLocker").type = Json::kBool;
 	member(drivetrain, "rearLocker").number = p.rearLocker;
-	const auto brakes = std::find_if(root.items.begin(), root.items.end(), [](const Json& j) { return j.key == "brakes"; });
-	std::rotate(brakes, root.items.end() - 1, root.items.end()); // after the transmission
-	if (p.ecu) { // idle moves into it
+	if (!p.ecu)
+		std::erase_if(root.items, [](const Json& j) { return j.key == "ecu"; });
+	else { // idle moves into it
 		Json& engineBlock = member(root, "engine");
 		std::erase_if(engineBlock.items, [](const Json& j) { return j.key == "idleRpm"; });
 		Json& ecu = member(root, "ecu");
@@ -1717,12 +1744,21 @@ bool simSaveParams(const char* path)
 		}
 	}
 
-	FILE* f = std::fopen(path, "w");
-	if (!f)
-		return false;
-	writeJson(f, root, 0);
-	std::fputc('\n', f);
-	return std::fclose(f) == 0;
+	// The sound goes in sound.json next to it, the rest here.
+	const auto sound = std::find_if(root.items.begin(), root.items.end(), [](const Json& j) { return j.key == "sound"; });
+	Json soundRoot = std::move(*sound);
+	root.items.erase(sound);
+	const std::string soundPath = (std::filesystem::path(path).parent_path() / "sound.json").string();
+	for (auto [file, json] : {std::pair{path, &root}, {soundPath.c_str(), &soundRoot}}) {
+		FILE* f = std::fopen(file, "w");
+		if (!f)
+			return false;
+		writeJson(f, *json, 0);
+		std::fputc('\n', f);
+		if (std::fclose(f) != 0)
+			return false;
+	}
+	return true;
 }
 
 float simTerrainHeight(float x, float z)
