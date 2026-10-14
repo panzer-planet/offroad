@@ -580,8 +580,9 @@ static void dashboard(float t, bool autopilot, int headlights)
 	const ImVec2 tyreSize = ImGui::CalcTextSize(tyres);
 	dl->AddText(ImVec2(cx - tyreSize.x * 0.5f, origin.y + 18.0f + big + modeSize.y),
 		st.tyrePressure < simParams().nominalPressure - 0.1f ? IM_COL32(245, 165, 20, 255) : IM_COL32(150, 155, 165, 255), tyres);
-	// Water in the air intake, or a dry tank: it stalled and won't start until it's out, or fuelled (R).
-	if (const char* dead = st.flooded ? "ENGINE FLOODED" : st.fuel <= 0.0f ? "OUT OF FUEL" : nullptr) {
+	// Water in the air intake, or a dry tank: it stalled and won't start until it's out, or fuelled (R). Else
+	// off (stalled, or switched off): say how to start it.
+	if (const char* dead = st.flooded ? "ENGINE FLOODED" : st.fuel <= 0.0f ? "OUT OF FUEL" : !st.engineOn ? "ENGINE OFF - I TO START" : nullptr) {
 		const ImVec2 deadSize = ImGui::CalcTextSize(dead);
 		dl->AddText(ImVec2(cx - deadSize.x * 0.5f, origin.y + 20.0f + big + modeSize.y + tyreSize.y), IM_COL32(225, 45, 35, 255),
 			dead);
