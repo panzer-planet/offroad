@@ -1,0 +1,68 @@
+{
+  "engine": {
+    "type": "synth",
+    "firing": {
+      "minRpm": 300,
+      "jitter": 0.008,
+      "strikeJitter": 0.04,
+      "loadIdle": 0.3,
+      "loadThrottle": 0.7,
+      "revFrom": 750,
+      "revSpan": 3250,
+      "pilotKnock": 0.35,
+      "pilotLead": 0.001
+    },
+    "block": {
+      "hz": 50,
+      "hzPerRpm": 0.015,
+      "bandwidth": 30,
+      "thump": 1.2,
+      "harmonics": 0.03,
+      "rumble": 0.5,
+      "toneHz": 180,
+      "toneHzPerRpm": 0.35,
+      "toneHzThrottle": 400
+    },
+    "clatter": {
+      "knockDecay": 0.0015,
+      "lowHz": 1200,
+      "lowBandwidth": 600,
+      "highHz": 2400,
+      "highBandwidth": 1000,
+      "highLevel": 0.5,
+      "level": 0.8,
+      "revFade": 0.85,
+      "idle": 0.7,
+      "throttle": 0.3
+    },
+    "turbo": {
+      "fromRpm": 1300,
+      "spanRpm": 1700,
+      "spoolUp": 0.7,
+      "spoolDown": 1.8,
+      "whistleHz": 800,
+      "whistleHzBoost": 2200,
+      "whistle": 0.009,
+      "whooshHz": 1200,
+      "whoosh": 0.075
+    },
+    "exhaust": {
+      "blowDecay": 0.0013,
+      "blowLevel": 0.9,
+      "blowNoise": 0.2,
+      "pipeHz": 120,
+      "pipeLossHz": 900,
+      "pipeReflection": 0.25,
+      "silencerHz": 220,
+      "silencerHzPerRpm": 0.03,
+      "silencerHzThrottle": 150,
+      "tailDirect": 0.5,
+      "chamber": 0.01,
+      "chamberHz": 90,
+      "chamberBandwidth": 60,
+      "tailHighPassHz": 30,
+      "level": 0.3
+    },
+    "cylinders": [1, 0.96, 1.03, 0.98]
+  }
+}

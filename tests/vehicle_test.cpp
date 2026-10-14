@@ -311,7 +311,7 @@ int main()
 	simParams().mass = defaults.mass;
 	check(simParams() == defaults, "  ...everything else too (ecu block included)", 0.0f);
 	FILE* f = std::fopen(path, "w");
-	std::fputs("{ \"body\": { \"mass\": 99999 }, \"suspension\": { \"rideFrequency\": \"oops\" } }", f);
+	std::fputs("{ \"chassis\": { \"mass\": 99999 }, \"suspension\": { \"rideFrequency\": \"oops\" } }", f);
 	std::fclose(f);
 	simLoadParams(path);
 	check(simParams().mass == 3500.0f, "out-of-range mass clamped (kg)", simParams().mass);
@@ -320,6 +320,7 @@ int main()
 	check(!simParams().ecu && simPedalDemand(simParams(), 0.37f, false) == 0.37f && simParams().speedLimitKmh == 0.0f,
 		"no ecu block: mechanical, pedal straight through", simPedalDemand(simParams(), 0.37f, false));
 	std::remove(path);
+	std::remove("sound.json"); // simSaveParams' other half, next to it
 
 	// The vehicle file is the source of truth for tuning, and the code defaults mirror it: loaded over
 	// a zeroed struct, every number has to be in the file and equal the default.

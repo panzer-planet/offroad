@@ -62,10 +62,12 @@ static std::string s_recordMessage = "F2 saves the last 30 s to CSV";
 
 static const char* const kWheelNames[kNumWheels] = {"FL", "FR", "RL", "RR"};
 
+// The later of vehicle.json and the sound.json next to it.
 static std::filesystem::file_time_type paramsFileTime()
 {
 	std::error_code ec;
-	return std::filesystem::last_write_time(s_paramsPath, ec);
+	const auto sound = std::filesystem::last_write_time(std::filesystem::path(s_paramsPath).parent_path() / "sound.json", ec);
+	return std::max(std::filesystem::last_write_time(s_paramsPath, ec), sound);
 }
 
 // Loads over the defaults, so a key missing from this file doesn't keep another vehicle's value.
@@ -399,10 +401,10 @@ static void paramsWindow()
 			open = ImGui::CollapsingHeader(group.c_str());
 			if (open && group == "engine")
 				changed |= torqueCurveEditor();
-			if (open && group == "transmission") {
-				// The drivetrain section of the file: transfer type and the axle diff locks fitted.
+			if (open && group == "drivetrain") {
+				// Transfer type and the axle diff locks fitted.
 				int partTime = s_draft.partTime;
-				changed |= ImGui::Combo("drivetrain", &partTime, "permanent\0partTime\0");
+				changed |= ImGui::Combo("type", &partTime, "permanent\0partTime\0");
 				s_draft.partTime = partTime != 0;
 				changed |= ImGui::Checkbox("front locker", &s_draft.frontLocker);
 				ImGui::SameLine();
@@ -414,7 +416,7 @@ static void paramsWindow()
 					changed |= ImGui::Combo(label, &k, "none\0off\0on\0");
 					*aid = VehicleParams::Aid(k);
 				}
-			if (open && group == "transmission")
+			if (open && group == "gearbox")
 				for (int i = 0; i < s_draft.gearCount; ++i) { // falling, as the file wants
 					const float lower = i + 1 < s_draft.gearCount ? s_draft.gears[i + 1] + 0.01f : 0.3f;
 					const float upper = i > 0 ? s_draft.gears[i - 1] - 0.01f : 8.0f;

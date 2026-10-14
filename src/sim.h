@@ -87,7 +87,7 @@ struct BodyShape
 };
 
 // One vehicle, everything about it the physics needs: vehicles/<id>/vehicle.json (grouped, see
-// kParams for where each number lives). The defaults are the Land Rover Defender 110 Puma and mirror
+// kParams for where each number lives), and its engine sound from sound.json next to it. The defaults are the Land Rover Defender 110 Puma and mirror
 // vehicles/defender110/vehicle.json (a test checks). See PLAN.md; "verify" = unconfirmed.
 struct VehicleParams
 {
@@ -203,7 +203,7 @@ struct VehicleParams
 	// (owner's report: "far less effective in axle twisters", verify).
 	float tcMaxTorque = 900.0f;     // Nm a wheel at most
 	float tcRampTime = 0.7f;        // s from nothing to tcMaxTorque (and back, when the spin stops)
-	// Fitted or not, and on at the start: "on", "off" or "none" in the file (aids.abs, aids.tractionControl).
+	// Fitted or not, and on at the start: "on", "off" or "none" in the file (aids.abs.mode, aids.tractionControl.mode).
 	enum Aid : uint8_t { kAidNone, kAidOff, kAidOn };
 	Aid absAid = kAidOn, tcAid = kAidOn;
 	EngineSound sound;
@@ -232,7 +232,7 @@ struct VehicleParams
 // are read and written by hand in sim.cpp.
 struct ParamInfo
 {
-	const char* path;   // "engine.idleRpm": nested objects in the file
+	const char* path;   // "engine.idleRpm": nested objects in the file; "sound.*" is sound.json
 	size_t offset;      // of the float in VehicleParams
 	float min, max;     // file values are clamped to this, and it's the slider range
 	const char* legacy = nullptr; // its key in the old flat params/defender.json
@@ -245,14 +245,14 @@ inline float& paramRef(VehicleParams& p, const ParamInfo& info)
 
 #define VEHICLE_PARAM(path, field, min, max, ...) {path, offsetof(VehicleParams, field), min, max, __VA_ARGS__}
 inline constexpr ParamInfo kParams[] = {
-	VEHICLE_PARAM("body.mass", mass, 1500.0f, 3500.0f, "mass"),
-	VEHICLE_PARAM("body.frontWeightShare", frontWeightShare, 0.3f, 0.7f, "frontWeightShare"),
-	VEHICLE_PARAM("body.cogHeight", cogHeight, 0.5f, 1.4f, "cogHeight"),
-	VEHICLE_PARAM("body.dragArea", dragArea, 0.0f, 4.0f, "dragArea"),
-	VEHICLE_PARAM("body.wheelbase", wheelbase, 1.5f, 4.5f),
-	VEHICLE_PARAM("body.track", track, 1.0f, 2.2f),
-	VEHICLE_PARAM("body.frontAxleOffset", frontAxleOffset, -1.0f, 3.0f),
-	VEHICLE_PARAM("body.bodyCentreHeight", bodyCentreHeight, 0.6f, 2.5f),
+	VEHICLE_PARAM("chassis.mass", mass, 1500.0f, 3500.0f, "mass"),
+	VEHICLE_PARAM("chassis.frontWeightShare", frontWeightShare, 0.3f, 0.7f, "frontWeightShare"),
+	VEHICLE_PARAM("chassis.cogHeight", cogHeight, 0.5f, 1.4f, "cogHeight"),
+	VEHICLE_PARAM("chassis.dragArea", dragArea, 0.0f, 4.0f, "dragArea"),
+	VEHICLE_PARAM("dimensions.wheelbase", wheelbase, 1.5f, 4.5f),
+	VEHICLE_PARAM("dimensions.track", track, 1.0f, 2.2f),
+	VEHICLE_PARAM("dimensions.frontAxleOffset", frontAxleOffset, -1.0f, 3.0f),
+	VEHICLE_PARAM("dimensions.bodyCentreHeight", bodyCentreHeight, 0.6f, 2.5f),
 	VEHICLE_PARAM("suspension.rideFrequency", rideFrequency, 0.6f, 3.0f, "rideFrequency"),
 	VEHICLE_PARAM("suspension.dampingRatio", dampingRatio, 0.05f, 1.5f, "dampingRatio"),
 	VEHICLE_PARAM("suspension.coilSpacing", coilSpacing, 0.3f, 2.0f),
@@ -262,54 +262,54 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("suspension.rear.bump", rearBump, 0.02f, 0.2f, "rearBump"),
 	VEHICLE_PARAM("suspension.rear.droop", rearDroop, 0.02f, 0.25f, "rearDroop"),
 	VEHICLE_PARAM("suspension.rear.antiRoll", rearAntiRoll, 0.0f, 80000.0f, "rearAntiRoll"),
-	VEHICLE_PARAM("suspension.axleMass", axleMass, 80.0f, 300.0f, "axleMass"),
-	VEHICLE_PARAM("suspension.stopRate", stopRate, 10000.0f, 2000000.0f),
-	VEHICLE_PARAM("suspension.stopRamp", stopRamp, 0.001f, 0.1f),
-	VEHICLE_PARAM("suspension.stopDamping", stopDamping, 0.0f, 50000.0f),
+	VEHICLE_PARAM("suspension.bumpStops.rate", stopRate, 10000.0f, 2000000.0f),
+	VEHICLE_PARAM("suspension.bumpStops.ramp", stopRamp, 0.001f, 0.1f),
+	VEHICLE_PARAM("suspension.bumpStops.damping", stopDamping, 0.0f, 50000.0f),
+	VEHICLE_PARAM("suspension.axle.mass", axleMass, 80.0f, 300.0f, "axleMass"),
 	VEHICLE_PARAM("tyres.radius", wheelRadius, 0.25f, 0.6f),
 	VEHICLE_PARAM("tyres.width", wheelWidth, 0.1f, 0.45f),
-	VEHICLE_PARAM("tyres.stiffness", tyreStiffness, 80000.0f, 600000.0f, "tyreStiffness"),
-	VEHICLE_PARAM("tyres.relaxationLength", relaxationLength, 0.05f, 1.0f, "relaxationLength"),
 	VEHICLE_PARAM("tyres.wheelInertia", wheelInertia, 0.5f, 15.0f, "wheelInertia"),
 	VEHICLE_PARAM("tyres.nominalPressure", nominalPressure, 0.8f, 3.5f),
-	VEHICLE_PARAM("tyres.dirtMu", surfaceMu, 0.05f, 1.5f, "surfaceMu"),
-	VEHICLE_PARAM("tyres.bx", bx, 1.0f, 30.0f),
-	VEHICLE_PARAM("tyres.cx", cx, 1.0f, 2.0f),
-	VEHICLE_PARAM("tyres.by", by, 1.0f, 30.0f),
-	VEHICLE_PARAM("tyres.cy", cy, 1.0f, 2.0f),
-	VEHICLE_PARAM("tyres.maxSlip", maxSlip, 0.1f, 3.0f),
-	VEHICLE_PARAM("tyres.lowSpeed", lowSpeed, 0.1f, 10.0f),
-	VEHICLE_PARAM("tyres.lowSpeedDamping", lowSpeedDamping, 0.0f, 2.0f),
-	VEHICLE_PARAM("tyres.verticalDamping", verticalDamping, 0.0f, 10000.0f),
+	VEHICLE_PARAM("tyres.carcass.stiffness", tyreStiffness, 80000.0f, 600000.0f, "tyreStiffness"),
+	VEHICLE_PARAM("tyres.carcass.verticalDamping", verticalDamping, 0.0f, 10000.0f),
+	VEHICLE_PARAM("tyres.carcass.relaxationLength", relaxationLength, 0.05f, 1.0f, "relaxationLength"),
+	VEHICLE_PARAM("tyres.grip.dirtMu", surfaceMu, 0.05f, 1.5f, "surfaceMu"),
+	VEHICLE_PARAM("tyres.grip.maxSlip", maxSlip, 0.1f, 3.0f),
+	VEHICLE_PARAM("tyres.grip.longitudinal.b", bx, 1.0f, 30.0f),
+	VEHICLE_PARAM("tyres.grip.longitudinal.c", cx, 1.0f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.lateral.b", by, 1.0f, 30.0f),
+	VEHICLE_PARAM("tyres.grip.lateral.c", cy, 1.0f, 2.0f),
+	VEHICLE_PARAM("tyres.lowSpeed.speed", lowSpeed, 0.1f, 10.0f),
+	VEHICLE_PARAM("tyres.lowSpeed.damping", lowSpeedDamping, 0.0f, 2.0f),
 	VEHICLE_PARAM("steering.maxSteer", maxSteer, 10.0f, 50.0f, "maxSteer"),
+	VEHICLE_PARAM("engine.displacement", displacement, 0.5f, 10.0f),
 	VEHICLE_PARAM("engine.peakTorque", maxTorque, 50.0f, 1000.0f, "maxTorque"),
 	VEHICLE_PARAM("engine.idleRpm", idleRpm, 400.0f, 1500.0f),
 	VEHICLE_PARAM("engine.cutRpm", cutRpm, 2000.0f, 9000.0f),
 	VEHICLE_PARAM("engine.inertia", engineInertia, 0.05f, 2.0f, "engineInertia"),
 	VEHICLE_PARAM("engine.motoringDrag", motoringDrag, 0.0f, 1.0f),
-	VEHICLE_PARAM("engine.boostTorque", boostTorque, 0.0f, 0.9f),
-	VEHICLE_PARAM("engine.fullBoostRpm", fullBoostRpm, 500.0f, 6000.0f),
+	VEHICLE_PARAM("engine.turbo.boostTorque", boostTorque, 0.0f, 0.9f),
+	VEHICLE_PARAM("engine.turbo.fullBoostRpm", fullBoostRpm, 500.0f, 6000.0f),
 	VEHICLE_PARAM("engine.intakeHeight", intakeHeight, 0.3f, 3.0f),
-	VEHICLE_PARAM("engine.fuelTank", fuelTank, 1.0f, 500.0f),
-	VEHICLE_PARAM("engine.displacement", displacement, 0.5f, 10.0f),
-	VEHICLE_PARAM("transmission.reverse", reverse, 1.0f, 10.0f),
-	VEHICLE_PARAM("transmission.axleRatio", axleRatio, 2.5f, 6.0f, "axleRatio"),
-	VEHICLE_PARAM("transmission.transferHigh", transferHigh, 0.8f, 2.0f, "transferHigh"),
-	VEHICLE_PARAM("transmission.transferLow", transferLow, 1.5f, 5.0f, "transferLow"),
-	VEHICLE_PARAM("transmission.clutchCapacity", clutchCapacity, 1.0f, 4.0f),
-	VEHICLE_PARAM("transmission.efficiency", efficiency, 0.5f, 1.0f),
-	VEHICLE_PARAM("transmission.shiftTime", shiftTime, 0.0f, 1.5f),
-	VEHICLE_PARAM("transmission.shiftUpRpm", shiftUpRpm, 1500.0f, 8000.0f, "shiftUpRpm"),
-	VEHICLE_PARAM("transmission.shiftDownRpm", shiftDownRpm, 800.0f, 5000.0f, "shiftDownRpm"),
+	VEHICLE_PARAM("fuel.tank", fuelTank, 1.0f, 500.0f),
+	VEHICLE_PARAM("gearbox.reverse", reverse, 1.0f, 10.0f),
+	VEHICLE_PARAM("gearbox.clutchCapacity", clutchCapacity, 1.0f, 4.0f),
+	VEHICLE_PARAM("gearbox.shiftTime", shiftTime, 0.0f, 1.5f),
+	VEHICLE_PARAM("gearbox.shiftUpRpm", shiftUpRpm, 1500.0f, 8000.0f, "shiftUpRpm"),
+	VEHICLE_PARAM("gearbox.shiftDownRpm", shiftDownRpm, 800.0f, 5000.0f, "shiftDownRpm"),
+	VEHICLE_PARAM("drivetrain.efficiency", efficiency, 0.5f, 1.0f),
+	VEHICLE_PARAM("drivetrain.transferHigh", transferHigh, 0.8f, 2.0f, "transferHigh"),
+	VEHICLE_PARAM("drivetrain.transferLow", transferLow, 1.5f, 5.0f, "transferLow"),
+	VEHICLE_PARAM("drivetrain.axleRatio", axleRatio, 2.5f, 6.0f, "axleRatio"),
 	VEHICLE_PARAM("brakes.front", frontBrakeTorque, 0.0f, 6000.0f, "frontBrakeTorque"),
 	VEHICLE_PARAM("brakes.rear", rearBrakeTorque, 0.0f, 6000.0f, "rearBrakeTorque"),
 	VEHICLE_PARAM("brakes.handBrake", handBrakeTorque, 0.0f, 3000.0f, "handBrakeTorque"),
-	VEHICLE_PARAM("aids.absSlip", absSlip, 0.02f, 0.5f),
-	VEHICLE_PARAM("aids.absMinSpeed", absMinSpeed, 0.0f, 10.0f),
-	VEHICLE_PARAM("aids.tcSlip", tcSlip, 0.0f, 1.0f),
-	VEHICLE_PARAM("aids.tcMinSlip", tcMinSlip, 0.0f, 3.0f),
-	VEHICLE_PARAM("aids.tcMaxTorque", tcMaxTorque, 0.0f, 6000.0f),
-	VEHICLE_PARAM("aids.tcRampTime", tcRampTime, 0.01f, 3.0f),
+	VEHICLE_PARAM("aids.abs.slip", absSlip, 0.02f, 0.5f),
+	VEHICLE_PARAM("aids.abs.minSpeed", absMinSpeed, 0.0f, 10.0f),
+	VEHICLE_PARAM("aids.tractionControl.slip", tcSlip, 0.0f, 1.0f),
+	VEHICLE_PARAM("aids.tractionControl.minSlip", tcMinSlip, 0.0f, 3.0f),
+	VEHICLE_PARAM("aids.tractionControl.maxTorque", tcMaxTorque, 0.0f, 6000.0f),
+	VEHICLE_PARAM("aids.tractionControl.rampTime", tcRampTime, 0.01f, 3.0f),
 	VEHICLE_PARAM("sound.engine.firing.minRpm", sound.minRpm, 0.0f, 1000.0f),
 	VEHICLE_PARAM("sound.engine.firing.jitter", sound.fireJitter, 0.0f, 0.1f),
 	VEHICLE_PARAM("sound.engine.firing.strikeJitter", sound.strikeJitter, 0.0f, 0.5f),
@@ -398,7 +398,7 @@ void simToggleCentreDiffLock();
 void simToggleRearLocker();
 void simToggleFrontLocker();
 // Manual: simShift picks R/N/1-6 and "reverse" on the pedals brakes. Auto: the box shifts itself.
-// ABS and traction control as the vehicle file has them (aids.abs, aids.tractionControl); unfitted
+// ABS and traction control as the vehicle file has them (aids.abs.mode, aids.tractionControl.mode); unfitted
 // ones can't be switched on.
 void simToggleAbs();
 void simToggleTractionControl();
@@ -446,7 +446,8 @@ float simPedalDemand(const VehicleParams& p, float pedal, bool lowRange);
 // Edit freely, then simApplyParams() rebuilds the truck with them where it stands.
 VehicleParams& simParams();
 void simApplyParams();
-// A vehicle file (grouped JSON; the old flat params file too). Missing keys keep their current value,
+// A vehicle file (grouped JSON; the old flat params file too) and the sound.json next to it, if there is
+// one; saving writes both. Missing keys keep their current value,
 // out-of-range values are clamped and unknown keys warned about; the "ecu" block is all or nothing
 // (without it the engine is mechanical). False if unreadable.
 bool simLoadParams(const char* path);
