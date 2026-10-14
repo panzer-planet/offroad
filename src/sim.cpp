@@ -426,6 +426,8 @@ Surface simSurfaceAt(float x, float z)
 
 // Fraction of peak grip at this slip. Past the peak, a tyre on firm ground slides on its rubber and
 // grip falls away with the curve; on loose ground it ploughs a wedge of soil, so `drop` scales that fall.
+constexpr float kLoadSensitivity = 0.1f; // ponytail: one for all tyres; per tyre in vehicle.json when they differ
+
 static float magicFormula(float slip, float b, float c, float drop)
 {
 	const float x = c * std::atan(b * slip);
@@ -491,6 +493,11 @@ static float tyreForces(int i)
 	float mu = w.surface == kDirt ? p.surfaceMu : ground.mu;
 	if (w.surface == kRock)
 		mu *= 1.0f + 0.25f * std::max(0.0f, 1.0f - inflation); // aired down, the tread wraps over edges
+	// Load sensitivity: a tyre pressed harder grips less per newton (~10 % less at twice its share of the
+	// weight), so the outside pair in a hard turn gives less than mu x their load and the truck slides
+	// before it tips. Without it the 110 rolled from a flick of the wheel at 40 km/h on tarmac.
+	const float fz0 = 0.25f * p.mass * 9.81f;
+	mu *= std::clamp(1.0f - kLoadSensitivity * (fz / fz0 - 1.0f), 0.6f, 1.0f); // no gain unloaded: it carried the TC creep over the twister
 	const float peak = mu * s_grip[i] * fz;
 	float fx = 0.0f, fy = 0.0f;
 	if (slip > 1e-6f) {

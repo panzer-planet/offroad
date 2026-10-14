@@ -72,7 +72,7 @@ inline constexpr SurfaceInfo kSurfaces[kSurfaceCount] = {
 	{"gravel", 0.6f, 0.6f, 0.04f, 3.0e6f, 0xff80919a},
 	{"mud", 0.3f, 0.3f, 0.05f, 7.0e5f, 0xff283a4a},
 	{"sand", 0.55f, 0.3f, 0.04f, 6.0e5f, 0xff8cc4d8},
-	{"tarmac", 1.0f, 1.0f, 0.012f, 0.0f, 0xff4a4a4a}, // dry asphalt, an A/T tyre's peak (verify)
+	{"tarmac", 0.9f, 1.0f, 0.012f, 0.0f, 0xff4a4a4a}, // dry asphalt, an A/T tyre's peak (~0.75 g steady on a 110 with load sensitivity)
 };
 
 // One box of the chassis collider, in the body frame: origin bodyCentreHeight above the ground at

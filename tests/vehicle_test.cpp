@@ -635,6 +635,27 @@ int main()
 	const float rollPerG = sumRoll / (sumAy / 9.81f);
 	check(rollPerG > 6.0f && rollPerG < 12.0f, "body roll gradient (deg/g)", rollPerG);
 
+	// A flick of the wheel at 40 km/h on tarmac (full lock one way, then the other, at the gamepad's
+	// steering rate) slides the 110 rather than rolling it: tyre load sensitivity keeps it under ~0.8 g.
+	simOverrideSurface(kTarmac);
+	simPlace(0.0f, -150.0f, 0.0f);
+	run(1.0f, {});
+	DriverInput flick;
+	flick.forward = 1.0f;
+	for (int i = 0; i < 30000 && simStatus().speedKmh < 40.0f; ++i)
+		simStep(flick);
+	flick.forward = 0.0f;
+	float minUp = 1.0f;
+	for (int i = 0; i < 4000; ++i) {
+		const float target = i * kSimStep < 0.8f ? 1.0f : -1.0f;
+		flick.steer += std::clamp(target - flick.steer, -1.7f * kSimStep, 1.7f * kSimStep);
+		simStep(flick);
+		simBodyTransform(m);
+		minUp = std::min(minUp, m[5]);
+	}
+	simOverrideSurface(-1);
+	check(minUp > 0.9f, "tarmac flick at 40 km/h: stays upright (up.y)", minUp);
+
 	// Surfaces and tyre pressure (M5 done-when): the same ~15 degree slope, low range, centre locked,
 	// flat out for 12 s. Easy on rock, hopeless in mud, and in sand airing down gets you much further.
 	float surfaceX = 0, surfaceErr = 90;
@@ -932,13 +953,13 @@ int main()
 		check(false, "Sani map present (tools/import_dem.py)", 0.0f);
 	}
 
-	// The Cape Peninsula, 64 km: the spawn in the Cape Point reserve is ~31 km from the centre. Physics in
+	// The Cape Peninsula, 64 km: the spawn on the N1 is ~23 km from the centre. Physics in
 	// doubles (JPH_DOUBLE_PRECISION) must behave there as at the origin: parked, no jitter or creep, loads
 	// summing to the weight, a replay bit-identical; the tile seams exact; LOD covering the bigger tree.
 	if (worldLoad("cape", OFFROAD_MAP_DIR)) {
 		const MapInfo& map = worldMap();
 		check(map.size == 65536.0f && worldLevels() == 10 && map.sea, "cape: 64 km, 10 levels, sea", float(worldLevels()));
-		check(worldHeight(map.spawnX, map.spawnZ) > map.seaLevel + 50.0f, "cape: spawn on land (m above sea)",
+		check(worldHeight(map.spawnX, map.spawnZ) > map.seaLevel + 5.0f, "cape: spawn on land (m above sea)",
 			worldHeight(map.spawnX, map.spawnZ) - map.seaLevel);
 		{ // places.json (tools/import_places.py): OSM's points land where import_dem.py's projection puts
 			// the lighthouse and the town, on land
