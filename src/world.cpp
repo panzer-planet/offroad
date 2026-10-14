@@ -116,6 +116,54 @@ namespace
 	// Wavelength and amplitude per octave: ~0.3 m lumps at 30 m down to 4 cm pebbles at 2 m.
 	constexpr float kOctaves[][2] = {{32.0f, 0.35f}, {16.0f, 0.2f}, {8.0f, 0.12f}, {4.0f, 0.07f}, {2.0f, 0.04f}};
 	constexpr float kNoiseMargin = 1.0f; // m: more than the octaves can add up to
+
+	// ---- micro relief: the ditches and hummocks that make the veld a 30 km/h place ----
+	// Shaped, not more smooth noise: smooth octaves only make swells you float over. Everything is at
+	// least ~1.5 m across, since the physics samples every 1 m (and level 0 of the terrain the same).
+	// Up to kMicroMax m either way (the hummocks take the highest, not the sum, so overlaps stay bounded).
+	constexpr float kMicroMax = 0.45f;
+
+	float microRelief(float x, float z)
+	{
+		// Gullies: the zero line of a 48 m noise, so they meander and never end in a wall. |n| over its
+		// gradient is the distance to that line in m; 3-6 m wide, 0.12-0.3 m deep, in stretches that a
+		// third noise switches on, so it's a few gullies a hectare, not a maze. Most samples stop at |n|:
+		// the noise changes at most 3 / 48 a m each way (0.09 a m), so past 0.5 the line is over 5.5 m away.
+		float gully = 0.0f, clear = 1.0f; // clear: no hummocks in a gully or on its lip (a wall to hit)
+		const float n = valueNoise(x / 48.0f, z / 48.0f, 36);
+		if (std::abs(n) < 0.5f) {
+			const float gx = valueNoise((x + 0.5f) / 48.0f, z / 48.0f, 36) - valueNoise((x - 0.5f) / 48.0f, z / 48.0f, 36);
+			const float gz = valueNoise(x / 48.0f, (z + 0.5f) / 48.0f, 36) - valueNoise(x / 48.0f, (z - 0.5f) / 48.0f, 36);
+			const float half = 1.5f + 1.5f * (0.5f + 0.5f * valueNoise(x / 20.0f, z / 20.0f, 37));
+			const float t = std::abs(n) / std::max(std::sqrt(gx * gx + gz * gz), 1e-4f) / half;
+			if (t < 1.8f) {
+				const float stretch = smoothstep(0.25f, 0.5f, valueNoise(x / 40.0f, z / 40.0f, 38));
+				gully = -(0.12f + 0.18f * stretch) * stretch * (1.0f - smoothstep(0.0f, 1.0f, t));
+				clear = 1.0f - stretch * (1.0f - smoothstep(1.0f, 1.8f, t));
+			}
+		}
+		// Hummocks, Worley style: each 7 m cell may hold one (a termite mound, a bush's clump of earth),
+		// 2-4 m across and 0.1-0.4 m high, sparser where a broad noise says so.
+		constexpr float kCell = 7.0f;
+		const int cx = int(std::floor(x / kCell)), cz = int(std::floor(z / kCell));
+		const float share = 0.2f + 0.25f * valueNoise(x / 60.0f, z / 60.0f, 31); // -0.05..0.45 of cells
+		float hump = 0.0f;
+		for (int j = -1; j <= 1 && clear > 0.0f; ++j)
+			for (int i = -1; i <= 1; ++i) {
+				const int ix = cx + i, iz = cz + j;
+				if (0.5f + 0.5f * lattice(ix, iz, 32) > share)
+					continue;
+				const float px = (float(ix) + 0.5f + 0.4f * lattice(ix, iz, 33)) * kCell, pz = (float(iz) + 0.5f + 0.4f * lattice(ix, iz, 34)) * kCell;
+				const float size = 0.5f + 0.5f * lattice(ix, iz, 35); // 0..1, the big ones tall too
+				const float r = 1.0f + size, d2 = (x - px) * (x - px) + (z - pz) * (z - pz);
+				if (d2 < r * r) {
+					const float t = 1.0f - d2 / (r * r);
+					hump = std::max(hump, (0.1f + 0.3f * size) * t * t);
+				}
+			}
+		// And a few cm of chop at 3 m, the shortest the 1 m samples carry without aliasing.
+		return clear * hump + gully + 0.05f * valueNoise(x / 3.0f, z / 3.0f, 39);
+	}
 }
 
 // ---- proving: flat compacted gravel plus the terrain features of assets/maps/proving/obstacles.json
@@ -255,6 +303,7 @@ namespace
 		float h = 0.0f;     // the roads' height here, blended by nearness (a junction, a hairpin's two legs)
 		float noise = 0.0f; // and their noise share, the same way
 		float cover = 0.0f; // worldRoad's
+		float edge = FLT_MAX; // m past the nearest road's edge, when carving (FLT_MAX past kBatterMax)
 		Surface surface = kDirt;
 		RoadPoint at;       // and the nearest road's frame
 	};
@@ -293,6 +342,8 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 		const float ex = px - t * s.dx, ez = pz - t * s.dz, d2 = ex * ex + ez * ez;
 		if (d2 >= (s.half + kBatterMax) * (s.half + kBatterMax))
 			continue;
+		if (ground)
+			r.edge = std::min(r.edge, std::sqrt(d2) - s.half);
 		// Past the widest batter its profile's range allows here (smooth curves' dense arcs put many in reach).
 		const float most = ground ? s.half + std::min(std::max(2.25f * std::max(s.hi - *ground, *ground - s.lo) + 1.0f, 1.5f * spacing), kBatterMax) : FLT_MAX;
 		if (d2 >= most * most)
@@ -678,11 +729,17 @@ float worldHeight(float x, float z, float spacing)
 		noise += rough * kOctaves[o][1] * valueNoise(x / wavelength, z / wavelength, o + 1);
 	}
 	// Roads: flattened to their profile, faded out on the coarse LODs (64 m on, where the DEM is the detail).
-	if (spacing < 64.0f) {
-		const RoadSample r = roadSample(x, z, spacing, &ground);
-		if (r.w > 0.0f)
-			return ground + noise + r.w * (1.0f - smoothstep(16.0f, 64.0f, spacing)) * (r.h + r.noise * noise - ground - noise);
+	const RoadSample r = spacing < 64.0f ? roadSample(x, z, spacing, &ground) : RoadSample{};
+	// Micro relief at 1 m only (physics, level 0, the scenery on it); the coarser levels geomorph it out
+	// with distance. None on the roads, faded in from 2 to 8 m past the edge so the verges stay drivable;
+	// stronger on the slopes, gentler on the dead flat (fields, sand flats) and gone on the beach sand.
+	if (spacing <= 1.0f && s_map.roughness > 0.0f && r.edge > 2.0f) {
+		const float shore = s_map.sea ? smoothstep(3.0f, 8.0f, bilinear(s_dem, x, z) - s_map.seaLevel) : 1.0f;
+		noise += s_map.roughness * smoothstep(2.0f, 8.0f, r.edge) * shore * (0.8f + 0.4f * smoothstep(0.0f, 0.25f, bilinear(s_demSlope, x, z)))
+			* microRelief(x, z);
 	}
+	if (r.w > 0.0f)
+		return ground + noise + r.w * (1.0f - smoothstep(16.0f, 64.0f, spacing)) * (r.h + r.noise * noise - ground - noise);
 	return ground + noise;
 }
 
@@ -915,8 +972,9 @@ static void buildBounds()
 						hi = std::max(hi, h);
 					}
 			}
-			s_boundsLo[0][size_t(iz) * n0 + ix] = lo - kNoiseMargin;
-			s_boundsHi[0][size_t(iz) * n0 + ix] = hi + kNoiseMargin;
+			const float margin = kNoiseMargin + (s_map.real ? 1.2f * kMicroMax * s_map.roughness : 0.0f);
+			s_boundsLo[0][size_t(iz) * n0 + ix] = lo - margin;
+			s_boundsHi[0][size_t(iz) * n0 + ix] = hi + margin;
 		}
 	}
 	for (int level = 1; level <= s_levels; ++level) {
@@ -1035,6 +1093,7 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.rock[3] = meta["strata"].num(0.0f);
 	s_map.clouds = std::clamp(meta["clouds"].num(0.35f), 0.0f, 1.0f);
 	s_map.cloudBase = meta["cloudBase"].num(1500.0f);
+	s_map.roughness = std::clamp(meta["roughness"].num(1.0f), 0.0f, 2.0f);
 	if (std::ifstream file{dir + "roads.json"}) { // tools/import_roads.py: the format is described there
 		std::stringstream text;
 		text << file.rdbuf();
