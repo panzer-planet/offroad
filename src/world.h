@@ -38,7 +38,9 @@ struct Place
 };
 // The road network from assets/maps/<name>/roads.json (tools/import_roads.py, OpenStreetMap; the format is
 // described there): graph nodes at junctions and way ends, edges between them carrying the polyline (both
-// ends included, a oneway runs a -> b) and its way's attributes, and the junction controls on them.
+// ends included, a oneway runs a -> b) and its way's attributes, and the junction controls on them. The
+// polylines are smooth curves (world.cpp smoothRoads: OSM's corners rounded into arcs at load), and a node
+// where just two edges meet sits on its arc, up to a road's half width from OSM's point.
 struct RoadWay
 {
 	std::string ref, name, highway; // ref "N2" or "M65;R44"; highway the OSM class ("primary", "motorway_link")

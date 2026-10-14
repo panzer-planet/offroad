@@ -941,6 +941,31 @@ static void buildRoadChains()
 		for (size_t k = 0; k < r.edges[i].xz.size(); k += 2)
 			chain.xz.emplace_back(r.edges[i].xz[k], r.edges[i].xz[k + 1]);
 		chain.xz.insert(chain.xz.end(), ends[0].begin(), ends[0].end());
+		// The smooth curves' arcs (world.cpp smoothRoads) thinned to 1 m (Douglas-Peucker), a quarter pixel at the
+		// closest zoom: the maps walk every point in view each frame.
+		std::vector<bool> keep(chain.xz.size(), false);
+		keep.front() = keep.back() = true;
+		std::vector<std::pair<size_t, size_t>> open{{0, chain.xz.size() - 1}};
+		while (!open.empty()) {
+			const auto [i, j] = open.back();
+			open.pop_back();
+			const ImVec2 a = chain.xz[i], d(chain.xz[j].x - a.x, chain.xz[j].y - a.y);
+			const float length = std::max(std::hypot(d.x, d.y), 1e-3f);
+			size_t far = 0;
+			float most = 1.0f;
+			for (size_t k = i + 1; k < j; ++k)
+				if (const float off = std::abs(d.x * (chain.xz[k].y - a.y) - d.y * (chain.xz[k].x - a.x)) / length; off > most)
+					most = off, far = k;
+			if (far) {
+				keep[far] = true;
+				open.insert(open.end(), {{i, far}, {far, j}});
+			}
+		}
+		size_t kept = 0;
+		for (size_t k = 0; k < chain.xz.size(); ++k)
+			if (keep[k])
+				chain.xz[kept++] = chain.xz[k];
+		chain.xz.resize(kept);
 		chain.box = ImVec4(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
 		for (const ImVec2& p : chain.xz)
 			chain.box = ImVec4(std::min(chain.box.x, p.x), std::min(chain.box.y, p.y), std::max(chain.box.z, p.x), std::max(chain.box.w, p.y));

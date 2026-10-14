@@ -246,6 +246,7 @@ namespace
 	{
 		float ax, az, dx, dz, invLen2, s0, len; // start, direction x length, where it starts along the edge
 		float lo, hi;                           // its profile's range, for the node bounds
+		float half;                             // its road's (RoadShape::half), so most segments are ruled out here
 		int edge;
 	};
 	struct RoadSample
@@ -287,12 +288,16 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 	float total = 0.0f;
 	for (uint32_t k = 0; k < n; ++k) {
 		const RoadSeg& s = s_segs[ids[k]];
-		const RoadShape& e = s_shapes[size_t(s.edge)];
 		const float px = x - s.ax, pz = z - s.az;
 		const float t = std::clamp((px * s.dx + pz * s.dz) * s.invLen2, 0.0f, 1.0f);
 		const float ex = px - t * s.dx, ez = pz - t * s.dz, d2 = ex * ex + ez * ez;
-		if (d2 >= (e.half + kBatterMax) * (e.half + kBatterMax))
+		if (d2 >= (s.half + kBatterMax) * (s.half + kBatterMax))
 			continue;
+		// Past the widest batter its profile's range allows here (smooth curves' dense arcs put many in reach).
+		const float most = ground ? s.half + std::min(std::max(2.25f * std::max(s.hi - *ground, *ground - s.lo) + 1.0f, 1.5f * spacing), kBatterMax) : FLT_MAX;
+		if (d2 >= most * most)
+			continue;
+		const RoadShape& e = s_shapes[size_t(s.edge)];
 		const float d = std::sqrt(d2);
 		if (!ground) {
 			const float cover = std::clamp((e.half + 0.5f * spacing - d) / spacing, 0.0f, 1.0f) * std::min(1.0f, 2.0f * e.half / spacing);
@@ -340,16 +345,152 @@ static std::vector<float> envelope(std::vector<float> v, float rise, bool over)
 	return v;
 }
 
+// m either side of the centreline that is flat road (lanes and shoulders). Widths: SA lanes ~3.5 m, freeway
+// shoulders ~2.5 m, other roads ~1 m; gravel ~2.75 m a lane. ponytail: by class and lanes only; OSM width
+// tags when a road looks wrong.
+static float roadHalf(const RoadWay& way)
+{
+	const bool paved = way.surface == RoadWay::kPaved;
+	const bool major = way.highway.starts_with("motorway") || way.highway.starts_with("trunk");
+	const int lanes = way.lanes > 0 ? way.lanes : way.oneway ? 1 : 2;
+	return 0.5f * float(lanes) * (paved ? 3.5f : 2.75f) + (paved ? (major ? 2.5f : 1.0f) : 0.5f);
+}
+
+// Smooth curves: OSM's polylines turn only at their vertices, so every bend was a chain of corners (in the
+// edges, the lines and the carving). At load each corner becomes a circular arc tangent to both of its
+// segments (constant curvature, as roads are laid out, and what a follower wants), so everything that uses
+// the edges' polylines (carving, surface, the markings' frame along the curve, the maps) sees one smooth
+// centreline. The arc rounding p between a (before) and b (after), appended to out from its start on a-p to
+// its end on p-b, ~10 cm chord error (in an even number of pieces if middle: then the middle is a sample);
+// just p where it doesn't turn. Its tangent length is at most share x each segment (the corners at a
+// segment's two ends split it) and keeps the arc within maxOff of p (a turn of a, tangent t: t tan(a / 4)),
+// so a hairpin stays about as tight as OSM draws it.
+static void roundCorner(const float* a, const float* p, const float* b, float shareA, float shareB, float maxOff, bool middle, std::vector<float>& out)
+{
+	const float ux = p[0] - a[0], uz = p[1] - a[1], vx = b[0] - p[0], vz = b[1] - p[1];
+	const float la = std::hypot(ux, uz), lb = std::hypot(vx, vz);
+	const float turn = std::atan2(ux * vz - uz * vx, ux * vx + uz * vz), angle = std::abs(turn);
+	if (la < 1e-3f || lb < 1e-3f || angle < 1e-5f || angle > 3.1f) {
+		out.insert(out.end(), {p[0], p[1]});
+		return;
+	}
+	const float t = std::min({shareA * la, shareB * lb, maxOff / std::tan(0.25f * angle)});
+	const float r = t / std::tan(0.5f * angle);
+	const float piece = std::sqrt(0.8f / r); // the angle a 10 cm chord error allows: 2 acos(1 - 0.1 / r), float-safe
+	const int n = middle ? 2 * std::max(1, int(std::ceil(0.5f * angle / piece))) : std::max(1, int(std::ceil(angle / piece)));
+	const float sx = p[0] - ux / la * t, sz = p[1] - uz / la * t;
+	// The start, from the centre (r to the right of a turn to the left), turned about the centre: relative to the
+	// start, as r reaches ~10^8 m on a 4 km straight's slightest kink.
+	const float side = turn > 0.0f ? r : -r, ox = uz / la * side, oz = -ux / la * side;
+	for (int i = 0; i <= n; ++i) {
+		const float a = turn * float(i) / float(n), s = std::sin(a), c1 = -2.0f * std::sin(0.5f * a) * std::sin(0.5f * a); // cos - 1
+		out.insert(out.end(), {sx + ox * c1 - oz * s, sz + ox * s + oz * c1});
+	}
+}
+
+// Rounds every edge's corners (roundCorner). A node where exactly two edge ends meet (an attribute change,
+// a ring's start) is rounded like any vertex, so the curve flows through it: it moves to its arc's middle,
+// which both edges then end on. Junctions (3+), dead ends and map-edge cuts keep their point, and each edge
+// leaves them on its own tangent.
+static void smoothRoads()
+{
+	std::vector<RoadEdge>& edges = s_roads.edges;
+	const size_t nodes = s_roads.nodes.size() / 2;
+	std::vector<std::array<int, 2>> ends(nodes, {-1, -1}); // a node's first two edge ends: edge x 2, + 1 for a b end
+	std::vector<int> degree(nodes, 0);
+	for (size_t k = 0; k < edges.size(); ++k)
+		for (const int end : {0, 1}) {
+			const size_t node = size_t(end ? edges[k].b : edges[k].a);
+			if (degree[node] < 2)
+				ends[node][size_t(degree[node])] = 2 * int(k) + end;
+			++degree[node];
+		}
+	auto rounded = [&](int node) { return degree[size_t(node)] == 2; };
+	// The point beside an edge end on its edge, and its share of the segment between them.
+	auto beside = [&](int end) {
+		const std::vector<float>& xz = edges[size_t(end / 2)].xz;
+		return end & 1 ? &xz[xz.size() - 4] : &xz[2];
+	};
+	auto share = [&](int end) {
+		const RoadEdge& e = edges[size_t(end / 2)];
+		return e.xz.size() > 4 || rounded(end & 1 ? e.a : e.b) ? 0.5f : 1.0f;
+	};
+	std::vector<std::vector<float>> arcs(nodes); // per rounded node, from its first end's side to its second's
+	for (size_t node = 0; node < nodes; ++node)
+		if (rounded(int(node))) {
+			const int e0 = ends[node][0], e1 = ends[node][1];
+			const float off = std::min(roadHalf(s_roads.ways[size_t(edges[size_t(e0 / 2)].way)]), roadHalf(s_roads.ways[size_t(edges[size_t(e1 / 2)].way)]));
+			roundCorner(beside(e0), &s_roads.nodes[2 * node], beside(e1), share(e0), share(e1), off, true, arcs[node]);
+		}
+	std::vector<float> xz, corner;
+	auto add = [&](float x, float z) { // a point ~on the last one replaces it (an arc's end meeting the next's start), the first stays
+		if (xz.size() >= 2 && std::abs(x - xz[xz.size() - 2]) + std::abs(z - xz[xz.size() - 1]) < 0.01f) {
+			if (xz.size() == 2)
+				return;
+			xz.resize(xz.size() - 2);
+		}
+		xz.insert(xz.end(), {x, z});
+	};
+	// Half of a node's arc: leaving it (from the middle out to this end's side) or arriving (to the middle).
+	auto half = [&](int end, bool leaving) {
+		const size_t node = size_t(end & 1 ? edges[size_t(end / 2)].b : edges[size_t(end / 2)].a);
+		const std::vector<float>& arc = arcs[node];
+		const int n = int(arc.size() / 2) - 1, m = n / 2;
+		const bool first = ends[node][0] == end;
+		const int from = leaving ? m : first ? 0 : n, to = leaving ? (first ? 0 : n) : m, dir = to >= from ? 1 : -1;
+		for (int i = from;; i += dir) {
+			add(arc[2 * size_t(i)], arc[2 * size_t(i) + 1]);
+			if (i == to)
+				break;
+		}
+	};
+	std::vector<std::vector<float>> smooth(edges.size());
+	for (size_t k = 0; k < edges.size(); ++k) {
+		const RoadEdge& e = edges[k];
+		const size_t points = e.xz.size() / 2;
+		const float off = roadHalf(s_roads.ways[size_t(e.way)]);
+		xz.clear();
+		if (rounded(e.a) && arcs[size_t(e.a)].size() > 2)
+			half(2 * int(k), true);
+		else
+			add(e.xz[0], e.xz[1]);
+		for (size_t i = 1; i + 1 < points; ++i) {
+			corner.clear();
+			roundCorner(&e.xz[2 * i - 2], &e.xz[2 * i], &e.xz[2 * i + 2], i == 1 && !rounded(e.a) ? 1.0f : 0.5f,
+				i + 2 == points && !rounded(e.b) ? 1.0f : 0.5f, off, false, corner);
+			for (size_t j = 0; j < corner.size(); j += 2)
+				add(corner[j], corner[j + 1]);
+		}
+		if (rounded(e.b) && arcs[size_t(e.b)].size() > 2)
+			half(2 * int(k) + 1, false);
+		else
+			add(e.xz[2 * points - 2], e.xz[2 * points - 1]);
+		smooth[k] = xz;
+	}
+	for (size_t node = 0; node < nodes; ++node)
+		if (arcs[node].size() > 2) {
+			s_roads.nodes[2 * node] = arcs[node][arcs[node].size() / 2 - 1];
+			s_roads.nodes[2 * node + 1] = arcs[node][arcs[node].size() / 2];
+		}
+	for (size_t k = 0; k < edges.size(); ++k) {
+		RoadEdge& e = edges[k];
+		e.xz = std::move(smooth[k]);
+		for (size_t i = 0; i + 1 < e.xz.size(); i += 2) {
+			e.minX = std::min(e.minX, e.xz[i]);
+			e.maxX = std::max(e.maxX, e.xz[i]);
+			e.minZ = std::min(e.minZ, e.xz[i + 1]);
+			e.maxZ = std::max(e.maxZ, e.xz[i + 1]);
+		}
+	}
+}
+
 // One edge's shape: width and surface from its way, and its profile. pins: the junction heights at a and
 // b, or null for a first, free profile (whose ends then set the junction heights).
 static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pins, RoadShape& out)
 {
-	// Widths: SA lanes ~3.5 m, freeway shoulders ~2.5 m, other roads ~1 m; gravel ~2.75 m a lane.
-	// ponytail: by class and lanes only; OSM width tags when a road looks wrong.
 	const bool paved = way.surface == RoadWay::kPaved;
 	const bool major = way.highway.starts_with("motorway") || way.highway.starts_with("trunk");
-	const int lanes = way.lanes > 0 ? way.lanes : way.oneway ? 1 : 2;
-	out.half = 0.5f * float(lanes) * (paved ? 3.5f : 2.75f) + (paved ? (major ? 2.5f : 1.0f) : 0.5f);
+	out.half = roadHalf(way);
 	out.noise = paved ? 0.0f : 0.35f;
 	out.surface = paved ? kTarmac : way.surface == RoadWay::kGravel ? kGravel : kDirt;
 	// Steepest grade: freeways ~8 %, other sealed roads ~12 %, passes and gravel 25 % (Sani's hairpins).
@@ -430,6 +571,7 @@ static void buildRoads()
 {
 	if (s_roads.edges.empty())
 		return;
+	smoothRoads();
 	s_shapes.assign(s_roads.edges.size(), {});
 	auto profiles = [](const std::vector<float>* nodeH) {
 		for (size_t first = 0; first < s_roads.edges.size(); first += 256)
@@ -472,7 +614,8 @@ static void buildRoads()
 			continue; // through the hill: nothing to carve. ponytail: bridges carve embankments until stage 4.
 		float s0 = 0.0f;
 		for (size_t i = 0; i + 3 < edge.xz.size(); i += 2) {
-			RoadSeg seg{edge.xz[i], edge.xz[i + 1], edge.xz[i + 2] - edge.xz[i], edge.xz[i + 3] - edge.xz[i + 1], 0.0f, s0, 0.0f, 0.0f, 0.0f, int(k)};
+			RoadSeg seg{edge.xz[i], edge.xz[i + 1], edge.xz[i + 2] - edge.xz[i], edge.xz[i + 3] - edge.xz[i + 1], 0.0f, s0, 0.0f, 0.0f, 0.0f,
+				shape.half, int(k)};
 			seg.len = std::hypot(seg.dx, seg.dz);
 			seg.invLen2 = seg.len > 0.0f ? 1.0f / (seg.len * seg.len) : 0.0f;
 			const int a = std::clamp(int(s0 / shape.step), 0, int(shape.h.size()) - 1);
@@ -906,12 +1049,6 @@ bool worldLoad(const char* name, const char* mapDir)
 			for (size_t i = 3; i < e.items.size(); ++i)
 				edge.xz.push_back(e[i].num());
 			edge.xz.insert(edge.xz.end(), {s_roads.nodes[size_t(edge.b) * 2], s_roads.nodes[size_t(edge.b) * 2 + 1]});
-			for (size_t i = 0; i + 1 < edge.xz.size(); i += 2) {
-				edge.minX = std::min(edge.minX, edge.xz[i]);
-				edge.maxX = std::max(edge.maxX, edge.xz[i]);
-				edge.minZ = std::min(edge.minZ, edge.xz[i + 1]);
-				edge.maxZ = std::max(edge.maxZ, edge.xz[i + 1]);
-			}
 			s_roads.edges.push_back(std::move(edge));
 		}
 		for (const Json& c : roads["controls"].items) // kind indexes RoadControl::Kind, as the tool's CONTROLS

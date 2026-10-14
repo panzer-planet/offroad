@@ -588,7 +588,7 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
 (left for South Africa and Lesotho). Cape Town's suburban streets are filtered out at first.
 1. **On the map** (done 2026-10-13): `tools/import_roads.py <map>` writes `assets/maps/<map>/roads.json`
    (format in the tool's header: graph nodes at junctions / dead ends / attribute changes / map-edge cuts,
-   edges with their polyline simplified to 3 m, shared way attributes: ref, name, class, surface
+   edges with their polyline simplified to 1 m (3 m before smooth curves), positions to 0.1 m, shared way attributes: ref, name, class, surface
    paved|gravel|dirt, oneway (a -> b), lanes, maxspeed (OSM's, else an SA per-class default), bridge,
    tunnel, roundabout; stop / give_way / signals / mini-roundabout controls with their edge).
    Which roads, per map in `map.json` `"roads"`: `"classes"` (default motorway, trunk, primary, secondary
@@ -596,7 +596,8 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
    `^[NMRP][0-9]` on the SA maps, because the class rule alone misses 141 km of the cape's M routes tagged
    tertiary / unclassified, some gravel), `"include"` (refs, names or `way/<id>` on top; unused so far:
    at Sani the pass, the border post and Lesotho's A14 / A31 are all primary, and OSM has no P318).
-   Cape: 2297 km, 9374 nodes, 11266 edges, 2747 controls, 610 KB (210 KB gzipped); Sani: 16 edges.
+   Cape: 2297 km, 9374 nodes, 11266 edges, 2747 controls, 610 KB (210 KB gzipped); Sani: 16 edges. Since
+   smooth curves (1 m, 0.1 m): cape 9389 nodes, 11285 edges, 849 KB (314 KB gzipped); Sani 9 KB.
    `worldRoads()` loads it with the map (~30 ms on the cape); the maps draw it as chains (edges of one
    style and route joined through junctions, built at load): casings, then gravel tan, numbered routes
    yellow, N routes / motorways / trunks orange-red, route shields when zoomed in. `map.json`
@@ -670,11 +671,46 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      both builds; one run showed 4 bgfx stalls of 60 ms, not reproduced in two more). Node builds: one more
      hypot per vertex.
    - Tests: the N2's frame 3 m either side of the line (across +/-3 m, along, half width, no junction).
-   - Gaps: OSM polylines are 3 m Douglas-Peucker, so lines kink at their vertices on tight bends (Chapman's
-     Peak); grade-separated crossings (ramps over the N1) blend into one surface and their lines bend across it
+   - Gaps: (the kinks at OSM's vertices on bends: smooth curves, below); grade-separated crossings (ramps over the N1) blend into one surface and their lines bend across it
      until bridges; parallel one-lane ramps that overlap (the N1's Waterfront bridges) lose some dashes;
      junctions are unpainted (no stop lines, gore chevrons, arrows); no wet sheen, no kerbs; urban roads get
      rural yellow edge lines; right-hand traffic would want the yellow on the median side.
+   - *Smooth curves* (done 2026-10-14; the user: "I think we need to do something about the angular roads").
+     Every bend was a chain of straight segments: corners in the edges, the lines and the carving. Fixed once in
+     the shared geometry: at load (`world.cpp` `smoothRoads`, before the profiles) every corner of every edge
+     becomes a circular arc tangent to both its segments (constant curvature, as roads are laid out, and what
+     the road driver will follow; no Catmull-Rom overshoot), sampled to a 10 cm chord error (pieces of
+     sqrt(0.8 R): ~2 m at R 5 m, 6 m at 50, 20 m at 500). Its tangent length is at most half of each segment
+     (all of one that ends at a junction) and keeps the arc within the road's half width of OSM's vertex, so
+     hairpins stay as tight as OSM draws them. Nodes where exactly two edges meet (attribute changes, a ring's
+     start) are rounded like any vertex and move to their arc's middle (both edges end there, the tangent runs
+     on); junctions (3+), dead ends and map-edge cuts stay put, each edge leaving on its own tangent. So
+     carving, surface, keep-clear, the markings' frame (dashes evenly spaced along the curve) and the maps all
+     see one centreline. Load, not import: roads.json stays OSM's data and the curve can be retuned without
+     Overpass; the importer instead keeps more of the shape: Douglas-Peucker 1 m (was 3 m: a curve's chords cut
+     it by up to 3 m, and so would the arcs), positions to 0.1 m (whole metres zigzag a bend's short segments
+     by up to ~10 degrees, which the arcs would follow). The maps thin the chains back to 1 m (a quarter pixel
+     at their closest zoom).
+     *Numbers:* cape segments 20290 -> 82892, cell entries 156k -> 379k (~+4 MB, ~12 MB for roads); roads at
+     load (smoothing, profiles, index) ~73 -> ~88 ms (the 1 m data alone ~78). roadSample now
+     skips segments past the widest batter their profile range allows before touching the profile (exact),
+     and keeps the half width in the segment. worldHeight on the N2 line (vehicle_test) 117-119 -> 118-130 ns
+     (unsmoothed 1 m data 115-122); across a Chapman's Peak bend 165-174 -> 210-221 ns (+30 %: a bend's
+     dense arcs, ~15 segments listed and ~5 in reach vs 7 and 3): a physics tile there ~0.7 -> ~0.9 ms on
+     the pool. In game (Medium, interleaved A/B, the machine under outside GPU load): N2 drive GPU 12.0 / 10.6
+     (main) vs 11.3 / 11.1 ms, Chapman's 11.0 / 10.4 vs 10.7 / 9.9; spikes are bgfx stalls and scenery
+     colliders in both, no physics tile stalls. Maps: minimap roads 0.065 -> 0.075 ms a frame, Tab map
+     0.67 -> 0.81 ms. Corner off its neighbours' chord (cape, worst): OSM 27 m -> 0.40 m, through attribute
+     nodes 186 m -> 0.40 m; furthest from OSM's line 3.9 m (a freeway's sharp vertex, within its half width).
+     Screenshot pairs: Chapman's dog-leg (25977,-45) is now one sweep; the N1 loop ramp is round, not an
+     octagon; overhead bends (26320,1605), (27065,-1559).
+     *Tests:* every point of every cape edge within 0.5 m of its neighbours' chord, also through the
+     attribute-change nodes; junctions unmoved; within 9.6 m (the widest half width) of OSM's line; the
+     stage 2-3 tests unchanged (Chapman's / Sani found by length now: the arcs changed the point counts).
+     *Gaps:* a bend's cost in roadSample (above; arcs as primitives instead of their samples would bring it
+     back if it matters); junction approaches keep OSM's own last segment (no fillet into the crossing road);
+     OSM's own noise (a 1 m wobble mapped as points) is followed, not faired; a vertex turning back on itself
+     (> 177 deg) stays a point, and a sharp V where two ramps join only gets the half-width-capped arc.
 4. **Details:** bridges (embankments first), kerbs, junctions, signs. No tunnels.
 5. **Road driver**, shared by the player's road autopilot (un-parked, the user: "we need it either
    way") and AI traffic: route search on the network (player picks a point on the Tab map), lane
