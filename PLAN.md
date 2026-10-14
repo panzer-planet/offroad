@@ -974,6 +974,20 @@ same carving as roads; rural first, towns after roads. A recognisable Cape Town 
 
 ## Ideas
 
+### Import cars from Automation (user idea, 2026-10-14; not on the roadmap)
+
+Automation (the car-company game) exports to BeamNG.drive as a mod zip: a `.dae` body mesh plus `.jbeam`
+JSON(ish) files (nodes and beams, the engine's torque curve, gearbox and final drive ratios, mass, brakes,
+tyre sizes, suspension geometry and spring/damper rates) and a materials file. A `tools/import_automation.py`
+could turn one into `vehicles/<name>/vehicle.json` + `sound.json` + a game-ready `.glb` (Blender headless, as
+`tools/prepare_corolla_model.py` does, whose source was itself a BeamNG export):
+- Mesh: drop the jbeam-flexbody split into one rigid body + Wheel_* nodes; pick the default parts config.
+- Physics: map what our model has (mass and CoG from the node masses, wheelbase/track from wheel nodes,
+  torque curve, ratios, tyre size, spring rates -> ride frequency, drive layout, ABS/TC) and print what it
+  can't (jbeam is a soft-body truss; ours is rigid body + axles, so chassis flex and damage are dropped).
+- Needs: jbeam's relaxed JSON (comments, trailing commas, missing commas), the "slots" part tree, and
+  Automation's per-export file names. Engine sound: map its cylinder count/layout to our synth.
+
 Not committed to; parked here until wanted.
 
 ### Drive anywhere (sketched 2026-10-13, not on the roadmap)
