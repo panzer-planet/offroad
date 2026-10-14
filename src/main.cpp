@@ -928,6 +928,8 @@ int main(int argc, char** argv)
 		prevPhysicsView = physicsKey;
 		if (physicsView) {
 			for (int i = 0; i < 2; ++i) {
+				if (simParams().independent[i])
+					continue; // no housing
 				float axleMtx[16];
 				simAxleTransform(i, axleMtx);
 				axleMtx[13] -= drawnSink;
