@@ -8,6 +8,7 @@ $output v_normal, v_worldPos, v_color0, v_texcoord0
 // the two atlas views nearest the eye's azimuth (relative to the tree's yaw) blend in the
 // fragment shader, so a far tree doesn't swivel as you drive round it.
 uniform vec4 u_impostor; // x: eye x, y: eye z, z: 1/8 (view width in atlas u), w: unused
+uniform vec4 u_origin;   // the floating origin (render.cpp): positions here are relative to it
 
 void main()
 {
@@ -25,6 +26,7 @@ void main()
 	// steps anticlockwise; pick where the eye is relative to the tree's own yaw.
 	float view = (azimuth - yaw) / (2.0 * 3.14159265) * 8.0;
 	view = view - 8.0 * floor(view / 8.0);
-	v_color0 = vec4(i_data0.w, view, 0.0, 0.0);
+	// z: the plant's colour variation, as vs_foliage gives its mesh (same hash of its map position).
+	v_color0 = vec4(i_data0.w, view, fract(dot(base.xz + u_origin.xz, vec2(0.37, 0.61)) * 7.31), 0.0);
 	v_texcoord0 = a_texcoord0;
 }

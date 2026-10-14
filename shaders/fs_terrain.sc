@@ -86,15 +86,18 @@ void main()
 	float across = v_road.x, along = v_road.y, code = v_road.z;
 	float fwX = max(fwidth(across), 1e-4), fwA = max(fwidth(along), 1e-4);
 	float footprint = fwidth(xz.x) + fwidth(xz.y); // a unit-gradient frame changes no faster
-	bool valid = fwidth(code) < 0.5 && fwX < 2.5 * footprint + 1e-3 && (fwA < 2.5 * footprint + 1e-3 || fwA > 1600.0);
-	float roadW = min(v_texcoord0.x + v_texcoord0.y, 1.0);
+	bool valid = code > 0.5 && fwidth(code) < 0.5 && fwX < 2.5 * footprint + 1e-3 && (fwA < 2.5 * footprint + 1e-3 || fwA > 1600.0);
+	float roadW = min(v_texcoord0.x + v_texcoord0.y, 1.0), fwW = max(fwidth(roadW), 1e-3);
 	float halfW = floor(code / 256.0) / 8.0;
 	float roadMask = 0.0;
 	vec3 marks = vec3_splat(0.0); // white and yellow lines' coverage, for the headlights' retroreflection
-	if (code > 0.5 && (roadW > 0.003 || abs(across) < halfW + fwX)) {
+	// No frame (code 0: a proving ground's tarmac, terrain.cpp): plain asphalt, edged where the blurred
+	// weight crosses a half (a pixel wide), not smeared over the blur's metres.
+	if (roadW > 0.003 || (code > 0.5 && abs(across) < halfW + fwX)) {
 		float style = mod(code, 256.0);
 		float lanes = mod(style, 8.0), oneway = mod(floor(style / 8.0), 2.0), unpaved = floor(style / 16.0);
-		roadMask = valid ? max(strip(across, 2.0 * halfW, fwX), smoothstep(0.75, 1.0, roadW)) : roadW;
+		roadMask = valid ? max(strip(across, 2.0 * halfW, fwX), smoothstep(0.75, 1.0, roadW))
+			: code > 0.5 ? roadW : clamp((roadW - 0.5) / fwW + 0.5, 0.0, 1.0);
 		float unpavedShare = valid ? unpaved : v_texcoord0.y / max(roadW, 1e-3);
 		float lum1 = pow(dot(gravel, vec3(0.3, 0.59, 0.11)), 1.0 / 2.2); // as picked, on sRGB
 		// Asphalt (SA's are mostly chip seal): the gravel's stone grain, grey, in blotches of wear and

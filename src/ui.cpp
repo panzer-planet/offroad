@@ -479,7 +479,8 @@ static void gauge(ImDrawList* dl, ImVec2 c, float r, float value, float maxValue
 	dl->AddText(ImVec2(c.x - size.x * 0.5f, c.y - r * 0.38f), IM_COL32(150, 155, 165, 255), title);
 	size = ImGui::CalcTextSize(readout);
 	dl->AddText(ImVec2(c.x - size.x * 0.5f, c.y + r * 0.42f), IM_COL32(255, 255, 255, 255), readout);
-	const float a = angle(value);
+	// At rest the needle lies on a stop pin just below 0, clear of its label, and lifts off it by 3 % of the dial.
+	const float a = angle(value) - 0.2f * std::max(1.0f - value / (0.03f * maxValue), 0.0f);
 	dl->AddLine(at(a + 3.14159265f, r * 0.12f), at(a, r * 0.86f), IM_COL32(255, 120, 30, 255), 3.0f);
 	dl->AddCircleFilled(c, r * 0.07f, IM_COL32(60, 60, 64, 255));
 }
@@ -514,15 +515,19 @@ static void dashboard(float t, bool autopilot, int headlights)
 	ImDrawList* dl = ImGui::GetForegroundDrawList();
 	dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(10, 11, 14, 225), 22.0f);
 
-	// Lap strip above the cluster.
-	{
+	// Lap strip above the cluster, where there is a lap course (the testground); elsewhere just the
+	// autopilot's tag while it drives (the elk test's driver).
+	if (const bool course = !coursePath().empty(); course || autopilot) {
 		const LapInfo laps = courseLaps();
 		char current[16], last[16], best[16], strip[128];
 		lapTime(current, sizeof(current), laps.current);
 		lapTime(last, sizeof(last), laps.last);
 		lapTime(best, sizeof(best), laps.best);
-		std::snprintf(strip, sizeof(strip), "LAP %d   %s     last %s     best %s%s", laps.completed + 1, current, last,
-			best, autopilot ? "     AUTOPILOT" : "");
+		if (course)
+			std::snprintf(strip, sizeof(strip), "LAP %d   %s     last %s     best %s%s", laps.completed + 1, current, last,
+				best, autopilot ? "     AUTOPILOT" : "");
+		else
+			std::snprintf(strip, sizeof(strip), "AUTOPILOT");
 		const ImVec2 textSize = ImGui::CalcTextSize(strip);
 		const ImVec2 p0(origin.x + (size.x - textSize.x) * 0.5f - 14.0f, origin.y - textSize.y - 18.0f);
 		dl->AddRectFilled(p0, ImVec2(p0.x + textSize.x + 28.0f, origin.y - 6.0f), IM_COL32(10, 11, 14, 225), 10.0f);

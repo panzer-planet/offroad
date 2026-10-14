@@ -13,8 +13,8 @@ uniform vec4 u_light[10];
 #define u_far u_light[9]           // x: the view distance (m), y: the aerial perspective table's reach (m)
 SAMPLER2D(s_skyView, 10);          // the atmosphere's tables (render.cpp, atmosphere.sh)
 SAMPLER2D(s_aerial, 11);
-uniform vec4 u_spot[4];     // headlights: lamp xyz + strength, lamp xyz + cos outer, aim + cos inner,
-                            // up + focus angle (rad; negative: low beam with its cut-off)
+uniform vec4 u_spot[6];     // headlights: lamp xyz + low beam strength, lamp xyz + cos outer, aim + cos inner,
+                            // up + focus angle (rad); the main beam's aim + cos inner, (strength, cos outer, focus, 0)
 uniform mat4 u_lightMtx[3]; // world -> shadow texture space, per cascade
 uniform vec4 u_cascade[3];  // x: cascade end (m from the eye), y: texel size (m), z: 1 / depth range (m), w: cascades
 SAMPLER2DSHADOW(s_shadowMap0, 7); // stages 7-9: the terrain uses 0-6
@@ -113,22 +113,24 @@ vec3 skyColor(vec3 dir)
 }
 // Light from the two headlamps arriving at worldPos, before the surface's cosine: inverse square
 // from each lamp, a soft cone round the aim, full only within the focus angle of the lamps' horizon
-// and falling as (focus / angle)^2.5 beyond it (the ground near the truck gets little), and for the
-// low beam a cut-off just above that horizon (in the truck's frame), so it lights the road, not
-// the eyes of oncoming drivers.
+// and falling as (focus / angle)^2.5 beyond it (the ground near the truck gets little). The low beam
+// has a cut-off just above that horizon (in the truck's frame), so it lights the road, not the eyes of
+// oncoming drivers; the main beam (strength 0 when off) adds its level, narrower reach on top of it, as
+// the dipped filament stays lit with main on real lamps.
 // ponytail: no shadow map for them; whatever is in the beam is lit, even behind a rock.
+float beamCone(vec3 l, float above, vec4 aim, float cosOuter, float focus)
+{
+	return smoothstep(cosOuter, aim.w, dot(-l, aim.xyz)) * min(pow(focus / max(abs(above), 0.001), 2.5), 1.0);
+}
 vec3 headlightAt(vec3 worldPos, vec3 lamp, out vec3 l)
 {
 	vec3 toLamp = lamp - worldPos;
 	float d2 = dot(toLamp, toLamp);
 	l = toLamp * inversesqrt(d2);
-	float cone = smoothstep(u_spot[1].w, u_spot[2].w, dot(-l, u_spot[2].xyz));
 	float above = dot(-l, u_spot[3].xyz);
-	float focus = abs(u_spot[3].w);
-	cone *= min(pow(focus / max(abs(above), 0.001), 2.5), 1.0);
-	if (u_spot[3].w < 0.0)
-		cone *= 0.04 + 0.96 * smoothstep(0.012, -0.004, above);
-	return vec3(1.0, 0.93, 0.8) * (u_spot[0].w * cone / (d2 + 1.0));
+	float low = beamCone(l, above, u_spot[2], u_spot[1].w, u_spot[3].w) * (0.04 + 0.96 * smoothstep(0.012, -0.004, above));
+	float main = u_spot[5].x > 0.0 ? beamCone(l, above, u_spot[4], u_spot[5].y, u_spot[5].z) : 0.0;
+	return vec3(1.0, 0.93, 0.8) * ((u_spot[0].w * low + u_spot[5].x * main) / (d2 + 1.0));
 }
 
 // Both lamps' light on a surface with normal n (diffuse); none when they're off. retro: the ground's

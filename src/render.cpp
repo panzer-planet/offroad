@@ -231,7 +231,7 @@ static bgfx::UniformHandle s_albedo, s_material;
 static bgfx::ProgramHandle s_shadowProgram;
 static bgfx::FrameBufferHandle s_shadowMaps[kMaxCascades] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 static bgfx::UniformHandle s_shadowSamplers[kMaxCascades], s_lightUniform, s_lightMtxUniform, s_cascadeUniform, s_spotUniform;
-static float s_spot[4][4]; // headlights, lighting.sh u_spot
+static float s_spot[6][4]; // headlights, lighting.sh u_spot
 static Lighting s_light; // this frame's; the shadow cascades follow its sun
 static int s_cascades = 2;                  // 0: shadows off
 static float s_lightMtx[kMaxCascades][16];  // world -> shadow texture space
@@ -502,7 +502,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 10);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
 	s_cascadeUniform = bgfx::createUniform("u_cascade", bgfx::UniformType::Vec4, kMaxCascades);
-	s_spotUniform = bgfx::createUniform("u_spot", bgfx::UniformType::Vec4, 4);
+	s_spotUniform = bgfx::createUniform("u_spot", bgfx::UniformType::Vec4, 6);
 	s_billboardLayout.begin()
 		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
 		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
@@ -719,20 +719,18 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 {
 	// Halogen-warm white. Low beam: a wide spread, brightest just under the cut-off and falling off
 	// steeply downwards, so the road from 5 to 30 m is lit about evenly (as real beam patterns are
-	// shaped) rather than a blinding pool at the bumper; high beam: level, narrower, reaching further.
-	// Intensity in the lighting state's units (the midday sun is ~1), the road lit through its
-	// retroreflection (lighting.sh kGroundRetro).
-	const float strength = mode == 2 ? 530.0f : mode == 1 ? 265.0f : 0.0f;
-	const float drop = mode == 2 ? 0.0f : 0.01f;
-	const float cosOuter = mode == 2 ? 0.87f : 0.77f, cosInner = mode == 2 ? 0.985f : 0.94f;
-	const float focus = mode == 2 ? 0.03f : -0.03f; // rad below the aim where the beam is full; < 0: low beam cut-off
+	// shaped) rather than a blinding pool at the bumper; main beam on top of it: level, narrower,
+	// reaching further. Intensity in the lighting state's units (the midday sun is ~1), the road lit
+	// through its retroreflection (lighting.sh kGroundRetro).
+	const float low = mode >= 1 ? 265.0f : 0.0f, main = mode == 2 ? 530.0f : 0.0f;
 	float dir[3];
 	for (int k = 0; k < 3; ++k)
-		dir[k] = forward[k] - drop * up[k];
+		dir[k] = forward[k] - 0.01f * up[k]; // the low beam aims a little down
 	const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-	const float spot[4][4] = {{lamps[0][0], lamps[0][1], lamps[0][2], strength}, {lamps[1][0], lamps[1][1], lamps[1][2], cosOuter},
-		{dir[0] / len, dir[1] / len, dir[2] / len, cosInner}, {up[0], up[1], up[2], focus}};
-	std::copy(&spot[0][0], &spot[0][0] + 16, &s_spot[0][0]);
+	const float spot[6][4] = {{lamps[0][0], lamps[0][1], lamps[0][2], low}, {lamps[1][0], lamps[1][1], lamps[1][2], 0.77f},
+		{dir[0] / len, dir[1] / len, dir[2] / len, 0.94f}, {up[0], up[1], up[2], 0.03f},
+		{forward[0], forward[1], forward[2], 0.985f}, {main, 0.87f, 0.03f, 0.0f}};
+	std::copy(&spot[0][0], &spot[0][0] + 24, &s_spot[0][0]);
 }
 
 void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom)
@@ -1091,13 +1089,13 @@ static void bindLighting()
 	bgfx::setUniform(s_lightUniform, light, 10);
 	bgfx::setUniform(s_lightMtxUniform, s_lightMtx, kMaxCascades);
 	bgfx::setUniform(s_cascadeUniform, s_cascadeParams, kMaxCascades);
-	float spot[4][4];
-	std::copy(&s_spot[0][0], &s_spot[0][0] + 16, &spot[0][0]);
+	float spot[6][4];
+	std::copy(&s_spot[0][0], &s_spot[0][0] + 24, &spot[0][0]);
 	for (int lamp = 0; lamp < 2; ++lamp) {
 		spot[lamp][0] -= s_origin[0];
 		spot[lamp][2] -= s_origin[2];
 	}
-	bgfx::setUniform(s_spotUniform, spot, 4);
+	bgfx::setUniform(s_spotUniform, spot, 6);
 	bgfx::setUniform(s_originUniform, s_origin);
 	s_sea[3] = s_time;
 	bgfx::setUniform(s_seaUniform, s_sea);
@@ -1264,7 +1262,7 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	bgfx::setUniform(s_pbr, pbr);
 	// No culling: the glTF materials are two-sided.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
-		| BGFX_STATE_MSAA);
+		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
 	bgfx::submit(0, s_texProgram);
 }
 
