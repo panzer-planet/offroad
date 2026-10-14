@@ -52,5 +52,7 @@ void audioUpdate(float rpm, float throttle, float firing, float speed, float scr
 // Hands the audio thread a copy (no locks: an atomic pointer swap). Call on every vehicle load.
 void audioSetEngine(const EngineSound& sound);
 void audioSetMuted(bool muted);
+// The overall gain, 1 in the game: the title's cinematic turns it down with the camera's distance.
+void audioSetLevel(float level);
 // Silent while the game is paused, separate from the player's mute.
 void audioSetPaused(bool paused);

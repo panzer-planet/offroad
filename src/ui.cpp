@@ -1443,9 +1443,14 @@ static constexpr const char* kMaps[][3] = {
 	{"testground", "Test ground", "The original 512 m test map, with the lap course and autopilot (P)."},
 };
 
-UiAction uiTitle(std::string& map, std::string& vehicle)
+UiAction uiTitle(std::string& map, std::string& vehicle, float black)
 {
 	newFrame();
+	const ImGuiIO& io = ImGui::GetIO();
+	// Over the cinematic: its fade through black under the menu, which stands aside so the shots keep their middle.
+	const bool cinematic = black >= 0.0f;
+	if (cinematic)
+		ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, int(255.0f * std::min(black, 1.0f))));
 	// Graphics and Controls are the pause menu's pages; Esc or Back returns here.
 	if (s_page != 0) {
 		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
@@ -1455,9 +1460,12 @@ UiAction uiTitle(std::string& map, std::string& vehicle)
 		renderImgui(ImGui::GetDrawData());
 		return UiAction::None;
 	}
-	const ImGuiIO& io = ImGui::GetIO();
-	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 60));
-	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	if (!cinematic)
+		ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 60));
+	ImGui::SetNextWindowPos(ImVec2(cinematic ? 0.06f * io.DisplaySize.x : 0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always,
+		ImVec2(cinematic ? 0.0f : 0.5f, 0.5f));
+	if (cinematic)
+		ImGui::SetNextWindowBgAlpha(0.55f);
 	ImGui::SetNextWindowSize(ImVec2(s_choosing ? 560.0f : 300.0f, 0.0f));
 	ImGui::Begin("##title", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 	ImGui::SetWindowFontScale(2.4f);
