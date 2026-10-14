@@ -124,13 +124,18 @@ struct VehicleParams
 	float rearBump = 0.096f, rearDroop = 0.120f;   // m, ~216 mm total (verify)
 	float frontAntiRoll = 10000.0f; // Nm/rad, Station Wagon anti-roll bars; ~9 deg/g of body roll (verify)
 	float rearAntiRoll = 8000.0f;   // Nm/rad (verify)
-	float axleMass = 180.0f;        // kg per axle incl. wheels and tyres (verify)
+	float axleMass = 180.0f;        // kg per axle incl. wheels and tyres (verify); independent: both corners' unsprung mass
 	float axleHalfExtents[3] = {0.6f, 0.11f, 0.11f}; // axle housing box, centred between the wheels
 	// Bump stop rubbers and limit straps: rate builds over the first few cm, and they soak up energy
 	// rather than bouncing the axle back (verify rates against a real stop's load curve).
 	float stopRate = 300000.0f;     // N/m once fully engaged
 	float stopRamp = 0.02f;         // m to reach full rate
 	float stopDamping = 5000.0f;    // N s/m, ~half critical on the unsprung corner
+	// Per axle, front then rear (suspension.front.type): "solidAxle" or "independent". An independent axle is
+	// two hubs, each sliding straight up and down in the body on its own spring at the wheel (motion ratio 1:
+	// the file's rates are wheel rates), its anti-roll bar a spring between the two sides' travel. No axle
+	// housing to ground on, so what hits rocks is the body: sump, exhaust, floor (chassis.shapes).
+	bool independent[2] = {false, false};
 	// tyres
 	float wheelRadius = 0.403f, wheelWidth = 0.235f; // m, 235/85R16
 	float tyreStiffness = 250000.0f; // N/m vertical, 235/85R16 at road pressure (verify)
@@ -138,6 +143,9 @@ struct VehicleParams
 	float wheelInertia = 4.0f;      // kg m^2, ~38 kg steel wheel + 235/85R16 (verify)
 	float nominalPressure = 2.4f;   // bar (verify against the Puma handbook)
 	float surfaceMu = 0.75f;        // peak grip on dry dirt; the other surfaces are in kSurfaces
+	// This tyre on the other surfaces, x kSurfaces' mu (an all-terrain's): a road tyre grips more on tarmac
+	// and far less in mud and sand. Dirt has none: surfaceMu above is this tyre's own.
+	float surfaceGrip[kSurfaceCount - 1] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f}; // [surface - 1]
 	// Magic Formula shape for an all-terrain tyre, no E term (verify against test data). Peak at ~10% slip
 	// ratio, 77% of it at full spin (71% spinning flat out) on firm ground; peak at ~12 degrees slip angle.
 	float bx = 17.0f, cx = 1.5f, by = 12.0f, cy = 1.3f;
@@ -166,6 +174,7 @@ struct VehicleParams
 	// engine burns fuel against at idle (Puma 2402 cc).
 	float fuelTank = 75.0f;
 	float displacement = 2.4f;
+	bool petrol = false;            // engine.fuel "petrol" or "diesel": what a litre holds and how well it's burnt
 	// rpm, fraction of peak. Land Rover figures: 360 Nm at 2000 rpm, 90 kW (122 PS) at 3500, >= 85 % torque
 	// from 1500 and >= 90 % power from 2200 to 4350 rpm. 90 kW caps torque past 2000: it can't hold 360 Nm
 	// to 2500 (that's 94 kW), so power plateaus at 88-90 kW from 2500 to 3500. Below 1500 is a guess.
@@ -188,6 +197,9 @@ struct VehicleParams
 	// drivetrain. Permanent (the Defender's LT230): open centre diff, C locks it. Part-time: 2H drives the
 	// rear axle only, 4H and 4L tie the front prop shaft rigidly to the rear one, no centre diff.
 	bool partTime = false;
+	// Front-wheel drive (drivetrain.type "fwd"): the gearbox drives the front axle's open diff directly. No
+	// transfer box (transferHigh/Low unused), so no low range and no centre diff; the handbrake is on the rear wheels.
+	bool fwd = false;
 	bool frontLocker = false, rearLocker = false; // axle diff locks fitted
 	// brakes
 	float frontBrakeTorque = 2500.0f, rearBrakeTorque = 1700.0f; // Nm
@@ -245,7 +257,7 @@ inline float& paramRef(VehicleParams& p, const ParamInfo& info)
 
 #define VEHICLE_PARAM(path, field, min, max, ...) {path, offsetof(VehicleParams, field), min, max, __VA_ARGS__}
 inline constexpr ParamInfo kParams[] = {
-	VEHICLE_PARAM("chassis.mass", mass, 1500.0f, 3500.0f, "mass"),
+	VEHICLE_PARAM("chassis.mass", mass, 500.0f, 3500.0f, "mass"),
 	VEHICLE_PARAM("chassis.frontWeightShare", frontWeightShare, 0.3f, 0.7f, "frontWeightShare"),
 	VEHICLE_PARAM("chassis.cogHeight", cogHeight, 0.5f, 1.4f, "cogHeight"),
 	VEHICLE_PARAM("chassis.dragArea", dragArea, 0.0f, 4.0f, "dragArea"),
@@ -265,7 +277,7 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("suspension.bumpStops.rate", stopRate, 10000.0f, 2000000.0f),
 	VEHICLE_PARAM("suspension.bumpStops.ramp", stopRamp, 0.001f, 0.1f),
 	VEHICLE_PARAM("suspension.bumpStops.damping", stopDamping, 0.0f, 50000.0f),
-	VEHICLE_PARAM("suspension.axle.mass", axleMass, 80.0f, 300.0f, "axleMass"),
+	VEHICLE_PARAM("suspension.axle.mass", axleMass, 30.0f, 300.0f, "axleMass"),
 	VEHICLE_PARAM("tyres.radius", wheelRadius, 0.25f, 0.6f),
 	VEHICLE_PARAM("tyres.width", wheelWidth, 0.1f, 0.45f),
 	VEHICLE_PARAM("tyres.wheelInertia", wheelInertia, 0.5f, 15.0f, "wheelInertia"),
@@ -275,6 +287,11 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("tyres.carcass.relaxationLength", relaxationLength, 0.05f, 1.0f, "relaxationLength"),
 	VEHICLE_PARAM("tyres.grip.dirtMu", surfaceMu, 0.05f, 1.5f, "surfaceMu"),
 	VEHICLE_PARAM("tyres.grip.maxSlip", maxSlip, 0.1f, 3.0f),
+	VEHICLE_PARAM("tyres.grip.surface.rock", surfaceGrip[kRock - 1], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.gravel", surfaceGrip[kGravel - 1], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.mud", surfaceGrip[kMud - 1], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.sand", surfaceGrip[kSand - 1], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.tarmac", surfaceGrip[kTarmac - 1], 0.1f, 2.0f),
 	VEHICLE_PARAM("tyres.grip.longitudinal.b", bx, 1.0f, 30.0f),
 	VEHICLE_PARAM("tyres.grip.longitudinal.c", cx, 1.0f, 2.0f),
 	VEHICLE_PARAM("tyres.grip.lateral.b", by, 1.0f, 30.0f),
@@ -388,9 +405,9 @@ void simShutdown();
 void simStep(const DriverInput& input);
 constexpr float kSimStep = 1.0f / 1000.0f;
 
-// Low range. Part-time: only stopped (under 2 km/h), into 4L from 2H or 4H, and back out to 4H.
+// Low range. Part-time: only stopped (under 2 km/h), into 4L from 2H or 4H, and back out to 4H. FWD: none.
 void simToggleLowRange();
-// Permanent 4WD: the centre diff lock. Part-time: 2H <-> 4H, under 100 km/h and not in 4L.
+// Permanent 4WD: the centre diff lock. Part-time: 2H <-> 4H, under 100 km/h and not in 4L. FWD: none.
 void simToggleCentreDiffLock();
 // Axle diff locks, where fitted, Toyota's rules: only in 4L (low range) and under 8 km/h to engage, the
 // front only with the rear locked; unlocking the rear unlocks both. Either one switches ABS and

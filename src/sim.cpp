@@ -57,11 +57,14 @@ namespace Layers
 
 struct Axle
 {
-	Body* body;
+	Body* body;        // solid: the housing with both wheels; independent: none
 	Ref<Constraint> joint;
+	bool independent;  // VehicleParams::independent
+	Body* hubs[2];     // independent: left and right hub, each carrying its wheel
+	Ref<Constraint> hubJoints[2];
 	float z;           // chassis frame
 	float rideY;       // chassis frame, axle centre at ride height
-	float coilPreload; // N per coil at ride height
+	float coilPreload; // N per coil at ride height (independent: per corner)
 	float coilRate, coilDamping;
 	float bump, droop;
 };
@@ -104,6 +107,11 @@ static float s_crankTime;     // s on the starter
 constexpr float kDieselLhv = 42.6e6f;        // J/kg
 constexpr float kDieselDensity = 0.835f;     // kg/L
 constexpr float kIndicatedEfficiency = 0.42f;
+// Petrol: a little more energy a kilogram, a lighter litre, and a throttled spark-ignition engine burns it
+// less well (verify: a textbook ~0.3-0.35 indicated at part load).
+constexpr float kPetrolLhv = 43.4e6f;
+constexpr float kPetrolDensity = 0.745f;
+constexpr float kPetrolIndicatedEfficiency = 0.33f;
 constexpr float kBaseFmep = 2.4e5f;          // Pa: friction, pumping and accessories (fan, alternator) at idle
 static double s_fuel = VehicleParams{}.fuelTank; // L; a double, as a step burns ~1e-6 of 75
 static float s_fuelRate;                        // L/h
@@ -265,6 +273,43 @@ class Touches : public ContactListener
 };
 static Touches s_touches;
 
+// Independent: each wheel on a hub that only slides along the body's up axis, its rotation locked to the
+// body's (steering turns the wheel frame, not the hub). ponytail: strut and link geometry reduced to that
+// slide, so no camber or toe change with travel, no static camber, no roll centre height (the tyre's side
+// force reaches the body as if at the ground) and no anti-dive or anti-squat; the links would bring them.
+static void createHubs(Axle& axle)
+{
+	const VehicleParams& p = s_params;
+	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
+	for (int side = 0; side < 2; ++side) {
+		const Vec3 centre((side == 0 ? 0.5f : -0.5f) * p.track, axle.rideY, axle.z);
+		// A box inside the rim: the tyre (tyreForces) is what touches the ground, this only once it's
+		// squashed flat on a rock edge, a rim strike.
+		const float rim = 0.6f * p.wheelRadius;
+		BodyCreationSettings hub(new BoxShape(Vec3(0.5f * p.wheelWidth, rim, rim)), RVec3(centre), Quat::sIdentity(),
+			EMotionType::Dynamic, Layers::kAxle);
+		hub.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+		hub.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(Vec3(p.wheelWidth, 2.0f * p.wheelRadius, 2.0f * p.wheelRadius), 1.0f);
+		hub.mMassPropertiesOverride.ScaleToMass(0.5f * p.axleMass);
+		hub.mAllowSleeping = false;
+		hub.mLinearDamping = hub.mAngularDamping = 0.0f;
+		axle.hubs[side] = bodies.CreateBody(hub);
+		bodies.AddBody(axle.hubs[side]->GetID(), EActivation::Activate);
+
+		SixDOFConstraintSettings joint;
+		joint.mPosition1 = joint.mPosition2 = RVec3(centre);
+		joint.mAxisX1 = joint.mAxisX2 = Vec3::sAxisZ();
+		joint.mAxisY1 = joint.mAxisY2 = Vec3::sAxisY(); // travel along chassis up
+		for (auto axis : {SixDOFConstraintSettings::TranslationX, SixDOFConstraintSettings::TranslationZ,
+				SixDOFConstraintSettings::RotationX, SixDOFConstraintSettings::RotationY, SixDOFConstraintSettings::RotationZ})
+			joint.MakeFixedAxis(axis);
+		// Hard backstops just past the bump stops and the strut's full droop, which are springs below.
+		joint.SetLimitedAxis(SixDOFConstraintSettings::TranslationY, -axle.droop - 0.05f, axle.bump + 0.05f);
+		axle.hubJoints[side] = joint.Create(*s_chassis, *axle.hubs[side]);
+		s_physics->AddConstraint(axle.hubJoints[side]);
+	}
+}
+
 static void createVehicle()
 {
 	const VehicleParams& p = s_params;
@@ -319,6 +364,11 @@ static void createVehicle()
 		axle.bump = front ? p.frontBump : p.rearBump;
 		axle.droop = front ? p.frontDroop : p.rearDroop;
 
+		axle.independent = p.independent[a];
+		if (axle.independent) {
+			createHubs(axle);
+			continue;
+		}
 		const Vec3 centre(0.0f, axle.rideY, axle.z);
 		BodyCreationSettings housing(new BoxShape(Vec3(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2])),
 			RVec3(centre), Quat::sIdentity(), EMotionType::Dynamic, Layers::kAxle);
@@ -358,6 +408,15 @@ static void destroyVehicle()
 {
 	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
 	for (Axle& axle : s_axles) {
+		if (axle.independent) {
+			for (int side = 0; side < 2; ++side) {
+				s_physics->RemoveConstraint(axle.hubJoints[side]);
+				axle.hubJoints[side] = nullptr;
+				bodies.RemoveBody(axle.hubs[side]->GetID());
+				bodies.DestroyBody(axle.hubs[side]->GetID());
+			}
+			continue;
+		}
 		s_physics->RemoveConstraint(axle.joint);
 		axle.joint = nullptr;
 		bodies.RemoveBody(axle.body->GetID());
@@ -368,14 +427,21 @@ static void destroyVehicle()
 	s_wheelShape = nullptr;
 }
 
-// Compression (+) from ride height, and its rate, at x across the axle. Returns the world point.
-static RVec3 travel(const Axle& axle, float x, float& d, float& rate)
+// Compression (+) from ride height, and its rate, at x across the axle (or the hub). Returns the world point.
+static RVec3 travel(const Axle& axle, const Body& body, float x, float& d, float& rate)
 {
-	const RVec3 point = axle.body->GetWorldTransform() * Vec3(x, 0.0f, 0.0f);
+	const RVec3 point = body.GetWorldTransform() * Vec3(x, 0.0f, 0.0f);
 	const RMat44 chassis = s_chassis->GetWorldTransform();
 	d = Vec3(chassis.InversedRotationTranslation() * point).GetY() - axle.rideY;
-	rate = chassis.GetAxisY().Dot(axle.body->GetPointVelocity(point) - s_chassis->GetPointVelocity(point));
+	rate = chassis.GetAxisY().Dot(body.GetPointVelocity(point) - s_chassis->GetPointVelocity(point));
 	return point;
+}
+
+// The body a wheel's forces go to: its axle housing, or its own hub.
+static Body& wheelBody(int i)
+{
+	const Axle& axle = s_axles[i / 2];
+	return axle.independent ? *axle.hubs[i % 2] : *axle.body;
 }
 
 static float articulation(int a);
@@ -388,21 +454,35 @@ static void suspension(int a)
 	// Anti-roll bar: a torsion spring between the axle and the body, resisting their relative roll.
 	// It's what stops the body leaning ~20 deg/g on its coils alone, at some cost to articulation.
 	const float antiRoll = a == 0 ? p.frontAntiRoll : p.rearAntiRoll;
-	const Vec3 rollTorque = s_chassis->GetWorldTransform().GetAxisZ() * (antiRoll * DegreesToRadians(articulation(a)));
-	axle.body->AddTorque(-rollTorque);
-	s_chassis->AddTorque(rollTorque);
-	auto push = [&](RVec3Arg point, float force) {
-		s_chassis->AddForce(up * force, point);
-		axle.body->AddForce(-up * force, point);
-	};
+	float bar = 0.0f; // independent: the bar's push at each wheel, + = up on the body at the left
+	if (axle.independent) {
+		// The same roll stiffness as a spring on the travel difference: roll phi moves the wheels track x phi
+		// apart, and the bar's pair of forces makes a moment of force x track.
+		float d[2], rate;
+		for (int side = 0; side < 2; ++side)
+			(void)travel(axle, *axle.hubs[side], 0.0f, d[side], rate);
+		bar = antiRoll / (p.track * p.track) * (d[0] - d[1]);
+	} else {
+		const Vec3 rollTorque = s_chassis->GetWorldTransform().GetAxisZ() * (antiRoll * DegreesToRadians(articulation(a)));
+		axle.body->AddTorque(-rollTorque);
+		s_chassis->AddTorque(rollTorque);
+	}
 	for (int side = 0; side < 2; ++side) {
+		Body& body = wheelBody(2 * a + side);
+		auto push = [&](RVec3Arg point, float force) {
+			s_chassis->AddForce(up * force, point);
+			body.AddForce(-up * force, point);
+		};
 		const float sign = side == 0 ? 1.0f : -1.0f; // left, right
 		float d, rate;
-		RVec3 point = travel(axle, sign * 0.5f * p.coilSpacing, d, rate);
+		RVec3 point = travel(axle, body, axle.independent ? 0.0f : sign * 0.5f * p.coilSpacing, d, rate);
 		// Coils sit in seats: they push, never pull.
 		push(point, std::max(0.0f, axle.coilPreload + axle.coilRate * d + axle.coilDamping * rate));
 
-		point = travel(axle, sign * 0.5f * p.track, d, rate);
+		if (axle.independent) // the spring is at the wheel, so the stops see the same travel
+			push(point, sign * bar);
+		else
+			point = travel(axle, body, sign * 0.5f * p.track, d, rate);
 		s_wheels[2 * a + side].travel = d;
 		// A stop only pushes and a strap only pulls, damping included.
 		if (d > axle.bump) {
@@ -418,6 +498,8 @@ static void suspension(int a)
 // Wheel centre frame, steered, not spinning.
 static RMat44 wheelFrame(int i)
 {
+	if (s_axles[i / 2].independent)
+		return wheelBody(i).GetWorldTransform() * Mat44::sRotationY(s_wheels[i].steer);
 	const float x = (i % 2 == 0 ? 0.5f : -0.5f) * s_params.track;
 	return s_axles[i / 2].body->GetWorldTransform() * Mat44::sTranslation(Vec3(x, 0.0f, 0.0f))
 		* Mat44::sRotationY(s_wheels[i].steer);
@@ -448,7 +530,7 @@ static float magicFormula(float slip, float b, float c, float drop)
 // tyre's surface so it tips. Nothing goes back to the truck (a 1 kg cone, see Touches).
 static void knockCones(int i)
 {
-	const Body& axle = *s_axles[i / 2].body;
+	const Body& axle = wheelBody(i);
 	const RMat44 frame = wheelFrame(i);
 	AllHitCollisionCollector<CollideShapeCollector> hits;
 	s_physics->GetNarrowPhaseQueryNoLock().CollideShape(s_wheelShape, Vec3::sOne(),
@@ -473,7 +555,7 @@ static float tyreForces(int i)
 {
 	const VehicleParams& p = s_params;
 	WheelState& w = s_wheels[i];
-	Body& axle = *s_axles[i / 2].body;
+	Body& axle = wheelBody(i);
 	const RMat44 frame = wheelFrame(i);
 
 	// Cylinder, not a ray: a ray drops the wheel into gaps between rocks. Hits come back relative to
@@ -524,7 +606,7 @@ static float tyreForces(int i)
 	const float kappa = w.u / sigma, tanAlpha = w.v / sigma;
 
 	// Combined slip: one total slip, each direction keeps its own curve shape.
-	float mu = w.surface == kDirt ? p.surfaceMu : ground.mu;
+	float mu = w.surface == kDirt ? p.surfaceMu : ground.mu * p.surfaceGrip[w.surface - 1];
 	if (w.surface == kRock)
 		mu *= 1.0f + 0.25f * std::max(0.0f, 1.0f - inflation); // aired down, the tread wraps over edges
 	// Load sensitivity: a tyre pressed harder grips less per newton (~10 % less at twice its share of the
@@ -577,6 +659,8 @@ static float tyreForces(int i)
 static float totalRatio()
 {
 	const float gear = s_gear > 0 ? s_params.gears[s_gear - 1] : s_gear < 0 ? -s_params.reverse : 0.0f;
+	if (s_params.fwd) // the final drive is all there is after the gearbox
+		return gear * s_params.axleRatio;
 	return gear * s_params.axleRatio * (s_lowRange ? s_params.transferLow : s_params.transferHigh);
 }
 
@@ -646,7 +730,9 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// shafts and prop spun by the wheels add no drag (the SA V8 has auto hubs that free them in 2H).
 	const bool twoWheel = p.partTime && !s_centreDiffLocked;
 	float meanOmega = 0.0f;
-	if (twoWheel)
+	if (p.fwd)
+		meanOmega = 0.5f * (s_wheels[0].omega + s_wheels[1].omega);
+	else if (twoWheel)
 		meanOmega = 0.5f * (s_wheels[2].omega + s_wheels[3].omega);
 	else
 		for (const WheelState& w : s_wheels)
@@ -710,11 +796,13 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// is minus the motoring drag. ponytail: one indicated efficiency for all loads and both engines.
 	const bool fuelled = s_engineRunning && s_fuel > 0.0f && rpm < p.cutRpm && (pedal > 0.0f || rpm < p.idleRpm + 250.0f);
 	const float baseFriction = kBaseFmep * p.displacement * 1e-3f / (4.0f * JPH_PI);
+	const float burnt = p.petrol ? kPetrolIndicatedEfficiency * kPetrolLhv : kIndicatedEfficiency * kDieselLhv;
+	const float density = p.petrol ? kPetrolDensity : kDieselDensity;
 	const float fuelKgS = fuelled
-		? std::max(te - engineTorque(rpm, 0.0f) + baseFriction, 0.0f) * s_engineOmega / (kIndicatedEfficiency * kDieselLhv)
+		? std::max(te - engineTorque(rpm, 0.0f) + baseFriction, 0.0f) * s_engineOmega / burnt
 		: 0.0f;
-	s_fuelRate = fuelKgS / kDieselDensity * 3600.0f;
-	s_fuel = std::max(0.0, s_fuel - fuelKgS / kDieselDensity * kSimStep);
+	s_fuelRate = fuelKgS / density * 3600.0f;
+	s_fuel = std::max(0.0, s_fuel - fuelKgS / density * kSimStep);
 	if (!s_engineRunning) {
 		te -= 0.1f * p.maxTorque * std::clamp(rpm / 50.0f, -1.0f, 1.0f);
 		if (s_engineOn)
@@ -753,7 +841,8 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		: std::max(smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
 			smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm)));
 	if (s_clutch > 0.0f) {
-		const float q = -0.25f * ratio, front = twoWheel ? 0.0f : q, rear = twoWheel ? 2.0f * q : q;
+		// FWD: through the front diff alone, like 2H the other way round.
+		const float q = -0.25f * ratio, front = twoWheel ? 0.0f : p.fwd ? 2.0f * q : q, rear = twoWheel ? 2.0f * q : p.fwd ? 0.0f : q;
 		const float cap = s_clutch * p.clutchCapacity * p.maxTorque * kSimStep;
 		rows[count++] = {{1.0f, front, front, rear, rear}, -cap, cap, 0.0f, 0.0f};
 	}
@@ -807,7 +896,14 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// The Defender handbrake is one drum on the transfer box's rear output: it stops the rear prop,
 	// i.e. the rear axle's mean wheel speed, and reaches the front only through the centre diff and
 	// gearbox. A wheel on ice still turns through its open diff.
-	if (handBrake > 0.0f)
+	// FWD: a drum on each rear wheel, nothing between them, so each holds its own wheel up to its torque.
+	if (handBrake > 0.0f && p.fwd)
+		for (int i = 2; i < kNumWheels; ++i) {
+			const float cap = handBrake * p.handBrakeTorque * kSimStep;
+			rows[count] = {{}, -cap, cap, 0.0f, 0.0f};
+			rows[count++].j[i + 1] = 1.0f;
+		}
+	else if (handBrake > 0.0f)
 	{
 		const float cap = handBrake * 4.0f * p.handBrakeTorque * kSimStep;
 		rows[count++] = {{0.0f, 0.0f, 0.0f, 0.5f, 0.5f}, -cap, cap, 0.0f, 0.0f};
@@ -865,7 +961,7 @@ static void steer(float input)
 static int s_controlsFor; // the drivetrain and aids they were set for
 static int controlsKey(const VehicleParams& p)
 {
-	return p.partTime | p.frontLocker << 1 | p.rearLocker << 2 | p.absAid << 3 | p.tcAid << 5;
+	return p.partTime | p.frontLocker << 1 | p.rearLocker << 2 | p.absAid << 3 | p.tcAid << 5 | p.fwd << 7;
 }
 
 static void resetControls()
@@ -1013,10 +1109,11 @@ static void wade()
 			Quat::sEulerAngles(Vec3(b.rotation[0], b.rotation[1], b.rotation[2]) * (JPH_PI / 180.0f)), Vec3(b.centre[0], b.centre[1], b.centre[2]));
 		wadeBox(*s_chassis, chassis * local, Vec3(b.halfExtents[0], b.halfExtents[1], b.halfExtents[2]), kBodyDisplacement);
 	}
-	for (Axle& axle : s_axles)
-		wadeBox(*axle.body, axle.body->GetWorldTransform(), Vec3(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2]), 1.0f);
+	for (Axle& axle : s_axles) // ponytail: an independent axle's hubs, struts and arms float as their tyres only
+		if (!axle.independent)
+			wadeBox(*axle.body, axle.body->GetWorldTransform(), Vec3(p.axleHalfExtents[0], p.axleHalfExtents[1], p.axleHalfExtents[2]), 1.0f);
 	for (int i = 0; i < kNumWheels; ++i) // the tyre's air: a cylinder is pi/4 of its box
-		wadeBox(*s_axles[i / 2].body, wheelFrame(i), Vec3(0.5f * p.wheelWidth, p.wheelRadius, p.wheelRadius), 0.785f);
+		wadeBox(wheelBody(i), wheelFrame(i), Vec3(0.5f * p.wheelWidth, p.wheelRadius, p.wheelRadius), 0.785f);
 	const RVec3 centre = chassis.GetTranslation();
 	s_waterDepth = std::max(0.0f, map.seaLevel - simTerrainHeight(float(centre.GetX()), float(centre.GetZ())));
 	// The intake over the front axle; under water, the cylinders fill and it stops dead.
@@ -1076,6 +1173,8 @@ void simStep(const DriverInput& input)
 
 void simToggleLowRange()
 {
+	if (s_params.fwd)
+		return; // no transfer box
 	if (s_params.partTime) {
 		// Toyota: stop to shift into or out of L4 (approximated as under 2 km/h). The lever goes from 2H
 		// or 4H to 4L, and from 4L back to 4H.
@@ -1092,7 +1191,7 @@ void simToggleCentreDiffLock()
 {
 	// Part-time: 2H <-> 4H on the move with the hubs locked, up to 100 km/h (a 79 fleet driving guide's figure
 	// for it); 4L comes out through the range lever, not this.
-	if (s_params.partTime && (s_lowRange || std::abs(forwardSpeed()) * 3.6f > 100.0f))
+	if (s_params.fwd || (s_params.partTime && (s_lowRange || std::abs(forwardSpeed()) * 3.6f > 100.0f)))
 		return;
 	s_centreDiffLocked = !s_centreDiffLocked;
 }
@@ -1279,6 +1378,14 @@ void simPlace(float x, float z, float yawDeg)
 	bodies.SetPositionAndRotation(s_chassis->GetID(), pos, rot, EActivation::Activate);
 	bodies.SetLinearAndAngularVelocity(s_chassis->GetID(), Vec3::sZero(), Vec3::sZero());
 	for (const Axle& axle : s_axles) {
+		if (axle.independent) {
+			for (int side = 0; side < 2; ++side) {
+				const float x = (side == 0 ? 0.5f : -0.5f) * p.track;
+				bodies.SetPositionAndRotation(axle.hubs[side]->GetID(), frame * Vec3(x, axle.rideY, axle.z), rot, EActivation::Activate);
+				bodies.SetLinearAndAngularVelocity(axle.hubs[side]->GetID(), Vec3::sZero(), Vec3::sZero());
+			}
+			continue;
+		}
 		bodies.SetPositionAndRotation(axle.body->GetID(), frame * Vec3(0.0f, axle.rideY, axle.z), rot,
 			EActivation::Activate);
 		bodies.SetLinearAndAngularVelocity(axle.body->GetID(), Vec3::sZero(), Vec3::sZero());
@@ -1328,7 +1435,7 @@ void simApplyParams()
 static constexpr const char* kArrays[] = {"chassis.inertiaHalfExtents", "chassis.shapes", "suspension.axle.halfExtents",
 	"engine.torqueCurve", "gearbox.gears", "sound.engine.cylinders", "sound.engine.type", "drivetrain.type",
 	"drivetrain.frontLocker", "drivetrain.rearLocker", "aids.abs.mode", "aids.tractionControl.mode", "ecu.pedalMap",
-	"ecu.idleRpm", "ecu.crawl", "ecu.speedLimitKmh"};
+	"ecu.idleRpm", "ecu.crawl", "ecu.speedLimitKmh", "suspension.front.type", "suspension.rear.type", "engine.fuel"};
 static constexpr const char* kAidWords[] = {"none", "off", "on"}; // VehicleParams::Aid
 
 static const Json& lookup(const Json& root, const char* path)
@@ -1565,11 +1672,25 @@ bool simLoadParams(const char* path)
 			std::fprintf(stderr, "%s: sound.engine.cylinders wants 1-%d strike levels; ignored\n", path, EngineSound::kMaxCylinders);
 		}
 	}
+	if (const Json& fuel = lookup(root, "engine.fuel"); fuel.is("petrol") || fuel.is("diesel"))
+		p.petrol = fuel.is("petrol");
+	else if (fuel.type != Json::kNull)
+		std::fprintf(stderr, "%s: engine.fuel wants \"petrol\" or \"diesel\"; ignored\n", path);
+	// Suspension per axle, as words.
+	for (int a = 0; a < 2; ++a) {
+		const char* key = a ? "suspension.rear.type" : "suspension.front.type";
+		if (const Json& type = lookup(root, key); type.is("solidAxle") || type.is("independent"))
+			p.independent[a] = type.is("independent");
+		else if (type.type != Json::kNull)
+			std::fprintf(stderr, "%s: %s wants \"solidAxle\" or \"independent\"; ignored\n", path, key);
+	}
 	// Drivetrain type, lockers fitted, and the aids as words.
-	if (const Json& type = lookup(root, "drivetrain.type"); type.is("permanent") || type.is("partTime"))
+	if (const Json& type = lookup(root, "drivetrain.type"); type.is("permanent") || type.is("partTime") || type.is("fwd")) {
 		p.partTime = type.is("partTime");
-	else if (type.type != Json::kNull)
-		std::fprintf(stderr, "%s: drivetrain.type wants \"permanent\" or \"partTime\"; ignored\n", path);
+		p.fwd = type.is("fwd");
+	} else if (type.type != Json::kNull) {
+		std::fprintf(stderr, "%s: drivetrain.type wants \"permanent\", \"partTime\" or \"fwd\"; ignored\n", path);
+	}
 	for (auto [key, fitted] : {std::pair{"drivetrain.frontLocker", &p.frontLocker}, {"drivetrain.rearLocker", &p.rearLocker}}) {
 		if (const Json& j = lookup(root, key); j.type == Json::kBool)
 			*fitted = j.number != 0.0;
@@ -1720,9 +1841,17 @@ bool simSaveParams(const char* path)
 	member(root, "aids.abs.mode").string = kAidWords[p.absAid];
 	member(root, "aids.tractionControl.mode").type = Json::kString;
 	member(root, "aids.tractionControl.mode").string = kAidWords[p.tcAid];
+	for (int a = 0; a < 2; ++a) {
+		Json& axle = member(root, a ? "suspension.rear" : "suspension.front");
+		member(axle, "type").type = Json::kString;
+		member(axle, "type").string = p.independent[a] ? "independent" : "solidAxle";
+		std::rotate(axle.items.begin(), axle.items.end() - 1, axle.items.end()); // type first
+	}
+	member(root, "engine.fuel").type = Json::kString;
+	member(root, "engine.fuel").string = p.petrol ? "petrol" : "diesel";
 	Json& drivetrain = member(root, "drivetrain");
 	member(drivetrain, "type").type = Json::kString;
-	member(drivetrain, "type").string = p.partTime ? "partTime" : "permanent";
+	member(drivetrain, "type").string = p.fwd ? "fwd" : p.partTime ? "partTime" : "permanent";
 	member(drivetrain, "frontLocker").type = Json::kBool;
 	member(drivetrain, "frontLocker").number = p.frontLocker;
 	member(drivetrain, "rearLocker").type = Json::kBool;
@@ -1807,6 +1936,10 @@ float simTerrainHeight(float x, float z)
 
 static float articulation(int a)
 {
+	if (s_axles[a].independent) { // the wheels' travel difference as an angle across the track
+		const float left = s_wheels[2 * a].travel, right = s_wheels[2 * a + 1].travel;
+		return RadiansToDegrees(std::atan2(left - right, s_params.track));
+	}
 	const Vec3 across = s_chassis->GetWorldTransform().Multiply3x3Transposed(
 		s_axles[a].body->GetWorldTransform().GetAxisX());
 	return RadiansToDegrees(std::atan2(across.GetY(), across.GetX()));
@@ -1863,5 +1996,8 @@ void simWheelTransform(int wheel, float out[16])
 
 void simAxleTransform(int axle, float out[16])
 {
-	storeTransform(s_axles[axle].body->GetWorldTransform(), out);
+	// Independent: no housing; the body's frame at the axle line at ride height.
+	const Axle& a = s_axles[axle];
+	storeTransform(a.independent ? s_chassis->GetWorldTransform() * Mat44::sTranslation(Vec3(0.0f, a.rideY, a.z))
+		: a.body->GetWorldTransform(), out);
 }

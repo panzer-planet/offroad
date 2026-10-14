@@ -276,6 +276,179 @@ static float roadDrive(const RoadEdge& e, float s0, float kmh, float seconds, fl
 	return s - s0;
 }
 
+// Toyota Corolla 1.6 (AE101) sedan, front-wheel drive on independent struts, against published figures:
+// 84 kW, 0-100 in 10.0 s (maker, Europe; ~10.5-11.5 in road tests), top speed 180-195 km/h, a ~9.6-10 m
+// turning circle. No ABS (most SA cars had none).
+static void corolla()
+{
+	float m[16];
+	simInit();
+	check(simLoadParams(OFFROAD_VEHICLE_DIR "corolla/vehicle.json"), "Corolla: vehicle file loads", 0.0f);
+	simApplyParams();
+	run(3.0f, {});
+	simBodyTransform(m);
+	const float ride = m[13] - simTerrainHeight(m[12], m[14]);
+	check(std::abs(ride - 0.70f) < 0.05f && m[5] > 0.99f, "Corolla: ride height, body origin (m), want 0.70", ride);
+	float front = 0, total = 0;
+	for (int i = 0; i < kNumWheels; ++i) {
+		total += simWheelTelemetry(i).loadN;
+		front += i < 2 ? simWheelTelemetry(i).loadN : 0;
+	}
+	check(std::abs(front / total - 0.61f) < 0.02f, "Corolla: front weight share, 0.61", front / total);
+	simToggleLowRange();
+	simToggleCentreDiffLock();
+	simToggleRearLocker();
+	check(!simStatus().lowRange && !simStatus().centreDiffLocked && !simStatus().rearLocked && !simStatus().abs,
+		"Corolla: no range, centre diff, lockers or ABS to switch", 0.0f);
+
+	const float t100 = stripRun(kTarmac, 100.0f, 30.0f).t;
+	check(t100 > 9.8f && t100 < 12.0f, "Corolla: 0-100 km/h on tarmac (s), 10.0-11.5", t100);
+	const StripRun eco = stripRun(kTarmac, 80.0f, 30.0f, 30.0f);
+	check(eco.l100 > 4.5f && eco.l100 < 7.5f, "Corolla: fuel at a steady 80 km/h in 5th (L/100 km)", eco.l100);
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(3.0f, {});
+	check(simStatus().fuelRate > 0.5f && simStatus().fuelRate < 1.2f, "Corolla: fuel idling (L/h), ~0.6-1.0", simStatus().fuelRate);
+
+	// 100-0 km/h on tarmac, full pedal and no ABS: the wheels lock and it slides, straight, as the rear
+	// brakes are the weaker pair (fronts lock first).
+	DriverInput floor, stop;
+	floor.forward = 1.0f;
+	stop.brake = 1.0f;
+	simOverrideSurface(kTarmac);
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	for (float t = 0.0f; simStatus().speedKmh < 100.0f && t < 30.0f; t += kSimStep)
+		simStep(floor);
+	simBodyTransform(m);
+	const float x = m[12], z = m[14], yaw0 = std::atan2(m[8], m[10]);
+	for (float t = 0.0f; simStatus().speedKmh > 0.5f && t < 20.0f; t += kSimStep)
+		simStep(stop);
+	simBodyTransform(m);
+	const float stop100 = std::hypot(m[12] - x, m[14] - z);
+	const float yawStop = std::abs(std::remainder(std::atan2(m[8], m[10]) - yaw0, 6.2831853f)) * 57.2958f;
+	check(stop100 > 40.0f && stop100 < 58.0f, "Corolla: 100-0 km/h, wheels locked (m)", stop100);
+	check(yawStop < 10.0f, "  ...heading change (deg)", yawStop);
+
+	// Full lock at walking pace: the outer front wheel's circle.
+	simPlace(0.0f, 0.0f, 0.0f);
+	run(1.0f, {});
+	DriverInput turn;
+	turn.steer = 1.0f; // right: the left front wheel is outside
+	float minX = 1e9f, maxX = -1e9f;
+	for (int i = 0; i < 25000; ++i) {
+		turn.forward = simStatus().speedKmh > 6.0f ? 0.0f : 0.3f;
+		simStep(turn);
+		simWheelTransform(0, m);
+		if (i > 2000) {
+			minX = std::min(minX, m[12]);
+			maxX = std::max(maxX, m[12]);
+		}
+	}
+	const float turning = maxX - minX + simParams().wheelWidth;
+	check(std::abs(turning - 9.8f) < 0.4f, "Corolla: turning circle, outer front tyre (m), 9.6-10", turning);
+
+	// Flick at 40 km/h on tarmac, as the 110's: slides, doesn't roll.
+	simOverrideSurface(kTarmac);
+	simPlace(0.0f, -150.0f, 0.0f);
+	run(1.0f, {});
+	DriverInput flick;
+	flick.forward = 1.0f;
+	for (int i = 0; i < 30000 && simStatus().speedKmh < 40.0f; ++i)
+		simStep(flick);
+	flick.forward = 0.0f;
+	float minUp = 1.0f;
+	for (int i = 0; i < 4000; ++i) {
+		flick.steer += std::clamp((i * kSimStep < 0.8f ? 1.0f : -1.0f) - flick.steer, -1.7f * kSimStep, 1.7f * kSimStep);
+		simStep(flick);
+		simBodyTransform(m);
+		minUp = std::min(minUp, m[5]);
+	}
+	check(minUp > 0.9f, "Corolla: tarmac flick at 40 km/h, upright (up.y)", minUp);
+	simOverrideSurface(-1);
+
+	// Road tyres off the road: flat out from rest on the flat, km/h after 6 s. Narrow, hard road tyres
+	// on one driven axle dig in on sand and mud and it goes nowhere (the 110 makes 32 and 17 there, the
+	// LC79 in 2H is as stuck), but a gravel road is fine.
+	auto launchOn = [&](Surface s) {
+		simOverrideSurface(s);
+		simPlace(0.0f, -240.0f, 0.0f);
+		run(1.0f, {});
+		run(6.0f, floor);
+		simOverrideSurface(-1);
+		return simStatus().speedKmh;
+	};
+	const float onSand = launchOn(kSand), onMud = launchOn(kMud), onGravel = launchOn(kGravel);
+	check(onSand < 5.0f && onMud < 5.0f, "Corolla: flat out on sand, stuck (km/h after 6 s)", onSand);
+	check(onGravel > 25.0f, "  ...on gravel (km/h after 6 s)", onGravel);
+
+	// Top speed, flat out in 5th on tarmac (before the strip runs out). Toyota (Europe, 84 kW): 195 km/h.
+	const StripRun top = stripRun(kTarmac, 1000.0f, 85.0f);
+	check(simStatus().gear == simParams().gearCount && std::abs(top.vmax - 195.0f) < 10.0f, "Corolla: top speed in 5th (km/h), Toyota: 195",
+		top.vmax);
+	simShutdown();
+}
+
+// The Corolla's handling at the limit, on the elk map's flat ground as tarmac (the testground's waves
+// bank the circles).
+static void corollaOnTheFlat()
+{
+	float m[16];
+	simOverrideSurface(kTarmac);
+	// At the limit on a steady circle, on power: a front-heavy front driver runs out of front grip first
+	// (front slip angles past the rears'). Then lifting off mid-corner tucks the nose in: the path tightens.
+	auto slip = [](int a, int b) { return 0.5f * (std::abs(simWheelTelemetry(a).slipAngleDeg) + std::abs(simWheelTelemetry(b).slipAngleDeg)); };
+	// The path's curvature (1/m) over `seconds`: heading turned over distance run. Lateral g in `g`.
+	auto curvature = [&](float seconds, const DriverInput& in, float& g) {
+		float a[16], b[16], turned = 0.0f, run = 0.0f, v2 = 0.0f;
+		const int n = int(seconds / kSimStep);
+		for (int i = 0; i < n; ++i) {
+			simBodyTransform(a);
+			simStep(in);
+			simBodyTransform(b);
+			turned += std::remainder(std::atan2(b[8], b[10]) - std::atan2(a[8], a[10]), 6.2831853f);
+			run += std::hypot(b[12] - a[12], b[14] - a[14]);
+			v2 += std::pow(simStatus().speedKmh / 3.6f, 2.0f) / float(n);
+		}
+		g = std::abs(turned) / run * v2 / 9.81f;
+		return std::abs(turned) / run;
+	};
+	// Steady circles with the wheel at 0.3 (12.6 deg inner), cruise control on the throttle: lateral g as the
+	// speed rises, until the front washes out and more speed only widens the circle.
+	DriverInput circle;
+	auto circleAt = [&](float kmh) {
+		simPlace(-100.0f, -100.0f, 0.0f);
+		run(1.0f, {});
+		float hold = 0.3f;
+		for (int i = 0; i < 20000; ++i) {
+			circle.steer = i > 2000 ? 0.3f : 0.0f;
+			hold = std::clamp(hold + 0.0002f * (kmh - simStatus().speedKmh), 0.0f, 1.0f);
+			circle.forward = std::clamp(hold + 0.05f * (kmh - simStatus().speedKmh), 0.0f, 1.0f);
+			simStep(circle);
+		}
+		float g;
+		curvature(2.0f, circle, g);
+		return g;
+	};
+	float gMax = 0.0f, kmhMax = 0.0f;
+	for (float kmh = 40.0f; kmh <= 80.0f; kmh += 5.0f)
+		if (const float g = circleAt(kmh); g > gMax)
+			gMax = g, kmhMax = kmh;
+	check(gMax > 0.75f && gMax < 0.9f, "Corolla: steady circle, most lateral (g), 90s economy car ~0.8", gMax);
+	// On power past that, the fronts are the ones sliding; lifting off then tucks the nose in.
+	float gOn, gOff;
+	circleAt(kmhMax + 10.0f);
+	const float frontSlip = slip(0, 1), rearSlip = slip(2, 3), kmh = simStatus().speedKmh;
+	const float curveOn = curvature(0.5f, circle, gOn);
+	circle.forward = 0.0f;
+	const float curveOff = curvature(1.0f, circle, gOff);
+	std::printf("     Corolla on the circle: most %.2f g at %.0f km/h; on power at %.1f km/h %.2f g, slip front %.1f deg,"
+		" rear %.1f; lifting off: x %.2f curvature\n", gMax, kmhMax, kmh, gOn, frontSlip, rearSlip, curveOff / curveOn);
+	check(frontSlip > rearSlip + 2.0f, "Corolla: past the limit on power, front slip over rear (deg)", frontSlip - rearSlip);
+	simBodyTransform(m);
+	check(curveOff > 1.1f * curveOn && m[5] > 0.9f, "Corolla: lift-off tucks the nose in (x curvature)", curveOff / curveOn);
+	simOverrideSurface(-1);
+}
+
 int main()
 {
 	worldLoad("testground", nullptr);
@@ -871,6 +1044,7 @@ int main()
 	check(simStatus().gear == simParams().gearCount && std::abs(vmax - 160.0f) < 10.0f && m[13] > 1.0f,
 		"LC79: top speed in 5th (km/h), Toyota: 160", vmax);
 	simShutdown();
+	corolla();
 
 	// Determinism: same inputs from a fresh world give a bit-identical result.
 	float a[16], b[16];
@@ -1492,6 +1666,15 @@ int main()
 		check(lcAcross > -170.0f && m[5] > 0.9f, "proving: LC79 twister, 4L, both lockers: across (z)", lcAcross);
 		simSetWheelGrip(0, 1.0f);
 		simSetWheelGrip(3, 1.0f);
+
+		// The Corolla's ~150 mm under the sump and exhaust and its floor at ~180 mm between the wheels: a
+		// 12 degree crest clears, a 20 degree one (nothing to the 110) beaches it.
+		simParams() = VehicleParams{};
+		simLoadParams(OFFROAD_VEHICLE_DIR "corolla/vehicle.json");
+		simApplyParams();
+		const float corollaClear = crest(12.0f), corollaBeached = crest(20.0f);
+		check(corollaClear == 0.0f, "proving: Corolla over a 12 deg crest, body contacts (steps)", corollaClear);
+		check(corollaBeached > 0.0f, "proving: Corolla on the 20 deg crest grounds (steps)", corollaBeached);
 		provingShutdown();
 		simShutdown();
 	} else {
@@ -1562,7 +1745,8 @@ int main()
 		check(straight.cones == 0 && !straight.passed && provingElk()->lanesMissed == 1, "elk: straight on misses lane 2, fails",
 			float(provingElk()->lanesMissed));
 		const bool sweep = std::getenv("OFFROAD_ELK_SWEEP") != nullptr;
-		for (int truck = 0; truck < 2; ++truck) {
+		const char* const names[] = {"110 ", "LC79", "AE101"};
+		for (int truck = 0; truck < 3; ++truck) {
 			if (truck == 1) {
 				simLoadParams(OFFROAD_VEHICLE_DIR "landcruiser70/vehicle.json");
 				simApplyParams();
@@ -1572,10 +1756,33 @@ int main()
 				print("LC79", 1.7f, 0.6f, lc50);
 				check(!lc50.rolled, "elk: LC79 at 50 km/h, gamepad steering: upright", lc50.maxRoll);
 			}
+			if (truck == 2) {
+				simParams() = VehicleParams{};
+				simLoadParams(OFFROAD_VEHICLE_DIR "corolla/vehicle.json");
+				simApplyParams();
+				corollaOnTheFlat();
+				provingShutdown();
+				provingInit(OFFROAD_MAP_DIR "elk/obstacles.json");
+				// Low, wide for its weight and on road tyres: it slides before it lifts a wheel. With quick hands it's
+				// clean to ~59 km/h (the 110 to ~44, the LC79 ~49). The gamepad driver's lazier pursuit turns in early
+				// and clips lane 1's last left cone at any speed from 40 up: its path, not the car's grip.
+				const ElkRun c55 = elkRun(55.0f, 3.0f, 0.4f);
+				print("AE101", 3.0f, 0.4f, c55);
+				check(c55.passed && c55.entry > 52.0f, "elk: Corolla at 55 km/h, quick hands: clean", c55.maxRoll);
+				int rolled = 0, sideUp = 0;
+				for (float kmh : {60.0f, 70.0f, 80.0f})
+					for (const auto& d : {std::pair{1.7f, 0.6f}, {3.0f, 0.6f}, {3.0f, 0.4f}}) {
+						const ElkRun r = elkRun(kmh, d.first, d.second);
+						print("AE101", d.first, d.second, r);
+						rolled += r.rolled;
+						sideUp += r.sideUp;
+					}
+				check(rolled == 0 && sideUp == 0, "elk: Corolla at 60-80 km/h, three drivers: never a side up", float(sideUp));
+			}
 			const float drivers[][2] = {{1.7f, 0.6f}, {3.0f, 0.6f}, {3.0f, 0.4f}}; // gamepad, quick hands, and a hard driver
 			for (const auto& d : drivers)
 				for (float kmh = 40.0f; sweep && kmh <= 80.0f; kmh += 5.0f)
-					print(truck ? "LC79" : "110 ", d[0], d[1], elkRun(kmh, d[0], d[1]));
+					print(names[truck], d[0], d[1], elkRun(kmh, d[0], d[1]));
 		}
 		provingShutdown();
 		simShutdown();

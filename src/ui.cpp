@@ -403,9 +403,10 @@ static void paramsWindow()
 				changed |= torqueCurveEditor();
 			if (open && group == "drivetrain") {
 				// Transfer type and the axle diff locks fitted.
-				int partTime = s_draft.partTime;
-				changed |= ImGui::Combo("type", &partTime, "permanent\0partTime\0");
-				s_draft.partTime = partTime != 0;
+				int type = s_draft.fwd ? 2 : s_draft.partTime;
+				changed |= ImGui::Combo("type", &type, "permanent\0partTime\0fwd\0");
+				s_draft.partTime = type == 1;
+				s_draft.fwd = type == 2;
 				changed |= ImGui::Checkbox("front locker", &s_draft.frontLocker);
 				ImGui::SameLine();
 				changed |= ImGui::Checkbox("rear locker", &s_draft.rearLocker);
@@ -595,20 +596,22 @@ static void dashboard(float t, bool autopilot, int headlights)
 	const VehicleParams& p = simParams();
 	if (st.partTime) // the transfer lever's position
 		lamp(dl, ImVec2(rx, y), lampSize, st.lowRange ? "4L" : st.centreDiffLocked ? "4H" : "2H", st.centreDiffLocked, green);
-	else
+	else if (!p.fwd) // a front driver has no transfer box: no lamps for it
 		lamp(dl, ImVec2(rx, y), lampSize, "DIFF LOCK", st.centreDiffLocked, amber);
 	y += lampSize.y + 6.0f;
 	if (p.tcAid != VehicleParams::kAidNone)
 		lamp(dl, ImVec2(lx, y), lampSize, st.tractionControl ? "TC" : "TC OFF",
 			!st.tractionControl || (st.tcActive && flash), amber);
-	lamp(dl, ImVec2(rx, y), lampSize, "ABS", !st.abs, amber);
+	if (p.absAid != VehicleParams::kAidNone)
+		lamp(dl, ImVec2(rx, y), lampSize, "ABS", !st.abs, amber);
 	y += lampSize.y + 6.0f;
 	if (st.partTime && (p.frontLocker || p.rearLocker)) // 4L shows low range, so this slot shows the axle diff locks
 		lamp(dl, ImVec2(lx, y), lampSize, st.frontLocked ? "F+R LOCK" : st.rearLocked ? "REAR LOCK" : "DIFF LOCK",
 			st.rearLocked || st.frontLocked, amber);
-	else
+	else if (!p.fwd)
 		lamp(dl, ImVec2(lx, y), lampSize, "LOW", st.lowRange, green);
-	lamp(dl, ImVec2(rx, y), lampSize, "ABS ACTIVE", st.absActive, amber);
+	if (p.absAid != VehicleParams::kAidNone)
+		lamp(dl, ImVec2(rx, y), lampSize, "ABS ACTIVE", st.absActive, amber);
 	y += lampSize.y + 6.0f;
 	lamp(dl, ImVec2(lx, y), lampSize, "LIGHTS", headlights > 0, green);
 	lamp(dl, ImVec2(rx, y), lampSize, "MAIN BEAM", headlights == 2, IM_COL32(40, 110, 255, 255));
