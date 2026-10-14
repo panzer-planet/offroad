@@ -713,6 +713,70 @@ Gaps:
   Open: ~~the impostor shader lights brighter than the card meshes~~ (scrub/protea atlases darkened 25% to
   match; the clump lighting of 2026-10-14 matches the meshes both ways with them as they are); the scrub's colours are the protea scan's, an erica/Leucadendron would vary it.
 
+## Prince Albert and the Swartberg Pass, 64 km (2026-10-15)
+
+Requested: a rural map round one small town with all of its streets, 64 x 64 km for the mountains on the
+horizon, not all of it drivable; over time it replaces the Cape as the main overlanding map (the Cape stays,
+the title cinematic uses it). `--map swartberg`, on the title screen. Centre (-33.30, 21.92), heights
+200-2120 m; spawn on Church Street (Kerkstraat) by the NG Kerk, facing south to the pass.
+
+Built:
+- **Roads, every street:** `import_roads.py` map.json `"roads" "streets"`: a box (the town and the pass, ~32 km)
+  where every residential, living_street, unclassified, tertiary, service (not driveways) and track way is
+  kept, whole, from `.cache/osm/core_roads.json`; untagged ones gravel, tracks dirt, speeds by class (town 60,
+  tracks 40, yards 30). 1373 edges, 236 KB, with the gravel Swartberg Pass and the 47 km Otto du Plessis Road
+  into Gamkaskloof. The cape's roads.json is byte-identical. In the game: town streets and yards 3 m lanes, no
+  shoulders, no paint; tracks 2.8 m, profiled to hug the ground (20 m low-pass, 40 % grade, 1.5 m band, 70 %
+  of the bumps), drawn as two worn ruts with the veld between (fs_terrain: an unpaved single lane); the pass's
+  batters 1:1 instead of 1:1.5, so its switchbacks sit on narrow walled ledges rather than smearing into each
+  other. The maps draw streets and tracks thin and pale.
+- **Buildings (new):** `tools/import_buildings.py` -> buildings.json (1.6 MB): 164 OSM buildings (type, name)
+  and 17,840 of Microsoft's footprints over the whole map, OSM winning where they overlap (a centre inside
+  the other); kinds house, shop, shed, church, tank from tags, else size and neighbours (town: 6+ within
+  100 m); a third of the big ones on Church Street double-storey. world.cpp levels the ground under each
+  footprint + 1 m apron to the mean of the ground round it, blended back like a road's batter
+  (`worldBuildingDistance` also keeps grass and scenery off them): 17,965 levelled and indexed in ~90 ms.
+  `buildings.cpp`: per 256 m chunk one vertex-coloured mesh per detail level, built on the pool within 7 km
+  of the eye, freed past 7.5 km; within 450 m windows, a door and the eaves' undersides, plain beyond.
+  Whitewashed and cream plaster, corrugated iron gable or hipped roofs (galvanised, some red oxide or
+  green), flat roofs on odd shapes, low iron sheds, round tanks, the NG Kerk with a tower and spire at its
+  street end. Box colliders (the footprint's minimum rectangle) within 120 m of the truck, 32 a frame.
+  Windows lit warm at dusk by vertex alpha (fs_lit, `meshDraw` glow), 45 % of them.
+- **The look:** `biome.json` from the existing models, tinted: grey karoo bossies and renosterbos on bare
+  ground, karee; fynbos and ochre sandstone outcrops above ~950 m; riverine bush and thorn trees along the
+  water; pepper and gum trees within 35/70 m of buildings (`"nearBuildings"`); fruit and olive trees and
+  vines in rows (`"rows"`) on OSM's orchards and vineyards (`"landuse"`). `tools/import_landuse.py` ->
+  landuse.json, rasterised at load on an 8 m grid (`worldLanduse`, ~16 MB over the streets box): lucerne
+  fields are the grass field, green in any season; canals, furrows and streams make the ground wet (trees
+  along the leiwater furrows). map.json: `"soil"` tints earth and gravel ochre, `"bareGround"` 0.85 draws
+  the flats as earth rather than the grass texture, rock 108/82/66 with strata 1, summer rainfall (Prince
+  Albert's driest months are June-August), haze 0.5, clouds 0.15 at 3000 m.
+- **Places:** Prince Albert, Swartberg Pass (label on its northern switchbacks), Die Top (the summit saddle),
+  Gamkaskloof (by hand: not in the cached query), Oudtshoorn, Calitzdorp, hamlets, the ten highest peaks;
+  9 fuel stations (Techron and BP in Prince Albert). Klaarstroom and Prince Albert Road are off the square.
+- **Play area:** map.json `"playArea"` boxes: the town and pass (x -22..2 km, z -14..15.5 km) and a corridor
+  along the Gamkaskloof road (x 2..28.5 km, z -9..-2.5 km); the edge wall (sim.cpp) holds the truck in their
+  union, the rest is scenery.
+- Found on the way: Jolt was set up for 1024 bodies; an orchard's trunk colliders took them all and the
+  ground's tiles failed to add (the truck fell through). Now 16384.
+- Numbers (Medium, 1080p): Kerkstraat 60 fps, GPU ~11.5 ms standing, ~12 ms driving through town; no new
+  hitches (one bgfx stall). Load 0.9 s; roads 42 ms, buildings 90 ms. Cape and Sani unchanged (60 fps).
+
+Gaps:
+- Buildings: vertex colours only (no corrugation, plaster or window textures), no verandas (stoeps) or
+  chimneys, footprints that aren't rectangles get a flat roof, a church's transepts are lost in its box,
+  colliders are the minimum rectangle (an L-shaped house's yard is solid). No impostors past 7 km: the town
+  is gone from Die Top (15 km). Buildings aren't on the Tab map. Tank and shed kinds are guesses by size.
+- No poplars (no model: the trees are the syringa tinted), no lucerne or vine model of their own (grass and
+  shrubs), orchards' rows are on the world axes, not the field's. Fruit trees sit over their triangle budget.
+- Farm dams and reservoirs aren't water (no inland water yet); the furrows are only wet ground.
+- The pass on the 32 m DEM: the ledges are steep batters, not walls (no wall geometry, no parapets); Die Hel's
+  descent (the Elands Pass's hairpins) not checked closely.
+- The play area's wall is invisible; no "turn back" message or fence.
+- Places: re-running import_places.py for cape/sani here needs their caches (not in this checkout); the saddle
+  rule (natural=saddle -> pass) would apply to them too.
+- Karoo colours are by eye on one GPU; the mountains still lean orange in low sun.
+
 ## Overlanding (direction, 2026-10-13)
 
 The user: "I'm definitely thinking overlanding. Most of the other types have been overdone." Trail
@@ -1101,6 +1165,8 @@ Mountain Lodge at the top of the pass, a farm stall or two (overlanding resupply
 scenery with colliders. Later, maybe: procedural buildings extruded from OSM footprints (levels or a
 per-type height, simple roofs, per-type textures), streamed per cell, ground levelled under them by the
 same carving as roads; rural first, towns after roads. A recognisable Cape Town is out of scope.
+First pass done on the Swartberg map (2026-10-15, procedural from footprints; see that section). The
+hand-made icons are still to come.
 
 ## Deliberately deferred
 
