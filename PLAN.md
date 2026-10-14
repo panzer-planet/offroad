@@ -772,7 +772,7 @@ Gaps:
 - Farm dams and reservoirs aren't water (no inland water yet); the furrows are only wet ground.
 - The pass on the 32 m DEM: the ledges are steep batters, not walls (no wall geometry, no parapets); Die Hel's
   descent (the Elands Pass's hairpins) not checked closely.
-- The play area's wall is invisible; no "turn back" message or fence.
+- The play area's wall is invisible, no fence; ui.cpp fades in "Turn back: edge of the map" over its last 150 m.
 - Places: re-running import_places.py for cape/sani here needs their caches (not in this checkout); the saddle
   rule (natural=saddle -> pass) would apply to them too.
 - Karoo colours are by eye on one GPU. The mountains' orange in low sun was mostly the soil tint on their earth

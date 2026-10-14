@@ -1396,6 +1396,68 @@ static void mapOverlay(bool paused)
 	dl->AddText(ImVec2(p0.x + 5.0f, p0.y + side - 18.0f), white, label);
 }
 
+// How far (x, z) is inside the drivable area that sim.cpp's edgeWall holds the truck in (map.json "playArea",
+// else 100 m inside the map's edge), 0 outside: the distance to the nearest stretch of a box's side that isn't
+// shared with another box (the Swartberg's town box and Gamkaskloof corridor meet along x = 2 km).
+static float playAreaInside(float x, float z)
+{
+	const MapInfo& map = worldMap();
+	const float edge = 0.5f * map.size - 100.0f;
+	std::vector<float> boxes = map.playArea;
+	if (boxes.empty())
+		boxes = {-edge, -edge, edge, edge};
+	bool inside = false;
+	for (size_t b = 0; b + 3 < boxes.size(); b += 4)
+		inside |= x >= boxes[b] && x <= boxes[b + 2] && z >= boxes[b + 1] && z <= boxes[b + 3];
+	if (!inside)
+		return 0.0f;
+	const float p[2] = {x, z};
+	float best = FLT_MAX;
+	std::vector<std::pair<float, float>> open, left;
+	for (size_t b = 0; b + 3 < boxes.size(); b += 4)
+		for (int axis = 0; axis < 2; ++axis) // the side's fixed coordinate: 0 a west or east side, 1 south or north
+			for (int end = 0; end < 2; ++end) {
+				const float c = boxes[b + size_t(axis + 2 * end)];
+				open.assign(1, {boxes[b + size_t(1 - axis)], boxes[b + size_t(3 - axis)]});
+				for (size_t o = 0; o + 3 < boxes.size(); o += 4) { // less the stretches another box covers
+					if (o == b || c < boxes[o + size_t(axis)] || c > boxes[o + size_t(axis + 2)])
+						continue;
+					const float lo = boxes[o + size_t(1 - axis)], hi = boxes[o + size_t(3 - axis)];
+					left.clear();
+					for (const auto& [a, e] : open) {
+						if (a < lo)
+							left.emplace_back(a, std::min(e, lo));
+						if (e > hi)
+							left.emplace_back(std::max(a, hi), e);
+					}
+					open.swap(left);
+				}
+				for (const auto& [a, e] : open)
+					best = std::min(best, std::hypot(p[axis] - c, p[1 - axis] - std::clamp(p[1 - axis], a, e)));
+			}
+	return best;
+}
+
+// "Turn back" over the last 150 m before the edge wall, fading in as it nears, in the dashboard's dark
+// rounded panel and amber.
+static void edgeMessage()
+{
+	if (!worldMap().real || s_fullMap)
+		return;
+	float m[16];
+	simBodyTransform(m);
+	const float alpha = std::clamp(1.0f - playAreaInside(m[12], m[14]) / 150.0f, 0.0f, 1.0f);
+	if (alpha <= 0.0f)
+		return;
+	const char* text = "Turn back: edge of the map";
+	const float size = ImGui::GetFontSize() * 1.4f;
+	const ImVec2 extent = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, text), display = ImGui::GetIO().DisplaySize;
+	const ImVec2 p0((display.x - extent.x) * 0.5f - 18.0f, display.y * 0.28f);
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	dl->AddRectFilled(p0, ImVec2(p0.x + extent.x + 36.0f, p0.y + extent.y + 16.0f), IM_COL32(10, 11, 14, int(225.0f * alpha)), 10.0f);
+	dl->AddText(ImGui::GetFont(), size, ImVec2(p0.x + 18.0f, p0.y + 8.0f), IM_COL32(245, 165, 20, int(255.0f * alpha)), text);
+}
+
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
@@ -1429,6 +1491,8 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 		provingOverlay(); // first, so the dashboard covers labels behind it
 	s_labels.clear();
 	dashboard(t, autopilot, headlights);
+	if (!paused)
+		edgeMessage();
 	mapOverlay(paused);
 	if (paused) {
 		const UiAction chosen = pauseMenu();
