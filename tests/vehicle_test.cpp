@@ -381,6 +381,21 @@ static void corolla()
 	check(onSand < 5.0f && onMud < 5.0f, "Corolla: flat out on sand, stuck (km/h after 6 s)", onSand);
 	check(onGravel > 25.0f, "  ...on gravel (km/h after 6 s)", onGravel);
 
+	// The auto box with a light foot: at half pedal it changes up at ~2800 rpm, 2nd by ~23 km/h (flat out
+	// it holds 1st to ~54), as an automatic's shift map does.
+	simOverrideSurface(kTarmac);
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	DriverInput half;
+	half.forward = 0.5f;
+	float second = 0.0f;
+	for (int i = 0; i < 20000 && second == 0.0f; ++i) {
+		simStep(half);
+		second = simStatus().gear == 2 ? simStatus().speedKmh : 0.0f;
+	}
+	check(second > 15.0f && second < 25.0f, "Corolla: half pedal, auto into 2nd at (km/h), under 25", second);
+	simOverrideSurface(-1);
+
 	// Top speed, flat out in 5th on tarmac (before the strip runs out). Toyota (Europe, 84 kW): 195 km/h.
 	const StripRun top = stripRun(kTarmac, 1000.0f, 85.0f);
 	check(simStatus().gear == simParams().gearCount && std::abs(top.vmax - 195.0f) < 10.0f, "Corolla: top speed in 5th (km/h), Toyota: 195",

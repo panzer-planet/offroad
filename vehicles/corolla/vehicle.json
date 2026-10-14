@@ -109,7 +109,8 @@
     "clutchCapacity": 1.4,
     "shiftTime": 0.3,
     "shiftUpRpm": 6500,
-    "shiftDownRpm": 2500
+    "shiftDownRpm": 3000,
+    "shiftUpLightRpm": 2800
   },
   "drivetrain": {
     "type": "fwd",

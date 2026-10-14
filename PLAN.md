@@ -412,6 +412,11 @@ vehicle_test unchanged; elk cone counts vary run to run with the same binary, as
   lamps are hidden; the ABS lamps too when `aids.abs.mode` is "none"); the handbrake is a drum per rear wheel.
 - `engine.fuel` "petrol" | "diesel" (fuel burn: petrol's density and heating value, indicated efficiency 0.33);
   `tyres.grip.surface.{rock,gravel,mud,sand,tarmac}` scales kSurfaces' mu for this tyre (1 for the A/Ts).
+- Auto box (the player's default): `gearbox.shiftUpLightRpm` 2800, the upshift up to half pedal, rising to
+  `shiftUpRpm` 6500 flat out (a smoothstep over the pedal's top half); the downshift point (3000 flat out)
+  scales with it, so a light foot lets it lug to ~1300 and flooring kicks down: from a 90 km/h cruise in 5th
+  to 3rd, from 30 in 2nd to 1st. Half pedal: 2nd at 23 km/h, 3rd 43, 4th 63 (was 1st to 54 at any pedal).
+  Cruising 30-110 km/h on a PI throttle, no hunting. Without the key (the trucks) one point, as before.
 - Sound: the same synth with no clatter or pilot knock, a brighter low-pass, the silencer opening with revs,
   no turbo whistle, and the "turbo" whoosh standing in for intake roar from 2500 rpm (tune by ear).
 
@@ -424,16 +429,16 @@ vehicle_test unchanged; elk cone counts vary run to run with the same binary, as
 | Tyres | 175/65R14, 2.1 bar, tarmac x1.0, gravel 0.85, mud 0.6, sand 0.7, dirt mu 0.6 | 175/65R14 | grip **verify** |
 | 0-100 km/h | 10.6 s (flat tarmac strip) | 10.0 (Toyota Europe), ~10.5-11.5 road tests | ✔ |
 | Top speed | 201 km/h in 5th | 195 (Toyota Europe) | ✔ (CdA 0.65 **verify**) |
-| 100-0 km/h | 48 m, wheels locked, straight (3 deg) | none found | plausible |
+| 100-0 km/h | 52 m, wheels locked, straight (3 deg) | none found | plausible |
 | Turning circle | 9.75 m (outer tyre, 42 deg inner lock) | 9.6-9.8 m | ✔ |
-| Steady circle | 0.82 g | ~0.8 g (period road tests of the 1.8) | ✔ |
+| Steady circle | 0.85 g | ~0.8 g (period road tests of the 1.8) | ✔ |
 | Fuel | 7.0 L/100 km at 80, 0.86 L/h idle, 50 L tank | ~6-7 at a steady 90 | ✔ |
 | Clearance | 150 mm (sump, exhaust, silencer), floor 180 mm | ~150 mm | **verify** |
 | Ride, damping, rates | 1.4 Hz, 0.3, bars 9000 / 3000 Nm/rad, 70 kg unsprung per axle | | **verify** |
 
 Handling (vehicle_test, on the elk map's flat ground as tarmac): on power past the limit the fronts slide
-(13 deg slip vs 2.4 at the rear, 0.35 g as it ploughs), and lifting off tucks the nose in (2.5x the
-curvature): the understeer and lift-off tuck come from the tyre model, nothing faked. The 40 km/h flick
+(7.8 deg slip vs 1.7 at the rear, 0.46 g as it ploughs), and lifting off tucks the nose in (1.2x the
+curvature; 13 deg, 2.5x before the box changed up at part throttle and held 1st/2nd round the circle): the understeer and lift-off tuck come from the tyre model, nothing faked. The 40 km/h flick
 stays upright (up.y 0.98). Elk: clean to ~59 km/h with quick hands (the 110 ~44, the LC79 ~49), never a
 wheel up to 80 km/h with any driver, max roll 7 deg. Off the road: flat out on flat sand or mud it digs in
 and goes nowhere (the 110 makes 32 and 17 km/h, the LC79 in 2H is as stuck); gravel 31 km/h in 6 s. A 12 deg
