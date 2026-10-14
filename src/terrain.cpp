@@ -302,6 +302,9 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 	TerrainStats stats{};
 	int uploads = 0;
 	for (auto& [key, n] : s_nodes) {
+		// Counted before this frame's uploads: one landing now lets the next frame's selection split
+		// further, so 0 only once the selection stopped short of nothing (the loading screen waits on it).
+		stats.pending += n->state.load(std::memory_order_acquire) != 3;
 		if (n->state.load(std::memory_order_acquire) == 2 && uploads < kUploadsPerFrame) {
 			upload(*n);
 			++uploads;
@@ -309,7 +312,6 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		}
 		stats.resident += n->state.load(std::memory_order_relaxed) == 3;
 	}
-	stats.pending = int(s_nodes.size()) - stats.resident;
 	if (s_nodes.size() > size_t(kCacheCap)) {
 		std::vector<Node*> old;
 		for (auto& [key, n] : s_nodes)

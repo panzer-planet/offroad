@@ -33,6 +33,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -219,8 +220,26 @@ int main(int argc, char** argv)
 		}
 	};
 	loadingStep(0.0f);
+	// The slow loads run beside each other: the truck's model and the ground textures from here, the
+	// scenery's models once the map is in. Mostly image decoding; bgfx's create calls take its
+	// resource lock, so any thread may make them.
+	Model truck;
+	std::future<bool> truckLoading = std::async(std::launch::async, [&truck, path = std::string(OFFROAD_MODEL_DIR) + simParams().model] {
+		return modelLoad(path.c_str(), truck);
+	});
+	static const char* const kGroundNames[kGroundTextures] = {"grass", "earth", "rock", "sand", "mud", "gravel"};
+	std::future<bgfx::TextureHandle> groundLoading[kGroundTextures];
+	for (int i = 0; i < kGroundTextures; ++i)
+		groundLoading[i] = std::async(std::launch::async, [i] {
+			return textureLoadFile((std::string(OFFROAD_TEXTURE_DIR) + kGroundNames[i] + ".jpg").c_str());
+		});
 	if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
 		return 1;
+	// A map's own biome.json (the Cape's fynbos) replaces the shared table.
+	const std::string mapBiome = OFFROAD_MAP_DIR + mapName + "/biome.json";
+	std::future<void> sceneryLoading = std::async(std::launch::async, [&mapBiome] {
+		sceneryInit(OFFROAD_SCENERY_DIR, access(mapBiome.c_str(), R_OK) == 0 ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
+	});
 	loadingStep(0.1f);
 	MapInfo map = worldMap();
 	renderSetAtmosphere(skyAtmosphere(map.haze));
@@ -235,11 +254,9 @@ int main(int argc, char** argv)
 	// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
 	bgfx::TextureHandle ground[kGroundTextures];
 	for (int i = 0; i < kGroundTextures; ++i) {
-		static const char* const kNames[kGroundTextures] = {"grass", "earth", "rock", "sand", "mud", "gravel"};
-		const std::string path = std::string(OFFROAD_TEXTURE_DIR) + kNames[i] + ".jpg";
-		ground[i] = textureLoadFile(path.c_str());
+		ground[i] = groundLoading[i].get();
 		if (!bgfx::isValid(ground[i])) {
-			std::fprintf(stderr, "can't load %s\n", path.c_str());
+			std::fprintf(stderr, "can't load %s%s.jpg\n", OFFROAD_TEXTURE_DIR, kGroundNames[i]);
 			const uint32_t grey = 0xff808080;
 			ground[i] = textureCreateRgba8(1, 1, &grey);
 		}
@@ -310,10 +327,8 @@ int main(int argc, char** argv)
 			}
 		}
 	}
-	// A map's own biome.json (the Cape's fynbos) replaces the shared table.
-	const std::string mapBiome = OFFROAD_MAP_DIR + mapName + "/biome.json";
 	loadingStep(0.3f);
-	sceneryInit(OFFROAD_SCENERY_DIR, access(mapBiome.c_str(), R_OK) == 0 ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
+	sceneryLoading.get();
 	loadingStep(0.6f);
 	terrainInit(); // after the biome, which sets how much of the ground is grass
 	grassInit();
@@ -371,15 +386,16 @@ int main(int argc, char** argv)
 	// The Defender (see CREDITS.md). Without it, or with F3, the physics shapes are drawn instead.
 	// The vehicle's model (vehicle.json "model", see CREDITS.md), loaded again when another vehicle
 	// is picked. Without one, or with F3, the physics shapes are drawn instead.
-	Model truck;
 	std::string truckFile;
 	float lampLocal[2][3]; // headlamps in the body's frame
 	auto loadTruckModel = [&] {
-		modelDestroy(truck);
-		truck = {};
+		if (!truckLoading.valid()) { // the first is already loading
+			modelDestroy(truck);
+			truck = {};
+		}
 		truckFile = simParams().model;
 		const std::string path = OFFROAD_MODEL_DIR + truckFile;
-		if (!modelLoad(path.c_str(), truck))
+		if (!(truckLoading.valid() ? truckLoading.get() : modelLoad(path.c_str(), truck)))
 			std::fprintf(stderr, "can't load %s, drawing the physics shapes\n", path.c_str());
 		// The round main lamps (material Main_Headlights, both in one primitive) are as tall as they
 		// are wide, so each centre is a half-height in from the outer edge.
@@ -774,8 +790,10 @@ int main(int argc, char** argv)
 		desired[1] = std::max(desired[1], simTerrainHeight(desired[0], desired[2]) + 1.5f);
 		if (map.sea)
 			desired[1] = std::max(desired[1], map.seaLevel + 1.0f); // never under the water plane
-		// Smooth chase, but the camera tracks a drag directly so orbiting doesn't feel laggy.
-		const float follow = dragging || stickOrbit ? 1.0f : 1.0f - std::exp(-4.0f * frameDt);
+		// Smooth chase, but the camera tracks a drag directly so orbiting doesn't feel laggy, and sits behind
+		// the truck from the first loading frame (easing in from the map's centre streamed the ground under a
+		// camera flying across it).
+		const float follow = dragging || stickOrbit || loading ? 1.0f : 1.0f - std::exp(-4.0f * frameDt);
 		for (int i = 0; i < 3; ++i)
 			eye[i] += (desired[i] - eye[i]) * follow;
 		const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
@@ -818,6 +836,7 @@ int main(int argc, char** argv)
 			}
 			const float b[4] = {bodyMtx[12], bodyMtx[13], bodyMtx[14], 1.9f};
 			std::copy(b, b + 4, pushers[kNumWheels]);
+			grassSetLoading(loading);
 			grassDraw(eye, pushers, kNumWheels + 1, now);
 		}
 		const float grassMs = float(1000.0 * (glfwGetTime() - tick));
@@ -838,6 +857,7 @@ int main(int argc, char** argv)
 				modelDraw(boulder, "Boulder", r.mtx, kShadowNear);
 		}
 		tick = glfwGetTime();
+		scenerySetLoading(loading);
 		sceneryDraw(eye, pos, now);
 		const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
 		int pending = 0;

@@ -34,6 +34,8 @@ void grassSetCover(float cover);
 const char* grassStats();
 // Cells not on the GPU yet (the loading screen waits for 0).
 int grassPending(); // clumps and triangles drawn, for the HUD
+// Behind the loading screen: no cap on uploads a frame (a hitch there is hidden, and it ends sooner).
+void grassSetLoading(bool loading);
 
 // A clump's mesh for LOD 0-2, with what vs_grass needs to morph it into the next (grass.cpp). Test hook too.
 struct TexturedVertex;
