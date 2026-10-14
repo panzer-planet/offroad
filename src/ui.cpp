@@ -1272,6 +1272,14 @@ static void mapOverlay(bool paused)
 			if (std::abs(in) > 0.05f)
 				zoom(std::exp(1.5f * in * io.DeltaTime), middle);
 		}
+		// Double-click: drop the truck there, facing the way it faces now, and close the map to drive.
+		// ponytail: anywhere, sea and cliffs included; the sea floods it as wading in would.
+		if (over && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+			const ImVec2 w = toWorld(mouse);
+			simPlace(w.x, w.y, std::atan2(fx, fz) * 57.29578f);
+			s_fullMap = false;
+			return;
+		}
 		if (centre || (!typing && ImGui::IsKeyPressed(ImGuiKey_F, false))) {
 			s_viewX = px;
 			s_viewZ = pz;
@@ -1313,7 +1321,7 @@ static void mapOverlay(bool paused)
 		std::snprintf(label, sizeof(label), bar >= 1000.0f ? "%.0f km" : "%.0f m", bar >= 1000.0f ? bar / 1000.0f : bar);
 		dl->AddText(ImVec2(b0.x, b0.y - 23), white, label);
 		dl->AddText(ImVec2(middle.x - 4.0f, p0.y + 6.0f), white, "N");
-		const char* help = "wheel / + - zoom   drag pan   F truck   Tab closes";
+		const char* help = "wheel / + - zoom   drag pan   double-click drive there   F truck   Tab closes";
 		dl->AddText(ImVec2(p1.x - ImGui::CalcTextSize(help).x - 8.0f, p0.y + 6.0f), white, help);
 		if (!worldPlaces().empty() || !worldRoads().edges.empty()) { // the names and roads are OpenStreetMap's (ODbL)
 			const char* osm = "\xc2\xa9 OpenStreetMap contributors";
