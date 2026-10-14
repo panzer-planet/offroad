@@ -1,0 +1,20 @@
+{
+ "_doc": [
+  "The elk test (--map elk): ISO 3888-2 obstacle avoidance on a flat tarmac strip, in the proving",
+  "ground's format (see proving/obstacles.json). A station with readout elk gets the cone lanes",
+  "15 m past its start, sized for the truck that's loaded (src/proving.cpp buildElk): 250 m run-up",
+  "from the spawn, 61 m of course, 100 m run-out, flat gravel to 30 m either side. The strip is a",
+  "tarmac trough of no depth (the grip) under a tarmac-painted box (the look)."
+ ],
+ "spawn": [0, -240, 0], "gravel": [-30, -256, 30, 256],
+ "terrain": [
+  {"type": "trough", "pos": [1.5, -36.5], "heading": 0, "length": 423, "width": 14, "depth": 0, "edge": 0.01, "surface": "tarmac"}
+ ],
+ "stations": [
+  {"name": "ELK TEST  ISO 3888-2", "from": [0, -5], "to": [0, 101], "width": 40, "readout": "elk", "start": [0, -240], "hint": "Hold the speed to the first gate, lift off there, swerve left, then back right. No brakes.|R restarts at the start of the run-up."}
+ ],
+ "obstacles": [
+  {"type": "box", "paint": "tarmac", "pos": [1.5, -36.5], "heading": 0, "size": [14, 0.012, 423]},
+  {"type": "box", "paint": "white", "pos": [0, 9.9], "heading": 0, "size": [3, 0.014, 0.2]}
+ ]
+}

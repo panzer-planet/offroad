@@ -251,7 +251,7 @@ int main(int argc, char** argv)
 	loadingStep(0.35f);
 	MapInfo map = worldMap();
 	renderSetAtmosphere(skyAtmosphere(map.haze));
-	const bool proving = std::strcmp(map.name, "proving") == 0;
+	const bool proving = !map.real && std::strcmp(map.name, "testground") != 0; // proving, elk: assets/maps/<name>/obstacles.json
 	bool course = !map.real && !proving; // the testground circuit, its markers and the autopilot
 	if (customSpawn) {
 		map.spawnX = spawnX;
@@ -295,7 +295,14 @@ int main(int argc, char** argv)
 		m = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 	bgfx::TextureHandle provingTexture[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}, flatRough = BGFX_INVALID_HANDLE;
 	Model boulder;
-	if (proving && provingInit(OFFROAD_MAP_DIR "proving/obstacles.json")) {
+	Mesh coneMesh = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+	if (proving && provingInit((OFFROAD_MAP_DIR + mapName + "/obstacles.json").c_str())) {
+		if (provingElk()) {
+			std::vector<Vertex> verts;
+			for (const ProvingVertex& v : provingConeGeometry().verts)
+				verts.push_back({v.x, v.y, v.z, v.nx, v.ny, v.nz, v.abgr});
+			coneMesh = meshCreate(verts, provingConeGeometry().indices);
+		}
 		for (int m = 0; m < kProvingMaterials; ++m) {
 			const ProvingGeometry& g = provingGeometry(m);
 			if (g.indices.empty())
@@ -865,6 +872,12 @@ int main(int argc, char** argv)
 				meshDraw(provingMesh[kPaint], kIdentity);
 			for (const Rock& r : rocks)
 				modelDraw(boulder, "Boulder", r.mtx, kShadowNear);
+			if (const ProvingElk* elk = provingElk())
+				for (uint32_t cone : elk->cones) {
+					float mtx[16];
+					simConeTransform(cone, mtx);
+					meshDraw(coneMesh, mtx);
+				}
 		}
 		tick = glfwGetTime();
 		scenerySetLoading(loading);
@@ -1061,6 +1074,8 @@ int main(int argc, char** argv)
 	for (const Mesh& m : provingMesh)
 		if (bgfx::isValid(m.vb))
 			meshDestroy(m);
+	if (bgfx::isValid(coneMesh.vb))
+		meshDestroy(coneMesh);
 	for (bgfx::TextureHandle t : {provingTexture[0], provingTexture[1], flatRough})
 		if (bgfx::isValid(t))
 			bgfx::destroy(t);

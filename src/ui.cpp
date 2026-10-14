@@ -1386,6 +1386,7 @@ static constexpr const char* kMaps[][3] = {
 	{"sani", "Sani Pass", "16 km of the Drakensberg from satellite heights: grassland, streams, the escarpment."},
 	{"cape", "Cape Peninsula", "64 km from Cape Point to Table Mountain and the Hottentots Holland. The sea wades, until the air intake goes under."},
 	{"proving", "Proving ground", "Nine obstacle stations: twisters, ramps, side slopes, steps, rocks, mud. Keys 1-9 jump."},
+	{"elk", "Elk test", "ISO 3888-2 obstacle avoidance: a cone-lined swerve on flat tarmac. Lift off at the first gate."},
 	{"testground", "Test ground", "The original 512 m test map, with the lap course and autopilot (P)."},
 };
 

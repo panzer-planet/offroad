@@ -950,8 +950,7 @@ bool worldLoad(const char* name, const char* mapDir)
 		return true;
 	}
 	const std::string dir = std::string(mapDir ? mapDir : "") + name + "/";
-	if (s_name == "proving") {
-		std::ifstream file(dir + "obstacles.json");
+	if (std::ifstream file{dir + "obstacles.json"}) { // a proving-ground style map: "proving", "elk"
 		std::stringstream buffer;
 		buffer << file.rdbuf();
 		const Json json = Json::parse(buffer.str());

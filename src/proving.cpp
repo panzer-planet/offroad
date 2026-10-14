@@ -44,7 +44,7 @@ namespace
 	{
 		struct Named { const char* name; uint32_t abgr; };
 		static const Named kColours[] = {{"yellow", 0xff1ad4ffu}, {"white", 0xffe6e6e6u}, {"red", 0xff2828d2u},
-			{"green", 0xff3caa28u}, {"orange", 0xff1a8cffu}, {"black", 0xff202020u}, {"blue", 0xffc06020u}};
+			{"green", 0xff3caa28u}, {"orange", 0xff1a8cffu}, {"black", 0xff202020u}, {"blue", 0xffc06020u}, {"tarmac", 0xff4a4a4au}};
 		for (const Named& c : kColours)
 			if (j.is(c.name))
 				return c.abgr;
@@ -81,6 +81,13 @@ static Readout s_r;
 static int s_lastChassis, s_lastAxle;
 static double s_chassisAt = -1e9, s_axleAt = -1e9; // last step each was touching
 static std::string s_panel, s_warning, s_warnText;
+static ProvingElk s_elk;
+static int s_elkStation = -1;
+static ProvingGeometry s_cone;
+static float s_lastVel[3], s_latG; // the body's velocity last step; lateral g, smoothed
+static float s_elkV; // m down the elk course last step
+
+constexpr float kConeHeight = 0.75f, kConeBase = 0.38f, kConeMass = 1.0f; // tall enough that the body tub (0.64 m up) catches it
 
 static uint32_t vertex(ProvingGeometry& g, const float p[3], const float n[3], float s, float t, uint32_t abgr)
 {
@@ -405,6 +412,75 @@ static void buildStationMarkers(const Station& st, int number)
 	s_labels.push_back(label);
 }
 
+// One cone, base at the origin: a square foot and an orange frustum with a white band.
+static void buildCone()
+{
+	box(s_cone, {0.0f, 0.0f, 0.0f, 1.0f}, kConeBase, 0.03f, kConeBase, 0.0f, 0xff202020u);
+	constexpr int kSegments = 12;
+	const float rings[][2] = {{0.03f, 0.16f}, {0.4f, 0.11f}, {0.4f, 0.11f}, {0.55f, 0.085f}, {0.55f, 0.085f}, {kConeHeight, 0.025f}};
+	for (int r = 0; r + 1 < 6; r += 2) {
+		const uint32_t abgr = r == 2 ? 0xffe6e6e6u : 0xff1a8cffu;
+		const float y0 = rings[r][0], r0 = rings[r][1], y1 = rings[r + 1][0], r1 = rings[r + 1][1];
+		const float slope = (r0 - r1) / (y1 - y0);
+		for (int k = 0; k < kSegments; ++k) {
+			const float a0 = 2.0f * kPi * float(k) / kSegments, a1 = 2.0f * kPi * float(k + 1) / kSegments;
+			const float p[4][3] = {{r0 * std::sin(a0), y0, r0 * std::cos(a0)}, {r0 * std::sin(a1), y0, r0 * std::cos(a1)},
+				{r1 * std::sin(a1), y1, r1 * std::cos(a1)}, {r1 * std::sin(a0), y1, r1 * std::cos(a0)}};
+			const float am = 0.5f * (a0 + a1), len = std::sqrt(1.0f + slope * slope);
+			const float n[3] = {std::sin(am) / len, slope / len, std::cos(am) / len}, st[4][2] = {};
+			quad(s_cone, p, n, st, abgr);
+		}
+	}
+}
+
+// ISO 3888-2 for a vehicle width W (the body box: the 110 is 1.79 m without mirrors):
+//   lane 1: 12 m long, 1.1 W + 0.25 wide; 13.5 m gap;
+//   lane 2: 11 m, W + 1 wide, 1 m to the left of lane 1 (its right edge 1 m past lane 1's left one); 12.5 m gap;
+//   lane 3: 12 m, 1.3 W + 0.25 wide but at least 3 m, its right edge in line with lane 1's.
+// From memory of the standard's figure: the 3 m floor and lane 3's right-edge alignment are the parts
+// I'm least sure of (some write the floor as a cap; it only matters for W < 2.12 m, i.e. here).
+// Five cones down each side of each lane, as the figure draws them.
+static void buildElk(const Station& st)
+{
+	const float w = 2.0f * simParams().halfExtents[0];
+	const float w1 = 1.1f * w + 0.25f, w2 = w + 1.0f, w3 = std::max(1.3f * w + 0.25f, 3.0f);
+	const float right[3] = {-0.5f * w1, 0.5f * w1 + 1.0f, -0.5f * w1}, width[3] = {w1, w2, w3};
+	const float from[3] = {0.0f, 25.5f, 49.0f}, length[3] = {12.0f, 11.0f, 12.0f};
+	s_elk = {};
+	const Frame f{st.x, st.z, st.fx, st.fz};
+	f.world(0.0f, kElkLead, s_elk.x, s_elk.z);
+	s_elk.fx = st.fx;
+	s_elk.fz = st.fz;
+	for (int l = 0; l < 3; ++l) {
+		s_elk.lanes[l][0] = from[l];
+		s_elk.lanes[l][1] = from[l] + length[l];
+		s_elk.lanes[l][2] = right[l] + 0.5f * width[l];
+		s_elk.lanes[l][3] = width[l];
+		for (int k = 0; k < 5; ++k)
+			for (float u : {right[l], right[l] + width[l]}) {
+				float x, z;
+				f.world(u, kElkLead + from[l] + length[l] * float(k) / 4.0f, x, z);
+				s_elk.coneXz.insert(s_elk.coneXz.end(), {x, z});
+			}
+	}
+	char text[64];
+	std::snprintf(text, sizeof(text), "LIFT OFF  lane %.2f m", w1);
+	ProvingLabel label{{}, text, false};
+	f.world(0.0f, kElkLead - 1.0f, label.pos[0], label.pos[2]);
+	label.pos[1] = 2.2f;
+	s_labels.push_back(label);
+}
+
+// Every cone back on its spot, standing.
+static void standCones()
+{
+	for (uint32_t c : s_elk.cones)
+		simRemoveStatic(c);
+	s_elk.cones.clear();
+	for (size_t i = 0; i < s_elk.coneXz.size(); i += 2)
+		s_elk.cones.push_back(simAddCone(s_elk.coneXz[i], s_elk.coneXz[i + 1], kConeHeight, kConeBase, kConeMass));
+}
+
 bool provingInit(const char* file)
 {
 	provingShutdown();
@@ -416,6 +492,7 @@ bool provingInit(const char* file)
 		std::fprintf(stderr, "can't read %s\n", file);
 		return false;
 	}
+	buildCone();
 	for (const Json& j : json["stations"].items) {
 		Station st;
 		st.name = j["name"].str();
@@ -434,6 +511,11 @@ bool provingInit(const char* file)
 		st.startZ = j["start"][1].num(st.z - 8.0f * st.fz);
 		s_stations.push_back(st);
 		buildStationMarkers(st, int(s_stations.size()));
+		if (st.readout == "elk" && s_elkStation < 0) {
+			s_elkStation = int(s_stations.size()) - 1;
+			buildElk(st);
+			standCones();
+		}
 	}
 	for (const Json& j : json["obstacles"].items) {
 		const Frame f = frameOf(j);
@@ -484,6 +566,11 @@ bool provingInit(const char* file)
 
 void provingShutdown()
 {
+	for (uint32_t c : s_elk.cones)
+		simRemoveStatic(c);
+	s_elk = {};
+	s_elkStation = -1;
+	s_cone = {};
 	for (uint32_t body : s_bodies)
 		simRemoveStatic(body);
 	s_bodies.clear();
@@ -500,6 +587,16 @@ void provingShutdown()
 const ProvingGeometry& provingGeometry(int material)
 {
 	return s_geo[material];
+}
+
+const ProvingElk* provingElk()
+{
+	return s_elkStation >= 0 ? &s_elk : nullptr;
+}
+
+const ProvingGeometry& provingConeGeometry()
+{
+	return s_cone;
 }
 
 const std::vector<ProvingRock>& provingRocks()
@@ -543,6 +640,15 @@ void provingUpdate(double simTime)
 			s_shown = inside;
 			s_enterTime = simTime;
 			s_r = {};
+			if (inside == s_elkStation) { // a new run: the cones back up, the readings cleared
+				standCones();
+				s_elk.entryKmh = s_elk.maxRoll = s_elk.maxLatG = 0.0f;
+				s_elkV = -kElkLead;
+				s_elk.conesHit = s_elk.lanesMissed = 0;
+				s_elk.finished = s_elk.passed = false;
+				simBodyVelocity(s_lastVel);
+				s_latG = 0.0f;
+			}
 		}
 	}
 	const SimStatus status = simStatus();
@@ -568,6 +674,41 @@ void provingUpdate(double simTime)
 	const float pitch = std::asin(std::clamp(m[9], -1.0f, 1.0f)) * 180.0f / kPi;
 	s_r.maxRoll = std::max(s_r.maxRoll, std::abs(roll));
 	s_r.maxPitch = std::max(s_r.maxPitch, std::abs(pitch));
+	if (s_station == s_elkStation) {
+		// Lateral g: the body's change of velocity along its left axis, smoothed over ~50 ms (contact chatter).
+		float vel[3];
+		simBodyVelocity(vel);
+		const float lat = ((vel[0] - s_lastVel[0]) * m[0] + (vel[1] - s_lastVel[1]) * m[1] + (vel[2] - s_lastVel[2]) * m[2]) / kSimStep / 9.81f;
+		std::copy(vel, vel + 3, s_lastVel);
+		s_latG += (lat - s_latG) * kSimStep / 0.05f;
+		const float v = (m[12] - s_elk.x) * s_elk.fx + (m[14] - s_elk.z) * s_elk.fz;
+		if (s_elk.entryKmh == 0.0f && v >= 0.0f)
+			s_elk.entryKmh = simStatus().speedKmh;
+		if (s_elk.entryKmh > 0.0f) { // from the first gate to the end of the station (a roll can come after the last gate)
+			s_elk.maxRoll = std::max(s_elk.maxRoll, std::abs(roll));
+			s_elk.maxLatG = std::max(s_elk.maxLatG, std::abs(s_latG));
+		}
+		// A cone is hit when it has moved 10 cm or leans past ~25 deg; it never stands back up by itself.
+		int hit = 0;
+		for (size_t i = 0; i < s_elk.cones.size(); ++i) {
+			float c[16];
+			simConeTransform(s_elk.cones[i], c);
+			hit += std::hypot(c[12] - s_elk.coneXz[2 * i], c[14] - s_elk.coneXz[2 * i + 1]) > 0.1f || c[5] < 0.9f;
+		}
+		s_elk.conesHit = std::max(s_elk.conesHit, hit);
+		// Straight on misses the offset lane's cones altogether: each lane has to be driven through.
+		const float u = (m[12] - s_elk.x) * s_elk.fz - (m[14] - s_elk.z) * s_elk.fx;
+		for (const float* lane : s_elk.lanes) {
+			const float mid = 0.5f * (lane[0] + lane[1]);
+			s_elk.lanesMissed += s_elkV < mid && v >= mid && std::abs(u - lane[2]) > 0.5f * lane[3];
+		}
+		s_elkV = v;
+		if (!s_elk.finished && v > s_elk.lanes[2][1] + simParams().halfExtents[2]) { // its tail past the last gate
+			s_elk.finished = true;
+			s_elk.passed = s_elk.conesHit == 0 && s_elk.lanesMissed == 0 && s_elk.maxRoll < 60.0f;
+		}
+		s_elk.passed &= s_elk.maxRoll < 60.0f;
+	}
 	for (int a = 0; a < 2; ++a)
 		s_r.maxArticulation[a] = std::max(s_r.maxArticulation[a], std::abs(status.articulationDeg[a]));
 	s_r.maxTwist = std::max(s_r.maxTwist, std::abs(status.articulationDeg[0] - status.articulationDeg[1]));
@@ -676,6 +817,15 @@ const std::string& provingPanel()
 		add("wheels in the air  %-11s  most at once %d", off.empty() ? "none" : off.c_str(), s_r.maxOff);
 	if (r == "rti")
 		add("RTI %3.0f   score %3.0f%s", s_r.rti, provingRti(), s_r.rtiLocked ? "  (a wheel lifted: that's the score)" : "");
+	if (r == "elk") {
+		if (s_elk.entryKmh > 0.0f)
+			add("entry %.1f km/h   cones down %d%s   %s", s_elk.entryKmh, s_elk.conesHit, s_elk.lanesMissed ? "   MISSED A LANE" : "",
+				s_elk.maxRoll >= 60.0f ? "ROLLED" : !s_elk.finished ? "" : s_elk.passed ? "PASS" : "FAIL");
+		else
+			add("run up to speed, lift off at the first gate   cones down %d", s_elk.conesHit);
+		add("roll  %+5.1f deg   max %.1f   lateral max %.2f g   wheels up at once %d   static tip angle %.0f deg", roll,
+			s_elk.maxRoll, s_elk.maxLatG, s_r.maxOff, provingTipAngle());
+	}
 	if (r == "slope")
 		add("tilt  %+5.1f deg   max %.1f   static tip angle %.0f deg", roll, s_r.maxRoll, provingTipAngle());
 	if (r == "climb")

@@ -50,7 +50,8 @@ namespace Layers
 	static constexpr ObjectLayer kStatic = 0;
 	static constexpr ObjectLayer kChassis = 1;
 	static constexpr ObjectLayer kAxle = 2; // hits the ground, not the chassis it hangs from
-	static constexpr uint kCount = 3;
+	static constexpr ObjectLayer kCone = 3; // loose things the truck knocks over (the elk test's cones)
+	static constexpr uint kCount = 4;
 }
 
 struct Axle
@@ -244,15 +245,22 @@ static bool s_chassisTouch, s_axleTouch;
 static int s_chassisContacts, s_axleContacts;
 class Touches : public ContactListener
 {
-	void note(const Body& a, const Body& b)
+	void note(const Body& a, const Body& b, ContactSettings& settings)
 	{
+		// A cone can't push the truck: to it the truck is immovable. At 1 kg against 2 t it hardly could, and
+		// a knocked cone wedged under the floor otherwise has the solver throw the truck off it.
+		const bool coneA = a.GetObjectLayer() == Layers::kCone, coneB = b.GetObjectLayer() == Layers::kCone;
+		if (coneA != coneB && !(a.IsStatic() || b.IsStatic())) {
+			(coneA ? settings.mInvMassScale2 : settings.mInvMassScale1) = 0.0f;
+			(coneA ? settings.mInvInertiaScale2 : settings.mInvInertiaScale1) = 0.0f;
+		}
 		const Body& mine = a.IsStatic() ? b : a;
-		if (!(a.IsStatic() || b.IsStatic()))
+		if (!(a.IsStatic() || b.IsStatic()) || mine.GetObjectLayer() == Layers::kCone)
 			return;
 		(&mine == s_chassis ? s_chassisTouch : s_axleTouch) = true;
 	}
-	void OnContactAdded(const Body& a, const Body& b, const ContactManifold&, ContactSettings&) override { note(a, b); }
-	void OnContactPersisted(const Body& a, const Body& b, const ContactManifold&, ContactSettings&) override { note(a, b); }
+	void OnContactAdded(const Body& a, const Body& b, const ContactManifold&, ContactSettings& s) override { note(a, b, s); }
+	void OnContactPersisted(const Body& a, const Body& b, const ContactManifold&, ContactSettings& s) override { note(a, b, s); }
 };
 static Touches s_touches;
 
@@ -864,9 +872,12 @@ void simInit()
 	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kStatic, BroadPhaseLayer(0));
 	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kChassis, BroadPhaseLayer(1));
 	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kAxle, BroadPhaseLayer(1));
+	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kCone, BroadPhaseLayer(1));
 	s_objectLayerFilter = std::make_unique<ObjectLayerPairFilterTable>(Layers::kCount);
 	s_objectLayerFilter->EnableCollision(Layers::kChassis, Layers::kStatic);
 	s_objectLayerFilter->EnableCollision(Layers::kAxle, Layers::kStatic);
+	for (ObjectLayer layer : {Layers::kStatic, Layers::kChassis, Layers::kAxle, Layers::kCone})
+		s_objectLayerFilter->EnableCollision(Layers::kCone, layer);
 	s_objectVsBroadPhaseFilter = std::make_unique<ObjectVsBroadPhaseLayerFilterTable>(*s_broadPhaseLayers, 2,
 		*s_objectLayerFilter, Layers::kCount);
 
@@ -1176,6 +1187,29 @@ uint32_t simAddMesh(const float* xyz, int vertices, const uint32_t* indices, int
 	for (int i = 0; i < triangles; ++i)
 		tris.push_back(IndexedTriangle(indices[3 * i], indices[3 * i + 1], indices[3 * i + 2]));
 	return addStatic(MeshShapeSettings(verts, tris), RVec3::sZero(), Quat::sIdentity(), surface);
+}
+
+uint32_t simAddCone(float x, float z, float height, float base, float mass)
+{
+	// A square foot and a slim top: the hull of the two squares. ponytail: one hull per cone, fine for a few dozen.
+	const float b = 0.5f * base, t = 0.08f * base;
+	Array<Vec3> points;
+	for (float sx : {-1.0f, 1.0f})
+		for (float sz : {-1.0f, 1.0f}) {
+			points.push_back(Vec3(sx * b, 0.0f, sz * b));
+			points.push_back(Vec3(sx * t, height, sz * t));
+		}
+	const ShapeSettings::ShapeResult shape = ConvexHullShapeSettings(points, 0.01f).Create();
+	if (shape.HasError())
+		return BodyID().GetIndexAndSequenceNumber();
+	BodyCreationSettings body(shape.Get(), RVec3(x, simTerrainHeight(x, z), z), Quat::sIdentity(), EMotionType::Dynamic, Layers::kCone);
+	body.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+	body.mMassPropertiesOverride.mMass = mass;
+	body.mFriction = 0.6f;
+	// Asleep until the truck touches it: the ground under it may not be streamed in yet (sim tiles come
+	// and go round the truck), and a sleeping cone waits for it. ponytail: one still rocking when its
+	// tile is dropped falls through; it would need waking or freezing on tile removal.
+	return s_physics->GetBodyInterface().CreateAndAddBody(body, EActivation::DontActivate).GetIndexAndSequenceNumber();
 }
 
 void simRemoveStatic(uint32_t handle)
@@ -1744,6 +1778,19 @@ static void storeTransform(RMat44Arg m, float out[16])
 void simBodyTransform(float out[16])
 {
 	storeTransform(s_chassis->GetWorldTransform(), out);
+}
+
+void simConeTransform(uint32_t cone, float out[16])
+{
+	storeTransform(s_physics->GetBodyInterface().GetWorldTransform(BodyID(cone)), out);
+}
+
+void simBodyVelocity(float out[3])
+{
+	const Vec3 v = s_chassis->GetLinearVelocity();
+	out[0] = v.GetX();
+	out[1] = v.GetY();
+	out[2] = v.GetZ();
 }
 
 void simWheelTransform(int wheel, float out[16])

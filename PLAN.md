@@ -326,6 +326,20 @@ Gaps:
 - The axle housing box is fatter than a real tube and touches the RTI ramp edge just after the score.
 - The handbrake (4 x 700 Nm) can't hold 30 deg, so the hill start is on the 20 deg ramp. No water.
 
+### Elk test map (`--map elk`, ISO 3888-2)
+
+Same machinery (any `assets/maps/<name>/obstacles.json` is a proving-style map): a 14 m tarmac strip on
+flat gravel, 250 m run-up, the three cone lanes sized for the loaded truck's body width, 100 m run-out.
+Cones are loose 1 kg Jolt bodies (`simAddCone`, own layer: body and axles knock them, tyres don't; the
+truck is immovable to them). Panel: entry speed at the first gate, cones down, lane missed, pass/fail,
+max roll, max lateral g, wheels up. vehicle_test drives it by pure pursuit (`OFFROAD_ELK_SWEEP=1` for
+40-80 km/h). 2026-10-14, clean up to: 110 ~49 km/h, LC79 ~49; the 110 lifts a side from ~59 km/h
+(gamepad) or ~39 (a hard driver) and rolled at ~79 (the smooth driver; one tuned sharper rolled it from
+~69, the hardest only slid wide and flattened cones). AMS rolled a
+2007 Puma 110 at 60: ours is a little too stable on its side. The LC79 lifts a side but never rolled to 80.
+Gaps: the 3 m floor on lane 3 and its right-edge alignment are from memory of the standard; tyres pass
+through cones; no ESP (neither truck has it).
+
 ## Time of day ✅ (first pass)
 
 Real-time sun and moon (`src/sky.*`: NOAA sun, Almanac moon, from the map's lat/lon and the clock in the
