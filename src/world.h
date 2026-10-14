@@ -24,6 +24,9 @@ struct MapInfo
 	bool driveLeft = true;      // map.json "driveOn": "left" (the default) or "right"
 	float altitude = 0.0f;      // m above sea level of height 0 (map.json "heightOffset"), for the air's thickness
 	float haze = 1.0f;          // map.json "haze": the air's aerosols, 1 = a clear day (sky.h Atmosphere)
+	// The mountains' rock seen whole, linear (map.json "rock": [r, g, b], sRGB 0-255; default rock.jpg's own
+	// mean), and how strongly it shows flat-lying beds on the steep faces (map.json "strata", 0-1; fs_terrain).
+	float rock[4] = {0.184f, 0.150f, 0.113f, 0.0f};
 };
 // A map label from assets/maps/<name>/places.json (tools/import_places.py, OpenStreetMap): rank 0 shows
 // on the whole map, higher ranks as the view closes in; the file lists them most important first, then

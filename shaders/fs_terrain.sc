@@ -11,8 +11,10 @@ SAMPLER2D(s_rock, 2);
 SAMPLER2D(s_sand, 3);
 SAMPLER2D(s_mud, 4);
 SAMPLER2D(s_gravel, 5);
+SAMPLER2D(s_noise, 6); // tiling value noise (render.cpp): r, g, b at 1/8, 1/32 and 1/64 of its width, a at 1/32
 uniform vec4 u_origin; // the floating origin (render.cpp): v_worldPos is relative to it
 uniform vec4 u_sea;    // x: sea level (worldHeight's scale), y: 1 with a sea, z: half map size, w: time (s)
+uniform vec4 u_rock;   // rgb: the mountains' rock seen whole, linear; w: its strata 0-1 (map.json, world.h WorldMap::rock)
 
 // The road paint, linear (sRGB 0.8, 0.8, 0.78 and 0.8, 0.6, 0.12).
 #define kWhitePaint vec3(0.61, 0.61, 0.58)
@@ -46,6 +48,54 @@ float dashes(float along, float period, float length, float fw)
 	return mix(strip(p, length, fw), length / period, smoothstep(0.25 * period, 0.5 * period, fw));
 }
 
+// rock.jpg's and gravel.jpg's linear means: the mountains take their grain over the map's own rock colour.
+#define kRockMean vec3(0.184, 0.150, 0.113)
+#define kGravelMean vec3(0.382, 0.256, 0.148)
+
+// One octave of beds period m thick: each its own shade (-0.5..0.5), soft-edged, a dark line under each
+// bed's overhang; gone once a pixel spans a few of them (so no shimmer far off).
+float beds(float y, float period, float fy)
+{
+	float c = y / period;
+	float i = floor(c), f = fract(c);
+	float shade = mix(hash(vec2(i, period)), hash(vec2(i + 1.0, period)), smoothstep(0.85, 1.0, f)) - 0.5;
+	shade -= 0.6 * smoothstep(0.8, 0.95, f) * (1.0 - smoothstep(0.95, 1.0, f));
+	return shade * (1.0 - smoothstep(0.15, 0.5, fy / period));
+}
+
+// The mountains' rock at mapPos, facing n (PLAN.md graphics 5); ground: what grows on its ledges.
+vec3 mountainRock(vec3 mapPos, vec3 n, vec3 ground)
+{
+	// Triplanar, sharpened so a cliff takes its side projections whole rather than a smear of all three.
+	vec3 axis = pow(abs(n), vec3_splat(4.0));
+	axis /= axis.x + axis.y + axis.z;
+	vec3 p = mapPos / 3.0;
+	vec3 grit = texture2D(s_rock, p.zy).rgb * axis.x + texture2D(s_rock, p.xz).rgb * axis.y
+		+ texture2D(s_rock, p.xy).rgb * axis.z;
+	// The map's rock (u_rock) with the grit's grain, so far faces show the Cape's grey sandstone or Sani's
+	// basalt rather than the grit's pale mean; lichen-dark and fresh-pale reaches from 150 m cells down to 19.
+	vec4 big = texture2D(s_noise, mapPos.xz / 1200.0);
+	vec3 rock = u_rock.rgb * grit / kRockMean * mix(vec3(0.55, 0.55, 0.6), vec3(1.3, 1.22, 1.1), big.r * 0.5 + big.g * 0.3 + big.b * 0.2);
+	float steep = smoothstep(0.97, 0.8, n.y);
+	// Dark runoff streaks down the steep faces, ~4 m wide and tens long, by the faces' two side projections;
+	// their mean once a pixel spans them.
+	vec2 side = abs(n.xz) / (abs(n.x) + abs(n.z) + 1e-4);
+	float streaks = texture2D(s_noise, vec2(mapPos.z / 128.0, mapPos.y / 1440.0)).g * side.x
+		+ texture2D(s_noise, vec2(mapPos.x / 128.0 + 0.5, mapPos.y / 1440.0)).g * side.y;
+	rock *= 1.0 - 0.45 * steep * mix(smoothstep(0.45, 0.85, streaks), 0.15, smoothstep(1.0, 3.0, length(fwidth(mapPos))));
+	// Strata: flat-lying beds (Table Mountain sandstone), gently warped, 2-25 m thick, on the steep faces.
+	float strata = u_rock.w * steep;
+	if (strata > 0.0) {
+		float y = mapPos.y + 40.0 * big.r + 5.0 * big.g;
+		float fy = fwidth(y);
+		float s = beds(y, 23.0, fy) * 1.2 + beds(y, 6.5, fy) + beds(y, 1.9, fy) * 0.6;
+		rock *= exp2(strata * s);
+	}
+	// Clumps of the ground's cover where the rock lies back a little, so a face isn't bare from end to end.
+	float cover = big.a * 0.6 + big.b * 0.4;
+	return mix(rock, ground * 0.8, smoothstep(0.5, 0.7, cover) * smoothstep(0.6, 0.85, n.y));
+}
+
 void main()
 {
 	float sky = length(v_normal); // the share of the sky the hills leave this ground (terrain.cpp)
@@ -60,20 +110,19 @@ void main()
 	vec3 sand = mix(texture2D(s_sand, xz / 1.5).rgb, texture2D(s_sand, xz / 10.0).rgb, 0.4);
 	vec3 mud = mix(texture2D(s_mud, xz / 1.3).rgb, texture2D(s_mud, xz / 9.0).rgb, 0.4);
 	vec3 gravel = mix(texture2D(s_gravel, xz / 2.25).rgb, texture2D(s_gravel, xz / 15.0).rgb, 0.4);
-	// Rock sits on steep slopes: project from all three axes so faces don't smear.
-	vec3 axis = abs(n) / (abs(n).x + abs(n).y + abs(n).z);
-	vec3 p = mapPos / 3.0;
-	vec3 rock = texture2D(s_rock, p.zy).rgb * axis.x + texture2D(s_rock, p.xz).rgb * axis.y
-		+ texture2D(s_rock, p.xy).rgb * axis.z;
-
 	vec4 w0 = v_color0;
 	vec4 w1 = v_color1;
 	// Where the grass field grows, the grass texture takes the field's colour (its root mat, darker
 	// than the lit blades), keeping the texture's detail: the far field reads as the same grass.
 	float detail = dot(grass, vec3(0.3, 0.59, 0.11)) * 5.66; // over its mean, about
 	grass = mix(grass, grassColor(grassGreen(w1.w)) * 0.33 * detail, w1.z * 0.85);
+	// The mountains' rock on the steep faces.
+	vec3 rock = w0.z > 0.0 ? mountainRock(mapPos, n, grass) : vec3_splat(0.0);
+	// Scree is the same rock broken up: the gravel's grain in the rock's colour. Not on the
+	// gentle ground (gravel patches) nor the roads, which keep the gravel as it is.
+	vec3 scree = mix(gravel, u_rock.rgb * gravel / kGravelMean, smoothstep(0.97, 0.9, n.y));
 	// The ground without the roads (a pinch of earth where they cover it all).
-	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + gravel * w1.y + earth * 0.02)
+	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + scree * w1.y + earth * 0.02)
 		/ (w0.x + w0.y + w0.z + w0.w + w1.x + w1.y + 0.02);
 
 	// Roads (PLAN.md roads stage 3), drawn here rather than as ribbons, so they follow every LOD and morph
