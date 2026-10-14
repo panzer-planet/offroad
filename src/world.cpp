@@ -1029,6 +1029,10 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.driveLeft = !meta["driveOn"].is("right");
 	s_map.altitude = s_demOffset;
 	s_map.haze = meta["haze"].num(1.0f);
+	if (const Json& rock = meta["rock"]; rock.items.size() == 3)
+		for (int c = 0; c < 3; ++c)
+			s_map.rock[c] = std::pow(rock[c].num() / 255.0f, 2.2f); // as lighting.sh toLinear
+	s_map.rock[3] = meta["strata"].num(0.0f);
 	if (std::ifstream file{dir + "roads.json"}) { // tools/import_roads.py: the format is described there
 		std::stringstream text;
 		text << file.rdbuf();

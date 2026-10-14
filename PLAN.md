@@ -822,8 +822,8 @@ constant, uniform exponential fog. In order of payoff:
    GPU (cape N2, 1080p): Low 4.6 -> 4.6 ms, Medium 9.1 -> 9.5, High 17.9 -> 19.5 (80 km view).
    Gaps: the pipeline is gamma-space (sRGB textures used as linear, nothing encodes the output), so
    the physical sky shows ~2.2-gamma darker and bluer than it is (deep navy 90 degrees from a high
-   sun) — item 4 should make it linear (done, item 4); far pale-rock faces (the "rock" texture on steep slopes) read
-   as snow at 20+ km now that the fog no longer hides them (item 5); no god rays, no moonlit
+   sun) — item 4 should make it linear (done, item 4); ~~far pale-rock faces (the "rock" texture on steep slopes) read
+   as snow at 20+ km now that the fog no longer hides them~~ (fixed, item 5); no god rays, no moonlit
    scattering (moon light is flat), the sea grid ends at 80 km.
 2. **Sky-lit ambient** — done 2026-10-13: L1 spherical harmonics of the sky (48 directions marched on
    the CPU, ~0.09 ms a frame) and a grey ground (albedo 0.2, lit by the sky and a quarter of the sun:
@@ -866,7 +866,29 @@ constant, uniform exponential fog. In order of payoff:
    mean 55 -> 80 vs 75 (sRGB), sun behind 98 -> 94 vs 95). Bright textures (Sani's sand) sit in the curve's shoulder, ~5 % darker than before. The title's
    below-horizon band is the horizon's colour, now orange at dusk instead of dark red.
 5. **Terrain materials:** normal maps, height-based blending, macro variation, cliff strata, detail
-   beyond the 32 m DEM; wet/dusty states.
+   beyond the 32 m DEM; wet/dusty states. First part done 2026-10-14: **the mountains** (fs_terrain
+   mountainRock). The rock texture is now grain only, over the map's own rock colour (map.json "rock",
+   sRGB; the Cape's warm grey sandstone 78/70/60, Sani's brown basalt 80/72/64, default rock.jpg's own
+   mean so the proving maps are unchanged), so far faces converge on that instead of the grit's pale mean
+   lit 3x brighter than the fynbos (the "snow" at 20 km, and Sani's pale hilltops). Scree (gravel on
+   slopes over ~15 degrees) takes the rock's colour with the gravel's grain: it was orange-cream and read
+   as sand dunes on Chapman's Peak and Table Mountain's flanks; gravel roads and flat gravel unchanged.
+   Triplanar sharpened (|n|^4). Macro variation from a 256^2 tiling value-noise texture made at startup
+   (render.cpp, stage 6; four channels at 150 / 37 / 19 m cells), so its octaves are mip-filtered rather
+   than shimmering: lichen-dark to fresh-pale reaches, clumps of the ground's cover on the gentler rock,
+   dark runoff streaks down steep faces (side-projected, anisotropic). **Strata**: flat beds in three
+   octaves (23 / 6.5 / 1.9 m) by world height, warped tens of m by the noise, a dark line under each bed,
+   each octave faded out once a pixel spans it (map.json "strata": Cape 1, Sani 0.4). The rock branch only
+   runs where there is rock. A first version with in-shader value noise cost +1.7 ms on Medium at N2
+   (register pressure on the whole terrain shader, not the rock pixels); the texture taps cost ~0.1.
+   GPU (cape N2 12:30, 1080p, medians): Low 5.16 -> 5.2 ms, Medium 10.3 -> 10.4, High 20.2 -> 19.7 (noise);
+   Chapman's Peak from Noordhoek (mountain a third of the screen) Medium 11.2 -> 11.4. Spikes (spike_bench
+   n2 / chap, Medium) within run-to-run noise.
+   Gaps: strata are albedo only (no ledge normals or relief; parallax on High would pay on near cliffs);
+   rock/scree classes still come from DEM slope alone, so the Cape's fynbos-covered steep slopes are bare
+   rock and blotchy weight edges show at mid range; no height-based blending between materials, normal
+   maps, sub-DEM detail or wet/dusty states yet. Strata thickness is the same on every map (only strength
+   is keyed).
 6. **Density:** thicker fynbos, more species and colour, rock fields; SSAO, contact shadows, SSR.
 Not planned: ray tracing / full GI (bgfx has no RT; cheap tricks get ~90 %).
 

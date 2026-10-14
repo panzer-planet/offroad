@@ -14,6 +14,8 @@
  "heading": 114.0,
  "seaLevel": 0.0,
  "haze": 5.0,
+ "rock": [78, 70, 60],
+ "strata": 1.0,
  "rainfall": "winter",
  "attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
  "driveOn": "left",

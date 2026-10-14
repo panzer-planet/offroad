@@ -247,6 +247,10 @@ static bgfx::UniformHandle s_originUniform;
 static bgfx::ProgramHandle s_waterProgram;
 static bgfx::UniformHandle s_seaUniform;
 static float s_sea[4]; // level, on, half map size, time (fs_water, fs_terrain)
+static bgfx::UniformHandle s_rockUniform;
+static float s_rock[4];
+static bgfx::UniformHandle s_noiseSampler;
+static bgfx::TextureHandle s_noise;
 static Mesh s_waterGrid;
 // Reversed depth on the scene view: a float depth buffer with the near plane at 1 and the far at 0 keeps
 // ~constant relative precision all the way out, so distant low shores no longer fight the sea (24-bit
@@ -583,6 +587,32 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_windUniform = bgfx::createUniform("u_wind", bgfx::UniformType::Vec4);
 	s_originUniform = bgfx::createUniform("u_origin", bgfx::UniformType::Vec4);
 	s_seaUniform = bgfx::createUniform("u_sea", bgfx::UniformType::Vec4);
+	s_rockUniform = bgfx::createUniform("u_rock", bgfx::UniformType::Vec4);
+	s_noiseSampler = bgfx::createUniform("s_noise", bgfx::UniformType::Sampler);
+	{
+		// Tiling value noise for fs_terrain's mountains, so its octaves are texture taps whose mips fade
+		// them to their mean far off: r, g, b at cells of 32, 8 and 4 texels, a another at 8.
+		constexpr int kSize = 256, kCells[4] = {32, 8, 4, 8};
+		auto lattice = [](int x, int z, uint32_t salt) {
+			uint32_t h = uint32_t(x) * 73856093u ^ uint32_t(z) * 19349663u ^ salt * 83492791u;
+			h ^= h >> 13;
+			h *= 0x5bd1e995u;
+			h ^= h >> 15;
+			return float(h & 0xffffu) / 65535.0f;
+		};
+		auto smooth = [](float t) { return t * t * (3.0f - 2.0f * t); };
+		std::vector<uint32_t> pixels(size_t(kSize) * kSize);
+		for (int z = 0; z < kSize; ++z)
+			for (int x = 0; x < kSize; ++x)
+				for (int c = 0; c < 4; ++c) {
+					const int k = kCells[c], n = kSize / k, ix = x / k, iz = z / k;
+					const float fx = smooth(float(x % k) / float(k)), fz = smooth(float(z % k) / float(k));
+					auto v = [&](int a, int b) { return lattice(a % n, b % n, uint32_t(c + 1)); };
+					const float value = std::lerp(std::lerp(v(ix, iz), v(ix + 1, iz), fx), std::lerp(v(ix, iz + 1), v(ix + 1, iz + 1), fx), fz);
+					pixels[size_t(z) * kSize + x] |= uint32_t(std::lround(value * 255.0f)) << (8 * c);
+				}
+		s_noise = textureCreateRgba8(kSize, kSize, pixels.data(), false);
+	}
 	s_waterProgram = bgfx::createProgram(
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_water"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_water"),
@@ -641,6 +671,9 @@ void renderShutdown()
 	bgfx::destroy(s_windUniform);
 	bgfx::destroy(s_originUniform);
 	bgfx::destroy(s_seaUniform);
+	bgfx::destroy(s_rockUniform);
+	bgfx::destroy(s_noiseSampler);
+	bgfx::destroy(s_noise);
 	bgfx::destroy(s_waterProgram);
 	meshDestroy(s_waterGrid);
 	meshDestroy(s_card);
@@ -1417,6 +1450,8 @@ void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib
 	bindLighting();
 	bgfx::setUniform(s_grassUniform, s_grass);
 	bgfx::setUniform(s_lodUniform, lod, 2);
+	bgfx::setUniform(s_rockUniform, s_rock);
+	bgfx::setTexture(6, s_noiseSampler, s_noise);
 	for (int i = 0; i < kGroundTextures; ++i)
 		bgfx::setTexture(uint8_t(i), s_groundSamplers[i], textures[i]);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
@@ -1465,6 +1500,11 @@ void renderSetSea(bool sea, float level, float halfSize)
 	s_sea[0] = level;
 	s_sea[1] = sea ? 1.0f : 0.0f;
 	s_sea[2] = halfSize;
+}
+
+void renderSetRock(const float rock[4])
+{
+	std::copy(rock, rock + 4, s_rock);
 }
 
 void renderSea()
