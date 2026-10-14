@@ -1,6 +1,7 @@
 // Headless physics checks. Plain checks instead of assert(), which Release builds compile out.
 #include "../src/proving.h"
 #include "../src/sim.h"
+#include "../src/title.h"
 #include "../src/world.h"
 #include "../src/json.h"
 
@@ -1495,6 +1496,27 @@ int main()
 			check(accel < 2.0f, "  ...vertical body acceleration at 180, worst (m/s^2)", accel);
 			std::printf("     %.0f m, worst %.2f m off the line\n", fast, off);
 			simShutdown();
+			// The title's cinematic (title.cpp): each vehicle 45 s along Chapman's Peak on the road driver, its director
+			// running at 60 fps, without the segment ending early (off its lane, stopped or rolled ends it).
+			check(titleInit(), "title: Chapman's Peak's stretch found", 0.0f);
+			for (int seg = 0; seg < 3; ++seg) {
+				simInit();
+				simLoadParams((std::string(OFFROAD_VEHICLE_DIR) + titleVehicle(seg) + "/vehicle.json").c_str());
+				simApplyParams();
+				titleStart(seg);
+				float start[16];
+				simBodyTransform(start);
+				int i = 0;
+				for (bool over = false; i < 45000 && !over; ++i) {
+					simStep(titleDrive());
+					if (i % 17 == 0)
+						over = titleFrame(17.0f * kSimStep).next;
+				}
+				simBodyTransform(m);
+				const float made = std::hypot(m[12] - start[12], m[14] - start[14]);
+				check(i == 45000 && made > 300.0f, (std::string("title: ") + titleVehicle(seg) + " drives Chapman's Peak 45 s, m made good").c_str(), made);
+				simShutdown();
+			}
 		}
 	}
 	if (worldLoad("sani", OFFROAD_MAP_DIR)) {

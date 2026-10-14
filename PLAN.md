@@ -330,6 +330,42 @@ so on High (30 capped) only frames over 50 ms count.
     | no cache | 0.05 s, named | 0.58-0.62 s | fade in from there | 60 fps, worst 17.1-17.3 ms, no spikes |
     | cached | 0.06 s, dark only | 0.28 s | from the first frame | 60 fps, worst 17.1-17.4 ms, no spikes |
     | no cache, 12 cores busy | 0.07 s | 0.75-0.76 s | fade in | worst 17.4-19.4 ms, no spikes |
+- **Cinematic title** (done 2026-10-14; the user: "do the cliché chappies thing"). `title.cpp`; main.cpp runs it
+  in the drive loop with the director's camera, no HUD or debug text, and the title menu (to the left) instead
+  of the dashboard.
+  - The cape loads behind the splash's name and bar ("OFFROAD", not "Loading Cape Peninsula"): first
+    cinematic frame 2.2-2.9 s after launch (Medium/High, clouds cached), out of black over 0.8 s.
+  - The stretch: Chapman's Peak Drive from the edge through the Hout Bay viewpoint (25977,-45), on through
+    nodes where one more piece of it carries on (stops at the oneway ramps and the gallery, a tunnel), cut to
+    the longest run without 15 % in 20 m (the cliff section's fills, roads stage 2's gap) less 30 m each end.
+  - Golden hour: the sun 5 degrees up today (titleSkyTime, ~25 min before sunset; ~17:30 in October).
+    Clouds the map's, the player's preset, headlights off.
+  - The driver: course.cpp's pure pursuit on the left lane (1.75 m off the centreline), lookahead 5 + 0.5 v,
+    55 km/h cruise slowed to 2.5 m/s^2 sideways in the bends and braking for them at 2; ~45 km/h on average.
+    It follows Chappies' curves as it is (no fix needed): vehicle_test drives each vehicle 45 s, 450-560 m,
+    the segment's own trouble checks never firing. Segments alternate direction, start somewhere new, run
+    50 s or to 80 m from the end, and fade out (0.6 s) early if the car is under 1.5 m/s for 3 s, 4 m off its
+    lane or past 53 degrees of roll; black 0.8 s while the next one settles. Vehicles take turns (Defender,
+    LC79, Corolla); their models load with the map (spares, swapped by pointer), uiLoadVehicle ~0.5 ms.
+  - The director: roadside (a few seconds up the road, the sea side, 0.6-1.4 m up, 30-38 deg), drone orbit
+    (14-24 m, 3.5-8 m up, 0.10-0.17 rad/s, 45 deg), long lens (160-320 m out over the sea, 10-16 deg), wheel
+    level (beside the front wheel looking back, 50 deg), wide (150-300 m up on the land with the sea beyond the
+    car, 28-34 deg), chase (low 6 m or high 9.5 m, 48/55 deg). Any kind but the last, each framing tried on the
+    car's path a second at a time for the ground in the way (eye 0.35 m above it and over the sea, the line of
+    sight 0.3 m), 6 tries a kind, the high chase if nothing fits; 6-10 s, a cut, or a 2-3 s ease across a third
+    of the time when the move is under 80 m and clear. The view checked every frame: blocked 0.2 s, cut.
+    The car's height and heading smoothed (0.15 / 0.3 s). OFFROAD_STATS logs each cut.
+  - Menu: Drive with the cape picked starts at once from the loaded world (the vehicle swapped, the spawn,
+    a full tank, the clock and camera back); another map tears down and loads. Main menu from a cape drive
+    returns to the cinematic in place; from another map, a reload. `OFFROAD_EVENTS` `t:g` works over it.
+  - Sound: the engine at half level x 10 m / the camera's distance (no positional audio here: mono synth).
+  - Measured in passing (one run each, with screenshots): Medium 60 fps, GPU 11-12 ms; High 30 capped,
+    GPU 15-21 ms; no SPIKE lines but the screenshots' own (~75 ms), none on cuts, swaps or the round trips.
+  - Gaps: the view check is the ground only (trees could block a long shot; the roadside cameras stand in
+    the 3 m kept clear of scenery). Scenery and terrain LOD still assume 60 degrees, so the long lens shows
+    the far LODs magnified (soft slopes). The wide shot's car is a few pixels. The cliff section (OSM vs DEM)
+    and the gallery aren't driven. No 5-minute soak or Medium/High frame-time study yet (the user's call:
+    later), no positional sound or ambience, one location (the N1 and Sani later, as sketched).
 
 ## Proving ground map (stations 1-9 built)
 
@@ -1082,14 +1118,6 @@ same carving as roads; rural first, towns after roads. A recognisable Cape Town 
   curve; get it right in M0 so it never bites again.
 
 ## Ideas
-
-### Cinematic title screen (sketched 2026-10-14, on hold by the user's choice)
-
-Instead of the sky-only title: a real map behind the menu (Chapman's Peak at golden hour first; the N1 with
-Table Mountain, Sani's switchbacks on later loops), the vehicles taking turns on the road autopilot, and a
-camera director cutting every 6-10 s between a low roadside pass, a drone orbit, a long-lens track, a
-wheel-level close-up and a wide establishing shot. Picking the loaded map starts instantly. Needs the
-in-process back-to-title (done 2026-10-14) and a short startup splash while the map loads.
 
 ### Import cars from Automation (user idea, 2026-10-14; not on the roadmap)
 

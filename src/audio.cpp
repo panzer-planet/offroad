@@ -22,6 +22,7 @@ namespace
 	// Targets from the game thread; the audio thread eases towards them.
 	std::atomic<float> g_rpm{750.0f}, g_throttle{0.0f}, g_firing{1.0f}, g_speed{0.0f}, g_scrub{0.0f}, g_gravel{0.0f};
 	std::atomic<bool> g_muted{false}, g_paused{false};
+	std::atomic<float> g_level{1.0f};
 	// The engine's voice: an immutable copy, swapped whole by audioSetEngine.
 	const EngineSound kDefaultEngine;
 	std::atomic<const EngineSound*> g_engine{&kDefaultEngine};
@@ -80,7 +81,7 @@ namespace
 			scrub += (g_scrub.load(std::memory_order_relaxed) - scrub) * ease;
 			gravel += (g_gravel.load(std::memory_order_relaxed) - gravel) * ease;
 			const bool silent = g_muted.load(std::memory_order_relaxed) || g_paused.load(std::memory_order_relaxed);
-			volume += ((silent ? 0.0f : 1.0f) - volume) * ease;
+			volume += ((silent ? 0.0f : g_level.load(std::memory_order_relaxed)) - volume) * ease;
 
 			// Engine, built like a diesel sounds: each firing stroke is a hard knock (compression ignition)
 			// that rings the block and exhaust, a little different per cylinder and not quite on time.
@@ -236,6 +237,11 @@ void audioSetEngine(const EngineSound& sound)
 void audioSetMuted(bool muted)
 {
 	g_muted.store(muted, std::memory_order_relaxed);
+}
+
+void audioSetLevel(float level)
+{
+	g_level.store(level, std::memory_order_relaxed);
 }
 
 void audioSetPaused(bool paused)

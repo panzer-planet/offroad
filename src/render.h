@@ -76,6 +76,8 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 // relative to a floating origin near the eye (render.cpp s_origin).
 // focus: where the sun's shadow map is centred (the truck); it covers 40 m either side.
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);
+// The vertical field of view, degrees (60 unless set; the title's shots set their own), from the next renderBeginFrame.
+void renderSetFov(float degrees);
 // Sun shadows: up to 3 cascades fitted to slices of the view frustum (see renderSetOptions).
 // Casters say which cascades they cast into with a bit mask; kShadowNear = the first two (things
 // near the truck), kShadowAll = every cascade. The cascade's bounding sphere, for picking casters.

@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "course.h"
+#include "json.h"
 #include "dust.h"
 #include "grass.h"
 #include "model.h"
@@ -10,6 +11,7 @@
 #include "sim.h"
 #include "sky.h"
 #include "terrain.h"
+#include "title.h"
 #include "ui.h"
 #include "world.h"
 
@@ -33,7 +35,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <future>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -243,11 +247,26 @@ int main(int argc, char** argv)
 			std::fprintf(stderr, "splash: done t=%.2f\n", glfwGetTime());
 	}
 
+	// The title is a cinematic on the cape (title.h): it loads like a map behind the splash's name and bar, and
+	// runs in the drive loop below with the director's camera and the menu instead of the dashboard. Without the
+	// cape or Chapman's Peak in its roads, the sky-only title.
+	bool skyTitle = access(OFFROAD_MAP_DIR "cape/roads.json", R_OK) != 0 || access(OFFROAD_MAP_DIR "cape/height.r16", R_OK) != 0;
+	std::string menuMap, menuVehicle; // the menu's picks over the cinematic, whose own vehicle changes every segment
+	int titleSegment = 0;
+	auto vehicleFile = [](const std::string& id) { return OFFROAD_VEHICLE_DIR + id + "/vehicle.json"; };
+
 	// Title, map, title again: the window, renderer, UI and sound live through every round trip; the world,
 	// physics and everything built for the map are torn down and loaded again as at startup.
 	for (bool first = true;; first = false) {
-		// The title screen: the sky over Sani right now behind a map and vehicle picker.
-		if (title) {
+		bool cinematic = title && !skyTitle;
+		if (cinematic) {
+			menuMap = mapName;
+			menuVehicle = vehicle;
+			mapName = "cape";
+			uiLoadVehicle(vehicleFile(titleVehicle(titleSegment)).c_str());
+		}
+		// The sky-only title: the sky over Sani right now behind a map and vehicle picker.
+		if (title && skyTitle) {
 			renderSetAtmosphere(skyAtmosphere(1.0f)); // the map's own haze once it's loaded
 			const std::string startVehicle = vehicle;
 			UiAction chosen = UiAction::None;
@@ -343,7 +362,7 @@ int main(int argc, char** argv)
 			for (int i = 0; i < 2; ++i) { // the second frame makes sure the first reached the screen
 				const float origin[3] = {0.0f, 0.0f, 0.0f}, ahead[3] = {1.0f, 0.0f, 0.0f};
 				renderBeginFrame(width, height, origin, ahead, origin);
-				uiLoading(mapName, progress);
+				uiLoading(cinematic ? "" : mapName, progress);
 				renderEndFrame();
 			}
 		};
@@ -355,6 +374,20 @@ int main(int argc, char** argv)
 		if (first)
 			audioLoading = std::async(std::launch::async, audioInit); // ~0.4 s opening the device
 		Model truck;
+		// The cinematic's other vehicles, loaded beside the map so its swaps between segments don't load anything;
+		// kept until the map goes, so the player's pick and a return to the title swap too.
+		std::vector<std::pair<std::string, Model>> spares;
+		if (cinematic)
+			for (int i = 0; i < 3; ++i) {
+				std::ifstream file(vehicleFile(titleVehicle(i)));
+				std::stringstream text;
+				text << file.rdbuf();
+				if (const std::string model = Json::parse(text.str())["model"].str(); !model.empty() && model != simParams().model)
+					spares.push_back({model, {}});
+			}
+		std::vector<std::future<bool>> sparesLoading;
+		for (auto& [file, model] : spares)
+			sparesLoading.push_back(std::async(std::launch::async, [&model = model, path = OFFROAD_MODEL_DIR + file] { return modelLoad(path.c_str(), model); }));
 		std::future<bool> truckLoading = std::async(std::launch::async, [&truck, path = std::string(OFFROAD_MODEL_DIR) + simParams().model] {
 			return modelLoad(path.c_str(), truck);
 		});
@@ -465,6 +498,8 @@ int main(int argc, char** argv)
 			}
 		}
 		loadingStep(0.55f);
+		for (std::future<bool>& f : sparesLoading)
+			f.get();
 		sceneryLoading.get();
 		loadingStep(0.7f);
 		terrainInit(); // after the biome, which sets how much of the ground is grass
@@ -527,13 +562,22 @@ int main(int argc, char** argv)
 		std::string truckFile;
 		float lampLocal[2][3]; // headlamps in the body's frame
 		auto loadTruckModel = [&] {
-			if (!truckLoading.valid()) { // the first is already loading
+			const std::string path = OFFROAD_MODEL_DIR + std::string(simParams().model);
+			const auto spare = std::find_if(spares.begin(), spares.end(), [](const auto& s) { return s.first == simParams().model; });
+			bool loaded;
+			if (truckLoading.valid()) // the first is already loading
+				loaded = truckLoading.get();
+			else if (spare != spares.end()) { // swapped in, the one leaving kept for its next turn
+				std::swap(truck, spare->second);
+				spare->first = truckFile;
+				loaded = !truck.names.empty();
+			} else {
 				modelDestroy(truck);
 				truck = {};
+				loaded = modelLoad(path.c_str(), truck);
 			}
 			truckFile = simParams().model;
-			const std::string path = OFFROAD_MODEL_DIR + truckFile;
-			if (!(truckLoading.valid() ? truckLoading.get() : modelLoad(path.c_str(), truck)))
+			if (!loaded)
 				std::fprintf(stderr, "can't load %s, drawing the physics shapes\n", path.c_str());
 			// The round main lamps (material Main_Headlights, both in one primitive) are as tall as they
 			// are wide, so each centre is a half-height in from the outer edge.
@@ -605,7 +649,7 @@ int main(int argc, char** argv)
 		// Esc pauses: the sim clock (wall time minus time spent paused) stands still, so lap times and
 		// the physics catch-up don't see the pause.
 		double nextFrame = glfwGetTime(); // frame cap deadline
-		bool paused = false, backToTitle = false;
+		bool paused = false, backToTitle = false, reload = false; // reload: another map picked over the cinematic
 		// Loading: the scene streams in behind the loading screen with the sim and sound held, as if
 		// paused, until the terrain, scenery and grass around the truck are all there.
 		bool loading = true;
@@ -628,6 +672,49 @@ int main(int argc, char** argv)
 			applied = gs;
 		};
 		applySettings();
+		// The cinematic: on the cape, Chapman's Peak's stretch found (else the sky-only title), the time fixed at golden hour.
+		const bool titleReady = mapName == "cape" && !skyTitle && titleInit();
+		const double titleTime = titleReady ? titleSkyTime(map.lat, map.lon) : 0.0;
+		if (cinematic && !titleReady) {
+			skyTitle = true;
+			backToTitle = true;
+			mapName = menuMap;
+		} else if (cinematic)
+			titleStart(titleSegment);
+		bool snapCamera = false; // the chase camera straight behind the truck next frame, not easing in from the cinematic
+		// The menu's Main menu: the cinematic in this world if it's the cape, else back through a reload.
+		auto enterTitle = [&] {
+			if (!titleReady) {
+				backToTitle = true;
+				return;
+			}
+			cinematic = true;
+			paused = false;
+			headlights = 0;
+			menuMap = mapName;
+			menuVehicle = vehicle;
+			uiLoadVehicle(vehicleFile(titleVehicle(++titleSegment)).c_str());
+			titleStart(titleSegment);
+		};
+		// Drive, picked over the cinematic: from this world at once if it's the map picked (the vehicle swaps, its
+		// model is a spare), else a reload. Either way the vehicle starts at the map's spawn with a full tank.
+		auto startDrive = [&] {
+			vehicle = menuVehicle;
+			if (menuMap != mapName) {
+				mapName = menuMap;
+				reload = true;
+				return;
+			}
+			cinematic = false;
+			uiLoadVehicle(vehicleFile(vehicle).c_str());
+			respawn();
+			renderSetFov(60.0f);
+			audioSetLevel(1.0f);
+			camYaw = kChaseYaw;
+			camPitch = kChasePitch;
+			camDistance = kChaseDistance;
+			snapCamera = true;
+		};
 		FrameStats smooth{};
 		float droppedTotalMs = 0.0f;
 		float lastFrameMs = 0.0f, lastUiMs = 0.0f, lastCapMs = 0.0f; // this frame's bgfx::frame, UI and frame-cap time
@@ -635,7 +722,7 @@ int main(int argc, char** argv)
 		float recent[300] = {}; // the last 5 s of frame times, for the spike count
 		int recentAt = 0;
 
-		while (!glfwWindowShouldClose(window) && !backToTitle) {
+		while (!glfwWindowShouldClose(window) && !backToTitle && !reload) {
 			const double frameStart = glfwGetTime();
 			glfwPollEvents();
 			if (!(settings() == applied))
@@ -650,7 +737,7 @@ int main(int argc, char** argv)
 			const double now = wall - pausedTime;
 
 			// Typing in a UI field, or the pause menu, shouldn't drive the truck.
-			const bool keys = !uiWantsKeyboard() && !frozen;
+			const bool keys = !uiWantsKeyboard() && !frozen && !cinematic;
 			float throttle = axis(window, GLFW_KEY_W, GLFW_KEY_S) + axis(window, GLFW_KEY_UP, GLFW_KEY_DOWN);
 			float steer = axis(window, GLFW_KEY_D, GLFW_KEY_A) + axis(window, GLFW_KEY_RIGHT, GLFW_KEY_LEFT);
 			bool handBrakeKey = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
@@ -680,7 +767,7 @@ int main(int argc, char** argv)
 
 			float padTarget = 0.0f, padStick = 0.0f;
 			GLFWgamepadstate pad;
-			if (!frozen && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
+			if (!frozen && !cinematic && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
 				// Triggers rest at -1. The full map zooms with them instead.
 				throttle += uiMapOpen() ? 0.0f : 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
 					- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
@@ -748,8 +835,14 @@ int main(int argc, char** argv)
 				std::sscanf(events, "%*f:%c%n", &what, &used);
 				if (what == 'r')
 					respawn();
-				else if (what == 'b')
-					backToTitle = true;
+				else if (what == 'b' && !cinematic)
+					enterTitle();
+				else if (char m[64], v[64] = ""; what == 'g' && cinematic && std::sscanf(events + used, "%63[^, ],%63[^ ]", m, v) >= 1) {
+					menuMap = m;
+					if (*v)
+						menuVehicle = v;
+					startDrive();
+				}
 				else if (what == 'm')
 					uiMapToggle();
 				else if (what == 'f' && std::sscanf(events + used, "%f", &a) == 1)
@@ -845,7 +938,7 @@ int main(int argc, char** argv)
 			while (simTime + kSimStep <= now) {
 				if (elkKmh > 0.0f)
 					provingElkDriver(elkKmh, 1.7f, 0.6f, elkInput);
-				const DriverInput stepInput = autopilot ? courseAutopilot() : elkKmh > 0.0f ? elkInput : input;
+				const DriverInput stepInput = cinematic ? titleDrive() : autopilot ? courseAutopilot() : elkKmh > 0.0f ? elkInput : input;
 				simStep(stepInput);
 				simTime += kSimStep;
 				if (course)
@@ -941,14 +1034,30 @@ int main(int argc, char** argv)
 			// Smooth chase, but the camera tracks a drag directly so orbiting doesn't feel laggy, and sits behind
 			// the truck from the first loading frame (easing in from the map's centre streamed the ground under a
 			// camera flying across it).
-			const float follow = dragging || stickOrbit || loading ? 1.0f : 1.0f - std::exp(-4.0f * frameDt);
+			const float follow = dragging || stickOrbit || loading || snapCamera ? 1.0f : 1.0f - std::exp(-4.0f * frameDt);
+			snapCamera = false;
 			for (int i = 0; i < 3; ++i)
 				eye[i] += (desired[i] - eye[i]) * follow;
-			const float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
+			float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
+			// The cinematic's director has the camera instead, and the sound's level; between segments, behind the
+			// black, the next vehicle in its turn (its model a spare: no loading).
+			float black = 0.0f;
+			if (cinematic) {
+				const TitleView view = titleFrame(loading ? 0.0f : frameDt);
+				std::copy(view.eye, view.eye + 3, eye);
+				std::copy(view.at, view.at + 3, at);
+				renderSetFov(view.fov);
+				audioSetLevel(view.level);
+				black = view.black;
+				if (view.next) {
+					uiLoadVehicle(vehicleFile(titleVehicle(++titleSegment)).c_str());
+					titleStart(titleSegment);
+				}
+			}
 
 			// The sun and moon over the map now (or at the pause menu's fixed hour, or OFFROAD_TIME="YYYY-MM-DD
 			// HH:MM" in the map's local time, for screenshots).
-			const SkyBodies sky = skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, map.lon), map.lat, map.lon);
+			const SkyBodies sky = skyBodies(cinematic ? titleTime : skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, map.lon), map.lat, map.lon);
 			Lighting lighting;
 			skyLighting(sky, eye[1] + map.altitude, lighting);
 			lighting.clouds = map.clouds;
@@ -1094,7 +1203,7 @@ int main(int argc, char** argv)
 			std::snprintf(gear, sizeof(gear), "%s", s.gear < 0 ? "R" : s.gear == 0 ? "N" : "");
 			if (s.gear > 0)
 				std::snprintf(gear, sizeof(gear), "%d", s.gear);
-			const bool showStats = settings().showStats && !loading; // graphics setting: the debug text lines
+			const bool showStats = settings().showStats && !loading && !cinematic; // graphics setting: the debug text lines
 			if (showStats) {
 				char drive[48]; // the transfer and diffs
 				if (simParams().fwd)
@@ -1154,12 +1263,19 @@ int main(int argc, char** argv)
 			}
 			tick = glfwGetTime();
 			if (loading)
-				uiLoading(mapName, 1.0f - 0.2f * float(pending) / float(loadingMost));
+				uiLoading(cinematic ? "" : mapName, 1.0f - 0.2f * float(pending) / float(loadingMost));
+			else if (cinematic) {
+				const UiAction action = uiTitle(menuMap, menuVehicle, black);
+				if (action == UiAction::Drive)
+					startDrive();
+				else if (action == UiAction::Quit)
+					glfwSetWindowShouldClose(window, GLFW_TRUE);
+			}
 			else switch (uiFrame(simTime, stats, autopilot || elkKmh > 0.0f, paused, headlights)) {
 			case UiAction::Pause: paused = true; break;
 			case UiAction::Resume: paused = false; break;
 			case UiAction::Restart: respawn(); paused = false; break;
-			case UiAction::Title: backToTitle = true; break;
+			case UiAction::Title: enterTitle(); break;
 			case UiAction::Quit: glfwSetWindowShouldClose(window, GLFW_TRUE); break;
 			default: break;
 			}
@@ -1214,6 +1330,8 @@ int main(int argc, char** argv)
 		for (const Mesh* m : {&poleOrange, &poleWhite, &gatePole, &gateBar})
 			meshDestroy(*m);
 		modelDestroy(truck);
+		for (auto& [file, model] : spares)
+			modelDestroy(model);
 		meshDestroy(wheel);
 		meshDestroy(axle);
 		for (int i = 0; i < meshParams.shapeCount; ++i)
@@ -1226,14 +1344,18 @@ int main(int argc, char** argv)
 		dustClear();
 		courseShutdown();
 		uiMapShutdown();
-		if (!backToTitle)
+		renderSetFov(60.0f);
+		audioSetLevel(1.0f);
+		if (!backToTitle && !reload)
 			break;
-		// Back to the title screen, with a fresh physics world for the next map, as at startup.
+		// Back to the title screen (or on to the map picked over it), with a fresh physics world, as at startup.
 		if (!std::getenv("OFFROAD_PRESET"))
 			settingsSave(OFFROAD_SETTINGS_FILE); // changed in the pause menu, not saved yet (that's on resume)
 		audioSetPaused(true);
 		simInit();
-		title = true;
+		title = backToTitle;
+		if (reload) // no vehicle in the fresh physics
+			uiLoadVehicle(vehicleFile(vehicle).c_str());
 		customSpawn = false; // --spawn was for the command line's map
 		if (logLoad)
 			std::fprintf(stderr, "back to the title in %.2f s\n", glfwGetTime() - leaving);
