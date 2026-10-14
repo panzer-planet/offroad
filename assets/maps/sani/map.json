@@ -14,6 +14,7 @@
  "heading": 90.0,
  "rock": [80, 72, 64],
  "strata": 0.4,
+ "cloudBase": 4200.0,
  "attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
  "driveOn": "left",
  "roads": {"refs": "^[NMRP][0-9]"}

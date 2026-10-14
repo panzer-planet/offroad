@@ -27,6 +27,8 @@ struct MapInfo
 	// The mountains' rock seen whole, linear (map.json "rock": [r, g, b], sRGB 0-255; default rock.jpg's own
 	// mean), and how strongly it shows flat-lying beds on the steep faces (map.json "strata", 0-1; fs_terrain).
 	float rock[4] = {0.184f, 0.150f, 0.113f, 0.0f};
+	float clouds = 0.35f;       // map.json "clouds": the share of the sky the cumulus cover (0..1)
+	float cloudBase = 1500.0f;  // map.json "cloudBase": their base, m above sea level
 };
 // A map label from assets/maps/<name>/places.json (tools/import_places.py, OpenStreetMap): rank 0 shows
 // on the whole map, higher ranks as the view closes in; the file lists them most important first, then

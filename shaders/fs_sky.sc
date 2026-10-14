@@ -3,6 +3,8 @@ $input v_worldPos
 #include <bgfx_shader.sh>
 #include "lighting.sh"
 
+SAMPLER2D(s_cloudMap, 3); // the clouds (fs_clouds), at a half or a quarter of the screen's size
+
 float hash3(vec3 p)
 {
 	return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
@@ -39,6 +41,11 @@ void main()
 		vec3 at = cell + 0.25 + 0.5 * vec3(h, fract(h * 13.7), fract(h * 71.3));
 		float star = step(0.993, fract(h * 197.3)) * smoothstep(0.35, 0.0, length(p - at));
 		color += vec3(0.9, 0.95, 1.0) * star * u_night.w * (0.3 + 0.7 * fract(h * 31.1)) * smoothstep(0.0, 0.25, dir.y);
+	}
+	// The clouds over the sun, the moon and the stars.
+	if (u_clouds[0].w > 0.5) {
+		vec4 cloud = texture2D(s_cloudMap, gl_FragCoord.xy * u_viewTexel.xy);
+		color = color * cloud.a + cloud.rgb;
 	}
 	gl_FragColor = vec4(color, 1.0);
 }

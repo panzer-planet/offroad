@@ -839,8 +839,37 @@ constant, uniform exponential fog. In order of payoff:
    540 m, 1 - sin^2 averaged, carried as the terrain normal's length (no extra bytes). Gap: the
    horizons themselves would also shadow far hills past the cascades at a low sun (needs 8 bytes a
    vertex, ~0.35 ms here).
-3. **Clouds:** ray-marched volumetric on High/Ultra (the tablecloth on Table Mountain, cloud shadows
-   over the Flats), 2D layers below that.
+3. **Clouds** — done 2026-10-14 (not the tablecloth). A tiling weather map (sky.cpp: Worley cumulus cells
+   ~2 km apart plus value-noise clusters, 512^2 over 32.8 km, ranked so its values are uniform: coverage c
+   covers a share c of the sky; thickness = (map - 1 + c) / c) and a 64^3 RGBA Worley/value noise, both
+   generated off the main thread at start (~0.8 s, no clouds until they're up). They drift on one wind
+   (the south-easter, ~10 m/s to the north-west, real clock); the noise also evolves slowly. One pass
+   (fs_clouds, view kCloudView after the atmosphere tables) into a float target fs_sky lays over the sky,
+   sun, moon and stars: **High** marches the layer (1.5 km thick from map.json "cloudBase", default 1500 m
+   above sea level; Sani 4200) at half the screen's size, 40 steps over the curved Earth (the layer meets
+   the horizon), the cell a dome eroded by Schneider's remap and finer Worley, 4 light steps towards the
+   key light, Wrenninge's 3 scattering octaves on a two-lobe phase, ambient from the sky SH (down to up
+   with height), Hillaire's energy-conserving step; each ray jittered (interleaved gradient noise x golden
+   ratio) and blended 1:4 into last frame's, reprojected by direction (the clouds are km away). **Low and
+   Medium** draw a flat layer at a quarter of the screen's size: the weather map where the ray meets a
+   third of the way up, worn by a 1.9x copy, shaded by the thickness there and towards the sun, a forward
+   silver lining. Both lit by the sun outside the air through the transmittance table at the cloud's
+   height (red undersides at sunset, still lit a little after the ground's sunset), or the moon, then the
+   aerial table in front (aerialAir, split out of aerialPerspective) and a fade into the sky 30-60 km out.
+   **Cloud shadows** on every preset: lighting.sh sunVisibility (so terrain, scenery, impostors, grass and
+   the truck) times one weather-map tap where the ray to the key light crosses the layer's lower quarter,
+   up to 90 % of the direct light. map.json "clouds" (0..1, default 0.35, the Cape 0.35), a "Clouds"
+   setting (Off / Flat / Volumetric; preset Flat on Low and Medium, Volumetric on High). sky_test: coverage
+   0 leaves sky and sun as they were, 0.35 covers 35 % of the sky, the shadow under a cell lets 10 % through.
+   GPU (cape N2 12:30, 1080p, median of 15 s, two interleaved A/B rounds): Low 5.17 -> 5.34 ms, Medium
+   10.3 -> 10.5, High 19.65 -> 20.85 (at coverage 0.7 looking up: +1.2 ms still). No new hitches (spike
+   bench n2: the only big ones are ~1 s bgfx::frame stalls that the old build shows too, the machine
+   loaded by other builds).
+   Gaps: no tablecloth on Table Mountain (needs the terrain's height in the cloud pass); clouds seen from
+   below only (no flying above them); cloud shadows are the cells' shape, not the eroded volume, and the
+   weather map has no mips (far shadows alias a little); the flat layer's edges show the quarter-res
+   staircase at 720p; dusk clouds away from the sun are dark against the lifted twilight sky (the direct
+   light isn't lifted, the sky is); overcast doesn't dim the ambient; one wind on every map.
 4. **Tonemap/post:** AgX or ACES, bloom; TAA plus MetalFX/FSR upscaling (quality on any GPU, fixes
    grass shimmer). First half done 2026-10-13: **linear light** — colour textures sampled as sRGB
    (textureCreateRgba8's srgb flag; glTF metal-rough, the HDR target, tables and shadow maps stay linear),

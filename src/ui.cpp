@@ -689,6 +689,8 @@ static UiAction pauseMenu()
 		ImGui::Combo("Terrain detail", &s.terrainDetail, kLevels, 3);
 		ImGui::Combo("Foliage detail", &s.foliageDetail, kLevels, 3);
 		ImGui::Combo("View distance", &s.viewDistance, kDistances, 3);
+		static const char* const kClouds[] = {"Off", "Flat", "Volumetric"};
+		ImGui::Combo("Clouds", &s.clouds, kClouds, 3);
 		ImGui::PopItemWidth();
 		ImGui::Checkbox("Shadows", &s.shadows);
 		ImGui::Checkbox("Bloom", &s.bloom);

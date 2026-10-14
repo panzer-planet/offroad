@@ -41,3 +41,16 @@ void skyTransmittance(float altitude, const float dir[3], float out[3]);
 // stays playable within the eye adaptation's range.
 struct Lighting;
 void skyLighting(const SkyBodies& bodies, float altitude, Lighting& out);
+
+// Clouds (PLAN.md graphics 3): a weather map of where the cumulus cells are, tiling every kCloudWeatherSpan
+// m, its values spread evenly over 0..1 so coverage c covers that share of the sky (cloudThickness), and a
+// tiling 3D noise the volumetric clouds erode their cells with (RGBA: a low Worley-value blend, then Worley
+// at 2x, 3x and 4x). Generated once (~0.8 s), uploaded by the renderer; lighting.sh reads the same maps.
+constexpr int kCloudWeatherSize = 512, kCloudNoiseSize = 64;
+constexpr float kCloudWeatherSpan = 32768.0f; // m
+const std::vector<unsigned char>& cloudWeather(); // R8, row by row
+const std::vector<unsigned char>& cloudNoise();   // RGBA8, slice by slice
+// The cloud layer's thickness (0 clear .. 1 a tall cell) at weather map position (x, z) m for a coverage
+// (0..1), and the share of the sun's light its shadow lets through: lighting.sh cloudThickness, cloudShadow.
+float cloudThickness(float x, float z, float coverage);
+float cloudShadow(float thickness);

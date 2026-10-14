@@ -20,6 +20,12 @@ uniform vec4 u_cascade[3];  // x: cascade end (m from the eye), y: texel size (m
 SAMPLER2DSHADOW(s_shadowMap0, 7); // stages 7-9: the terrain uses 0-6
 SAMPLER2DSHADOW(s_shadowMap1, 8);
 SAMPLER2DSHADOW(s_shadowMap2, 9);
+// Clouds (sky.h, render.cpp): [0] xy: added to a position (relative to the origin) to give its place on the
+// weather map (the origin, less the wind's drift), z: coverage, w: 0 none, 1 a flat layer, 2 volumetric;
+// [1] x, y: the layer's base and top (m), z: 1 / the weather map's span (m), w: time (s); [2] rgb: the sun
+// outside the air, w: this frame's number (the volumetric clouds' jitter).
+uniform vec4 u_clouds[3];
+SAMPLER2D(s_weather, 12);
 
 // Light is linear throughout (the tonemap encodes for the screen); colours picked by eye on sRGB (vertex
 // colours, the paint, foam) go through this. ponytail: the 2.2 power, not sRGB's exact curve.
@@ -68,12 +74,32 @@ float cascadeVisibility(int cascade, vec3 worldPos, vec3 n, float ndotl)
 	return shadowTaps(cascade, vec3(uvz.xy, uvz.z - bias));
 }
 
+// The cloud layer's thickness over xz (relative to the origin), 0 clear .. 1 a tall cell (sky.cpp's copy).
+float cloudThickness(vec2 xz)
+{
+	float w = texture2DLod(s_weather, (xz + u_clouds[0].xy) * u_clouds[1].z, 0.0).r;
+	return clamp((w - 1.0 + u_clouds[0].z) / max(u_clouds[0].z, 0.01), 0.0, 1.0);
+}
+
+// The share of the key light the clouds let through to worldPos: the weather map where the ray towards
+// the light crosses the layer's lower part, as sky.cpp cloudShadow. ponytail: the cells' shape, not the
+// volumetric clouds' eroded edges, so a shadow is a little rounder than its cloud.
+float cloudShadow(vec3 worldPos)
+{
+	float low = mix(u_clouds[1].x, u_clouds[1].y, 0.25) - worldPos.y;
+	if (u_clouds[0].w < 0.5 || low < 0.0)
+		return 1.0;
+	float w = cloudThickness(worldPos.xz + u_sun.xz * (low / max(u_sun.y, 0.05)));
+	return 1.0 - 0.9 * smoothstep(0.0, 0.35, w);
+}
+
 // Picks the cascade by distance from the eye, blending into the next (or into daylight after the
-// last) over the final 10 % of each, so no edge can follow the truck around.
+// last) over the final 10 % of each, so no edge can follow the truck around. Times the clouds' shadow.
 float sunVisibility(vec3 worldPos, vec3 n)
 {
+	float clouds = cloudShadow(worldPos);
 	if (u_sun.w < 0.5)
-		return 1.0;
+		return clouds;
 	float ndotl = max(dot(n, u_sun.xyz), 0.0);
 	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float d = length(worldPos - eye);
@@ -84,14 +110,14 @@ float sunVisibility(vec3 worldPos, vec3 n)
 			cascade = i + 1;
 	float end = u_cascade[cascade].x;
 	if (d >= end)
-		return 1.0;
+		return clouds;
 	float lit = cascadeVisibility(cascade, worldPos, n, ndotl);
 	float band = 0.1 * end;
 	if (d > end - band) {
 		float next = cascade + 1 < count ? cascadeVisibility(cascade + 1, worldPos, n, ndotl) : 1.0;
 		lit = mix(lit, next, (d - (end - band)) / band);
 	}
-	return lit;
+	return lit * clouds;
 }
 
 // The azimuth of dir from the sun as the atmosphere's tables take it (they're symmetric about the sun):
@@ -159,22 +185,30 @@ vec3 ambientLight(vec3 n)
 	return max(vec3(dot(u_ambientR, n1), dot(u_ambientG, n1), dot(u_ambientB, n1)), vec3_splat(0.0));
 }
 
-// The air between the eye and worldPos (fs_aerial's table, two slices blended): its own light added and
-// the surface's dimmed, which turns far ridges blue-grey and a low sun's haze warm; the night's floor
-// in the haze; then over the view distance's last quarter into the sky behind, so the far plane never shows.
-vec3 aerialPerspective(vec3 color, vec3 worldPos)
+// The air d m along dir (fs_aerial's table, two slices blended; its reach at most): its own light with the
+// night's floor in the haze (rgb) and the share it lets through (a).
+vec4 aerialAir(vec3 dir, float d)
 {
-	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-	vec3 ray = worldPos - eye;
-	float d = length(ray);
-	vec3 dir = ray / max(d, 1e-3);
 	float u = 0.5 + sunAzimuth(dir) * 31.0, v = (0.5 + (0.5 + 0.5 * sign(dir.y) * sqrt(abs(dir.y))) * 31.0) / 32.0;
 	float slice = min(sqrt(d / u_far.y) * 32.0 - 1.0, 31.0); // slice k at ((k + 1) / 32)^2 of the reach
 	float k = floor(slice);
 	vec4 near = k < 0.0 ? vec4(0.0, 0.0, 0.0, 1.0) : texture2DLod(s_aerial, vec2((k * 32.0 + u) / 1024.0, v), 0.0);
 	vec4 far = texture2DLod(s_aerial, vec2((min(k + 1.0, 31.0) * 32.0 + u) / 1024.0, v), 0.0);
 	vec4 air = mix(near, far, slice - k);
-	color = color * air.a + air.rgb + u_night.rgb * (1.0 - air.a);
+	return vec4(air.rgb + u_night.rgb * (1.0 - air.a), air.a);
+}
+
+// The air between the eye and worldPos: its own light added and the surface's dimmed, which turns far
+// ridges blue-grey and a low sun's haze warm; then over the view distance's last quarter into the sky
+// behind, so the far plane never shows.
+vec3 aerialPerspective(vec3 color, vec3 worldPos)
+{
+	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	vec3 ray = worldPos - eye;
+	float d = length(ray);
+	vec3 dir = ray / max(d, 1e-3);
+	vec4 air = aerialAir(dir, d);
+	color = color * air.a + air.rgb;
 	float fade = smoothstep(0.75 * u_far.x, u_far.x, d);
 	if (fade > 0.0)
 		color = mix(color, skyColor(dir), fade);

@@ -28,8 +28,9 @@ bool renderInit(void* nwh, void* ndt, int width, int height);
 void renderShutdown();
 void renderResize(int width, int height);
 // Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x; farPlane (m): the view distance, the scene fading
-// into the sky over its last quarter; bloom: the glow round bright light.
-void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom);
+// into the sky over its last quarter; bloom: the glow round bright light; clouds 0 none, 1 a flat layer,
+// 2 volumetric.
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds);
 // Everything the lit shaders know about the light, set once a frame (before renderBeginFrame) and
 // read by every lit shader through u_light (lighting.sh). The sky model (sky.h skyLighting) fills it
 // from the sun, the moon and the atmosphere. Nothing else may hard-code a light colour. The "sun" is the
@@ -58,6 +59,10 @@ struct Lighting
 	// x the twilight lift).
 	float altitude = 0.0f, haze = 1.0f;
 	float skyGain[3] = {3.3f, 3.4f, 3.7f};
+	float sunTop[3] = {1.0f, 1.0f, 1.0f}; // the sun's light outside the air (lights the clouds through it)
+	// Clouds (sky.h cloudThickness): the share of the sky they cover (map.json "clouds") and the layer's
+	// base (m, worldHeight's scale; map.json "cloudBase" is above sea level).
+	float clouds = 0.35f, cloudBase = 1500.0f;
 };
 // The atmosphere's tables from sky.h skyAtmosphere, uploaded when they change.
 struct Atmosphere;
