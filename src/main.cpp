@@ -464,6 +464,8 @@ int main(int argc, char** argv)
 	bool handBrakeOn = false; // the lever stays where it's put
 	bool prevStation[9] = {};
 	bool autopilot = false;
+	float elkKmh = 0.0f;     // the elk test's scripted driver, 0 off
+	DriverInput elkInput;
 	float eye[3] = {0.0f, 5.0f, -10.0f};
 	float drawnSink = 0.0f; // m the truck is drawn into soft ground
 	float exposure = 0.0f;  // the eye's adaptation (0 until the first frame)
@@ -502,7 +504,7 @@ int main(int argc, char** argv)
 	}
 	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 t:l ...": at wall time t respawn, pick preset
 	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, toggle the full map (t:m), zoom it in by f about the truck (t:kf), set the minimap range (t:n0-4, as in the menu), set the time of day (0 real, 1-24
-	// the hours 00:00-23:00, as in the pause menu), set the fuel in litres (t:f<litres>), or press L, C, X or Z.
+	// the hours 00:00-23:00, as in the pause menu), set the fuel in litres (t:f<litres>), run the elk test's driver at a speed (t:e<km/h>), or press L, C, X or Z.
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
 	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
@@ -651,6 +653,11 @@ int main(int argc, char** argv)
 				settings().timeOfDay = std::clamp(int(a), 0, 24);
 			else if (what == 'p' && std::sscanf(events + used, "%f", &a) == 1)
 				settingsPreset(int(a));
+			else if (what == 'e' && std::sscanf(events + used, "%f", &a) == 1) { // the elk test's driver at a km/h
+				elkKmh = a;
+				elkInput = {};
+				respawn();
+			}
 			else if (char id[64]; what == 'v' && std::sscanf(events + used, "%63[^ ]", id) == 1)
 				uiLoadVehicle((OFFROAD_VEHICLE_DIR + std::string(id) + "/vehicle.json").c_str());
 			else if (float heading = 0.0f; std::sscanf(events + used - 1, "%f,%f,%f", &a, &b, &heading) >= 2)
@@ -677,6 +684,14 @@ int main(int argc, char** argv)
 			autopilot = !autopilot;
 			if (autopilot && simStatus().manual)
 				simToggleManual();
+		} else if (autoKey && !prevAuto && provingElk()) { // the elk test's driver: P for 50, 60, 70, 80 km/h, off
+			elkKmh = elkKmh >= 80.0f ? 0.0f : elkKmh == 0.0f ? 50.0f : elkKmh + 10.0f;
+			elkInput = {};
+			if (elkKmh > 0.0f) {
+				respawn();
+				if (simStatus().manual)
+					simToggleManual();
+			}
 		}
 		prevAuto = autoKey;
 		// ponytail: pressure changes instantly; real airing down takes a gauge and ten minutes.
@@ -714,7 +729,9 @@ int main(int argc, char** argv)
 		const double physicsStart = glfwGetTime();
 		const float inputMs = float(1000.0 * (physicsStart - frameStart)); // events, keys, respawn
 		while (simTime + kSimStep <= now) {
-			const DriverInput stepInput = autopilot ? courseAutopilot() : input;
+			if (elkKmh > 0.0f)
+				provingElkDriver(elkKmh, 1.7f, 0.6f, elkInput);
+			const DriverInput stepInput = autopilot ? courseAutopilot() : elkKmh > 0.0f ? elkInput : input;
 			simStep(stepInput);
 			simTime += kSimStep;
 			if (course)
@@ -1020,7 +1037,7 @@ int main(int argc, char** argv)
 		tick = glfwGetTime();
 		if (loading)
 			uiLoading(mapName, 1.0f - 0.2f * float(pending) / float(loadingMost));
-		else switch (uiFrame(simTime, stats, autopilot, paused, headlights)) {
+		else switch (uiFrame(simTime, stats, autopilot || elkKmh > 0.0f, paused, headlights)) {
 		case UiAction::Pause: paused = true; break;
 		case UiAction::Resume: paused = false; break;
 		case UiAction::Restart: respawn(); paused = false; break;

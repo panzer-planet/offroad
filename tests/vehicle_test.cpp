@@ -1517,15 +1517,6 @@ int main()
 		};
 		auto elkRun = [&](float kmh, float rate, float look) {
 			const ProvingElk& e = *provingElk();
-			auto laneU = [&](float v) {
-				float u = e.lanes[0][2];
-				for (int l = 1; l < 3; ++l) {
-					const float a0 = e.lanes[l - 1][1] + simParams().halfExtents[2], a1 = e.lanes[l][0];
-					const float t = std::clamp((v - a0) / (a1 - a0), 0.0f, 1.0f);
-					u += (e.lanes[l][2] - e.lanes[l - 1][2]) * t * t * (3.0f - 2.0f * t);
-				}
-				return u;
-			};
 			simPlace(0.0f, -240.0f, 0.0f);
 			double t = 0.0;
 			for (int i = 0; i < 1000; ++i)
@@ -1534,15 +1525,10 @@ int main()
 			DriverInput in;
 			for (int i = 0; i < 60000; ++i) {
 				simBodyTransform(m);
-				const float v = (m[12] - e.x) * e.fx + (m[14] - e.z) * e.fz, speed = simStatus().speedKmh / 3.6f;
+				const float v = (m[12] - e.x) * e.fx + (m[14] - e.z) * e.fz;
 				if (v > 90.0f || m[5] < 0.3f)
 					break;
-				in.forward = v < 0.0f ? std::clamp(0.3f * (kmh - simStatus().speedKmh), 0.0f, 1.0f) : 0.0f;
-				const float ahead = std::max(4.0f, look * speed), u = laneU(v + ahead);
-				const float dx = e.x + e.fz * u + e.fx * (v + ahead) - m[12], dz = e.z - e.fx * u + e.fz * (v + ahead) - m[14];
-				const float alpha = std::atan2(dx * m[0] + dz * m[2], dx * m[8] + dz * m[10]); // + = target to the left
-				const float want = -std::atan(2.0f * simParams().wheelbase * std::sin(alpha) / ahead) / (simParams().maxSteer * 0.0174533f);
-				in.steer += std::clamp(std::clamp(want, -1.0f, 1.0f) - in.steer, -rate * kSimStep, rate * kSimStep);
+				provingElkDriver(kmh, rate, look, in);
 				simStep(in);
 				t += kSimStep;
 				provingUpdate(t);

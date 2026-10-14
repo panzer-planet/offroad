@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+struct DriverInput;
+
 // The proving ground (--map proving): concrete and timber obstacles from assets/maps/proving/
 // obstacles.json, built into static Jolt meshes plus matching render geometry, and the readouts of
 // the station the truck is in. The flat gravel, troughs and gullies are terrain (world.cpp).
@@ -66,5 +68,9 @@ bool provingStationStart(int i, float& x, float& z, float& headingDeg);
 // The elk test, null on a map without one; and one cone's model (base at the origin, y up, paint colours).
 const ProvingElk* provingElk();
 const ProvingGeometry& provingConeGeometry();
+// The elk test's scripted driver, one physics step: holds kmh to the first gate, then off the throttle and
+// down the lanes' centre lines looking `look` s ahead, the wheel turned at most `rate` a second (a
+// gamepad's is 1.7). Keep `in` from step to step: its steer is the wheel's position.
+void provingElkDriver(float kmh, float rate, float look, DriverInput& in);
 // Static tip angle from the CoG height and the track, degrees.
 float provingTipAngle();
