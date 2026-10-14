@@ -10,6 +10,11 @@
   [Sketchfab](https://sketchfab.com/3d-models/194b33a136f947b8aec574936aa8681e), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). A single-cab 79 series; rescaled, merged and
   decimated by `tools/prepare_landcruiser_model.py` into `assets/models/landcruiser70.glb`.
+- **Toyota Corolla MK7 (E100) 1992-1997** by [Merc_TV](https://sketchfab.com/szymonpasterczyk), from
+  [Sketchfab](https://sketchfab.com/3d-models/toyota-corolla-mk7-e100-1992-1997-c5ca8d403fbe40a1a438e1cb59d0469c),
+  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). A BeamNG mod export; the stock
+  sedan picked from its alternate parts, painted, and given tyres and rims by `tools/prepare_corolla_model.py`
+  into `assets/models/corolla.glb`.
 
 ## Textures
 
