@@ -1259,7 +1259,9 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	bgfx::setTexture(0, s_albedo, texture);
 	bgfx::setTexture(1, s_metalRough, metalRough);
 	bgfx::setUniform(s_material, material);
-	bgfx::setUniform(s_pbr, pbr);
+	// z: fs_tex's cut-out fade, none without MSAA (alpha to coverage can't fade one sample)
+	const float pbrFade[4] = {pbr[0], pbr[1], s_msaa > 0 ? 0.15f : 0.0f, pbr[3]};
+	bgfx::setUniform(s_pbr, pbrFade);
 	// No culling: the glTF materials are two-sided.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
