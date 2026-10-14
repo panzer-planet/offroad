@@ -573,13 +573,13 @@ int main(int argc, char** argv)
 			lightsKey = mapKey = false;
 		}
 
-		float padTarget = 0.0f;
+		float padTarget = 0.0f, padStick = 0.0f;
 		GLFWgamepadstate pad;
 		if (!frozen && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
 			// Triggers rest at -1. The full map zooms with them instead.
 			throttle += uiMapOpen() ? 0.0f : 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
 				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
-			const float stick = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
+			const float stick = padStick = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
 			// Past a 7 % dead zone (an Xbox 360 stick rests within ~5 %), a quarter linear and three quarters
 			// cubed: fine about the centre, yet a slight tilt still turns the wheel. The stick's full throw narrows
 			// with speed (half the lock at 50 km/h, a fifth from 100), as hands do on a real wheel: full lock
@@ -611,6 +611,7 @@ int main(int argc, char** argv)
 		keySteer = approach(keySteer, std::clamp(steer, -1.0f, 1.0f), 2.5f * frameDt);
 		padSteer = approach(padSteer, padTarget, 1.7f * frameDt);
 		input.steer = std::clamp(keySteer + padSteer, -1.0f, 1.0f);
+		uiSetSteering(padStick, input.steer);
 		if (handBrakeKey && !prevHandBrake)
 			handBrakeOn = !handBrakeOn;
 		prevHandBrake = handBrakeKey;

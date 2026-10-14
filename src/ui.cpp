@@ -40,11 +40,18 @@ static bool s_visible = !std::getenv("OFFROAD_SHOTS"); // F1; measuring screensh
 // Rolling telemetry history for the plots, one sample per frame.
 constexpr int kHistory = 1200;
 enum { kLoad, kSlip, kAngle, kTorque, kTreadSpeed, kChannels }; // per wheel
-enum { kSpeed, kRpm, kDrivelineRpm, kClutch, kGear, kFrameMs, kPhysicsMs, kScalars };
+enum { kSpeed, kRpm, kDrivelineRpm, kClutch, kGear, kFrameMs, kPhysicsMs, kStick, kSteer, kScalars };
 static float s_time[kHistory];
 static float s_values[kChannels][kNumWheels][kHistory];
 static float s_scalars[kScalars][kHistory];
 static int s_head, s_count;
+static float s_stick, s_steer; // uiSetSteering
+
+void uiSetSteering(float stick, float command)
+{
+	s_stick = stick;
+	s_steer = command;
+}
 
 // Recorder: every physics step of the last 30 s, written to CSV on F2.
 struct Sample
@@ -179,6 +186,8 @@ static void record(float t, const FrameStats& stats)
 	s_scalars[kGear][s_head] = float(st.gear);
 	s_scalars[kFrameMs][s_head] = stats.frameMs;
 	s_scalars[kPhysicsMs][s_head] = stats.physicsMs;
+	s_scalars[kStick][s_head] = s_stick;
+	s_scalars[kSteer][s_head] = s_steer;
 	s_head = (s_head + 1) % kHistory;
 	s_count = std::min(s_count + 1, kHistory);
 }
@@ -325,6 +334,17 @@ static void telemetryWindow(float t)
 		ImGui::EndTable();
 	}
 	ImGui::TextDisabled("%s", s_recordMessage.c_str());
+	// The pad's raw stick against what reaches the wheels: a flat stretch round 0 in the stick line is the
+	// pad's own dead zone; the command lags (hand-pace ramp), is curved and narrows with speed (main.cpp).
+	if (ImGui::CollapsingHeader("Steering", ImGuiTreeNodeFlags_DefaultOpen) && beginPlot("Steering (stick, command; wheel deg)", t, 120.0f)) {
+		ImPlot::SetupAxisLimits(ImAxis_Y1, -1.05, 1.05, ImGuiCond_Always);
+		const double lock = simParams().maxSteer;
+		ImPlot::SetupAxis(ImAxis_Y2, nullptr, ImPlotAxisFlags_AuxDefault);
+		ImPlot::SetupAxisLimits(ImAxis_Y2, -1.05 * lock, 1.05 * lock, ImGuiCond_Always); // the command as the inner wheel's angle
+		ImPlot::PlotLine("stick", s_time, s_scalars[kStick], s_count, ringSpec());
+		ImPlot::PlotLine("command", s_time, s_scalars[kSteer], s_count, ringSpec());
+		ImPlot::EndPlot();
+	}
 	if (ImGui::CollapsingHeader("Drivetrain", ImGuiTreeNodeFlags_DefaultOpen))
 		drivetrainPlots(t);
 	if (ImGui::CollapsingHeader("Tyres", ImGuiTreeNodeFlags_DefaultOpen)) {

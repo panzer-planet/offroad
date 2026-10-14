@@ -36,6 +36,8 @@ void uiMapZoom(float factor);
 bool uiMapOpen();
 // Call after every simStep: feeds the 30 s recorder that F2 writes to recordings/*.csv.
 void uiRecordStep(double simTime, const DriverInput& input);
+// This frame's raw stick (-1..1, as the pad reports it) and the steering sent to the sim, for the plots.
+void uiSetSteering(float stick, float command);
 // True while ImGui has keyboard focus (typing in a field), so driving keys should be ignored.
 bool uiWantsKeyboard();
 // True while the mouse is over a UI window, so drags there don't move the camera.
