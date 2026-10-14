@@ -473,10 +473,18 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   flatter close up); ~~the speedo needle at rest lies over its "0" label~~ (a stop pin below 0); ~~a ragged
   patch in the Defender's rear window~~ (its glass alpha is grime across the cut-off: alpha to coverage);
   ~~the elk strip a flat grey box~~ (the terrain's asphalt); ~~the lap strip on every map~~ (testground only).
-- **Off-road micro relief (user, 2026-10-14):** off-road ground is too easy to cruise over; real veld has
-  little ditches, mounds, ruts and rocks underfoot. Add metre-scale height noise (a few cm to ~0.3 m, more on
-  rough biomes, none on roads and their verges) to the physics heightfield and the render mesh alike, so wheels
-  and eye agree. Check the DEM's 32 m grid doesn't alias it, and tune the comfort speed against real tracks.
+- **Off-road micro relief (user, 2026-10-14), done:** the real-DEM maps (cape, sani) get world.cpp
+  `microRelief` on top of the smooth octaves: meandering gullies (the zero line of a 48 m noise, 3-6 m wide,
+  0.12-0.3 m deep, switched on in stretches), Worley hummocks (2-4 m across, 0.1-0.4 m, ~40 a hectare in
+  patches, none in or beside a gully, where they made a wall the axles hit) and 5 cm of chop at 3 m. All at
+  least ~1.5 m across, as physics and the level-0 terrain both sample every 1 m (the same lattice, so wheels and
+  eye agree); the coarser levels geomorph it out. None on roads, faded in 2-8 m past the edge; x0.8 on the dead
+  flat to x1.2 on slopes, gone on beach sand. map.json `"roughness"` (default 1, 0-2) scales it.
+  Ride (straight 400 m runs, cape veld, body vertical acc RMS before -> after): flat 20/40/60 km/h
+  0.13/0.36/0.75 -> 0.59/1.43/2.14 m/s2, a wheel off 0 -> 0.1/3/5 % of the time; moderate slopes (~0.15)
+  0.18/0.54/1.06 -> 1.16/2.34/3.71. 60 still holds. ponytail: gullies follow noise, not the fall line; down
+  the DEM's flow if they look wrong. The autopilot driver hits the odd gully bank at 40+ (peaks ~4 g): a
+  driver who steers round them won't. Tile build 0.45 -> 0.88 ms (worker pool), no change in n2 frame spikes.
 - **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
