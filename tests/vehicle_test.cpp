@@ -1496,6 +1496,105 @@ int main()
 	} else {
 		check(false, "proving map present", 0.0f);
 	}
+
+	// Elk test (assets/maps/elk, ISO 3888-2). The driver holds the speed down the run-up, lifts off at the
+	// first gate as the standard says, and follows the lane centres joined by S-bends by pure pursuit
+	// `look` s ahead, the wheel turning no faster than `rate` x full lock a second: a gamepad's 1.7
+	// (main.cpp), a quick real driver's ~3. Pursuit cuts corners, so each bend starts half a body length
+	// past the lane's end. Reference: Auto Motor und Sport's run of the 2007 Puma 110 (no ESP) rolled it
+	// onto its side at 60 km/h. OFFROAD_ELK_SWEEP=1 prints both trucks from 40 to 80 km/h, three drivers.
+	if (worldLoad("elk", OFFROAD_MAP_DIR)) {
+		simParams() = VehicleParams{};
+		simInit();
+		simApplyParams();
+		check(provingInit(OFFROAD_MAP_DIR "elk/obstacles.json") && provingElk() && provingElk()->cones.size() == 30,
+			"elk: course and 30 cones load", 0.0f);
+		struct ElkRun
+		{
+			float entry, maxRoll, maxLatG;
+			int cones, wheelsUp;
+			bool sideUp, rolled, passed; // sideUp: both wheels of one side off the ground at once
+		};
+		auto elkRun = [&](float kmh, float rate, float look) {
+			const ProvingElk& e = *provingElk();
+			auto laneU = [&](float v) {
+				float u = e.lanes[0][2];
+				for (int l = 1; l < 3; ++l) {
+					const float a0 = e.lanes[l - 1][1] + simParams().halfExtents[2], a1 = e.lanes[l][0];
+					const float t = std::clamp((v - a0) / (a1 - a0), 0.0f, 1.0f);
+					u += (e.lanes[l][2] - e.lanes[l - 1][2]) * t * t * (3.0f - 2.0f * t);
+				}
+				return u;
+			};
+			simPlace(0.0f, -240.0f, 0.0f);
+			double t = 0.0;
+			for (int i = 0; i < 1000; ++i)
+				simStep({});
+			ElkRun r = {};
+			DriverInput in;
+			for (int i = 0; i < 60000; ++i) {
+				simBodyTransform(m);
+				const float v = (m[12] - e.x) * e.fx + (m[14] - e.z) * e.fz, speed = simStatus().speedKmh / 3.6f;
+				if (v > 90.0f || m[5] < 0.3f)
+					break;
+				in.forward = v < 0.0f ? std::clamp(0.3f * (kmh - simStatus().speedKmh), 0.0f, 1.0f) : 0.0f;
+				const float ahead = std::max(4.0f, look * speed), u = laneU(v + ahead);
+				const float dx = e.x + e.fz * u + e.fx * (v + ahead) - m[12], dz = e.z - e.fx * u + e.fz * (v + ahead) - m[14];
+				const float alpha = std::atan2(dx * m[0] + dz * m[2], dx * m[8] + dz * m[10]); // + = target to the left
+				const float want = -std::atan(2.0f * simParams().wheelbase * std::sin(alpha) / ahead) / (simParams().maxSteer * 0.0174533f);
+				in.steer += std::clamp(std::clamp(want, -1.0f, 1.0f) - in.steer, -rate * kSimStep, rate * kSimStep);
+				simStep(in);
+				t += kSimStep;
+				provingUpdate(t);
+				if (v > 0.0f) {
+					bool off[kNumWheels];
+					int up = 0;
+					for (int w = 0; w < kNumWheels; ++w)
+						up += off[w] = !simWheelTelemetry(w).contact;
+					r.wheelsUp = std::max(r.wheelsUp, up);
+					r.sideUp |= (off[0] && off[2]) || (off[1] && off[3]);
+				}
+			}
+			r.entry = e.entryKmh;
+			r.maxRoll = e.maxRoll;
+			r.maxLatG = e.maxLatG;
+			r.cones = e.conesHit;
+			r.rolled = m[5] < 0.3f || e.maxRoll >= 60.0f;
+			r.passed = e.passed && !r.rolled;
+			return r;
+		};
+		auto print = [](const char* truck, float rate, float look, const ElkRun& r) {
+			std::printf("     %s  steer %.1f/s look %.1f s  entry %4.1f km/h  cones %2d  roll max %4.1f deg  lateral max %.2f g  wheels up %d%s  %s\n",
+				truck, rate, look, r.entry, r.cones, r.maxRoll, r.maxLatG, r.wheelsUp, r.sideUp ? " (a side)" : "",
+				r.rolled ? "ROLLED" : r.passed ? "pass" : "fail");
+		};
+		const ElkRun d50 = elkRun(50.0f, 1.7f, 0.6f);
+		print("110 ", 1.7f, 0.6f, d50);
+		check(d50.passed && d50.entry > 47.0f, "elk: Defender 110 at 50 km/h, gamepad steering: clean, upright", d50.maxRoll);
+		const ElkRun straight = elkRun(40.0f, 0.0f, 0.6f); // hands off: past the offset lane's cones, not through it
+		check(straight.cones == 0 && !straight.passed && provingElk()->lanesMissed == 1, "elk: straight on misses lane 2, fails",
+			float(provingElk()->lanesMissed));
+		const bool sweep = std::getenv("OFFROAD_ELK_SWEEP") != nullptr;
+		for (int truck = 0; truck < 2; ++truck) {
+			if (truck == 1) {
+				simLoadParams(OFFROAD_VEHICLE_DIR "landcruiser70/vehicle.json");
+				simApplyParams();
+				provingShutdown(); // the lanes are sized for the truck's width
+				provingInit(OFFROAD_MAP_DIR "elk/obstacles.json");
+				const ElkRun lc50 = elkRun(50.0f, 1.7f, 0.6f);
+				print("LC79", 1.7f, 0.6f, lc50);
+				check(!lc50.rolled, "elk: LC79 at 50 km/h, gamepad steering: upright", lc50.maxRoll);
+			}
+			const float drivers[][2] = {{1.7f, 0.6f}, {3.0f, 0.6f}, {3.0f, 0.4f}}; // gamepad, quick hands, and a hard driver
+			for (const auto& d : drivers)
+				for (float kmh = 40.0f; sweep && kmh <= 80.0f; kmh += 5.0f)
+					print(truck ? "LC79" : "110 ", d[0], d[1], elkRun(kmh, d[0], d[1]));
+		}
+		provingShutdown();
+		simShutdown();
+	} else {
+		check(false, "elk map present", 0.0f);
+	}
 	worldUnload();
 
 	std::printf(s_failures ? "%d FAILED\n" : "all passed\n", s_failures);

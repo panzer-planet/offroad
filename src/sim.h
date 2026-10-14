@@ -429,6 +429,11 @@ uint32_t simAddTrunk(float x, float z, float radius, float height);
 uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count);
 // A static triangle mesh in world space (counter-clockwise seen from outside), e.g. concrete obstacles.
 uint32_t simAddMesh(const float* xyz, int vertices, const uint32_t* indices, int triangles, Surface surface);
+// A loose traffic cone (dynamic, on its own layer: the body and axles knock it over, the tyres
+// don't see it) standing on the ground at (x, z); simConeTransform gives where it went.
+uint32_t simAddCone(float x, float z, float height, float base, float mass);
+void simConeTransform(uint32_t cone, float out[16]);
+// Removes a static or a cone.
 void simRemoveStatic(uint32_t handle);
 // Puts the truck back on its wheels where it is.
 void simRecover();
@@ -454,5 +459,6 @@ SimStatus simStatus();
 WheelTelemetry simWheelTelemetry(int wheel);
 // Column-major 4x4 matrices, ready for bgfx.
 void simBodyTransform(float out[16]);
+void simBodyVelocity(float out[3]); // m/s, world frame
 void simWheelTransform(int wheel, float out[16]);
 void simAxleTransform(int axle, float out[16]);

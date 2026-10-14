@@ -31,7 +31,22 @@ struct ProvingLabel
 	float facing[2];  // x, z the sign faces (only readable from that side); 0, 0 for lane labels
 };
 
-// After worldLoad("proving") and simInit. False if the file can't be read.
+// The elk test (--map elk, ISO 3888-2 obstacle avoidance): a station whose readout is "elk" gets the
+// standard's three cone lanes, sized for the truck loaded at provingInit, as loose cones (simAddCone).
+// The cones stand back up when the truck drives into the station; the lanes start kElkLead m in.
+constexpr float kElkLead = 15.0f;
+struct ProvingElk
+{
+	float x, z, fx, fz;               // the first gate's centre, and down the course
+	float lanes[3][4];                // per lane: v from, v to (m past the first gate), u of its centre (m left), width
+	std::vector<float> coneXz;        // where each cone stands, x, z
+	std::vector<uint32_t> cones;      // their bodies
+	float entryKmh, maxRoll, maxLatG; // this run: speed at the first gate (lift off there), deg, g
+	int conesHit, lanesMissed;        // missed: the truck's centre outside a lane at its middle (gone round it)
+	bool finished, passed;            // out past the last gate; every cone standing, every lane driven, upright
+};
+
+// After worldLoad("proving" or "elk") and simInit. False if the file can't be read.
 bool provingInit(const char* file);
 void provingShutdown();
 const ProvingGeometry& provingGeometry(int material);
@@ -48,5 +63,8 @@ int provingStation();
 float provingRti();
 // Where to put the truck to drive into station i (0-based), facing in.
 bool provingStationStart(int i, float& x, float& z, float& headingDeg);
+// The elk test, null on a map without one; and one cone's model (base at the origin, y up, paint colours).
+const ProvingElk* provingElk();
+const ProvingGeometry& provingConeGeometry();
 // Static tip angle from the CoG height and the track, degrees.
 float provingTipAngle();
