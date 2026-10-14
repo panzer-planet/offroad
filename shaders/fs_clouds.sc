@@ -70,8 +70,13 @@ vec4 march(vec3 eye, vec3 dir, float jitter)
 		return vec4(0.0, 0.0, 0.0, 1.0);
 	float t1 = min(min(toLayer(dir.y, top - eye.y), t0 + 20000.0), kCloudFar);
 	float dt = (t1 - t0) / float(kSteps), t = t0 + dt * jitter;
-	vec3 sun = cloudSunLight(mix(base, top, 0.5));
 	vec3 ambientUp = ambientLight(vec3(0.0, 1.0, 0.0)), ambientDown = ambientLight(vec3(0.0, -1.0, 0.0));
+	// The sky's glow round the sun's side of the horizon, lighting the clouds as a second, soft key light
+	// from there: after sunset, when the layer is in the Earth's shadow (~18:00 on the Cape in October),
+	// it's what still models them, pink on the glow's side and darker away, instead of a flat silhouette.
+	// The ambient's up / down blend has no say in where round the horizon its light comes from.
+	vec3 towards = normalize(vec3(u_sun.x, 0.0, u_sun.z) + vec3(0.0, 0.0, 1e-4));
+	vec3 glow = max(ambientLight(towards) - ambientLight(-towards), 0.0) * 2.0;
 	// Multiple scattering (Wrenninge 2013): octaves of ever weaker light, less extinguished and less
 	// forward-scattered; the phase a forward lobe (the silver lining) and a little back-scatter. Three
 	// octaves catch only part of what a km of cloud scatters, which left sunlit domes no brighter than the
@@ -93,7 +98,9 @@ vec4 march(vec3 eye, vec3 dir, float jitter)
 		if (d > 0.0) {
 			float od = lightDepth(p);
 			float scatter = phase[0] * exp(-od) + 0.5 * phase[1] * exp(-0.5 * od) + 0.25 * phase[2] * exp(-0.25 * od);
-			vec3 source = sun * (2.5 * kPi * scatter) + mix(ambientDown, ambientUp, h);
+			// The sun at the sample's own height: round sunset the tops keep it minutes after the bases lose it.
+			// The sky's light reaches the base too, diffused down through the cloud, not just the ground's.
+			vec3 source = (cloudSunLight(y) + glow) * (2.5 * kPi * scatter) + mix(ambientDown, ambientUp, 0.4 + 0.6 * h);
 			float through = exp(-d * kSigma * dt);
 			float share = transmittance * (1.0 - through);
 			light += source * share; // energy-conserving (Hillaire 2016), single-scattering albedo 1
