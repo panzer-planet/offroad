@@ -96,6 +96,8 @@ int renderTerrainShadowMask(const float min[3], const float max[3]);
 void renderEndFrame();
 // Writes the next frame to path as a TGA (for measuring scripts).
 void renderScreenshot(const char* path);
+// True once the clouds' maps are on the GPU (generated or read from the cache at startup).
+bool renderCloudsReady();
 
 struct ImDrawData;
 // Call after ImGui::CreateContext / before DestroyContext.

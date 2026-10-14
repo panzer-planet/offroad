@@ -305,6 +305,16 @@ so on High (30 capped) only frames over 50 ms count.
     every frame); a per-cell LOD summary if High's 33 ms gets tight.
   - loading is now CPU bound (12 threads busy for ~1 s): the map's 0.5 s (roads 0.1, the rest DEM
     derivatives and JSON) is next if it matters.
+- **Title screen** (the user: the clouds take a few seconds and it jitters; OFFROAD_STATS logs the title's
+  first frame, when the clouds come up, a line a second and SPIKE lines with phases):
+  - the jitter: the menu's 60 fps sleep ran 1/60 s from each frame's start in 1 ms sleeps, so every frame
+    was 17.2-17.9 ms, 58 fps on the 60 Hz screen (a frame shown twice every half second, smooth-drifting
+    clouds make it plain). Metal's vsync doesn't hold the loop back (~350 fps without the sleep), so the
+    sleep stays but on a deadline, as the drive loop's cap: 60 frames every second, worst 17.1-17.3 ms.
+  - with every core busy (12 `yes`, as a build) the clouds' generator (every core, same priority) left
+    the main thread unscheduled for one 47-89 ms frame a run; at macOS's utility QoS, 19-29 ms.
+  - the clouds came up 0.35-0.55 s after the first frame (0.55-0.8 s after launch) quiet, later loaded:
+    now cached (graphics 3), there from the first frame.
 
 ## Proving ground map (stations 1-9 built)
 

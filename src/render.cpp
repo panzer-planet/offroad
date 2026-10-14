@@ -376,6 +376,11 @@ static void uploadClouds(const std::vector<unsigned char>& weather, const std::v
 		bgfx::copy(noise.data(), uint32_t(noise.size())));
 }
 
+bool renderCloudsReady()
+{
+	return bgfx::isValid(s_weather);
+}
+
 // The cascades' depth maps and the scene's float target (HDR colour + depth, multisampled; Metal
 // resolves the colour at the end of the pass, and the tonemap reads the resolved texture).
 // Recreated after every bgfx::reset: on Metal a reset (vsync or window size change) leaves render
@@ -552,6 +557,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		uploadClouds(weather, noise);
 	else
 		s_cloudMaps = std::async(std::launch::async, [] {
+			cloudThreadPriority();
 			if (!cloudCacheWrite(OFFROAD_CLOUD_CACHE, cloudWeather(), cloudNoise()))
 				std::fprintf(stderr, "can't write %s\n", OFFROAD_CLOUD_CACHE);
 		});

@@ -14,6 +14,9 @@
 #include <cstdio>
 #include <ctime>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 
 static constexpr double kDeg = 3.14159265358979323846 / 180.0;
 
@@ -595,6 +598,13 @@ static float perlin(float x, float y, float z, int cells, uint32_t seed)
 	return std::clamp(0.5f + 0.5f * (c[0] * (1 - w) + c[1] * w), 0.0f, 1.0f);
 }
 
+void cloudThreadPriority()
+{
+#ifdef __APPLE__
+	pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+#endif
+}
+
 const std::vector<unsigned char>& cloudWeather()
 {
 	static std::vector<unsigned char> map;
@@ -648,6 +658,7 @@ const std::vector<unsigned char>& cloudNoise()
 	constexpr int n = kCloudNoiseSize;
 	noise.resize(size_t(n) * n * n * 4);
 	auto slices = [&](int from, int to) {
+		cloudThreadPriority();
 		for (int k = from; k < to; ++k)
 			for (int j = 0; j < n; ++j)
 				for (int i = 0; i < n; ++i) {

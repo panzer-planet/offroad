@@ -56,6 +56,10 @@ const std::vector<unsigned char>& cloudNoise();   // RGBA8, slice by slice
 // version of the generator; written beside it and renamed over it, so a crash never leaves half a file.
 bool cloudCacheRead(const char* path, std::vector<unsigned char>& weather, std::vector<unsigned char>& noise);
 bool cloudCacheWrite(const char* path, const std::vector<unsigned char>& weather, const std::vector<unsigned char>& noise);
+// Generating the maps takes every core beside the title (or its splash): this, first thing on each thread
+// doing it, puts it below the game's own (macOS's utility QoS), or with the machine busy the main thread
+// went unscheduled for 47-89 ms frames.
+void cloudThreadPriority();
 // The cloud layer's thickness (0 clear .. 1 a tall cell) at weather map position (x, z) m for a coverage
 // (0..1), the flat layer's or the volumetric clouds', and the share of the sun's light its shadow lets
 // through: lighting.sh cloudThickness, cloudShadow.
