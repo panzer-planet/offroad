@@ -465,11 +465,14 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces); ~~cape ~7.7 s
   to the first live frame~~ (1.9-2.5 s, 2026-10-14, see "Frame spikes and loading" under M7).
 - **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
-- **Visual sweep leftovers (2026-10-14):** Sani's far roads and river line (at about the eye's height) show
-  black 1-3 px dashes, terrain fragments already dark before the aerial perspective where a road code is
-  set but its mask < 0.5 (not NaN, not sky visibility; left for the road work); the main beam replaces
-  the low beam, so the road near the truck is dimmer on main; scrub swaps to its impostor ~10 m out and the
-  flat-lit card lacks the mesh's lit top; the speedo needle at rest lies over its "0" label.
+- **Visual sweep leftovers (2026-10-14):** ~~Sani's far roads and river line (at about the eye's height) show
+  black 1-3 px dashes~~ (MSAA: the pixel centre outside sliver triangles extrapolated the terrain's weights,
+  codes and normal; centroid varyings); ~~the main beam replaces the low beam~~ (it adds to it now);
+  ~~scrub swaps to its impostor ~10 m out and the flat-lit card lacks the mesh's lit top~~ (the impostor
+  takes the mesh's per-plant tint and lights its tops; the switch is where it was, the card is still
+  flatter close up); ~~the speedo needle at rest lies over its "0" label~~ (a stop pin below 0); ~~a ragged
+  patch in the Defender's rear window~~ (its glass alpha is grime across the cut-off: alpha to coverage);
+  ~~the elk strip a flat grey box~~ (the terrain's asphalt); ~~the lap strip on every map~~ (testground only).
 - **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
