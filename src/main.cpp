@@ -449,7 +449,7 @@ int main(int argc, char** argv)
 	buildTruckMeshes();
 
 	DriverInput input;
-	float keySteer = 0.0f;
+	float keySteer = 0.0f, padSteer = 0.0f;
 	bool prevLow = false, prevLock = false, prevRearLocker = false, prevFrontLocker = false, prevRecover = false, prevManual = false, prevUp = false, prevDown = false,
 		prevAbs = false, prevTc = false, prevAuto = false,
 		prevAirDown = false, prevAirUp = false, prevMute = false, prevLights = false, prevHandBrake = false, prevEngine = false,
@@ -563,15 +563,16 @@ int main(int argc, char** argv)
 			lightsKey = mapKey = false;
 		}
 
-		float padSteer = 0.0f;
+		float padTarget = 0.0f;
 		GLFWgamepadstate pad;
 		if (!frozen && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
 			// Triggers rest at -1. The full map zooms with them instead.
 			throttle += uiMapOpen() ? 0.0f : 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
 				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
 			const float stick = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
-			if (std::abs(stick) > 0.1f)
-				padSteer = stick;
+			// Past a 10 % dead zone, squared for fine control about the centre.
+			const float s = std::max(std::abs(stick) - 0.1f, 0.0f) / 0.9f;
+			padTarget = std::copysign(s * s, stick);
 			handBrakeKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_A] != 0;
 			engineKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_B] != 0;
 			lowKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_Y] != 0;
@@ -590,8 +591,10 @@ int main(int argc, char** argv)
 			steer += driveSteer;
 		}
 		input.forward = std::clamp(throttle, -1.0f, 1.0f);
-		// Keyboard steering ramps like a real wheel instead of snapping; the stick is already analog.
+		// Keys and the stick turn the wheel at a hand's pace instead of snapping it: centre to full lock in
+		// 0.4 s from the keys, 0.6 s from the stick (a flick of the thumb would otherwise be 0 s).
 		keySteer = approach(keySteer, std::clamp(steer, -1.0f, 1.0f), 2.5f * frameDt);
+		padSteer = approach(padSteer, padTarget, 1.7f * frameDt);
 		input.steer = std::clamp(keySteer + padSteer, -1.0f, 1.0f);
 		if (handBrakeKey && !prevHandBrake)
 			handBrakeOn = !handBrakeOn;
