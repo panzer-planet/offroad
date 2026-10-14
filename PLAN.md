@@ -29,7 +29,7 @@ cheap for one truck. Accumulator loop, at most 50 ms of simulation per frame on 
 No render interpolation: at 1 kHz the truck moves ~1 mm between steps.
 
 **Chassis.** One Jolt rigid body. Mass, CoG height and inertia tensor from the reference
-truck below.
+truck below. Ladder frames (the trucks) are two, front and rear, on a torsion spring: see Chassis flex.
 
 ### Reference truck: Land Rover Defender 110 Puma (2007–2016, 2.2/2.4 TDCi)
 
@@ -569,6 +569,51 @@ runs moved to the flat 5 km strip (the testground's terrain waves were flatterin
 Defender 0-100 16.1 s vs 15.8 (Land Rover), LC79 14.7 s vs 13.4-14.5, LC79 top speed 156.5 vs 160 km/h;
 the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine braking.
 
+## Chassis flex ✅ (2026-10-15)
+
+Agreed instead of soft body (which would have cost the tyre model and every validated test). A ladder frame's
+chassis is two Jolt bodies split mid-wheelbase, on a SixDOF joint that leaves only roll about the truck's length
+free (15 deg backstop), with a torsion spring and damper as forces between them, like the anti-roll bars.
+`chassis.torsionStiffness` (Nm/deg) and `chassis.torsionDamping` (share of critical on the halves' relative
+roll); absent or 0 = one rigid body, so the Corolla's monocoque is bit-identical (every Corolla line of
+vehicle_test, and every truck line with the split switched off).
+- **Split:** the inertia box is cut at the split into two slices, each keeping its share of the mass where it
+  was, so CoG, weight split and total inertia don't move. Collider boxes across the split are cut in two (a
+  rotated one goes whole to the half its centre is in). Each axle (or hub pair) hangs from its own half.
+- **Who sees which half:** camera, HUD, engine, aero drag and the edge wall (drag and wall shared by mass),
+  `simBodyTransform`, `forwardSpeed`: the front half (engine, cab). Wading: each box's old buoyancy, whole, on
+  the half under its centre (the halves only differ in roll, so it's the same physics).
+- **Values (verify, nothing published for either truck):** Defender 110 4000 Nm/deg, LC79 6000 (2016-on frame,
+  thicker rails), damping 0.2 both. A bare light-truck ladder frame is ~2,700-4,100 Nm/deg (an engineer's
+  estimate, Autosport forum); JLR says body-on-frame is about a third of the new Defender's 29 kNm/deg. 3000
+  on the Defender put its RTI at 553 against the high 400s published, and at damping 0.1 it rolled once flat out
+  hands-off on the cape's veld at 98 km/h.
+- `SimStatus::frameTwistDeg`; the proving panel shows it, and axle-to-axle twist now includes it.
+
+| Defender 110 (rigid -> flex) | |
+|---|---|
+| RTI, 20 deg ramp | 507 -> 541 (frame 1.6 deg when a wheel lifts) |
+| Twister, cross-axle with all four down | 17.8 -> 19.4 deg |
+| Twister, wheel(s) off the ground, no TC / TC creeping | 8.4 -> 6.0 s / 19.5 -> 16.7 s of 40-45 s |
+| Twister, TC, creeping at 3 km/h | stuck at -184.8 -> across, slowly (-168.1) |
+| Twister, frame twist | 2.0-2.5 deg creeping, 3.5 with momentum |
+| Elk 50 km/h gamepad | roll 9.7 -> 8.7 deg, a wheel up -> none |
+| Flick 40 km/h, up.y | 0.958 -> 0.964 |
+| 0-100, 80-0 ABS | 16.11 -> 16.11 s, 0.781 -> 0.782 g |
+
+LC79 (rigid -> flex): RTI 444 -> ~464, 0-100 14.72 -> 14.71 s, 100-0 56.4 -> 56.2 m, elk unchanged (5.9 deg).
+The first wheel lifts at the same place on the twister: the humps' geometry decides that; the frame keeps it
+loaded longer and the cross-axle angle grows.
+
+Gaps:
+- The body is drawn whole on the front half, so the rear tub doesn't visibly rack (a few degrees at most). A
+  Body mesh split at the cab (or a per-vertex blend of the two transforms) would show it. The physics view (F3)
+  draws all collider boxes on the front half too.
+- One hinge mid-wheelbase for both trucks: the LC79's twist is likelier at the cab's back; bending and the
+  real distributed twist along the rails aren't modelled. The twist axis is at the CoG's height, not the rails'.
+- Stiffness and damping are estimates; the RTI rising away from the published high 400s says the 110's frame
+  could be stiffer still, or its droop/bump (also "verify") a little short.
+
 ## Next up
 
 - **Overlanding** (the game's direction): first slice = fuel, payload, fuel stops, one journey, save;
@@ -618,11 +663,7 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   0.18/0.54/1.06 -> 1.16/2.34/3.71. 60 still holds. ponytail: gullies follow noise, not the fall line; down
   the DEM's flow if they look wrong. The autopilot driver hits the odd gully bank at 40+ (peaks ~4 g): a
   driver who steers round them won't. Tile build 0.45 -> 0.88 ms (worker pool), no change in n2 frame spikes.
-- **Chassis flex (next physics item after the Corolla, agreed 2026-10-14):** no soft body (the user and I
-  agreed it'd cost the tyre model and every validated test for crumple). Instead split the ladder-frame
-  chassis into front and rear rigid bodies on a torsion spring (rate per vehicle.json, from published
-  frame torsional stiffness where findable; the monocoque Corolla stays one body). Check: wheels stay
-  planted longer on a cross-axle ditch / the twister, the body visibly racks, elk and flick unchanged.
+- ~~**Chassis flex**~~ (done 2026-10-15, see "Chassis flex" above).
 - **Damage (later):** rigid physics with the mesh dented where it hits (bumper, doors, glass), then damage
   that matters for overlanding: bent tie-rod pulls the steering, holed sump leaks oil, broken spring sags.
 - **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
