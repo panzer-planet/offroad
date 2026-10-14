@@ -94,7 +94,7 @@ GrassSample grassAt(float x, float z, float spacing)
 	if (worldSurface(x, z, false) != kDirt)
 		return {};
 	const float road = 1.0f - smoothstep(0.0f, 0.5f, worldRoad(x, z, std::max(spacing, 4.0f)));
-	if (road <= 0.0f)
+	if (road <= 0.0f || worldBuildingDistance(x, z, 2.0f) < 1.5f) // and none in a house
 		return {};
 	const float slope = worldSlope(x, z);
 	const float flat = std::clamp((1.0f / std::sqrt(1.0f + slope * slope) - 0.88f) / 0.06f, 0.0f, 1.0f);

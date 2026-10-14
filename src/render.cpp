@@ -1280,11 +1280,11 @@ static void bindLighting()
 	bgfx::setTexture(12, s_cloudSamplers[0], s_weather);
 }
 
-void meshDraw(const Mesh& mesh, const float model[16], float opacity)
+void meshDraw(const Mesh& mesh, const float model[16], float opacity, float glow, int shadowMask)
 {
-	castShadow(mesh, model, kShadowNear);
+	castShadow(mesh, model, shadowMask);
 	bindLighting();
-	const float uniform[4] = {opacity, 0.0f, 0.0f, 0.0f};
+	const float uniform[4] = {opacity, glow, 0.0f, 0.0f};
 	bgfx::setUniform(s_opacity, uniform);
 	const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | kSceneDepthTest | BGFX_STATE_CULL_CW
 		| BGFX_STATE_MSAA;

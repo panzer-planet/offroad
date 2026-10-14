@@ -73,12 +73,27 @@ struct Roads
 	std::vector<RoadEdge> edges;
 	std::vector<RoadControl> controls;
 };
-// mapDir holds <name>/map.json + height.r16 (+ places.json, roads.json); ignored for "testground". False if the files are missing.
+// A building from assets/maps/<name>/buildings.json (tools/import_buildings.py, OpenStreetMap and Microsoft's
+// footprints): its footprint, kind and storeys. The ground is levelled under it to base (the mean of the ground
+// round its footprint, at load), so it neither floats nor sinks; buildings.cpp draws and collides them.
+struct Building
+{
+	enum Kind { kHouse, kShop, kShed, kChurch, kTank } kind;
+	int levels;            // storeys, 1-4
+	std::string name;      // OSM's, "" mostly
+	std::vector<float> xz; // footprint, counter-clockwise seen from above: x0, z0, x1, z1, ...
+	float minX, minZ, maxX, maxZ;
+	float base;            // m, worldHeight's scale: its floor
+};
+// mapDir holds <name>/map.json + height.r16 (+ places.json, roads.json, buildings.json); ignored for "testground". False if the files are missing.
 bool worldLoad(const char* name, const char* mapDir);
 void worldUnload(); // also stops the worker pool
 const MapInfo& worldMap();
 const std::vector<Place>& worldPlaces(); // empty without places.json
 const Roads& worldRoads();               // empty without roads.json
+const std::vector<Building>& worldBuildings(); // empty without buildings.json
+// m from (x, z) to the nearest building's wall, negative inside one; reach if none is nearer than that.
+float worldBuildingDistance(float x, float z, float reach);
 // The whole map as an n x n ABGR image, north up and west left: hill-shaded surface colours, the
 // sea tinted by depth, faint contours. Built on the worker pool and drained: call it at load. dirt, if
 // given, colours the dirt (thread-safe; spacing is the texel size) in place of its kSurfaces colour.

@@ -137,6 +137,8 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 				continue;
 			if (worldRoad(x, z, 6.0f) > 0.0f)
 				continue; // off the road and its first 3 m (a 6 m footprint reaches 3 m past its edge)
+			if (worldBuildingDistance(x, z, 3.0f) < 2.0f)
+				continue; // nor in or against a building
 			const float altitude = worldAltitude(x, z);
 			if (altitude < kind.altMin || altitude > kind.altMax)
 				continue;

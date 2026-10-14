@@ -1309,6 +1309,12 @@ uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, 
 		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
 }
 
+uint32_t simAddBox(float x, float z, float yawDeg, float hx, float hz, float base, float height)
+{
+	return addStatic(new BoxShape(Vec3(hx, 0.5f * height, hz)), RVec3(x, base + 0.5f * height, z),
+		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
+}
+
 uint32_t simAddMesh(const float* xyz, int vertices, const uint32_t* indices, int triangles, Surface surface)
 {
 	VertexList verts;

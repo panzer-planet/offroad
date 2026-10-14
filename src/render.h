@@ -188,5 +188,6 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 // texture (green roughness, blue metalness), scaled by pbr.x (roughness) and pbr.y (metallic).
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
 	const float material[4], const float pbr[4], const float model[16], int shadowMask = kShadowAll);
-// opacity < 1 blends; draw those last.
-void meshDraw(const Mesh& mesh, const float model[16], float opacity = 1.0f);
+// opacity < 1 blends; draw those last. glow lights the vertices whose colour alpha is under 1 (lit windows,
+// by 1 - alpha) with warm lamplight, 0 by day; shadowMask: the cascades it casts into.
+void meshDraw(const Mesh& mesh, const float model[16], float opacity = 1.0f, float glow = 0.0f, int shadowMask = kShadowNear);
