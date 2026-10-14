@@ -2,6 +2,7 @@
 // distance and doesn't flap at a threshold; grass clumps are deterministic per cell and only grow
 // on gentle dirt.
 #include "../src/grass.h"
+#include "../src/render.h"
 #include "../src/scenery.h"
 #include "../src/world.h"
 
@@ -18,8 +19,51 @@ static void check(bool ok, const char* what, float value)
 	s_failures += ok ? 0 : 1;
 }
 
+// vs_grass's morph at its end: a LOD's blades widened by the width ratio, the dropped ones thinned to nothing.
+static TexturedVertex morphed(const TexturedVertex& v, float ratio)
+{
+	const float len = std::sqrt(v.nz * v.nz + v.nx * v.nx), width = v.u >= 1.0f ? 0.0f : ratio;
+	TexturedVertex m = v;
+	m.x += v.nz / len * v.v * (width - 1.0f);
+	m.z += -v.nx / len * v.v * (width - 1.0f);
+	return m;
+}
+
 int main()
 {
+	// Grass LODs: fully morphed, a clump's blades are the next LOD's at their roots and tips (the rows
+	// between differ: fewer of them), and the blades it drops have no width.
+	{
+		const float kRatio[2] = {0.022f / 0.012f, 0.04f / 0.022f};
+		float worst = 0.0f;
+		int matched = 0, dropped = 0, wide = 0;
+		for (int lod = 0; lod < 2; ++lod) {
+			std::vector<TexturedVertex> a, b;
+			std::vector<uint32_t> ia, ib;
+			grassClump(lod, a, ia);
+			grassClump(lod + 1, b, ib);
+			const int rowsA = lod == 0 ? 3 : 2, rowsB = rowsA - 1, perA = 2 * rowsA + 1, perB = 2 * rowsB + 1;
+			for (size_t i = 0; i < a.size(); i += size_t(perA)) {
+				const TexturedVertex l = morphed(a[i], kRatio[lod]), r = morphed(a[i + 1], kRatio[lod]), tip = a[i + size_t(perA) - 1];
+				if (a[i].u >= 1.0f) {
+					++dropped;
+					wide += std::abs(l.x - r.x) + std::abs(l.z - r.z) > 1e-6f;
+					continue;
+				}
+				for (size_t j = 0; j < b.size(); j += size_t(perB))
+					if (std::abs(std::fmod(b[j].u, 1.0f) - a[i].u) < 1e-6f) { // u + 1: dropped by the LOD after
+						const TexturedVertex& bl = b[j];
+						const TexturedVertex& br = b[j + 1];
+						const TexturedVertex& bt = b[j + size_t(perB) - 1];
+						worst = std::max({worst, std::abs(l.x - bl.x), std::abs(l.z - bl.z), std::abs(r.x - br.x), std::abs(r.z - br.z),
+							std::abs(tip.x - bt.x), std::abs(tip.y - bt.y), std::abs(tip.z - bt.z)});
+						++matched;
+					}
+			}
+		}
+		check(matched == 7 + 4 && dropped == 7 + 3 && wide == 0, "grass LODs nest: blades matched / dropped", float(matched));
+		check(worst < 1e-5f, "grass LOD morph ends on the next LOD (worst m)", worst);
+	}
 	for (const char* map : {"sani", "testground", "proving"}) {
 		if (!worldLoad(map, OFFROAD_MAP_DIR)) {
 			check(false, "map loads", 0.0f);

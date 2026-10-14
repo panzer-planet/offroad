@@ -383,7 +383,10 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 - **Driving the V8:** short-shift / auto box shifting on driveline speed, or throttle feathering, so 2H
   launches on dirt don't sit on the limiter.
 - **Proving ground:** a twister sized for the LC's wheelbase (or one per vehicle); station 10.
-- **Grass:** cross-fade the blade LOD (pop at the 12/26 m switch); grass shadows on High.
+- **Grass:** ~~cross-fade the blade LOD (pop at the 12/26 m switch)~~ (done 2026-10-14: the LODs share
+  their blades, every 2nd / 4th of LOD 0's, and vs_grass morphs each clump into the next over the 4 / 8 m
+  before the switch, dropped blades thinning to nothing and the rest widening; no extra draws); grass
+  shadows on High.
 - **Night:** headlight shadow map; eye adaptation from the image, not the sky model; far boulders glow
   white at night (probably the same 8x lamps as the fynbos, fixed 2026-10-13; recheck).
 - **Title and loading:** terrain behind the title screen; ~~the loading bar sits at 0 through the ~4 s

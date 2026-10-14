@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <vector>
+
 // Dense clumped grass near the camera (PLAN.md M7 stage 5c): a ring of small cells filled on the
 // world pool with clumps of crossed blades, drawn instanced in three LODs, thinning and shrinking
 // out with distance onto terrain that carries the same grass colour (grassAt), so there is no
@@ -31,6 +34,10 @@ void grassSetCover(float cover);
 const char* grassStats();
 // Cells not on the GPU yet (the loading screen waits for 0).
 int grassPending(); // clumps and triangles drawn, for the HUD
+
+// A clump's mesh for LOD 0-2, with what vs_grass needs to morph it into the next (grass.cpp). Test hook too.
+struct TexturedVertex;
+void grassClump(int lod, std::vector<TexturedVertex>& verts, std::vector<uint32_t>& indices);
 
 // Test hook: the clumps a cell holds (x, y, z, yaw, height, scale, green, rnd per clump, flattened),
 // in draw order (by rnd).

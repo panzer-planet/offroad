@@ -17,6 +17,9 @@ namespace
 {
 	constexpr int kSlots = 32;                  // placement slots per cell side: 0.25 m apart
 	constexpr float kLod0 = 12.0f, kLod1 = 26.0f; // m from the eye to a cell: full clumps, then fewer blades
+	constexpr float kMorph[2] = {4.0f, 8.0f};     // m before each switch over which the clumps morph into the next
+	constexpr int kBlades = 14, kRows[3] = {3, 2, 1};
+	constexpr float kWidth[3] = {0.012f, 0.022f, 0.04f};
 	constexpr int kUploadsPerFrame = 24;        // cells, so a teleport fills the ring over a few frames
 	constexpr int kRemovalsPerFrame = 48;
 
@@ -201,18 +204,21 @@ int grassCellInstances(int cx, int cz, float* out, int max)
 }
 
 // A clump of crossed blades, unit height (each blade 0.65-1), roots within ~0.12 m of the centre,
-// leaning outwards and tapering to a point; rows of vertices up each blade so it can bend. u is a
-// random per blade (green or straw, brightness), one per blades-th of 0..1 so every LOD has the same
-// green/straw mix (fs_grass offsets it per clump).
-static Mesh makeClump(int blades, int rows, float width, int& triangles)
+// leaning outwards and tapering to a point; rows of vertices up each blade so it can bend. LOD 0 has
+// kBlades, LOD 1 every second of the same blades and LOD 2 every fourth, wider, so a clump far off covers
+// the same ground with fewer blades, and vs_grass can morph one into the next before the switch: the
+// blades the next LOD drops thin to nothing (u + 1 marks them), the rest widen to its width (v: the
+// vertex's signed half-width across the blade, the face normal giving the direction). u is a random per
+// blade (green or straw, brightness), one per kBlades-th of 0..1 (fs_grass offsets it per clump).
+void grassClump(int lod, std::vector<TexturedVertex>& verts, std::vector<uint32_t>& indices)
 {
-	std::vector<TexturedVertex> verts;
-	std::vector<uint32_t> indices;
-	for (int b = 0; b < blades; ++b) {
-		const float az = 6.2831853f * (float(b) + 0.6f * random01(b, blades, 11)) / float(blades);
-		const float root = 0.03f + 0.09f * random01(b, blades, 12), lean = 0.15f + 0.35f * random01(b, blades, 13);
-		const float height = 0.65f + 0.35f * random01(b, blades, 14), w = width * (0.7f + 0.6f * random01(b, blades, 15));
-		const float rnd = (float(b) + random01(b, blades, 16)) / float(blades), twist = 1.2f * (random01(b, blades, 17) - 0.5f);
+	const int stride = 1 << lod, rows = kRows[lod];
+	for (int b = 0; b < kBlades; b += stride) {
+		const float az = 6.2831853f * (float(b) + 0.6f * random01(b, kBlades, 11)) / float(kBlades);
+		const float root = 0.03f + 0.09f * random01(b, kBlades, 12), lean = 0.15f + 0.35f * random01(b, kBlades, 13);
+		const float height = 0.65f + 0.35f * random01(b, kBlades, 14), w = kWidth[lod] * (0.7f + 0.6f * random01(b, kBlades, 15));
+		const float rnd = (float(b) + random01(b, kBlades, 16)) / float(kBlades), twist = 1.2f * (random01(b, kBlades, 17) - 0.5f);
+		const float u = rnd + (lod < 2 && b % (2 * stride) != 0 ? 1.0f : 0.0f);
 		const float dx = std::cos(az), dz = std::sin(az);
 		const float sx = -std::sin(az + twist), sz = std::cos(az + twist); // across the blade
 		// Face normal: across x up the blade, (sx, 0, sz) x (dx lean, 1, dz lean).
@@ -226,12 +232,12 @@ static Mesh makeClump(int blades, int rows, float width, int& triangles)
 			const float t = float(k) / float(rows);
 			const float cx = dx * (root + lean * t * t), cz = dz * (root + lean * t * t), y = height * t;
 			if (k == rows) {
-				verts.push_back({cx, y, cz, nx, ny, nz, rnd, t});
+				verts.push_back({cx, y, cz, nx, ny, nz, u, 0.0f});
 				break;
 			}
 			const float half = 0.5f * w * (1.0f - t);
-			verts.push_back({cx - sx * half, y, cz - sz * half, nx, ny, nz, rnd, t});
-			verts.push_back({cx + sx * half, y, cz + sz * half, nx, ny, nz, rnd, t});
+			verts.push_back({cx - sx * half, y, cz - sz * half, nx, ny, nz, u, -half});
+			verts.push_back({cx + sx * half, y, cz + sz * half, nx, ny, nz, u, half});
 		}
 		for (int k = 0; k < rows; ++k) {
 			const uint32_t a = first + uint32_t(2 * k);
@@ -241,17 +247,18 @@ static Mesh makeClump(int blades, int rows, float width, int& triangles)
 				indices.insert(indices.end(), {a, a + 1, a + 3, a, a + 3, a + 2});
 		}
 	}
-	triangles = int(indices.size() / 3);
-	return meshCreateTextured(verts, indices);
 }
 
 void grassInit()
 {
-	// LOD 0 ~70 triangles, then half the blades twice as wide, then four flat blades: a clump far off
-	// covers the same ground with fewer, wider blades.
-	s_lods[0] = makeClump(14, 3, 0.012f, s_lodTriangles[0]);
-	s_lods[1] = makeClump(7, 2, 0.022f, s_lodTriangles[1]);
-	s_lods[2] = makeClump(4, 1, 0.04f, s_lodTriangles[2]);
+	// LOD 0 ~70 triangles, then half the blades twice as wide, then four flat blades.
+	for (int lod = 0; lod < 3; ++lod) {
+		std::vector<TexturedVertex> verts;
+		std::vector<uint32_t> indices;
+		grassClump(lod, verts, indices);
+		s_lods[lod] = meshCreateTextured(verts, indices);
+		s_lodTriangles[lod] = int(indices.size() / 3);
+	}
 	s_stats[0] = 0;
 }
 
@@ -409,7 +416,11 @@ void grassDraw(const float eye[3], const float pushers[][4], int pusherCount, do
 			continue;
 		const int lod = d < kLod0 ? 0 : d < kLod1 ? 1 : 2;
 		const float corner[3] = {float(c.cx) * kGrassCell, 0.0f, float(c.cz) * kGrassCell};
-		meshDrawGrass(s_lods[lod], c.vb, count, corner);
+		// Morphed fully into the next LOD by its switch: every clump is at least as far as its cell.
+		const float end = lod == 0 ? kLod0 : kLod1;
+		const float morph[4] = {lod < 2 ? end - kMorph[lod] : 1e9f, 1.0f / kMorph[std::min(lod, 1)],
+			lod < 2 ? kWidth[lod + 1] / kWidth[lod] : 1.0f, 0.0f};
+		meshDrawGrass(s_lods[lod], c.vb, count, corner, morph);
 		clumps += int(count);
 		triangles += int(count) * s_lodTriangles[lod];
 	}
