@@ -144,8 +144,8 @@ struct VehicleParams
 	float nominalPressure = 2.4f;   // bar (verify against the Puma handbook)
 	float surfaceMu = 0.75f;        // peak grip on dry dirt; the other surfaces are in kSurfaces
 	// This tyre on the other surfaces, x kSurfaces' mu (an all-terrain's): a road tyre grips more on tarmac
-	// and far less in mud and sand. [kDirt] is unused (surfaceMu above).
-	float surfaceGrip[kSurfaceCount] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+	// and far less in mud and sand. Dirt has none: surfaceMu above is this tyre's own.
+	float surfaceGrip[kSurfaceCount - 1] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f}; // [surface - 1]
 	// Magic Formula shape for an all-terrain tyre, no E term (verify against test data). Peak at ~10% slip
 	// ratio, 77% of it at full spin (71% spinning flat out) on firm ground; peak at ~12 degrees slip angle.
 	float bx = 17.0f, cx = 1.5f, by = 12.0f, cy = 1.3f;
@@ -287,11 +287,11 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("tyres.carcass.relaxationLength", relaxationLength, 0.05f, 1.0f, "relaxationLength"),
 	VEHICLE_PARAM("tyres.grip.dirtMu", surfaceMu, 0.05f, 1.5f, "surfaceMu"),
 	VEHICLE_PARAM("tyres.grip.maxSlip", maxSlip, 0.1f, 3.0f),
-	VEHICLE_PARAM("tyres.grip.surface.rock", surfaceGrip[kRock], 0.1f, 2.0f),
-	VEHICLE_PARAM("tyres.grip.surface.gravel", surfaceGrip[kGravel], 0.1f, 2.0f),
-	VEHICLE_PARAM("tyres.grip.surface.mud", surfaceGrip[kMud], 0.1f, 2.0f),
-	VEHICLE_PARAM("tyres.grip.surface.sand", surfaceGrip[kSand], 0.1f, 2.0f),
-	VEHICLE_PARAM("tyres.grip.surface.tarmac", surfaceGrip[kTarmac], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.rock", surfaceGrip[kRock - 1], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.gravel", surfaceGrip[kGravel - 1], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.mud", surfaceGrip[kMud - 1], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.sand", surfaceGrip[kSand - 1], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.tarmac", surfaceGrip[kTarmac - 1], 0.1f, 2.0f),
 	VEHICLE_PARAM("tyres.grip.longitudinal.b", bx, 1.0f, 30.0f),
 	VEHICLE_PARAM("tyres.grip.longitudinal.c", cx, 1.0f, 2.0f),
 	VEHICLE_PARAM("tyres.grip.lateral.b", by, 1.0f, 30.0f),

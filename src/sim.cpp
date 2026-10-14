@@ -606,7 +606,7 @@ static float tyreForces(int i)
 	const float kappa = w.u / sigma, tanAlpha = w.v / sigma;
 
 	// Combined slip: one total slip, each direction keeps its own curve shape.
-	float mu = w.surface == kDirt ? p.surfaceMu : ground.mu * p.surfaceGrip[w.surface];
+	float mu = w.surface == kDirt ? p.surfaceMu : ground.mu * p.surfaceGrip[w.surface - 1];
 	if (w.surface == kRock)
 		mu *= 1.0f + 0.25f * std::max(0.0f, 1.0f - inflation); // aired down, the tread wraps over edges
 	// Load sensitivity: a tyre pressed harder grips less per newton (~10 % less at twice its share of the
