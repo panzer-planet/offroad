@@ -906,7 +906,8 @@ static void provingFootprints(int n, uint32_t* abgr)
 }
 
 // Dirt on the map as the game draws it (fs_terrain, grass.sh): the grass field's colour for the season
-// and how wet the place is (not its patches: camouflage from above), from straw to the surface table's green.
+// and how wet the place is (not its patches: camouflage from above), from straw to the surface table's green;
+// bare earth (map.json bareGround, the Karoo's ochre) over it on wild land.
 static float s_mapSeason;
 static uint32_t mapDirt(float x, float z, float spacing)
 {
@@ -914,14 +915,18 @@ static uint32_t mapDirt(float x, float z, float spacing)
 	const float t = std::clamp((green - 0.3f) / 0.3f, 0.0f, 1.0f); // ponytail: by eye; half green already reads green from above
 	const uint32_t straw = 0xff3c6a82, lush = kSurfaces[kDirt].abgr;
 	uint32_t c = 0xff000000u;
-	for (int sh = 0; sh < 24; sh += 8)
-		c |= uint32_t(float(straw >> sh & 255) + t * (float(lush >> sh & 255) - float(straw >> sh & 255))) << sh;
+	const float bare = (worldLanduse(x, z) & 7) == kWild ? worldMap().bareGround : 0.0f;
+	const uint32_t earth = 0xff4a72a8; // sRGB 168, 114, 74
+	for (int sh = 0; sh < 24; sh += 8) {
+		const float v = float(straw >> sh & 255) + t * (float(lush >> sh & 255) - float(straw >> sh & 255));
+		c |= uint32_t(v + bare * (float(earth >> sh & 255) - v)) << sh;
+	}
 	return c;
 }
 
 // The roads as the maps draw them: edges of one style and route joined end to end through the junctions
-// (greedily), so the whole cape is a few hundred polylines, not 8000 mostly two-point ones. Style 0 gravel and
-// dirt, 1 the other roads, 2 the N routes, motorways and trunks.
+// (greedily), so the whole cape is a few hundred polylines, not 8000 mostly two-point ones. Style 0 town streets,
+// yards and tracks, 1 gravel and dirt, 2 the other roads, 3 the N routes, motorways and trunks.
 struct RoadChain
 {
 	int style;
@@ -936,7 +941,8 @@ static void buildRoadChains()
 	const Roads& r = worldRoads();
 	auto style = [&](const RoadEdge& e) {
 		const RoadWay& w = r.ways[size_t(e.way)];
-		return w.surface != RoadWay::kPaved ? 0 : w.ref[0] == 'N' || w.highway.starts_with("motorway") || w.highway.starts_with("trunk") ? 2 : 1;
+		const bool minor = w.highway == "residential" || w.highway == "living_street" || w.highway == "service" || w.highway == "track";
+		return minor ? 0 : w.surface != RoadWay::kPaved ? 1 : w.ref[0] == 'N' || w.highway.starts_with("motorway") || w.highway.starts_with("trunk") ? 3 : 2;
 	};
 	auto ref = [&](const RoadEdge& e) { const std::string& s = r.ways[size_t(e.way)].ref; return s.substr(0, s.find(';')); };
 	std::vector<std::vector<int>> at(r.nodes.size() / 2);
@@ -1124,12 +1130,14 @@ static void mapOverlay(bool paused)
 		return true;
 	};
 	// Roads (s_roadChains) through toScreen, chains outside the world box lo..hi skipped: dark casings under
-	// everything, then gravel and dirt tan, the other roads yellow, on top the N routes, motorways
-	// and trunks orange-red; width is the main roads' in px. A point per 2 px, like the trail.
+	// everything, then town streets and farm tracks thin and pale, gravel and dirt tan, the other roads yellow,
+	// on top the N routes, motorways and trunks orange-red; width is the main roads' in px. A point per 2 px,
+	// like the trail.
 	auto roads = [&](auto toScreen, ImVec2 lo, ImVec2 hi, float width) {
 		static std::vector<ImVec2> line;
-		static constexpr ImU32 kColours[] = {IM_COL32(235, 180, 115, 255), IM_COL32(250, 215, 90, 255), IM_COL32(240, 95, 50, 255)};
-		for (int pass = -1; pass < 3; ++pass)
+		static constexpr ImU32 kColours[] = {IM_COL32(225, 205, 175, 255), IM_COL32(235, 180, 115, 255), IM_COL32(250, 215, 90, 255),
+			IM_COL32(240, 95, 50, 255)};
+		for (int pass = -1; pass < 4; ++pass)
 			for (const RoadChain& c : s_roadChains) {
 				if (c.box.z < lo.x || c.box.x > hi.x || c.box.w < lo.y || c.box.y > hi.y || (pass >= 0 && c.style != pass))
 					continue;
@@ -1139,7 +1147,7 @@ static void mapOverlay(bool paused)
 					if (line.empty() || std::abs(p.x - line.back().x) + std::abs(p.y - line.back().y) > 2.0f || i + 1 == c.xz.size())
 						line.push_back(p);
 				}
-				const float wide = c.style == 2 ? width : 0.75f * width;
+				const float wide = c.style == 3 ? width : c.style == 0 ? 0.4f * width : 0.75f * width;
 				dl->AddPolyline(line.data(), int(line.size()), pass < 0 ? IM_COL32(25, 20, 15, 230) : kColours[pass], 0, pass < 0 ? wide + 2.0f : wide);
 			}
 	};
@@ -1169,7 +1177,7 @@ static void mapOverlay(bool paused)
 				along = 400.0f;
 				taken.push_back(box);
 				drawn.emplace_back(&c.ref, at);
-				dl->AddRectFilled(ImVec2(box.x, box.y), ImVec2(box.z, box.w), c.style == 2 ? IM_COL32(170, 50, 30, 240) : IM_COL32(40, 40, 45, 240), 3.0f);
+				dl->AddRectFilled(ImVec2(box.x, box.y), ImVec2(box.z, box.w), c.style == 3 ? IM_COL32(170, 50, 30, 240) : IM_COL32(40, 40, 45, 240), 3.0f);
 				dl->AddRect(ImVec2(box.x, box.y), ImVec2(box.z, box.w), IM_COL32(255, 255, 255, 220), 3.0f, 0, 1.0f);
 				dl->AddText(ImVec2(box.x + 4.0f, box.y + 2.0f), IM_COL32(255, 255, 255, 255), c.ref.c_str());
 			}
@@ -1437,6 +1445,7 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 // ponytail: the maps are a fixed list; scan assets/maps once maps carry their own title and blurb.
 static constexpr const char* kMaps[][3] = {
 	{"sani", "Sani Pass", "16 km of the Drakensberg from satellite heights: grassland, streams, the escarpment."},
+	{"swartberg", "Prince Albert and the Swartberg", "A Karoo town, every street of it, and the gravel Swartberg Pass over the mountains to Die Top; the road into Gamkaskloof (Die Hel). 64 km from satellite heights."},
 	{"cape", "Cape Peninsula", "64 km from Cape Point to Table Mountain and the Hottentots Holland. The sea wades, until the air intake goes under."},
 	{"proving", "Proving ground", "Nine obstacle stations: twisters, ramps, side slopes, steps, rocks, mud. Keys 1-9 jump."},
 	{"elk", "Elk test", "ISO 3888-2 obstacle avoidance: a cone-lined swerve on flat tarmac. Lift off at the first gate."},

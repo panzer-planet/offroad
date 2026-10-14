@@ -1009,7 +1009,9 @@ void simInit()
 		*s_objectLayerFilter, Layers::kCount);
 
 	s_physics = std::make_unique<PhysicsSystem>();
-	s_physics->Init(1024, 0, 1024, 1024, *s_broadPhaseLayers, *s_objectVsBroadPhaseFilter, *s_objectLayerFilter);
+	// Bodies: the scenery's colliders round the truck are thousands in an orchard (a fruit tree every 6 m) or a
+	// town, and past the limit nothing more is added, the ground's tiles included: the truck fell through it.
+	s_physics->Init(16384, 0, 4096, 1024, *s_broadPhaseLayers, *s_objectVsBroadPhaseFilter, *s_objectLayerFilter);
 	s_physics->SetContactListener(&s_touches);
 	s_chassisContacts = s_axleContacts = 0;
 
@@ -1081,22 +1083,32 @@ static void wadeBox(Body& body, RMat44Arg frame, Vec3Arg half, float displacemen
 }
 
 // The map's edge (M7 stage 6): an invisible soft wall 100 m inside it on a real map, so the land cut at
-// the edge isn't a cliff to fall off. A spring that stops 140 km/h in ~10 m, critically damped.
+// the edge isn't a cliff to fall off, or round its play area (map.json "playArea": the Swartberg's town, pass
+// and Gamkaskloof road; past it is scenery). A spring that stops 140 km/h in ~10 m, critically damped, towards
+// the nearest point inside, its damping on the speed that way. ponytail: invisible, no sign or turn-back message.
 static void edgeWall()
 {
 	const MapInfo& map = worldMap();
 	if (!map.real)
 		return;
-	const float wall = 0.5f * map.size - 100.0f, k = 20000.0f, c = 2.0f * std::sqrt(k * s_params.mass);
+	const float k = 20000.0f, c = 2.0f * std::sqrt(k * s_params.mass), edge = 0.5f * map.size - 100.0f;
 	const RVec3 pos = s_chassis->GetCenterOfMassPosition();
-	const Vec3 vel = s_chassis->GetLinearVelocity();
-	Vec3 force = Vec3::sZero();
-	for (int axis : {0, 2}) {
-		const float p = float(pos[axis]), over = std::abs(p) - wall;
-		if (over > 0.0f)
-			force.SetComponent(axis, -std::copysign(k * over + c * std::copysign(1.0f, p) * vel[axis], p));
+	const float px = float(pos.GetX()), pz = float(pos.GetZ());
+	std::vector<float> boxes = map.playArea;
+	if (boxes.empty())
+		boxes = {-edge, -edge, edge, edge};
+	float nx = px, nz = pz, best = FLT_MAX; // the nearest point inside
+	for (size_t b = 0; b + 3 < boxes.size(); b += 4) {
+		const float x = std::clamp(px, boxes[b], boxes[b + 2]), z = std::clamp(pz, boxes[b + 1], boxes[b + 3]);
+		const float d = (x - px) * (x - px) + (z - pz) * (z - pz);
+		if (d < best)
+			best = d, nx = x, nz = z;
 	}
-	s_chassis->AddForce(force);
+	const float over = std::sqrt(best);
+	if (over <= 0.0f)
+		return;
+	const Vec3 in((nx - px) / over, 0.0f, (nz - pz) / over), vel = s_chassis->GetLinearVelocity();
+	s_chassis->AddForce(in * (k * over - c * vel.Dot(in)));
 }
 
 static void wade()
@@ -1306,6 +1318,12 @@ uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, 
 		hull = shape.Get();
 	}
 	return addStatic(new ScaledShape(hull, Vec3::sReplicate(scale)), RVec3(x, simTerrainHeight(x, z) - sink, z),
+		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
+}
+
+uint32_t simAddBox(float x, float z, float yawDeg, float hx, float hz, float base, float height)
+{
+	return addStatic(new BoxShape(Vec3(hx, 0.5f * height, hz)), RVec3(x, base + 0.5f * height, z),
 		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
 }
 

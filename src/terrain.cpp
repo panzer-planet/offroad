@@ -76,7 +76,7 @@ static void buildNode(Node& n)
 			case kTarmac: w[6] = 1.0f; break; // a proving ground's tarmac (real roads come in below)
 			default: {
 				const float slope = worldSlope(x, z);
-				const float grass = std::clamp((1.0f / std::sqrt(1.0f + slope * slope) - 0.88f) / 0.06f, 0.0f, 1.0f);
+				const float grass = (1.0f - ((worldLanduse(x, z) & 7) == kWild ? worldMap().bareGround : 0.0f)) * std::clamp((1.0f / std::sqrt(1.0f + slope * slope) - 0.88f) / 0.06f, 0.0f, 1.0f);
 				w[0] = grass;
 				w[1] = 1.0f - grass;
 			}
@@ -140,11 +140,15 @@ static void buildNode(Node& n)
 			uint32_t road = uint32_t(std::lround(w[7] * 255.0f)) | uint32_t(std::lround(w[6] * 255.0f)) << 24;
 			if (rp.edge >= 0) {
 				const RoadWay& way = worldRoads().ways[size_t(worldRoads().edges[size_t(rp.edge)].way)];
-				const int lanes = std::clamp(way.lanes > 0 ? way.lanes : way.oneway ? 1 : 2, 1, 7);
+				// A farm track is one lane of dirt (fs_terrain draws an unpaved single lane as two ruts).
+				const bool track = way.highway == "track";
+				const int lanes = track ? 1 : std::clamp(way.lanes > 0 ? way.lanes : way.oneway || way.highway == "service" ? 1 : 2, 1, 7);
 				// Markings fade out round junctions (whose frames cross and bend), over 2.5 half widths + 5 m.
-				// ponytail: junction areas get no paint at all; stop lines and gore chevrons are stage 4.
+				// Town streets and yards have none. ponytail: junction areas get no paint at all; stop lines and
+				// gore chevrons are stage 4.
 				const float near = 2.5f * rp.half + 5.0f;
-				const int marks = int(std::lround(7.0f * std::clamp((rp.junction - near) / 6.0f, 0.0f, 1.0f)));
+				const bool painted = way.highway != "residential" && way.highway != "living_street" && way.highway != "service" && !track;
+				const int marks = painted ? int(std::lround(7.0f * std::clamp((rp.junction - near) / 6.0f, 0.0f, 1.0f))) : 0;
 				road |= uint32_t(lanes | way.oneway << 3 | (way.surface != RoadWay::kPaved) << 4 | marks << 5) << 8
 					| uint32_t(std::lround(std::min(rp.half * 8.0f, 255.0f))) << 16;
 			}

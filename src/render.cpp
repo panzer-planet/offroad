@@ -256,8 +256,8 @@ static bgfx::UniformHandle s_originUniform;
 static bgfx::ProgramHandle s_waterProgram;
 static bgfx::UniformHandle s_seaUniform;
 static float s_sea[4]; // level, on, half map size, time (fs_water, fs_terrain)
-static bgfx::UniformHandle s_rockUniform;
-static float s_rock[4];
+static bgfx::UniformHandle s_rockUniform, s_soilUniform;
+static float s_rock[4], s_soil[4] = {1.0f, 1.0f, 1.0f, 0.0f};
 static bgfx::UniformHandle s_noiseSampler;
 static bgfx::TextureHandle s_noise;
 static Mesh s_waterGrid;
@@ -649,6 +649,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_originUniform = bgfx::createUniform("u_origin", bgfx::UniformType::Vec4);
 	s_seaUniform = bgfx::createUniform("u_sea", bgfx::UniformType::Vec4);
 	s_rockUniform = bgfx::createUniform("u_rock", bgfx::UniformType::Vec4);
+	s_soilUniform = bgfx::createUniform("u_soil", bgfx::UniformType::Vec4);
 	s_noiseSampler = bgfx::createUniform("s_noise", bgfx::UniformType::Sampler);
 	{
 		// Tiling value noise for fs_terrain's mountains, so its octaves are texture taps whose mips fade
@@ -733,6 +734,7 @@ void renderShutdown()
 	bgfx::destroy(s_originUniform);
 	bgfx::destroy(s_seaUniform);
 	bgfx::destroy(s_rockUniform);
+	bgfx::destroy(s_soilUniform);
 	bgfx::destroy(s_noiseSampler);
 	bgfx::destroy(s_noise);
 	bgfx::destroy(s_waterProgram);
@@ -1280,11 +1282,11 @@ static void bindLighting()
 	bgfx::setTexture(12, s_cloudSamplers[0], s_weather);
 }
 
-void meshDraw(const Mesh& mesh, const float model[16], float opacity)
+void meshDraw(const Mesh& mesh, const float model[16], float opacity, float glow, int shadowMask)
 {
-	castShadow(mesh, model, kShadowNear);
+	castShadow(mesh, model, shadowMask);
 	bindLighting();
-	const float uniform[4] = {opacity, 0.0f, 0.0f, 0.0f};
+	const float uniform[4] = {opacity, glow, 0.0f, 0.0f};
 	bgfx::setUniform(s_opacity, uniform);
 	const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | kSceneDepthTest | BGFX_STATE_CULL_CW
 		| BGFX_STATE_MSAA;
@@ -1593,6 +1595,7 @@ void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib
 	bgfx::setUniform(s_grassUniform, s_grass);
 	bgfx::setUniform(s_lodUniform, lod, 2);
 	bgfx::setUniform(s_rockUniform, s_rock);
+	bgfx::setUniform(s_soilUniform, s_soil);
 	bgfx::setTexture(6, s_noiseSampler, s_noise);
 	for (int i = 0; i < kGroundTextures; ++i)
 		bgfx::setTexture(uint8_t(i), s_groundSamplers[i], textures[i]);
@@ -1644,8 +1647,9 @@ void renderSetSea(bool sea, float level, float halfSize)
 	s_sea[2] = halfSize;
 }
 
-void renderSetRock(const float rock[4])
+void renderSetRock(const float rock[4], const float soil[3])
 {
+	std::copy(soil, soil + 3, s_soil);
 	std::copy(rock, rock + 4, s_rock);
 }
 

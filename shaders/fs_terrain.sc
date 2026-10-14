@@ -15,6 +15,7 @@ SAMPLER2D(s_noise, 6); // tiling value noise (render.cpp): r, g, b at 1/8, 1/32 
 uniform vec4 u_origin; // the floating origin (render.cpp): v_worldPos is relative to it
 uniform vec4 u_sea;    // x: sea level (worldHeight's scale), y: 1 with a sea, z: half map size, w: time (s)
 uniform vec4 u_rock;   // rgb: the mountains' rock seen whole, linear; w: its strata 0-1 (map.json, world.h WorldMap::rock)
+uniform vec4 u_soil;   // rgb: the map's tint on the earth and gravel, linear (map.json "soil")
 
 // The road paint, linear (sRGB 0.8, 0.8, 0.78 and 0.8, 0.6, 0.12).
 #define kWhitePaint vec3(0.61, 0.61, 0.58)
@@ -109,7 +110,8 @@ void main()
 	vec3 earth = mix(texture2D(s_earth, xz / 2.0).rgb, texture2D(s_earth, xz / 14.0).rgb, 0.4);
 	vec3 sand = mix(texture2D(s_sand, xz / 1.5).rgb, texture2D(s_sand, xz / 10.0).rgb, 0.4);
 	vec3 mud = mix(texture2D(s_mud, xz / 1.3).rgb, texture2D(s_mud, xz / 9.0).rgb, 0.4);
-	vec3 gravel = mix(texture2D(s_gravel, xz / 2.25).rgb, texture2D(s_gravel, xz / 15.0).rgb, 0.4);
+	vec3 gravel = mix(texture2D(s_gravel, xz / 2.25).rgb, texture2D(s_gravel, xz / 15.0).rgb, 0.4) * u_soil.rgb;
+	earth *= u_soil.rgb;
 	vec4 w0 = v_color0;
 	vec4 w1 = v_color1;
 	// Where the grass field grows, the grass texture takes the field's colour (its root mat, darker
@@ -162,6 +164,13 @@ void main()
 			// once a pixel is wider than them.
 			float tracks = (1.0 - smoothstep(0.12, 0.4, abs(abs(across) - 0.8))) * (1.0 - smoothstep(0.15, 0.5, fwX));
 			looseShare = max(smoothstep(halfW - 1.2, halfW, abs(across)), 0.65 * (1.0 - tracks));
+			// A single lane of dirt (a farm track, a yard): just the two ruts worn bare, the veld between and
+			// beside them; their mean once a pixel is wider than a rut.
+			if (unpaved > 0.5 && lanes < 1.5 && oneway < 0.5) {
+				float ruts = 1.0 - smoothstep(0.2, 0.45, abs(abs(across) - 0.8));
+				roadMask *= 0.3 + 0.7 * mix(ruts, 0.5, smoothstep(0.15, 0.5, fwX));
+				looseShare *= 0.5;
+			}
 			// SA markings: a yellow edge line on the kerb side, white on a oneway's median side, white lane
 			// lines (3 m in 12, a two-way road's centre 3 m in 9), a solid centre on four lanes and up.
 			float wear = (0.75 + 0.25 * lum1) * (1.0 - unpaved) * v_road.w;

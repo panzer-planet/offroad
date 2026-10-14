@@ -7,9 +7,15 @@
 #   "refs":    a regex; a way of any road class (ROADS: not tracks, residential or service) whose ref has a matching
 #              token ("N2;M3" splits on ';') is kept too: "^[NMRP][0-9]" for South Africa's numbered routes, which
 #              OSM often tags tertiary or unclassified (gravel P roads);
-#   "include": refs, names ("Sani Pass", which has no ref) or "way/<OSM id>" (a gap no name covers) on top.
+#   "include": refs, names ("Sani Pass", which has no ref) or "way/<OSM id>" (a gap no name covers) on top;
+#   "streets": [south, west, north, east], a box (degrees) where every street and track is kept too (STREETS:
+#              residential, living_street, unclassified, tertiary, service but driveways, track), whole even where
+#              they run on out of it: a small town and its farms (Prince Albert and the Swartberg Pass). Untagged,
+#              they are gravel (a Karoo town's side streets mostly are) and tracks are dirt whatever they say.
 # One Overpass query per map, cached in .cache/roads/<name>.json (gitignored; delete it to fetch again, also
-# after changing "roads"). The projection and the square are tools/import_places.py's.
+# after changing "roads"), and one for the streets box, cached in .cache/osm/core_roads.json (every highway way
+# in it; ponytail: one streets box per checkout, named per map once a second map has one). The projection and
+# the square are tools/import_places.py's.
 #
 # roads.json, positions in the map's metres to 0.1 m (OSM's own accuracy is a few metres, but whole metres zigzag
 # the short segments of a bend by up to ~10 degrees, which the game's corner rounding would follow):
@@ -38,9 +44,12 @@ from import_places import EARTH_DEG, OVERPASS, ROOT, project  # noqa: E402
 
 CLASSES = ["motorway", "trunk", "primary", "secondary"]
 ROADS = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "road"}  # and their _links
+STREETS = ROADS | {"residential", "living_street", "service", "track"}  # inside "streets"
 CONTROLS = ("stop", "give_way", "traffic_signals", "mini_roundabout")
-# km/h when untagged: South African limits by class; gravel 80; ponytail: urban roads (60) not told apart yet.
-SPEED = {"motorway": 120, "trunk": 120, "primary": 100, "secondary": 100, "tertiary": 80}
+# km/h when untagged: South African limits by class, town streets 60, gravel 80 at most, tracks 40, yards 30;
+# ponytail: a main road through a town isn't told apart from the open road.
+SPEED = {"motorway": 120, "trunk": 120, "primary": 100, "secondary": 100, "tertiary": 80, "residential": 60,
+	"living_street": 20, "service": 30, "track": 40}
 PAVED = {"asphalt", "paved", "concrete", "chipseal", "paving_stones", "sett", "concrete:plates", "cobblestone"}
 GRAVEL = {"gravel", "fine_gravel", "compacted", "unpaved", "pebblestone"}
 TOLERANCE = 1.0  # m, Douglas-Peucker: the game rounds each corner into an arc, so the points left must describe
@@ -79,9 +88,28 @@ out;"""
 		return json.load(f)["elements"]
 
 
+def fetch_streets(box):
+	"""Every highway way in the streets box, with its whole geometry."""
+	path = os.path.join(ROOT, ".cache", "osm", "core_roads.json")
+	if not os.path.exists(path):
+		query = f"[out:json][timeout:180];way[highway]({','.join(f'{v:.4f}' for v in box)});out geom;"
+		request = urllib.request.Request(OVERPASS, urllib.parse.urlencode({"data": query}).encode(),
+			headers={"User-Agent": "offroad-sim streets (tools/import_roads.py, one query per map)"})
+		print("querying Overpass for the streets")
+		with urllib.request.urlopen(request, timeout=240) as response:
+			data = response.read()
+		os.makedirs(os.path.dirname(path), exist_ok=True)
+		with open(path, "wb") as f:
+			f.write(data)
+	with open(path) as f:
+		return [e | {"street": True} for e in json.load(f)["elements"]]
+
+
 def kept(way, rule):
 	tags = way["tags"]
 	highway = tags.get("highway", "").removesuffix("_link")
+	if way.get("street") and highway in STREETS:
+		return tags.get("service") not in ("driveway", "parking_aisle", "drive-through")
 	if highway not in ROADS:
 		return False
 	refs = [r.strip() for r in tags.get("ref", "").split(";")]
@@ -90,13 +118,17 @@ def kept(way, rule):
 		or tags.get("name") in include or f"way/{way['id']}" in include
 
 
-def attributes(tags):
+def attributes(tags, street=False):
 	highway = tags["highway"]
-	surface = tags.get("surface", "asphalt")  # numbered routes are sealed unless tagged (SA P roads often aren't)
+	# Numbered routes are sealed unless tagged (SA P roads often aren't); streets as the header says.
+	numbered = re.match(r"[NMRP][0-9]", tags.get("ref", ""))
+	minor = street and not numbered and highway.removesuffix("_link") not in CLASSES
+	surface = tags.get("surface", "gravel" if minor else "asphalt")
 	surface = "paved" if surface in PAVED else "gravel" if surface in GRAVEL else "dirt"
+	surface = "dirt" if highway == "track" and surface != "paved" else surface
 	speed = re.match(r"\s*(\d+)\s*(mph)?", tags.get("maxspeed", ""))
 	maxspeed = round(int(speed[1]) * (1.609 if speed[2] else 1)) if speed else \
-		80 if surface != "paved" else SPEED.get(highway.removesuffix("_link"), 60)
+		min(80, SPEED.get(highway.removesuffix("_link"), 80)) if surface != "paved" else SPEED.get(highway.removesuffix("_link"), 60)
 	lanes = re.match(r"\s*(\d+)", tags.get("lanes", ""))
 	roundabout = tags.get("junction") in ("roundabout", "circular")
 	oneway = tags.get("oneway", "")
@@ -170,7 +202,7 @@ def build(elements, lat0, lon0, size, rule):
 	for e in elements:
 		if e["type"] != "way" or not kept(e, rule):
 			continue
-		attrs = attributes(e["tags"])
+		attrs = attributes(e["tags"], e.get("street", False))
 		points = [(n, *project(lat0, lon0, g["lat"], g["lon"])) for n, g in zip(e["nodes"], e["geometry"])]
 		if e["tags"].get("oneway") == "-1":
 			points.reverse()
@@ -208,7 +240,7 @@ def build(elements, lat0, lon0, size, rule):
 				start = i
 	controls = []
 	for e in elements:  # the edge each control node lies on
-		if e["type"] == "node" and e["id"] in edge_of:
+		if e["type"] == "node" and e["id"] in edge_of and e["tags"].get("highway") in CONTROLS:
 			x, z = project(lat0, lon0, e["lat"], e["lon"])
 			controls.append([CONTROLS.index(e["tags"]["highway"]), round(x, 1), round(z, 1), edge_of[e["id"]]])
 	return nodes, ways, edges, controls
@@ -224,7 +256,11 @@ def main():
 	half_lat = (0.5 * size + MARGIN) / EARTH_DEG
 	half_lon = (0.5 * size + MARGIN) / (EARTH_DEG * math.cos(math.radians(lat0)))
 	bbox = f"{lat0 - half_lat:.5f},{lon0 - half_lon:.5f},{lat0 + half_lat:.5f},{lon0 + half_lon:.5f}"
-	nodes, ways, edges, controls = build(fetch(name, bbox, rule), lat0, lon0, size, rule)
+	elements = fetch(name, bbox, rule)
+	if "streets" in rule:  # and the streets box's ways, each once (both queries have the main roads there)
+		seen = {e["id"] for e in elements if e["type"] == "way"}
+		elements += [e for e in fetch_streets(rule["streets"]) if e["type"] != "way" or e["id"] not in seen]
+	nodes, ways, edges, controls = build(elements, lat0, lon0, size, rule)
 	path = os.path.join(out_dir, "roads.json")
 	with open(path, "w") as f:
 		f.write('{"wayFields": ' + json.dumps(list(attributes({"highway": ""}))) + ',\n"nodes": '

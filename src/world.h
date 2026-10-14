@@ -27,8 +27,16 @@ struct MapInfo
 	// The mountains' rock seen whole, linear (map.json "rock": [r, g, b], sRGB 0-255; default rock.jpg's own
 	// mean), and how strongly it shows flat-lying beds on the steep faces (map.json "strata", 0-1; fs_terrain).
 	float rock[4] = {0.184f, 0.150f, 0.113f, 0.0f};
+	// The ground's own colour: a tint on the earth and gravel textures (map.json "soil": [r, g, b], sRGB 0-255 over
+	// the textures' own, 255 each by default), and the share of flat dirt drawn bare rather than grassed
+	// (map.json "bareGround", 0-1: the Karoo's 0.8; the grass field itself is the biome's "grass").
+	float soil[3] = {1.0f, 1.0f, 1.0f};
+	float bareGround = 0.0f;
 	float clouds = 0.35f;       // map.json "clouds": the share of the sky the cumulus cover (0..1)
 	float cloudBase = 1500.0f;  // map.json "cloudBase": their base, m above sea level
+	// The drivable part (map.json "playArea": [[x0, z0, x1, z1], ...], boxes in the map's metres, x0 < x1): the edge
+	// wall (sim.cpp) holds the truck inside their union; the rest is scenery. Empty: the whole map.
+	std::vector<float> playArea;
 	float roughness = 1.0f;     // map.json "roughness": the off-road ditches and hummocks, 0 none .. 2 (world.cpp microRelief)
 };
 // A map label from assets/maps/<name>/places.json (tools/import_places.py, OpenStreetMap): rank 0 shows
@@ -73,12 +81,32 @@ struct Roads
 	std::vector<RoadEdge> edges;
 	std::vector<RoadControl> controls;
 };
-// mapDir holds <name>/map.json + height.r16 (+ places.json, roads.json); ignored for "testground". False if the files are missing.
+// A building from assets/maps/<name>/buildings.json (tools/import_buildings.py, OpenStreetMap and Microsoft's
+// footprints): its footprint, kind and storeys. The ground is levelled under it to base (the mean of the ground
+// round its footprint, at load), so it neither floats nor sinks; buildings.cpp draws and collides them.
+struct Building
+{
+	enum Kind { kHouse, kShop, kShed, kChurch, kTank } kind;
+	int levels;            // storeys, 1-4
+	std::string name;      // OSM's, "" mostly
+	std::vector<float> xz; // footprint, counter-clockwise seen from above: x0, z0, x1, z1, ...
+	float minX, minZ, maxX, maxZ;
+	float base;            // m, worldHeight's scale: its floor
+};
+// mapDir holds <name>/map.json + height.r16 (+ places.json, roads.json, buildings.json); ignored for "testground". False if the files are missing.
 bool worldLoad(const char* name, const char* mapDir);
 void worldUnload(); // also stops the worker pool
 const MapInfo& worldMap();
 const std::vector<Place>& worldPlaces(); // empty without places.json
 const Roads& worldRoads();               // empty without roads.json
+const std::vector<Building>& worldBuildings(); // empty without buildings.json
+// m from (x, z) to the nearest building's wall, negative inside one; reach if none is nearer than that.
+float worldBuildingDistance(float x, float z, float reach);
+// Cultivated land from assets/maps/<name>/landuse.json (tools/import_landuse.py, OpenStreetMap) on an 8 m
+// grid: a Landuse in the low bits, | kNearWater within ~12 m of a canal, furrow, stream or river.
+enum Landuse { kWild, kFarmland, kOrchard, kOlive, kVineyard };
+constexpr int kNearWater = 8;
+int worldLanduse(float x, float z);
 // The whole map as an n x n ABGR image, north up and west left: hill-shaded surface colours, the
 // sea tinted by depth, faint contours. Built on the worker pool and drained: call it at load. dirt, if
 // given, colours the dirt (thread-safe; spacing is the texel size) in place of its kSurfaces colour.

@@ -49,7 +49,9 @@ namespace
 		std::vector<Lod> lods;
 		float height, scaleMin, scaleMax, cell, chance, chanceOnRock, slopeMax, altMin, altMax, keepClear;
 		int wet;          // 0 anywhere, 1 only wet ground, -1 only dry
-		bool thin, far, shadow;
+		uint32_t landuse; // bit per world.h Landuse it grows on (default wild land only)
+		float nearBuildings; // m: only within this of a building (yards, farmsteads); 0 anywhere
+		bool thin, far, shadow, rows; // rows: on its cell grid without jitter (orchards, vineyards)
 		enum Collider { kNoCollider, kTrunk, kHull } collider;
 		float trunkRadius, trunkHeight, sink;
 		uint32_t surfaces; // bit per Surface
@@ -126,8 +128,10 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 		for (int i = 0; i < n; ++i) {
 			const int sx = cx * n + i, sz = cz * n + j;
 			const uint32_t salt = uint32_t(k) * 7u;
-			const float x = float(cx) * kLeafSize + (float(i) + cellRandom(sx, sz, salt + 2u)) * sub;
-			const float z = float(cz) * kLeafSize + (float(j) + cellRandom(sx, sz, salt + 3u)) * sub;
+			const float x = float(cx) * kLeafSize + (float(i) + (kind.rows ? 0.5f + 0.1f * (cellRandom(sx, sz, salt + 2u) - 0.5f) : cellRandom(sx, sz, salt + 2u))) * sub;
+			const float z = float(cz) * kLeafSize + (float(j) + (kind.rows ? 0.5f + 0.1f * (cellRandom(sx, sz, salt + 3u) - 0.5f) : cellRandom(sx, sz, salt + 3u))) * sub;
+			if (!(kind.landuse & 1u << (worldLanduse(x, z) & 7)))
+				continue;
 			const Surface ground = worldSurface(x, z);
 			if (!(kind.surfaces & (1u << ground)))
 				continue;
@@ -137,6 +141,12 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 				continue;
 			if (worldRoad(x, z, 6.0f) > 0.0f)
 				continue; // off the road and its first 3 m (a 6 m footprint reaches 3 m past its edge)
+			// Nor in or against a building: a tree's trunk a third of its height out, so the crown mostly clears the roof.
+			const float clear = 2.0f + 0.3f * kind.height * kind.scaleMax;
+			if (worldBuildingDistance(x, z, std::max(clear + 1.0f, kind.nearBuildings)) < clear)
+				continue;
+			if (kind.nearBuildings > 0.0f && worldBuildingDistance(x, z, kind.nearBuildings) >= kind.nearBuildings)
+				continue;
 			const float altitude = worldAltitude(x, z);
 			if (altitude < kind.altMin || altitude > kind.altMax)
 				continue;
@@ -597,6 +607,13 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 		kind.altMin = j["altitude"][0].num(-1e9f);
 		kind.altMax = j["altitude"][1].num(1e9f);
 		kind.wet = int(j["wet"].num(0.0f));
+		static const char* const kLanduse[] = {"wild", "farmland", "orchard", "olive", "vineyard"};
+		kind.landuse = j["landuse"].type == Json::kArray ? 0u : 1u;
+		for (uint32_t u = 0; u < 5; ++u)
+			if (j["landuse"].contains(kLanduse[u]))
+				kind.landuse |= 1u << u;
+		kind.nearBuildings = j["nearBuildings"].num(0.0f);
+		kind.rows = j["rows"].num(0.0f) != 0.0f;
 		kind.thin = j["thin"].num(0.0f) != 0.0f;
 		kind.far = j["far"].num(0.0f) != 0.0f;
 		kind.shadow = j["shadow"].num(0.0f) != 0.0f;

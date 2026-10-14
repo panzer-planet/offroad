@@ -285,7 +285,8 @@ namespace
 	struct RoadShape                     // per edge
 	{
 		float half;           // m either side of the centreline that is flat road (lanes and shoulders)
-		float noise;          // share of the detail noise left on it: none sealed, a little on gravel
+		float noise;          // share of the detail noise left on it: none sealed, a little on gravel, more on tracks
+		float batter;         // m of batter per m of cut or fill: 2.25 (~1:1.5 slopes), a pass's walled ledges 1
 		Surface surface;
 		float step;           // m between samples of h
 		std::vector<float> h; // the centreline's height, a to b
@@ -368,7 +369,7 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 		const int i = std::clamp(int(at), 0, int(e.h.size()) - 2);
 		const float p = e.h[size_t(i)] + (e.h[size_t(i) + 1] - e.h[size_t(i)]) * (at - float(i));
 		// Cut and fill at ~1:1.5 (smoothstep's steepest is 1.5 x its mean), never sharper than the caller samples.
-		const float batter = std::min(std::max(2.25f * std::abs(p - *ground) + 1.0f, 1.5f * spacing), kBatterMax);
+		const float batter = std::min(std::max(e.batter * std::abs(p - *ground) + 1.0f, 1.5f * spacing), kBatterMax);
 		const float w = 1.0f - smoothstep(e.half, e.half + batter, d);
 		if (w <= 0.0f)
 			continue;
@@ -397,13 +398,22 @@ static std::vector<float> envelope(std::vector<float> v, float rise, bool over)
 }
 
 // m either side of the centreline that is flat road (lanes and shoulders). Widths: SA lanes ~3.5 m, freeway
-// shoulders ~2.5 m, other roads ~1 m; gravel ~2.75 m a lane. ponytail: by class and lanes only; OSM width
-// tags when a road looks wrong.
+// shoulders ~2.5 m, other roads ~1 m; gravel ~2.75 m a lane. Town streets and yards are narrower (3 m lanes,
+// no shoulder), a farm track is one vehicle wide. ponytail: by class and lanes only; OSM width tags when a road
+// looks wrong.
+static bool roadMinor(const RoadWay& way)
+{
+	return way.highway == "residential" || way.highway == "living_street" || way.highway == "service" || way.highway == "track";
+}
 static float roadHalf(const RoadWay& way)
 {
+	if (way.highway == "track")
+		return 1.4f;
 	const bool paved = way.surface == RoadWay::kPaved;
 	const bool major = way.highway.starts_with("motorway") || way.highway.starts_with("trunk");
-	const int lanes = way.lanes > 0 ? way.lanes : way.oneway ? 1 : 2;
+	const int lanes = way.lanes > 0 ? way.lanes : way.oneway || way.highway == "service" ? 1 : 2;
+	if (roadMinor(way))
+		return 0.5f * float(lanes) * (paved ? 3.0f : 2.75f) + 0.5f;
 	return 0.5f * float(lanes) * (paved ? 3.5f : 2.75f) + (paved ? (major ? 2.5f : 1.0f) : 0.5f);
 }
 
@@ -542,10 +552,16 @@ static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pi
 	const bool paved = way.surface == RoadWay::kPaved;
 	const bool major = way.highway.starts_with("motorway") || way.highway.starts_with("trunk");
 	out.half = roadHalf(way);
-	out.noise = paved ? 0.0f : 0.35f;
+	// A farm track was never built: it follows the ground (a short low-pass, steep, within 1.5 m of the DEM)
+	// and keeps most of its bumps.
+	const bool track = way.highway == "track", pass = way.name.find("Pass") != std::string::npos;
+	out.noise = paved ? 0.0f : track ? 0.7f : 0.35f;
 	out.surface = paved ? kTarmac : way.surface == RoadWay::kGravel ? kGravel : kDirt;
-	// Steepest grade: freeways ~8 %, other sealed roads ~12 %, passes and gravel 25 % (Sani's hairpins).
-	const float grade = !paved || way.name.find("Pass") != std::string::npos ? 0.25f : major ? 0.08f : 0.12f;
+	// A pass's road is a ledge held up by drystone walls (the Swartberg's), not a cut with wide batters: on the
+	// 32 m DEM, steep and narrow keeps its switchbacks apart.
+	out.batter = pass ? 1.0f : 2.25f;
+	// Steepest grade: freeways ~8 %, other sealed roads ~12 %, passes and gravel 25 % (Sani's hairpins), tracks 40 %.
+	const float grade = track ? 0.4f : !paved || pass ? 0.25f : major ? 0.08f : 0.12f;
 	const size_t points = edge.xz.size() / 2;
 	std::vector<float> along(points, 0.0f);
 	for (size_t i = 1; i < points; ++i)
@@ -589,11 +605,11 @@ static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pi
 		for (int i = 0; i <= n; ++i)
 			h[size_t(i)] += da + (db - da) * float(i) / float(n);
 	};
-	// Low-passed (a 52 m box twice, a ~100 m triangle), pinned, then the closest profile within the grade:
+	// Low-passed (a 52 m box twice, a ~100 m triangle; a track 20 m), pinned, then the closest profile within the grade:
 	// the mean of the highest one under it and the lowest over it, re-pinned; a few rounds settle the
 	// pins' share. An edge too short for its ends' difference gets the grade it needs.
-	lowPass(6);
-	lowPass(6);
+	lowPass(track ? 2 : 6);
+	lowPass(track ? 2 : 6);
 	pin();
 	const float rise = std::max(grade, pins ? 1.02f * std::abs(pins[1] - pins[0]) / length : 0.0f) * out.step;
 	for (int round = 0; round < 4; ++round) {
@@ -602,13 +618,13 @@ static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pi
 			h[size_t(i)] = 0.5f * (under[size_t(i)] + over[size_t(i)]);
 		pin();
 	}
-	// Then within 4 m of the ground 16 m either side, at up to twice the grade (30 % at most): where OSM's
+	// Then within 4 m (a track 1.5) of the ground 16 m either side, at up to twice the grade (30 % at most): where OSM's
 	// line and the 32 m DEM disagree on a steep face (Chapman's Peak's centreline drops 100 m in 180 m),
 	// holding the grade left the road on a 50 m embankment. The band's bottom and top as the closest
 	// profiles within that grade; where even those cross, midway (all three stay within it).
 	const float steep = std::max(rise, std::min(2.0f * grade, 0.3f) * out.step);
 	for (int i = 0; i <= n; ++i)
-		lo[size_t(i)] -= 4.0f, hi[size_t(i)] += 4.0f;
+		lo[size_t(i)] -= track ? 1.5f : 4.0f, hi[size_t(i)] += track ? 1.5f : 4.0f;
 	lo = envelope(lo, steep, true);
 	hi = envelope(hi, steep, false);
 	for (int i = 0; i <= n; ++i)
@@ -708,6 +724,204 @@ static void buildRoads()
 					s_cellSegs[fill[size_t(cz) * size_t(s_roadCells) + size_t(cx)]++] = uint32_t(k);
 }
 
+// ---- buildings' ground: each footprint levelled to its base, plus an apron, blended back over a batter ----
+
+static std::vector<Building> s_buildings;
+static std::vector<uint32_t> s_buildFirst, s_buildIds; // per kRoadCell cell, the buildings within reach (CSR)
+constexpr float kApron = 1.0f;     // m of level ground round a building's walls
+constexpr float kPadBatter = 10.0f; // m: the widest blend back to the ground
+
+// m from (x, z) to b's wall, negative inside.
+static float buildingDistance(const Building& b, float x, float z)
+{
+	float d2 = FLT_MAX;
+	bool in = false;
+	const size_t n = b.xz.size() / 2;
+	for (size_t i = 0, j = n - 1; i < n; j = i++) {
+		const float ax = b.xz[2 * j], az = b.xz[2 * j + 1], bx = b.xz[2 * i], bz = b.xz[2 * i + 1];
+		if ((az > z) != (bz > z) && x < ax + (z - az) * (bx - ax) / (bz - az))
+			in = !in;
+		const float dx = bx - ax, dz = bz - az, px = x - ax, pz = z - az;
+		const float t = std::clamp((px * dx + pz * dz) / std::max(dx * dx + dz * dz, 1e-6f), 0.0f, 1.0f);
+		d2 = std::min(d2, (px - t * dx) * (px - t * dx) + (pz - t * dz) * (pz - t * dz));
+	}
+	return in ? -std::sqrt(d2) : std::sqrt(d2);
+}
+
+static const uint32_t* buildingCell(float x, float z, uint32_t& n)
+{
+	const int cx = int(std::floor((x + 0.5f * s_map.size) / kRoadCell)), cz = int(std::floor((z + 0.5f * s_map.size) / kRoadCell));
+	n = 0;
+	if (s_buildFirst.empty() || cx < 0 || cz < 0 || cx >= s_roadCells || cz >= s_roadCells)
+		return nullptr;
+	const size_t c = size_t(cz) * size_t(s_roadCells) + size_t(cx);
+	n = s_buildFirst[c + 1] - s_buildFirst[c];
+	return s_buildIds.data() + s_buildFirst[c];
+}
+
+// The pad at (x, z): its weight (1 on the footprint and apron) and height, from the nearest building in reach.
+static float buildingPad(float x, float z, float ground, float& h)
+{
+	uint32_t n;
+	const uint32_t* ids = buildingCell(x, z, n);
+	float best = FLT_MAX, w = 0.0f;
+	for (uint32_t k = 0; k < n; ++k) {
+		const Building& b = s_buildings[ids[k]];
+		const float reach = kApron + kPadBatter;
+		if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach)
+			continue;
+		const float d = buildingDistance(b, x, z);
+		if (d >= best)
+			continue;
+		best = d;
+		const float batter = std::min(2.0f * std::abs(b.base - ground) + 1.0f, kPadBatter);
+		w = 1.0f - smoothstep(kApron, kApron + batter, d);
+		h = b.base;
+	}
+	return w;
+}
+
+float worldBuildingDistance(float x, float z, float reach)
+{
+	uint32_t n;
+	const uint32_t* ids = buildingCell(x, z, n);
+	float best = reach;
+	for (uint32_t k = 0; k < n; ++k) {
+		const Building& b = s_buildings[ids[k]];
+		if (x < b.minX - best || x > b.maxX + best || z < b.minZ - best || z > b.maxZ + best)
+			continue;
+		best = std::min(best, buildingDistance(b, x, z));
+	}
+	return best;
+}
+
+const std::vector<Building>& worldBuildings()
+{
+	return s_buildings;
+}
+
+// Reads buildings.json (tools/import_buildings.py), levels each footprint at the mean of the ground round it
+// (the roads already carved) and indexes them per cell. After the roads, before the bounds.
+static void loadBuildings(const std::string& path)
+{
+	std::ifstream file(path);
+	if (!file)
+		return;
+	std::stringstream text;
+	text << file.rdbuf();
+	const Json parsed = Json::parse(text.str());
+	for (const Json& j : parsed["buildings"].items) { // [kind, levels, name, x0, z0, ...]
+		Building b{Building::Kind(std::clamp(int(j[0].num()), 0, 4)), std::clamp(int(j[1].num(1.0f)), 1, 4), j[2].str(), {}, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0f};
+		for (size_t i = 3; i + 1 < j.items.size(); i += 2) {
+			const float x = j[i].num(), z = j[i + 1].num();
+			b.xz.insert(b.xz.end(), {x, z});
+			b.minX = std::min(b.minX, x), b.maxX = std::max(b.maxX, x), b.minZ = std::min(b.minZ, z), b.maxZ = std::max(b.maxZ, z);
+		}
+		if (b.xz.size() >= 6 && std::abs(b.minX) < 0.5f * s_map.size && std::abs(b.minZ) < 0.5f * s_map.size)
+			s_buildings.push_back(std::move(b));
+	}
+	for (size_t first = 0; first < s_buildings.size(); first += 512)
+		worldPoolPush(0, [first] {
+			for (size_t k = first; k < std::min(first + 512, s_buildings.size()); ++k) {
+				Building& b = s_buildings[k];
+				float sum = 0.0f;
+				for (size_t i = 0; i < b.xz.size(); i += 2)
+					sum += worldHeight(b.xz[i], b.xz[i + 1], 4.0f);
+				b.base = sum / float(b.xz.size() / 2);
+			}
+		});
+	worldPoolDrain();
+	// Per cell the buildings whose box, grown by the apron and batter, reaches it (CSR: count, then fill).
+	const float half = 0.5f * s_map.size, reach = kApron + kPadBatter;
+	auto cells = [&](const Building& b, auto&& visit) {
+		const int x0 = std::max(0, int((b.minX - reach + half) / kRoadCell)), x1 = std::min(s_roadCells - 1, int((b.maxX + reach + half) / kRoadCell));
+		const int z0 = std::max(0, int((b.minZ - reach + half) / kRoadCell)), z1 = std::min(s_roadCells - 1, int((b.maxZ + reach + half) / kRoadCell));
+		for (int cz = z0; cz <= z1; ++cz)
+			for (int cx = x0; cx <= x1; ++cx)
+				visit(size_t(cz) * size_t(s_roadCells) + size_t(cx));
+	};
+	s_buildFirst.assign(size_t(s_roadCells) * size_t(s_roadCells) + 1, 0);
+	for (const Building& b : s_buildings)
+		cells(b, [&](size_t c) { ++s_buildFirst[c + 1]; });
+	for (size_t i = 1; i < s_buildFirst.size(); ++i)
+		s_buildFirst[i] += s_buildFirst[i - 1];
+	s_buildIds.resize(s_buildFirst.back());
+	std::vector<uint32_t> fill(s_buildFirst.begin(), s_buildFirst.end() - 1);
+	for (size_t k = 0; k < s_buildings.size(); ++k)
+		cells(s_buildings[k], [&](size_t c) { s_buildIds[fill[c]++] = uint32_t(k); });
+}
+
+// ---- landuse: fields, orchards and the water lines, rasterised once onto an 8 m grid ----
+
+constexpr float kLanduseCell = 8.0f;
+constexpr float kWaterReach = 12.0f; // m either side of a water line that counts as by the water
+static std::vector<uint8_t> s_landuse;
+static float s_landuseX0, s_landuseZ0;
+static int s_landuseW, s_landuseH;
+
+int worldLanduse(float x, float z)
+{
+	const int i = int(std::floor((x - s_landuseX0) / kLanduseCell)), j = int(std::floor((z - s_landuseZ0) / kLanduseCell));
+	return i < 0 || j < 0 || i >= s_landuseW || j >= s_landuseH ? kWild : s_landuse[size_t(j) * size_t(s_landuseW) + size_t(i)];
+}
+
+static void loadLanduse(const std::string& path)
+{
+	std::ifstream file(path);
+	if (!file)
+		return;
+	std::stringstream text;
+	text << file.rdbuf();
+	const Json json = Json::parse(text.str());
+	float x0 = FLT_MAX, z0 = FLT_MAX, x1 = -FLT_MAX, z1 = -FLT_MAX;
+	for (const char* list : {"areas", "water"})
+		for (const Json& a : json[list].items)
+			for (size_t i = std::strcmp(list, "areas") == 0; i + 1 < a.items.size(); i += 2) {
+				x0 = std::min(x0, a[i].num()), x1 = std::max(x1, a[i].num());
+				z0 = std::min(z0, a[i + 1].num()), z1 = std::max(z1, a[i + 1].num());
+			}
+	if (x0 > x1)
+		return;
+	s_landuseX0 = x0 - 2.0f * kWaterReach, s_landuseZ0 = z0 - 2.0f * kWaterReach;
+	s_landuseW = int((x1 - x0 + 4.0f * kWaterReach) / kLanduseCell) + 1, s_landuseH = int((z1 - z0 + 4.0f * kWaterReach) / kLanduseCell) + 1;
+	s_landuse.assign(size_t(s_landuseW) * size_t(s_landuseH), kWild);
+	// Areas by scanline: each row's crossings with the ring, filled between pairs.
+	std::vector<float> cross;
+	for (const Json& a : json["areas"].items) {
+		const uint8_t kind = uint8_t(std::clamp(int(a[0].num()) + 1, 1, 4));
+		const size_t n = (a.items.size() - 1) / 2;
+		for (int j = 0; j < s_landuseH; ++j) {
+			const float z = s_landuseZ0 + (float(j) + 0.5f) * kLanduseCell;
+			cross.clear();
+			for (size_t p = 0, q = n - 1; p < n; q = p++) {
+				const float ax = a[1 + 2 * q].num(), az = a[2 + 2 * q].num(), bx = a[1 + 2 * p].num(), bz = a[2 + 2 * p].num();
+				if ((az > z) != (bz > z))
+					cross.push_back(ax + (z - az) * (bx - ax) / (bz - az));
+			}
+			std::sort(cross.begin(), cross.end());
+			for (size_t k = 0; k + 1 < cross.size(); k += 2)
+				for (int i = std::max(0, int((cross[k] - s_landuseX0) / kLanduseCell)); i < std::min(s_landuseW, int((cross[k + 1] - s_landuseX0) / kLanduseCell) + 1); ++i)
+					s_landuse[size_t(j) * size_t(s_landuseW) + size_t(i)] = kind;
+		}
+	}
+	// Water lines: every cell within reach of a segment.
+	for (const Json& w : json["water"].items)
+		for (size_t p = 0; p + 3 < w.items.size(); p += 2) {
+			const float ax = w[p].num(), az = w[p + 1].num(), dx = w[p + 2].num() - ax, dz = w[p + 3].num() - az;
+			const int i0 = std::max(0, int((std::min(ax, ax + dx) - kWaterReach - s_landuseX0) / kLanduseCell));
+			const int i1 = std::min(s_landuseW - 1, int((std::max(ax, ax + dx) + kWaterReach - s_landuseX0) / kLanduseCell));
+			const int j0 = std::max(0, int((std::min(az, az + dz) - kWaterReach - s_landuseZ0) / kLanduseCell));
+			const int j1 = std::min(s_landuseH - 1, int((std::max(az, az + dz) + kWaterReach - s_landuseZ0) / kLanduseCell));
+			for (int j = j0; j <= j1; ++j)
+				for (int i = i0; i <= i1; ++i) {
+					const float px = s_landuseX0 + (float(i) + 0.5f) * kLanduseCell - ax, pz = s_landuseZ0 + (float(j) + 0.5f) * kLanduseCell - az;
+					const float t = std::clamp((px * dx + pz * dz) / std::max(dx * dx + dz * dz, 1e-6f), 0.0f, 1.0f);
+					if (std::hypot(px - t * dx, pz - t * dz) < kWaterReach)
+						s_landuse[size_t(j) * size_t(s_landuseW) + size_t(i)] |= kNearWater;
+				}
+		}
+}
+
 // The two procedural maps.
 static float syntheticHeight(float x, float z)
 {
@@ -738,9 +952,16 @@ float worldHeight(float x, float z, float spacing)
 		noise += s_map.roughness * smoothstep(2.0f, 8.0f, r.edge) * shore * (0.8f + 0.4f * smoothstep(0.0f, 0.25f, bilinear(s_demSlope, x, z)))
 			* microRelief(x, z);
 	}
+	float h = ground + noise;
 	if (r.w > 0.0f)
-		return ground + noise + r.w * (1.0f - smoothstep(16.0f, 64.0f, spacing)) * (r.h + r.noise * noise - ground - noise);
-	return ground + noise;
+		h += r.w * (1.0f - smoothstep(16.0f, 64.0f, spacing)) * (r.h + r.noise * noise - ground - noise);
+	// Buildings: their pads flat, faded out on the coarse LODs like the roads.
+	if (spacing < 64.0f && !s_buildFirst.empty()) {
+		float pad;
+		if (const float w = buildingPad(x, z, ground, pad); w > 0.0f)
+			h += w * (1.0f - smoothstep(16.0f, 64.0f, spacing)) * (pad - h);
+	}
+	return h;
 }
 
 float worldSlope(float x, float z)
@@ -809,8 +1030,10 @@ float worldWetness(float x, float z)
 {
 	if (!s_map.real)
 		return 0.0f;
-	// log scale: 1 cell = 0, 30 cells (a trickle) = 0.5, 1000 cells (a stream) = 1.
-	return std::clamp(std::log(bilinear(s_demFlow, x, z)) / std::log(1000.0f), 0.0f, 1.0f);
+	// log scale: 1 cell = 0, 30 cells (a trickle) = 0.5, 1000 cells (a stream) = 1; by a mapped water line (a
+	// furrow, a stream the 32 m DEM misses) at least 0.75.
+	const float wet = std::clamp(std::log(bilinear(s_demFlow, x, z)) / std::log(1000.0f), 0.0f, 1.0f);
+	return worldLanduse(x, z) & kNearWater ? std::max(wet, 0.75f) : wet;
 }
 
 int worldLevels()
@@ -1091,9 +1314,16 @@ bool worldLoad(const char* name, const char* mapDir)
 		for (int c = 0; c < 3; ++c)
 			s_map.rock[c] = std::pow(rock[c].num() / 255.0f, 2.2f); // as lighting.sh toLinear
 	s_map.rock[3] = meta["strata"].num(0.0f);
+	if (const Json& soil = meta["soil"]; soil.items.size() == 3)
+		for (int c = 0; c < 3; ++c)
+			s_map.soil[c] = std::pow(soil[c].num() / 255.0f, 2.2f);
+	s_map.bareGround = std::clamp(meta["bareGround"].num(0.0f), 0.0f, 1.0f);
 	s_map.clouds = std::clamp(meta["clouds"].num(0.35f), 0.0f, 1.0f);
 	s_map.cloudBase = meta["cloudBase"].num(1500.0f);
 	s_map.roughness = std::clamp(meta["roughness"].num(1.0f), 0.0f, 2.0f);
+	for (const Json& box : meta["playArea"].items)
+		for (int k = 0; k < 4; ++k)
+			s_map.playArea.push_back(box[k].num());
 	if (std::ifstream file{dir + "roads.json"}) { // tools/import_roads.py: the format is described there
 		std::stringstream text;
 		text << file.rdbuf();
@@ -1170,6 +1400,13 @@ bool worldLoad(const char* name, const char* mapDir)
 	if (!s_segs.empty())
 		std::fprintf(stderr, "roads: %zu edges profiled, %zu segments indexed (%zu cell entries) in %.0f ms\n", s_shapes.size(), s_segs.size(),
 			s_cellSegs.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - roadsStart).count());
+	const auto buildingsStart = std::chrono::steady_clock::now();
+	s_roadCells = int(s_map.size / kRoadCell);
+	loadBuildings(dir + "buildings.json");
+	loadLanduse(dir + "landuse.json");
+	if (!s_buildings.empty())
+		std::fprintf(stderr, "buildings: %zu levelled and indexed in %.0f ms\n", s_buildings.size(),
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildingsStart).count());
 	buildBounds();
 	return true;
 }
@@ -1305,6 +1542,11 @@ void worldUnload()
 	s_segs.clear();
 	s_cellFirst.clear();
 	s_cellSegs.clear();
+	s_buildings.clear();
+	s_buildFirst.clear();
+	s_buildIds.clear();
+	s_landuse.clear();
+	s_landuseW = s_landuseH = 0;
 	s_proving = false;
 	s_features.clear();
 	s_dem.clear();

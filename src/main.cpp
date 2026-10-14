@@ -6,6 +6,7 @@
 #include "model.h"
 #include "proving.h"
 #include "render.h"
+#include "buildings.h"
 #include "scenery.h"
 #include "settings.h"
 #include "sim.h"
@@ -503,11 +504,12 @@ int main(int argc, char** argv)
 		sceneryLoading.get();
 		loadingStep(0.7f);
 		terrainInit(); // after the biome, which sets how much of the ground is grass
+		buildingsInit();
 		grassInit();
 		uiMapInit(); // the map image, from the heights (and the proving ground's obstacles)
 		loadingStep(0.8f);
 		renderSetSea(worldMap().sea, worldMap().seaLevel, 0.5f * worldMap().size);
-		renderSetRock(worldMap().rock);
+		renderSetRock(worldMap().rock, worldMap().soil);
 		respawn();
 		// Course markers: poles either side of the track every 15 m, alternating orange and white,
 		// and a start/finish gate with a red crossbar.
@@ -1070,6 +1072,8 @@ int main(int argc, char** argv)
 				/ (lighting.exposure < exposure ? 0.7f : 3.0f))) : lighting.exposure;
 			lighting.exposure = exposure;
 			renderSetLighting(lighting);
+			// Lamplight in the town's windows from dusk (smoothstep isn't in scope here).
+			const float dusk = std::clamp((0.06f - lighting.sun[1]) / 0.14f, 0.0f, 1.0f), windowGlow = 0.12f * dusk * dusk * (3.0f - 2.0f * dusk);
 			{
 				float lamps[2][3];
 				for (int side = 0; side < 2; ++side)
@@ -1124,10 +1128,12 @@ int main(int argc, char** argv)
 			tick = glfwGetTime();
 			scenerySetLoading(loading);
 			sceneryDraw(eye, pos, now);
+			buildingsSetLoading(loading);
+			buildingsDraw(eye, pos, windowGlow);
 			const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
 			int pending = 0;
 			if (loading) {
-				pending = terrain.pending + sceneryPending() + grassPending();
+				pending = terrain.pending + sceneryPending() + grassPending() + buildingsPending();
 				loadingMost = std::max(loadingMost, pending);
 				// ponytail: a 20 s timeout in case something never settles (a cell that keeps re-queuing).
 				loading = ++loadingFrames < 5 || (pending > 0 && glfwGetTime() - loadingStart < 20.0);
@@ -1244,7 +1250,7 @@ int main(int argc, char** argv)
 				terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls, s.fuel, s.fuelRate);
 			if (showStats) {
 				bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
-				bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s  %s", sceneryStats(), grassStats());
+				bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s  %s  %s", sceneryStats(), grassStats(), buildingsStats());
 			}
 			// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal, and
 			// every spike with what the main thread was doing that frame.
@@ -1252,8 +1258,8 @@ int main(int argc, char** argv)
 			static double nextLog = 0.0;
 			if (logStats && now >= nextLog) {
 				nextLog = now + 1.0;
-				std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s  %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats(),
-					grassStats());
+				std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s  %s  %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats(),
+					grassStats(), buildingsStats());
 			}
 			if (proving) {
 				for (const ProvingLabel& l : provingLabels())
@@ -1314,6 +1320,7 @@ int main(int argc, char** argv)
 
 		const double leaving = glfwGetTime();
 		sceneryShutdown();
+		buildingsShutdown();
 		grassShutdown();
 		for (const Rock& r : rocks)
 			simRemoveStatic(r.body);

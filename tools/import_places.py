@@ -36,6 +36,16 @@ KEEP = {
 		"Sir Lowry's Pass": 3, "Rooiels": 3,
 	},
 	"sani": {"Sani Pass": 0, "Hodgson's Peaks": 1, "Sani Flats": 2, "Sandleni Pass": 2, "Kotisephola Pass": 2},
+	"swartberg": {
+		"Prince Albert": 0, "Swartberg Pass": 0, "Die Top": 1, "Gamkaskloof": 1, "Oudtshoorn": 1, "Calitzdorp": 1,
+		"Matjiesrivier": 2, "Ou Tol": 2, "Gamkapoort": 2, "Oukloofberge": 2, "Bothashoek": 3, "De Hoek": 3,
+		"Luiperdnek": 3, "Bushman's Nek": 3, "Platberg": 3, "Waterkop": 3,
+	},
+}
+# Labels OSM has no node for in the cached query, by hand (degrees): Gamkaskloof (Die Hel) where the Otto du
+# Plessis Road ends in it; the Swartberg Pass's own name on its northern switchbacks, the saddle being Die Top.
+EXTRA = {
+	"swartberg": [("Gamkaskloof", "area", -33.3626, 21.6304), ("Swartberg Pass", "pass", -33.3216, 22.0431)],
 }
 # OSM's names, as the label should read (typos, the beacon, Afrikaans where the English is the usual one).
 RENAME = {
@@ -44,7 +54,8 @@ RENAME = {
 	"Kotisephola": "Kotisephola Pass", "Hodgson's Peak North": "Hodgson's Peaks",
 	"Hodgson's Peak South": "Hodgson's Peaks",  # twin summits 600 m apart: one label
 }
-PEAKS = {"cape": 0, "sani": 12}  # the highest this many peaks with an ele tag make it without KEEP
+RENAME_IN = {"swartberg": {"Swartberg Pass": "Die Top"}}  # per map: the pass's summit saddle
+PEAKS = {"cape": 0, "sani": 12, "swartberg": 10}  # the highest this many peaks with an ele tag make it without KEEP
 
 
 def project(lat0, lon0, lat, lon):
@@ -111,11 +122,12 @@ def main():
 			fuel.append({"name": label or "Fuel", "kind": "fuel", "rank": 3, "x": round(x), "z": round(z)})
 			continue
 		label = RENAME.get(tags.get("name:en") or tags["name"], tags.get("name:en") or tags["name"])
+		label = RENAME_IN.get(name, {}).get(label, label)
 		natural, place = tags.get("natural"), tags.get("place")
 		kind = {"peak": "peak", "cape": "cape", "bay": "bay"}.get(natural) or \
 			{"city": "town", "town": "town", "island": "island", "islet": "island", "locality": "area"}.get(place) or \
 			("area" if natural in ("mountain_range", "ridge") else "town")
-		kind = "pass" if label.endswith(" Pass") or tags.get("mountain_pass") else kind
+		kind = "pass" if label.endswith(" Pass") or tags.get("mountain_pass") or natural == "saddle" else kind
 		if label in keep:
 			rank = keep[label]
 		elif place in ("city", "town"):
@@ -131,6 +143,9 @@ def main():
 		old = places.get((label, kind))
 		if not old or (new["node"], new.get("ele", 0)) > (old["node"], old.get("ele", 0)):
 			places[(label, kind)] = new
+	for label, kind, lat, lon in EXTRA.get(name, []):
+		x, z = project(lat0, lon0, lat, lon)
+		places[(label, kind)] = {"name": label, "kind": kind, "rank": keep.get(label, 2), "x": round(x), "z": round(z), "node": True}
 	towns = {label for label, kind in places if kind == "town"}
 	places = {key: p for key, p in places.items() if not (key[1] == "bay" and key[0] in towns)}  # Hout Bay: once
 	result = sorted(places.values(), key=lambda p: (p["rank"], -p.get("ele", 0), p["name"]))
