@@ -101,12 +101,17 @@ GrassSample grassAt(float x, float z, float spacing)
 	if (flat <= 0.0f)
 		return {};
 	const float wet = worldWetness(x, z);
+	// Irrigated: lucerne fields thick and green whatever the season, some grass under the orchards and vines.
+	const int use = worldLanduse(x, z) & 7;
+	if (use == kFarmland)
+		return {flat * (0.8f + 0.2f * (spacing < 2.0f ? valueNoise(x / 2.1f, z / 2.1f, 2) : 0.5f)), 0.12f, 1.0f};
+	const float cover = use != kWild ? std::max(s_cover, 0.4f) : s_cover;
 	// Two scales of clumping: swathes and bare patches tens of metres across, tufts within them.
 	// A noise finer than the caller's spacing is its mean, so coarse terrain doesn't alias it.
 	const float patch = spacing < 16.0f ? valueNoise(x / 29.0f, z / 29.0f, 1) : 0.5f;
 	const float tuft = spacing < 2.0f ? valueNoise(x / 2.1f, z / 2.1f, 2) : 0.5f;
 	GrassSample g;
-	g.density = s_cover * flat * road * smoothstep(0.15f, 0.5f, patch + 0.35f * wet) * (0.45f + 0.55f * tuft);
+	g.density = cover * flat * road * smoothstep(0.15f, 0.5f, patch + 0.35f * wet) * (0.45f + 0.55f * tuft);
 	// Grazed sward everywhere, knee-high tussocks where it's wetter (and the odd one anywhere).
 	g.tall = 0.03f + 0.6f * std::clamp((wet - 0.2f) * 2.5f, 0.0f, 1.0f) * (0.3f + 0.7f * tuft);
 	g.green = std::clamp(0.45f + 0.5f * wet + 0.3f * (patch - 0.5f) + 0.2f * (tuft - 0.5f), 0.0f, 1.0f);

@@ -76,7 +76,7 @@ static void buildNode(Node& n)
 			case kTarmac: w[6] = 1.0f; break; // a proving ground's tarmac (real roads come in below)
 			default: {
 				const float slope = worldSlope(x, z);
-				const float grass = std::clamp((1.0f / std::sqrt(1.0f + slope * slope) - 0.88f) / 0.06f, 0.0f, 1.0f);
+				const float grass = (1.0f - ((worldLanduse(x, z) & 7) == kWild ? worldMap().bareGround : 0.0f)) * std::clamp((1.0f / std::sqrt(1.0f + slope * slope) - 0.88f) / 0.06f, 0.0f, 1.0f);
 				w[0] = grass;
 				w[1] = 1.0f - grass;
 			}

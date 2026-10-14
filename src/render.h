@@ -168,8 +168,9 @@ struct Billboard
 // The sea (map.json seaLevel): level in worldHeight's scale, halfSize where the map (and its seabed)
 // ends. renderSea draws it round the eye, after everything solid and before the billboards.
 void renderSetSea(bool sea, float level, float halfSize);
-// The mountains' rock for fs_terrain: linear rgb seen whole, and its strata 0-1 (world.h WorldMap::rock).
-void renderSetRock(const float rock[4]);
+// The mountains' rock for fs_terrain: linear rgb seen whole, and its strata 0-1 (world.h WorldMap::rock); soil
+// multiplies the earth and gravel textures (linear, world.h WorldMap::soil).
+void renderSetRock(const float rock[4], const float soil[3]);
 void renderSea();
 
 // Soft round sprites facing the camera, blended over the scene. Draw after everything solid.

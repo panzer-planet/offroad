@@ -509,7 +509,7 @@ int main(int argc, char** argv)
 		uiMapInit(); // the map image, from the heights (and the proving ground's obstacles)
 		loadingStep(0.8f);
 		renderSetSea(worldMap().sea, worldMap().seaLevel, 0.5f * worldMap().size);
-		renderSetRock(worldMap().rock);
+		renderSetRock(worldMap().rock, worldMap().soil);
 		respawn();
 		// Course markers: poles either side of the track every 15 m, alternating orange and white,
 		// and a start/finish gate with a red crossbar.

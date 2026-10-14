@@ -851,6 +851,77 @@ static void loadBuildings(const std::string& path)
 		cells(s_buildings[k], [&](size_t c) { s_buildIds[fill[c]++] = uint32_t(k); });
 }
 
+// ---- landuse: fields, orchards and the water lines, rasterised once onto an 8 m grid ----
+
+constexpr float kLanduseCell = 8.0f;
+constexpr float kWaterReach = 12.0f; // m either side of a water line that counts as by the water
+static std::vector<uint8_t> s_landuse;
+static float s_landuseX0, s_landuseZ0;
+static int s_landuseW, s_landuseH;
+
+int worldLanduse(float x, float z)
+{
+	const int i = int(std::floor((x - s_landuseX0) / kLanduseCell)), j = int(std::floor((z - s_landuseZ0) / kLanduseCell));
+	return i < 0 || j < 0 || i >= s_landuseW || j >= s_landuseH ? kWild : s_landuse[size_t(j) * size_t(s_landuseW) + size_t(i)];
+}
+
+static void loadLanduse(const std::string& path)
+{
+	std::ifstream file(path);
+	if (!file)
+		return;
+	std::stringstream text;
+	text << file.rdbuf();
+	const Json json = Json::parse(text.str());
+	float x0 = FLT_MAX, z0 = FLT_MAX, x1 = -FLT_MAX, z1 = -FLT_MAX;
+	for (const char* list : {"areas", "water"})
+		for (const Json& a : json[list].items)
+			for (size_t i = std::strcmp(list, "areas") == 0; i + 1 < a.items.size(); i += 2) {
+				x0 = std::min(x0, a[i].num()), x1 = std::max(x1, a[i].num());
+				z0 = std::min(z0, a[i + 1].num()), z1 = std::max(z1, a[i + 1].num());
+			}
+	if (x0 > x1)
+		return;
+	s_landuseX0 = x0 - 2.0f * kWaterReach, s_landuseZ0 = z0 - 2.0f * kWaterReach;
+	s_landuseW = int((x1 - x0 + 4.0f * kWaterReach) / kLanduseCell) + 1, s_landuseH = int((z1 - z0 + 4.0f * kWaterReach) / kLanduseCell) + 1;
+	s_landuse.assign(size_t(s_landuseW) * size_t(s_landuseH), kWild);
+	// Areas by scanline: each row's crossings with the ring, filled between pairs.
+	std::vector<float> cross;
+	for (const Json& a : json["areas"].items) {
+		const uint8_t kind = uint8_t(std::clamp(int(a[0].num()) + 1, 1, 4));
+		const size_t n = (a.items.size() - 1) / 2;
+		for (int j = 0; j < s_landuseH; ++j) {
+			const float z = s_landuseZ0 + (float(j) + 0.5f) * kLanduseCell;
+			cross.clear();
+			for (size_t p = 0, q = n - 1; p < n; q = p++) {
+				const float ax = a[1 + 2 * q].num(), az = a[2 + 2 * q].num(), bx = a[1 + 2 * p].num(), bz = a[2 + 2 * p].num();
+				if ((az > z) != (bz > z))
+					cross.push_back(ax + (z - az) * (bx - ax) / (bz - az));
+			}
+			std::sort(cross.begin(), cross.end());
+			for (size_t k = 0; k + 1 < cross.size(); k += 2)
+				for (int i = std::max(0, int((cross[k] - s_landuseX0) / kLanduseCell)); i < std::min(s_landuseW, int((cross[k + 1] - s_landuseX0) / kLanduseCell) + 1); ++i)
+					s_landuse[size_t(j) * size_t(s_landuseW) + size_t(i)] = kind;
+		}
+	}
+	// Water lines: every cell within reach of a segment.
+	for (const Json& w : json["water"].items)
+		for (size_t p = 0; p + 3 < w.items.size(); p += 2) {
+			const float ax = w[p].num(), az = w[p + 1].num(), dx = w[p + 2].num() - ax, dz = w[p + 3].num() - az;
+			const int i0 = std::max(0, int((std::min(ax, ax + dx) - kWaterReach - s_landuseX0) / kLanduseCell));
+			const int i1 = std::min(s_landuseW - 1, int((std::max(ax, ax + dx) + kWaterReach - s_landuseX0) / kLanduseCell));
+			const int j0 = std::max(0, int((std::min(az, az + dz) - kWaterReach - s_landuseZ0) / kLanduseCell));
+			const int j1 = std::min(s_landuseH - 1, int((std::max(az, az + dz) + kWaterReach - s_landuseZ0) / kLanduseCell));
+			for (int j = j0; j <= j1; ++j)
+				for (int i = i0; i <= i1; ++i) {
+					const float px = s_landuseX0 + (float(i) + 0.5f) * kLanduseCell - ax, pz = s_landuseZ0 + (float(j) + 0.5f) * kLanduseCell - az;
+					const float t = std::clamp((px * dx + pz * dz) / std::max(dx * dx + dz * dz, 1e-6f), 0.0f, 1.0f);
+					if (std::hypot(px - t * dx, pz - t * dz) < kWaterReach)
+						s_landuse[size_t(j) * size_t(s_landuseW) + size_t(i)] |= kNearWater;
+				}
+		}
+}
+
 // The two procedural maps.
 static float syntheticHeight(float x, float z)
 {
@@ -959,8 +1030,10 @@ float worldWetness(float x, float z)
 {
 	if (!s_map.real)
 		return 0.0f;
-	// log scale: 1 cell = 0, 30 cells (a trickle) = 0.5, 1000 cells (a stream) = 1.
-	return std::clamp(std::log(bilinear(s_demFlow, x, z)) / std::log(1000.0f), 0.0f, 1.0f);
+	// log scale: 1 cell = 0, 30 cells (a trickle) = 0.5, 1000 cells (a stream) = 1; by a mapped water line (a
+	// furrow, a stream the 32 m DEM misses) at least 0.75.
+	const float wet = std::clamp(std::log(bilinear(s_demFlow, x, z)) / std::log(1000.0f), 0.0f, 1.0f);
+	return worldLanduse(x, z) & kNearWater ? std::max(wet, 0.75f) : wet;
 }
 
 int worldLevels()
@@ -1241,9 +1314,16 @@ bool worldLoad(const char* name, const char* mapDir)
 		for (int c = 0; c < 3; ++c)
 			s_map.rock[c] = std::pow(rock[c].num() / 255.0f, 2.2f); // as lighting.sh toLinear
 	s_map.rock[3] = meta["strata"].num(0.0f);
+	if (const Json& soil = meta["soil"]; soil.items.size() == 3)
+		for (int c = 0; c < 3; ++c)
+			s_map.soil[c] = std::pow(soil[c].num() / 255.0f, 2.2f);
+	s_map.bareGround = std::clamp(meta["bareGround"].num(0.0f), 0.0f, 1.0f);
 	s_map.clouds = std::clamp(meta["clouds"].num(0.35f), 0.0f, 1.0f);
 	s_map.cloudBase = meta["cloudBase"].num(1500.0f);
 	s_map.roughness = std::clamp(meta["roughness"].num(1.0f), 0.0f, 2.0f);
+	for (const Json& box : meta["playArea"].items)
+		for (int k = 0; k < 4; ++k)
+			s_map.playArea.push_back(box[k].num());
 	if (std::ifstream file{dir + "roads.json"}) { // tools/import_roads.py: the format is described there
 		std::stringstream text;
 		text << file.rdbuf();
@@ -1323,6 +1403,7 @@ bool worldLoad(const char* name, const char* mapDir)
 	const auto buildingsStart = std::chrono::steady_clock::now();
 	s_roadCells = int(s_map.size / kRoadCell);
 	loadBuildings(dir + "buildings.json");
+	loadLanduse(dir + "landuse.json");
 	if (!s_buildings.empty())
 		std::fprintf(stderr, "buildings: %zu levelled and indexed in %.0f ms\n", s_buildings.size(),
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildingsStart).count());
@@ -1464,6 +1545,8 @@ void worldUnload()
 	s_buildings.clear();
 	s_buildFirst.clear();
 	s_buildIds.clear();
+	s_landuse.clear();
+	s_landuseW = s_landuseH = 0;
 	s_proving = false;
 	s_features.clear();
 	s_dem.clear();
