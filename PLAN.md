@@ -766,8 +766,11 @@ Gaps:
 - Buildings: no textures; fs_lit gives the iron (vertex alpha 128: roofs, sheds, tanks) 76 mm corrugations from a
   tilted normal, gone under ~4 px a ridge, and the plaster a soft mottle, with a dusty band up the walls' foot (vertex
   colour). No window textures, no verandas (stoeps) or chimneys, footprints that aren't rectangles get a flat roof, a
-  church's transepts are lost in its box, colliders are the minimum rectangle (an L-shaped house's yard is solid). No
-  impostors past 7 km: the town is gone from Die Top (15 km). The Tab map and minimap draw the footprints, pale cream
+  church's transepts are lost in its box, colliders are the minimum rectangle (an L-shaped house's yard is solid). Past
+  7 km a far town: every building a plain whitewashed box (its rectangle a quarter bigger), merged per 2 km tile (349
+  meshes, ~10 triangles a building, made at load), the chunks and boxes cross-fading by a per-pixel dither over
+  6.5-7 km; it reads as white specks at 14 km. But in this DEM no point of the pass road sees the town, Die Top
+  included (the front ridge is in the way); the ridge 1.8 km west of it (-13250, -5500) does. The Tab map and minimap draw the footprints, pale cream
   under the roads, from 0.08 px a metre (the minimap's 2.4 km range, the Tab map from ~12 km across; it now zooms to
   1.5 km, where its 32 m texels go blocky). Tank and shed kinds are guesses by size.
 - No poplars (no model: the trees are the syringa tinted), no lucerne or vine model of their own (grass and

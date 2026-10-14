@@ -3,8 +3,8 @@ $input v_normal, v_color0, v_worldPos
 #include <bgfx_shader.sh>
 #include "lighting.sh"
 
-uniform vec4 u_opacity; // x: 1 = solid; y: lamplight in the windows (render.h meshDraw glow); z: 1 a building
-	// (buildings.cpp, the vertex alpha a material), else 0
+uniform vec4 u_opacity; // x: 1 = solid; y: lamplight in the windows (render.h meshDraw glow); z: 1 a building chunk,
+	// 2 the far town's boxes (buildings.cpp, the vertex alpha a material), else 0; w: where the near ones end (m)
 
 float hash(vec2 p)
 {
@@ -27,10 +27,16 @@ void main()
 	float lamp = 1.0 - v_color0.a;
 	if (u_opacity.z > 0.0) {
 		// Along the sheet, level: across a roof's slope, along a wall (a flat roof's any way); the corrugation's
-		// phase there, and its derivative.
+		// phase there, and its derivative before any discard (after one they're undefined).
 		vec3 t = normalize(vec3(-n.z, 0.0, n.x) + vec3(1e-4, 0.0, 0.0));
 		float s = dot(v_worldPos, t) * (6.2831853 / 0.076);
 		float ridges = fwidth(s) / 6.2831853;
+		// The chunks fade out and the far boxes in over the 500 m before w: complementary dithers, per pixel.
+		vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+		float far = smoothstep(u_opacity.w - 500.0, u_opacity.w, distance(eye, v_worldPos));
+		float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+		if ((dither < far) != (u_opacity.z > 1.5))
+			discard;
 		// Buildings' alpha: 0 a lit window, 0.5 corrugated iron, 1 plaster (and glass, doors).
 		lamp = step(v_color0.a, 0.25);
 		if (v_color0.a > 0.25 && v_color0.a < 0.75) {
