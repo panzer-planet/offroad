@@ -111,6 +111,16 @@ namespace
 	float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
 	uint32_t abgr(int r, int g, int b, int a = 255) { return uint32_t(a) << 24 | uint32_t(b) << 16 | uint32_t(g) << 8 | uint32_t(r); }
+	// The vertex alpha is fs_lit's material for buildings: 0 a lit window, 128 corrugated iron, 255 plaster (and glass).
+	uint32_t iron(uint32_t colour) { return (colour & 0xffffffu) | 128u << 24; }
+	// a's rgb t of the way to b's, a's alpha.
+	uint32_t blend(uint32_t a, uint32_t b, float t)
+	{
+		int out[3];
+		for (int k = 0; k < 3; ++k)
+			out[k] = int((1.0f - t) * float(a >> (8 * k) & 0xffu) + t * float(b >> (8 * k) & 0xffu));
+		return abgr(out[0], out[1], out[2], int(a >> 24));
+	}
 
 	struct Geo
 	{
@@ -203,8 +213,8 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 	const float storey = b.kind == Building::kShop ? 3.8f : 3.4f;
 	const float wallH = tank ? 2.6f : church ? 7.5f : shed ? 3.0f + std::clamp(std::sqrt(area) * 0.12f, 0.0f, 3.0f) : storey * float(b.levels);
 	const float top = b.base + wallH;
-	const uint32_t wall = shed ? (random01(id, 13) < 0.7f ? abgr(168, 170, 170) : abgr(132, 96, 70)) : tank ? abgr(170, 166, 158) : wallColour(id);
-	const uint32_t roof = roofColour(id, shed);
+	const uint32_t wall = shed ? iron(random01(id, 13) < 0.7f ? abgr(168, 170, 170) : abgr(132, 96, 70)) : tank ? iron(abgr(170, 166, 158)) : wallColour(id);
+	const uint32_t roof = iron(roofColour(id, shed));
 	const V3 up{0, 1, 0};
 	// Walls: the rectangle when the footprint is about one (so the pitched roof fits), else the footprint itself;
 	// a church always (a cross-shaped nave as its long box, ponytail: no transepts).
@@ -240,7 +250,15 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 		const V3 mid{0.5f * (a.x + c.x) - cx, 0.0f, 0.5f * (a.z + c.z) - cz};
 		if (dot(out, mid) < 0.0f)
 			out = out * -1.0f;
-		g.face({a, c, {c.x, top, c.z}, {a.x, top, a.z}}, out, wall);
+		if (shed || tank) {
+			g.face({a, c, {c.x, top, c.z}, {a.x, top, a.z}}, out, wall);
+		} else { // a dirty band at the foot: dark at the bottom (under the ground), clean 0.7 m up
+			const float band = b.base + 0.7f;
+			g.face({a, c, {c.x, band, c.z}, {a.x, band, a.z}}, out, wall);
+			// a and c (face() keeps their order) get the dust splashed up from the yard, an ochre-brown wash.
+			g.v[g.v.size() - 4].abgr = g.v[g.v.size() - 3].abgr = blend(wall, abgr(150, 118, 86), 0.55f);
+			g.face({{a.x, band, a.z}, {c.x, band, c.z}, {c.x, top, c.z}, {a.x, top, a.z}}, out, wall);
+		}
 		if (!detailed || shed || tank)
 			continue;
 		// Windows a storey, ~3.2 m apart, 0.9 x 1.5 m, 0.9 m up; the longest wall's middle one is the door. Some
@@ -266,7 +284,7 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 		for (size_t k = 0; k < n; ++k)
 			cap.push_back({ring[2 * k], top, ring[2 * k + 1]});
 		const std::vector<uint32_t> tris = rect ? std::vector<uint32_t>{0, 1, 2, 0, 2, 3} : triangulate(ring);
-		const uint32_t colour = tank ? abgr(150, 146, 140) : roof;
+		const uint32_t colour = tank ? iron(abgr(150, 146, 140)) : roof;
 		for (size_t t = 0; t + 2 < tris.size(); t += 3)
 			g.face({cap[tris[t]], cap[tris[t + 1]], cap[tris[t + 2]]}, up, colour);
 		return;
@@ -286,7 +304,7 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 		const V3 out = v * side + up;
 		g.face(points, out, roof);
 		if (detailed) // the eaves' underside, seen from the street
-			g.face(points, out * -1.0f, abgr(110, 108, 104));
+			g.face(points, out * -1.0f, iron(abgr(110, 108, 104)));
 	};
 	for (const float side : {-1.0f, 1.0f})
 		slope({at(-(L + o), side * (W + o), eave), at(L + o, side * (W + o), eave), at(r, 0.0f, ridge), at(-r, 0.0f, ridge)}, side);
@@ -295,7 +313,7 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 			const V3 out = u * end + up;
 			g.face({at(end * (L + o), -(W + o), eave), at(end * (L + o), W + o, eave), at(end * r, 0.0f, ridge)}, out, roof);
 			if (detailed)
-				g.face({at(end * (L + o), -(W + o), eave), at(end * (L + o), W + o, eave), at(end * r, 0.0f, ridge)}, out * -1.0f, abgr(110, 108, 104));
+				g.face({at(end * (L + o), -(W + o), eave), at(end * (L + o), W + o, eave), at(end * r, 0.0f, ridge)}, out * -1.0f, iron(abgr(110, 108, 104)));
 		} else { // the gable end, plastered
 			g.face({at(end * L, -W, top), at(end * L, W, top), at(end * L, 0.0f, ridge)}, u * end, wall);
 		}
@@ -317,7 +335,7 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 			const V3 a = corners[k], d = corners[(k + 1) % 4];
 			const V3 out = (a + d) * 0.5f - c;
 			g.face({{a.x, y0, a.z}, {d.x, y0, d.z}, {d.x, tower, d.z}, {a.x, tower, a.z}}, out, wall);
-			g.face({{a.x, tower, a.z}, {d.x, tower, d.z}, {c.x, spire, c.z}}, out + up * 0.1f, abgr(70, 72, 76));
+			g.face({{a.x, tower, a.z}, {d.x, tower, d.z}, {c.x, spire, c.z}}, out + up * 0.1f, iron(abgr(70, 72, 76)));
 		}
 	}
 }
@@ -440,7 +458,7 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 			continue;
 		const float centre[3] = {0.5f * (c.min[0] + c.max[0]), 0.5f * (c.min[1] + c.max[1]), 0.5f * (c.min[2] + c.max[2])};
 		const float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.min[0], 0, c.min[2], 1};
-		meshDraw(c.mesh[lod], model, 1.0f, glow, d < 600.0f ? renderShadowMask(centre, 0.5f * (c.max[0] - c.min[0]) + 20.0f) : 0);
+		meshDraw(c.mesh[lod], model, 1.0f, glow, d < 600.0f ? renderShadowMask(centre, 0.5f * (c.max[0] - c.min[0]) + 20.0f) : 0, true);
 		++chunks;
 		drawn += int(c.ids.size());
 	}
