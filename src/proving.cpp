@@ -44,7 +44,7 @@ namespace
 	{
 		struct Named { const char* name; uint32_t abgr; };
 		static const Named kColours[] = {{"yellow", 0xff1ad4ffu}, {"white", 0xffe6e6e6u}, {"red", 0xff2828d2u},
-			{"green", 0xff3caa28u}, {"orange", 0xff1a8cffu}, {"black", 0xff202020u}, {"blue", 0xffc06020u}, {"tarmac", 0xff4a4a4au}};
+			{"green", 0xff3caa28u}, {"orange", 0xff1a8cffu}, {"black", 0xff202020u}, {"blue", 0xffc06020u}};
 		for (const Named& c : kColours)
 			if (j.is(c.name))
 				return c.abgr;

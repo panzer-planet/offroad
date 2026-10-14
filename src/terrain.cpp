@@ -73,6 +73,7 @@ static void buildNode(Node& n)
 			case kSand: w[3] = 1.0f; break;
 			case kMud: w[4] = 1.0f; break;
 			case kGravel: w[5] = 1.0f; break;
+			case kTarmac: w[6] = 1.0f; break; // a proving ground's tarmac (real roads come in below)
 			default: {
 				const float slope = worldSlope(x, z);
 				const float grass = std::clamp((1.0f / std::sqrt(1.0f + slope * slope) - 0.88f) / 0.06f, 0.0f, 1.0f);
