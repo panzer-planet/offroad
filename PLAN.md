@@ -396,6 +396,11 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
   still one ~1.6 s step on the cape).
 - **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
+- **Visual sweep leftovers (2026-10-14):** Sani's far roads and river line (at about the eye's height) show
+  black 1-3 px dashes, terrain fragments already dark before the aerial perspective where a road code is
+  set but its mask < 0.5 (not NaN, not sky visibility; left for the road work); the main beam replaces
+  the low beam, so the road near the truck is dimmer on main; scrub swaps to its impostor ~10 m out and the
+  flat-lit card lacks the mesh's lit top; the speedo needle at rest lies over its "0" label.
 - **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
