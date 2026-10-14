@@ -12,7 +12,7 @@ $input v_worldPos
 // little dither so the dark night sky doesn't band. sky_test has a CPU copy (tonemap there).
 SAMPLER2D(s_hdr, 0);
 SAMPLER2D(s_bloom, 1); // fs_bloom's top level: the scene blurred at every scale, summed
-uniform vec4 u_tonemap; // x: exposure, y: bloom share, z: 1 / bloom levels
+uniform vec4 u_tonemap; // x: exposure, y: bloom share, z: 1 / bloom levels, w: sharpening (TAA's, else 0)
 
 // AgX's curve: display value (2.2-encoded) for linear light x; 0.18 -> 0.5, 1 -> 0.79, 16 x mid grey -> 1.
 float agxCurve(float x)
@@ -26,6 +26,15 @@ void main()
 {
 	vec2 uv = gl_FragCoord.xy * u_viewTexel.xy;
 	vec3 c = texture2D(s_hdr, uv).rgb;
+	if (u_tonemap.w > 0.0) {
+		// TAA's resolve is a little soft: an unsharp mask from the four neighbours, held inside their range so
+		// it can't ring round a bright edge. Here, after the history, so the sharpening never feeds back into it.
+		vec2 t = u_viewTexel.xy;
+		vec3 a = texture2D(s_hdr, uv - vec2(t.x, 0.0)).rgb, b = texture2D(s_hdr, uv + vec2(t.x, 0.0)).rgb;
+		vec3 d = texture2D(s_hdr, uv - vec2(0.0, t.y)).rgb, e = texture2D(s_hdr, uv + vec2(0.0, t.y)).rgb;
+		vec3 lo = min(min(min(a, b), min(d, e)), c), hi = max(max(max(a, b), max(d, e)), c);
+		c = clamp(c + u_tonemap.w * (c - 0.25 * (a + b + d + e)), lo, hi);
+	}
 	c = mix(c, texture2D(s_bloom, uv).rgb * u_tonemap.z, u_tonemap.y) * u_tonemap.x;
 	float peak = max(max(c.r, c.g), c.b);
 	float shown = pow(agxCurve(peak), 2.2);
