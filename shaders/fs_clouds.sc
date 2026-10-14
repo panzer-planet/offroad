@@ -15,30 +15,36 @@ uniform vec4 u_cloudRay[7]; // [0-2]: the view ray at the screen's centre and pe
                             // (w of [5]: the share of this frame's march kept, 1 without a history); [6]: the eye
 
 #define kSteps 40
-#define kSigma 0.03        // extinction per m at full density (cumulus: ~0.05)
-#define kNoiseSpan 4096.0  // m the 3D noise repeats over (an eighth of the weather map's span)
+#define kSigma 0.06        // extinction per m at full density (cumulus: ~0.05; most of a cloud is at part density)
+#define kNoiseSpan 2048.0  // m the 3D noise repeats over (a sixteenth of the weather map's span)
+#define kDetail 4.0        // the erosion's copy of the noise is this much finer (512 m)
 
-// Density 0..1 at p (relative to the origin), h of the way up the layer: the weather map's cell as a dome,
-// eroded by the 3D noise (and its finer octaves on the view ray).
+// Density 0..1 at p (relative to the origin), h of the way up the layer, after Nubis (Schneider 2015,
+// 2017): the weather map's coverage (G) and how tall the cloud grows there (B) narrow with height into a
+// threshold on the 3D noise's billowy base shape, which raises the turrets, eroded on the view ray by
+// the noise's finer Worley. (Each weather cell as one smooth dome, the noise only roughening it, made rows
+// of near-identical lampshades.)
 float cloudDensity(vec3 p, float h, bool fine)
 {
-	float w = cloudThickness(p.xz);
-	if (w <= 0.0)
+	vec4 map = texture2DLod(s_weather, (p.xz + u_clouds[0].xy) * u_clouds[1].z, 0.0);
+	float c = clamp((map.g - 1.0 + u_clouds[0].z) / max(u_clouds[0].z, 0.01), 0.0, 1.0);
+	// The top: a clump's core climbs higher than its fringe, flat puffs in some places, towers through
+	// the layer in others. The coverage narrows towards it (round, lumpy tops) and stops flat at the base.
+	float top = mix(0.1, 1.0, map.b) * c * sqrt(c);
+	if (h >= top)
 		return 0.0;
-	// A flat base and a dome, small cells some hundreds of m tall, the biggest through the layer. The weather
-	// map is ranked flat, which turns each cell's Worley cone into a paraboloid, w ~ 1 - (r/R)^2, so sqrt(w)
-	// is a round dome: sides steep off the base, rounding over on top. (w (0.3 + 0.7 w^2) made a wide thin
-	// brim with a spire in the middle, which from below read as mushrooms: near cells' brims over far spires.)
-	// The shape fades over the outer half of the layer's height inside the dome, so the remap below eats
-	// billows deep into it; a thinner fade left smooth bells the noise only roughened.
-	float shape = smoothstep(0.0, 0.03, h) * clamp((sqrt(w) * (0.5 + 0.5 * w) - h) * 2.0, 0.0, 1.0) * smoothstep(0.0, 0.2, w);
+	float x = h / top;
+	float cover = c * (1.0 - x * x) * smoothstep(0.0, 0.03, h);
 	vec3 q = (vec3(p.x + u_clouds[0].x, p.y, p.z + u_clouds[0].y) + vec3(0.4, 0.8, 0.2) * u_clouds[1].w) / kNoiseSpan;
-	float base = texture3DLod(s_cloudNoise, q, 0.0).r;
-	float d = clamp((base - (1.0 - shape)) / max(shape, 0.01), 0.0, 1.0); // Schneider's remap: billows eaten into the edges
+	vec4 n = texture3DLod(s_cloudNoise, q, 0.0);
+	float d = clamp((n.r - 0.9 + cover) * 1.5, 0.0, 1.0);
 	if (fine && d > 0.0) {
-		vec4 n = texture3DLod(s_cloudNoise, q * 4.0, 0.0);
-		float detail = 0.6 * n.g + 0.3 * n.b + 0.1 * n.a;
-		d = clamp((d - (1.0 - detail) * mix(0.1, 0.35, h)) / 0.65, 0.0, 1.0); // a firm base, billows on top
+		// Finer Worley, swirled a little by the coarse noise (a cheap stand-in for curl noise): billows
+		// above (eaten between its cells), wisps at the base (eaten at them).
+		vec4 e = texture3DLod(s_cloudNoise, q * kDetail + (n.gba - 0.5) * 0.2, 0.0);
+		float detail = 0.625 * e.g + 0.25 * e.b + 0.125 * e.a;
+		float erode = 0.6 * mix(detail, 1.0 - detail, clamp(h * 8.0, 0.0, 1.0));
+		d = clamp((d - erode) / (1.0 - erode), 0.0, 1.0);
 	}
 	return d;
 }

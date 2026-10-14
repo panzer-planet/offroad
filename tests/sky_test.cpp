@@ -195,14 +195,15 @@ int main()
 	}
 	// Clouds (lighting.sh's copy of the weather map's maths): none at coverage 0, so the sky (which takes
 	// the clouds' light and transmittance from it) and the ground are as without; at 0.35 about that share
-	// of the sky covered, and the ground under the thick of a cell mostly in shade.
-	{
+	// of the sky covered, and the ground under the thick of a cell mostly in shade; the same for the
+	// volumetric clouds' cells.
+	for (const bool volumetric : {false, true}) {
 		float most = 0.0f, thickest = 0.0f;
 		int covered = 0, samples = 0;
 		for (float z = 0.0f; z < kCloudWeatherSpan; z += 97.0f)
 			for (float x = 0.0f; x < kCloudWeatherSpan; x += 97.0f, ++samples) {
-				most = std::max(most, cloudThickness(x, z, 0.0f));
-				const float w = cloudThickness(x, z, 0.35f);
+				most = std::max(most, cloudThickness(x, z, 0.0f, volumetric));
+				const float w = cloudThickness(x, z, 0.35f, volumetric);
 				covered += w > 0.0f;
 				thickest = std::max(thickest, w);
 			}

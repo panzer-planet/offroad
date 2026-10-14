@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <future>
+#include <thread>
 #include <utility>
 
 #include <cmath>
@@ -566,26 +568,63 @@ static float valueNoise(float x, float y, float z, int cells, bool flat, uint32_
 	return v[0] * (1 - fz) + v[1] * fz;
 }
 
+// Tiling gradient (Perlin) noise, 0..1 (2D on the plane z = 0).
+static float perlin(float x, float y, float z, int cells, uint32_t seed)
+{
+	x *= float(cells), y *= float(cells), z *= float(cells);
+	const int ix = int(std::floor(x)), iy = int(std::floor(y)), iz = int(std::floor(z));
+	const float fx = x - float(ix), fy = y - float(iy), fz = z - float(iz);
+	auto s = [](float t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); };
+	auto g = [&](int i, int j, int k) { // one of Perlin's 12 edge gradients (of 16), dotted with the offset
+		const int h = int(hash01(uint32_t((ix + i) % cells), uint32_t((iy + j) % cells), uint32_t((iz + k) % cells), seed) * 16.0f);
+		const float dx = fx - float(i), dy = fy - float(j), dz = fz - float(k);
+		const float u = h < 8 ? dx : dy, v = h < 4 ? dy : h == 12 || h == 14 ? dx : dz;
+		return (h & 1 ? -u : u) + (h & 2 ? -v : v);
+	};
+	const float u = s(fx), v = s(fy), w = s(fz);
+	float c[2];
+	for (int k = 0; k < 2; ++k)
+		c[k] = (g(0, 0, k) * (1 - u) + g(1, 0, k) * u) * (1 - v) + (g(0, 1, k) * (1 - u) + g(1, 1, k) * u) * v;
+	return std::clamp(0.5f + 0.5f * (c[0] * (1 - w) + c[1] * w), 0.0f, 1.0f);
+}
+
 const std::vector<unsigned char>& cloudWeather()
 {
 	static std::vector<unsigned char> map;
 	if (!map.empty())
 		return map;
-	// Cumulus cells ~2 km apart (16 to the tile) with smaller ones between, clustered by a few km of
-	// value noise, then ranked so the values are evenly spread (coverage c is then a share c of the sky).
+	// Each channel ranked so its values are evenly spread (coverage c is then a share c of the sky). R the
+	// flat layer's cells (Low, Medium): cumulus ~2 km apart (16 to the tile) with smaller ones between,
+	// clustered by a few km of value noise. G the volumetric clouds' (High): puffs of three sizes (1.4 km
+	// to 300 m) summed, so they run together into clumps and strings with gaps of every size, crowded
+	// where a few km of Perlin noise is high; the 3D noise then raises each clump's turrets. (One size of
+	// cell made a regular lattice of near-identical domes.) B how tall they grow: flat puffs in some
+	// places, towers in others, varying from cloud to cloud.
 	constexpr int n = kCloudWeatherSize;
-	std::vector<std::pair<float, int>> field(size_t(n) * n);
+	std::vector<float> field[3];
+	for (std::vector<float>& f : field)
+		f.resize(size_t(n) * n);
 	for (int j = 0; j < n; ++j)
 		for (int i = 0; i < n; ++i) {
 			const float x = (float(i) + 0.5f) / n, y = (float(j) + 0.5f) / n;
+			const size_t at = size_t(j) * n + i;
 			const float cells = 0.6f * worley(x, y, 0.0f, 16, true, 1) + 0.25f * worley(x, y, 0.0f, 37, true, 2);
 			const float clusters = 0.6f * valueNoise(x, y, 0.0f, 5, true, 3) + 0.4f * valueNoise(x, y, 0.0f, 11, true, 4);
-			field[size_t(j) * n + i] = {cells + 0.45f * clusters, j * n + i};
+			field[0][at] = cells + 0.45f * clusters;
+			const float puffs = 0.55f * worley(x, y, 0.0f, 24, true, 5) + 0.3f * worley(x, y, 0.0f, 53, true, 6)
+				+ 0.15f * worley(x, y, 0.0f, 107, true, 7);
+			field[1][at] = puffs + 1.2f * perlin(x, y, 0.0f, 6, 8) + 0.6f * perlin(x, y, 0.0f, 13, 9);
+			field[2][at] = 0.6f * perlin(x, y, 0.0f, 4, 10) + 0.4f * perlin(x, y, 0.0f, 19, 11);
 		}
-	std::sort(field.begin(), field.end());
-	map.resize(field.size());
-	for (size_t k = 0; k < field.size(); ++k)
-		map[size_t(field[k].second)] = static_cast<unsigned char>(k * 256 / field.size());
+	map.assign(size_t(n) * n * 4, 0);
+	for (int c = 0; c < 3; ++c) {
+		std::vector<std::pair<float, int>> order(field[c].size());
+		for (size_t k = 0; k < order.size(); ++k)
+			order[k] = {field[c][k], int(k)};
+		std::sort(order.begin(), order.end());
+		for (size_t k = 0; k < order.size(); ++k)
+			map[size_t(order[k].second) * 4 + c] = static_cast<unsigned char>(k * 256 / order.size());
+	}
 	return map;
 }
 
@@ -594,31 +633,48 @@ const std::vector<unsigned char>& cloudNoise()
 	static std::vector<unsigned char> noise;
 	if (!noise.empty())
 		return noise;
+	// Nubis's base shape (Schneider 2015, 2017) in R: Perlin noise lifted onto Worley's (1 at the cells'
+	// centres), so it billows in round lumps instead of Perlin's ridges, worn by an fbm of finer Worley,
+	// then stretched over 0..1 (it lands in ~0.65..0.95). GBA that finer Worley at 2x, 4x and 8x, which
+	// fs_clouds erodes the edges with at a finer scale still. 128^3 (16 m texels over fs_clouds' 2 km) is
+	// ~3 s of work on one core, so the slices go to every core (~0.4 s).
 	constexpr int n = kCloudNoiseSize;
 	noise.resize(size_t(n) * n * n * 4);
-	for (int k = 0; k < n; ++k)
-		for (int j = 0; j < n; ++j)
-			for (int i = 0; i < n; ++i) {
-				const float x = (float(i) + 0.5f) / n, y = (float(j) + 0.5f) / n, z = (float(k) + 0.5f) / n;
-				const float c[4] = {
-					0.55f * worley(x, y, z, 4, false, 10) + 0.45f * (0.6f * valueNoise(x, y, z, 6, false, 11) + 0.4f * valueNoise(x, y, z, 12, false, 12)),
-					worley(x, y, z, 8, false, 13), worley(x, y, z, 12, false, 14), worley(x, y, z, 16, false, 15)};
-				unsigned char* p = &noise[((size_t(k) * n + j) * n + i) * 4];
-				for (int ch = 0; ch < 4; ++ch)
-					p[ch] = static_cast<unsigned char>(std::lround(std::clamp(c[ch], 0.0f, 1.0f) * 255.0f));
-			}
+	auto slices = [&](int from, int to) {
+		for (int k = from; k < to; ++k)
+			for (int j = 0; j < n; ++j)
+				for (int i = 0; i < n; ++i) {
+					const float x = (float(i) + 0.5f) / n, y = (float(j) + 0.5f) / n, z = (float(k) + 0.5f) / n;
+					const float w8 = worley(x, y, z, 8, false, 13), w16 = worley(x, y, z, 16, false, 14), w32 = worley(x, y, z, 32, false, 15);
+					const float cells = 0.5f * worley(x, y, z, 4, false, 12) + 0.3f * w8 + 0.2f * w16;
+					const float p = (0.5f * perlin(x, y, z, 4, 16) + 0.25f * perlin(x, y, z, 8, 17) + 0.125f * perlin(x, y, z, 16, 18)) / 0.875f;
+					const float perlinWorley = cells + std::clamp(2.5f * p - 0.75f, 0.0f, 1.0f) * (1.0f - cells);
+					const float fbm = 0.625f * w8 + 0.25f * w16 + 0.125f * w32;
+					const float shape = (perlinWorley + 1.0f - fbm) / (2.0f - fbm); // remap from fbm - 1..1 to 0..1
+					const float c[4] = {(shape - 0.62f) / 0.35f, w8, w16, w32};
+					unsigned char* out = &noise[((size_t(k) * n + j) * n + i) * 4];
+					for (int ch = 0; ch < 4; ++ch)
+						out[ch] = static_cast<unsigned char>(std::lround(std::clamp(c[ch], 0.0f, 1.0f) * 255.0f));
+				}
+	};
+	const int threads = int(std::clamp(std::thread::hardware_concurrency(), 1u, 16u));
+	std::vector<std::future<void>> work;
+	for (int t = 0; t < threads; ++t)
+		work.push_back(std::async(std::launch::async, slices, n * t / threads, n * (t + 1) / threads));
+	for (std::future<void>& w : work)
+		w.get();
 	return noise;
 }
 
-float cloudThickness(float x, float z, float coverage)
+float cloudThickness(float x, float z, float coverage, bool volumetric)
 {
-	// Bilinear, wrapping, texel centres at half texels (the GPU's R8 sampler, which reads byte / 255).
+	// Bilinear, wrapping, texel centres at half texels (the GPU's RGBA8 sampler, which reads byte / 255).
 	const std::vector<unsigned char>& map = cloudWeather();
 	constexpr int n = kCloudWeatherSize;
 	const float u = x / kCloudWeatherSpan * n - 0.5f, v = z / kCloudWeatherSpan * n - 0.5f;
 	const float fu = u - std::floor(u), fv = v - std::floor(v);
 	const int i = (int(std::floor(u)) % n + n) % n, j = (int(std::floor(v)) % n + n) % n, i1 = (i + 1) % n, j1 = (j + 1) % n;
-	auto at = [&](int a, int b) { return float(map[size_t(b) * n + a]) / 255.0f; };
+	auto at = [&](int a, int b) { return float(map[(size_t(b) * n + a) * 4 + volumetric]) / 255.0f; };
 	const float w = (at(i, j) * (1 - fu) + at(i1, j) * fu) * (1 - fv) + (at(i, j1) * (1 - fu) + at(i1, j1) * fu) * fv;
 	return std::clamp((w - 1.0f + coverage) / std::max(coverage, 0.01f), 0.0f, 1.0f);
 }
