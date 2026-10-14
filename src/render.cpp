@@ -1440,7 +1440,8 @@ void renderSetGrass(float season, float fadeStart, float fadeEnd, float density,
 	}
 }
 
-void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count, const float corner[3])
+void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count, const float corner[3],
+	const float morph[4])
 {
 	const float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, corner[0] - s_origin[0], corner[1], corner[2] - s_origin[2], 1};
 	bgfx::setTransform(model);
@@ -1450,6 +1451,7 @@ void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32
 	bindLighting();
 	bgfx::setUniform(s_grassUniform, s_grass);
 	bgfx::setUniform(s_pushUniform, s_push, 8);
+	bgfx::setUniform(s_lodUniform, morph); // vs_grass reads u_lod[0] only
 	const float wind[4] = {s_time, 0.04f, 0.0f, 0.0f}; // the same field as the foliage
 	bgfx::setUniform(s_windUniform, wind);
 	// Solid blades, no alpha test, so early depth still culls what's behind them; two-sided.

@@ -6,9 +6,11 @@ $output v_normal, v_worldPos, v_color0
 #include "grass.sh"
 
 uniform vec4 u_push[8]; // spheres (xyz, radius) the blades lean away from: wheels, body, its trail
+uniform vec4 u_lod[2];  // [0]: morph start (m), 1 / morph length (m), the next LOD's width over this one's
 
 // A clump of crossed blades (grass.cpp: unit height, a_position.y 0 at the root .. 1 at the tips,
-// a_texcoord0.x a random per blade). Instance: i_data0 = (x, y, z, yaw), i_data1 = (height m,
+// a_texcoord0.x a random per blade, + 1 if the next LOD drops the blade, a_texcoord0.y the vertex's
+// signed half-width). Instance: i_data0 = (x, y, z, yaw), i_data1 = (height m,
 // scale, colour bias, rnd).
 void main()
 {
@@ -21,8 +23,13 @@ void main()
 	float density = clamp((u_grass.y - length(base.xz - eye.xz)) * u_grass.z + 1.0, 0.0, 1.0) * u_grass.w;
 	float grow = clamp((density - rnd) * 12.0, 0.0, 1.0);
 	h *= grow;
+	// Morph into the next LOD before the cell switches to it (grass.cpp grassClump): the blades it drops
+	// thin to nothing, the rest widen to its width, so the switch changes nothing on screen.
+	float morph = clamp((length(base.xz - eye.xz) - u_lod[0].x) * u_lod[0].y, 0.0, 1.0);
+	float width = a_texcoord0.x >= 1.0 ? 1.0 - morph : 1.0 + (u_lod[0].z - 1.0) * morph;
+	vec2 across = normalize(vec2(a_normal.z, -a_normal.x));
 	float c = cos(i_data0.w), s = sin(i_data0.w);
-	vec2 local = a_position.xz * i_data1.y;
+	vec2 local = (a_position.xz + across * a_texcoord0.y * (width - 1.0)) * i_data1.y;
 	vec2 offset = vec2(local.x * c + local.y * s, -local.x * s + local.y * c);
 	vec3 n = vec3(a_normal.x * c + a_normal.z * s, a_normal.y, -a_normal.x * s + a_normal.z * c);
 	// Per-clump lean, then the wind (bends with height squared), then the truck: every sphere pushes

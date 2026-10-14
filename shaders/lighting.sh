@@ -135,7 +135,9 @@ vec3 headlightAt(vec3 worldPos, vec3 lamp, out vec3 l)
 // (kGroundRetro) takes them as if lit at least that squarely, wherever they reach it: rough asphalt, gravel
 // and dirt send grazing light back towards the lamps (dry asphalt's retroreflection is ~15 mcd/m2/lx,
 // ~15x a matt surface's at the beams' angle). Without it the lamps had to be ~8x too strong to light the
-// road, and everything facing them, the fynbos beside it, came out chalk-white.
+// road, and everything facing them, the fynbos beside it, came out chalk-white. It fades in over the first
+// 0.003 of the cosine only (a wider fade darkened flat ground from ~30 m, where the main beam reaches, and
+// far boulders facing the lamps glowed against it).
 #define kGroundRetro 0.5
 vec3 headlights(vec3 n, vec3 worldPos, float retro)
 {
@@ -145,7 +147,7 @@ vec3 headlights(vec3 n, vec3 worldPos, float retro)
 	vec3 a = headlightAt(worldPos, u_spot[0].xyz, l0);
 	vec3 b = headlightAt(worldPos, u_spot[1].xyz, l1);
 	float c0 = dot(n, l0), c1 = dot(n, l1);
-	return a * max(c0, retro * smoothstep(0.0, 0.03, c0)) + b * max(c1, retro * smoothstep(0.0, 0.03, c1));
+	return a * max(c0, retro * smoothstep(0.0, 0.003, c0)) + b * max(c1, retro * smoothstep(0.0, 0.003, c1));
 }
 
 // The sky's and the ground's light on a surface facing n (sky.cpp skyAmbient).

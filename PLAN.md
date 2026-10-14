@@ -383,13 +383,24 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
 - **Driving the V8:** short-shift / auto box shifting on driveline speed, or throttle feathering, so 2H
   launches on dirt don't sit on the limiter.
 - **Proving ground:** a twister sized for the LC's wheelbase (or one per vehicle); station 10.
-- **Grass:** cross-fade the blade LOD (pop at the 12/26 m switch); grass shadows on High.
-- **Night:** headlight shadow map; eye adaptation from the image, not the sky model; far boulders glow
-  white at night (probably the same 8x lamps as the fynbos, fixed 2026-10-13; recheck).
+- **Grass:** ~~cross-fade the blade LOD (pop at the 12/26 m switch)~~ (done 2026-10-14: the LODs share
+  their blades, every 2nd / 4th of LOD 0's, and vs_grass morphs each clump into the next over the 4 / 8 m
+  before the switch, dropped blades thinning to nothing and the rest widening; no extra draws); grass
+  shadows on High.
+- **Night:** headlight shadow map; eye adaptation from the image, not the sky model; ~~far boulders glow
+  white at night~~ (rechecked 2026-10-14: still there on Sani's main beam. Not the boulders: the ground
+  round them went dark, the retroreflection fading out over 0.03 rad of grazing, i.e. everything past
+  ~30 m of flat ground, exactly where the main beam reaches, while a boulder facing the lamps took it in
+  full. Faded over 0.003 rad now; boulders sit ~2x the ground beside them, as facing vs retro should).
 - **Title and loading:** terrain behind the title screen; ~~the loading bar sits at 0 through the ~4 s
   synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
   still one ~1.6 s step on the cape).
 - **Maps:** Cape Point done (see below); OSM roads and the city (stage 7).
+- **Visual sweep leftovers (2026-10-14):** Sani's far roads and river line (at about the eye's height) show
+  black 1-3 px dashes, terrain fragments already dark before the aerial perspective where a road code is
+  set but its mask < 0.5 (not NaN, not sky visibility; left for the road work); the main beam replaces
+  the low beam, so the road near the truck is dimmer on main; scrub swaps to its impostor ~10 m out and the
+  flat-lit card lacks the mesh's lit top; the speedo needle at rest lies over its "0" label.
 - **Dust:** puffs capped at 40/s a wheel (denser past it); a half-res particle target if dust gets thicker.
 
 ## Cape Peninsula map, 64 km (plan, 2026-10-13)
@@ -475,8 +486,8 @@ Gaps:
   Lessons: alpha-card overdraw, not triangles, is High's GPU cost (scrub's 46-card mesh to 200 m on
   High cost 2 ms; mesh only above 30 px fixed it); far: true on a dense small kind made scenery CPU
   spike 25-40 ms (every far-ring instance visited a frame), so scrub/restio are near-ring only.
-  Open: the impostor shader lights brighter than the card meshes (scrub/protea atlases darkened 25% to
-  match); the scrub's colours are the protea scan's, an erica/Leucadendron would vary it.
+  Open: ~~the impostor shader lights brighter than the card meshes~~ (scrub/protea atlases darkened 25% to
+  match; the clump lighting of 2026-10-14 matches the meshes both ways with them as they are); the scrub's colours are the protea scan's, an erica/Leucadendron would vary it.
 
 ## Overlanding (direction, 2026-10-13)
 
@@ -778,9 +789,12 @@ constant, uniform exponential fog. In order of payoff:
    GPU (cape N2 12:30, 1080p): Low 4.7 -> 4.6 ms, Medium 9.8 -> 10.1, High 19.6 -> 20.1; no new hitches
    (40 s drive: the one spike is the old scenery cell stream).
    Gaps: TAA/upscaling (second half). The sunset is a softer orange than the old clipped yellow-white
-   band; the Cape's haze 5 reads paler now that the sky shows at its real brightness. Far shrub LODs
-   (ShrubFar / impostors 30-150 m) read near-black since graphics 1-2 (the sky-lit ambient), not fixed
-   here. Bright textures (Sani's sand) sit in the curve's shoulder, ~5 % darker than before. The title's
+   band; the Cape's haze 5 reads paler now that the sky shows at its real brightness. ~~Far shrub LODs
+   (ShrubFar / impostors 30-150 m) read near-black since graphics 1-2 (the sky-lit ambient)~~ (fixed
+   2026-10-14: they were the impostors, lit by one normal leaning towards the eye, which got no sun at all
+   looking towards it, and the sky's real ambient alone is dark; fs_impostor now lights the card as a clump
+   of two-sided leaf cards, like the mesh it stands in for: Flats into the sun, impostors-only vs meshes-only
+   mean 55 -> 80 vs 75 (sRGB), sun behind 98 -> 94 vs 95). Bright textures (Sani's sand) sit in the curve's shoulder, ~5 % darker than before. The title's
    below-horizon band is the horizon's colour, now orange at dusk instead of dark red.
 5. **Terrain materials:** normal maps, height-based blending, macro variation, cliff strata, detail
    beyond the 32 m DEM; wet/dusty states.

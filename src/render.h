@@ -145,8 +145,10 @@ void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Ins
 // density, and up to 8 spheres (x, y, z, radius) the blades lean away from.
 const bgfx::VertexLayout& grassInstanceLayout();
 void renderSetGrass(float season, float fadeStart, float fadeEnd, float density, const float push[8][4]);
-// The instances' positions are relative to corner (map coordinates).
-void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count, const float corner[3]);
+// The instances' positions are relative to corner (map coordinates); morph: vs_grass's morph into the
+// next LOD (start m, 1 / length m, the next LOD's width over this one's, 0).
+void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count, const float corner[3],
+	const float morph[4]);
 
 struct Billboard
 {
