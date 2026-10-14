@@ -11,7 +11,8 @@
 # One Overpass query per map, cached in .cache/roads/<name>.json (gitignored; delete it to fetch again, also
 # after changing "roads"). The projection and the square are tools/import_places.py's.
 #
-# roads.json, positions in the map's metres rounded to 1 m (OSM's own accuracy is a few metres):
+# roads.json, positions in the map's metres to 0.1 m (OSM's own accuracy is a few metres, but whole metres zigzag
+# the short segments of a bend by up to ~10 degrees, which the game's corner rounding would follow):
 #   "nodes": [[x, z], ...]          graph nodes: junctions (shared by 2+ kept ways), dead ends, cuts at the map
 #                                   edge and where the way's attributes change; an edge's a/b index this list
 #   "ways": [[...], ...]            the attribute sets edges share, in the order of "wayFields": ref, name,
@@ -42,7 +43,8 @@ CONTROLS = ("stop", "give_way", "traffic_signals", "mini_roundabout")
 SPEED = {"motorway": 120, "trunk": 120, "primary": 100, "secondary": 100, "tertiary": 80}
 PAVED = {"asphalt", "paved", "concrete", "chipseal", "paving_stones", "sett", "concrete:plates", "cobblestone"}
 GRAVEL = {"gravel", "fine_gravel", "compacted", "unpaved", "pebblestone"}
-TOLERANCE = 3.0  # m, Douglas-Peucker: keeps the switchbacks
+TOLERANCE = 1.0  # m, Douglas-Peucker: the game rounds each corner into an arc, so the points left must describe
+# the bends (at 3 m a curve's chords cut it by up to 3 m, and so did the arcs); 1 m: +50 % points, +40 % file
 MARGIN = 500.0  # m kept past the map's edge
 
 
@@ -187,7 +189,7 @@ def build(elements, lat0, lon0, size, rule):
 	def node(n, x, z):
 		if n not in index:
 			index[n] = len(nodes)
-			nodes.append([round(x), round(z)])
+			nodes.append([round(x, 1), round(z, 1)])
 		return index[n]
 
 	for attrs, run in runs:
@@ -199,7 +201,7 @@ def build(elements, lat0, lon0, size, rule):
 		for i in range(1, len(run)):
 			if uses[run[i][0]] >= 2:
 				line = simplify([(x, z) for _, x, z in run[start:i + 1]], TOLERANCE)
-				flat = [round(c) for p in line[1:-1] for c in p]  # the ends are the nodes
+				flat = [round(c, 1) for p in line[1:-1] for c in p]  # the ends are the nodes
 				for n, _, _ in run[start:i + 1]:
 					edge_of.setdefault(n, len(edges))
 				edges.append([node(*run[start]), node(*run[i]), way_index[key]] + flat)
@@ -208,7 +210,7 @@ def build(elements, lat0, lon0, size, rule):
 	for e in elements:  # the edge each control node lies on
 		if e["type"] == "node" and e["id"] in edge_of:
 			x, z = project(lat0, lon0, e["lat"], e["lon"])
-			controls.append([CONTROLS.index(e["tags"]["highway"]), round(x), round(z), edge_of[e["id"]]])
+			controls.append([CONTROLS.index(e["tags"]["highway"]), round(x, 1), round(z, 1), edge_of[e["id"]]])
 	return nodes, ways, edges, controls
 
 

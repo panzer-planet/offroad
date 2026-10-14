@@ -2,12 +2,15 @@
 #include "../src/proving.h"
 #include "../src/sim.h"
 #include "../src/world.h"
+#include "../src/json.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <vector>
 
 static int s_failures = 0;
@@ -1104,8 +1107,61 @@ int main()
 		};
 		// The N2's 2.5 km straight across the Cape Flats (eastbound carriageway), and Chapman's Peak's longest edge.
 		const int n2 = edgeOf("N2", [](const RoadEdge& e) { return roadLength(e) > 2400.0f && e.xz[0] < -6000.0f; });
-		const int chapman = edgeOf("Chapman's Peak Drive", [](const RoadEdge& e) { return e.xz.size() > 80; });
+		const int chapman = edgeOf("Chapman's Peak Drive", [](const RoadEdge& e) { return roadLength(e) > 2000.0f; });
 		check(n2 >= 0 && chapman >= 0, "roads: the N2 straight and Chapman's Peak found (edge)", float(n2));
+		// Smooth curves (world.cpp smoothRoads): roads.json's corners rounded into arcs at load. No corners left:
+		// no point of any edge sticks out of the chord between its neighbours by more than an arc sampled to
+		// 10 cm does (4 x 10 cm in the arc, a little more where it leaves a straight; OSM's polylines: 27 m),
+		// at a vertex or through an attribute-change node (2 edges: the curve flows on; OSM's: 186 m);
+		// junctions (3+ edges) where they were; nowhere further from OSM's line than a road's half width (the
+		// widest, a 4-lane freeway's, 9.5 m).
+		if (std::ifstream file{OFFROAD_MAP_DIR "cape/roads.json"}) {
+			std::stringstream text;
+			text << file.rdbuf();
+			const Json osm = Json::parse(text.str());
+			std::vector<int> degree(r.nodes.size() / 2, 0);
+			for (const RoadEdge& edge : r.edges)
+				++degree[size_t(edge.a)], ++degree[size_t(edge.b)];
+			auto corner = [](const float* a, const float* p, const float* b) { // m p is off the chord a-b; 0 at a U-turn (left as drawn)
+				const float dx = b[0] - a[0], dz = b[1] - a[1];
+				if ((p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1]) < -0.99f * std::hypot(p[0] - a[0], p[1] - a[1]) * std::hypot(b[0] - p[0], b[1] - p[1]))
+					return 0.0f;
+				return std::abs(dx * (p[1] - a[1]) - dz * (p[0] - a[0])) / std::max(std::hypot(dx, dz), 1e-3f);
+			};
+			float off = 0.0f, sharp = 0.0f, seam = 0.0f;
+			int moved = 0;
+			std::vector<std::vector<float>> beside(degree.size()); // per node, the point next to it on each of its edges
+			for (size_t k = 0; k < r.edges.size() && osm["edges"].items.size() == r.edges.size(); ++k) {
+				const RoadEdge& e = r.edges[k];
+				const Json& o = osm["edges"][k];
+				std::vector<float> line{osm["nodes"][e.a][0].num(), osm["nodes"][e.a][1].num()};
+				for (size_t i = 3; i < o.items.size(); ++i)
+					line.push_back(o[i].num());
+				line.insert(line.end(), {osm["nodes"][e.b][0].num(), osm["nodes"][e.b][1].num()});
+				for (size_t i = 0; i + 1 < e.xz.size(); i += 2) {
+					float d2 = FLT_MAX;
+					for (size_t j = 0; j + 3 < line.size(); j += 2) {
+						const float dx = line[j + 2] - line[j], dz = line[j + 3] - line[j + 1], px = e.xz[i] - line[j], pz = e.xz[i + 1] - line[j + 1];
+						const float t = std::clamp((px * dx + pz * dz) / std::max(dx * dx + dz * dz, 1e-6f), 0.0f, 1.0f);
+						d2 = std::min(d2, (px - t * dx) * (px - t * dx) + (pz - t * dz) * (pz - t * dz));
+					}
+					off = std::max(off, std::sqrt(d2));
+				}
+				for (const int end : {e.a, e.b})
+					moved += degree[size_t(end)] != 2 && (r.nodes[2 * size_t(end)] != osm["nodes"][end][0].num() || r.nodes[2 * size_t(end) + 1] != osm["nodes"][end][1].num());
+				for (size_t i = 2; i + 3 < e.xz.size(); i += 2)
+					sharp = std::max(sharp, corner(&e.xz[i - 2], &e.xz[i], &e.xz[i + 2]));
+				beside[size_t(e.a)].insert(beside[size_t(e.a)].end(), {e.xz[2], e.xz[3]});
+				beside[size_t(e.b)].insert(beside[size_t(e.b)].end(), {e.xz[e.xz.size() - 4], e.xz[e.xz.size() - 3]});
+			}
+			for (size_t n = 0; n < degree.size(); ++n)
+				if (degree[n] == 2)
+					seam = std::max(seam, corner(&beside[n][0], &r.nodes[2 * n], &beside[n][2]));
+			check(sharp < 0.5f, "roads: smooth, worst corner off its neighbours' chord (m)", sharp);
+			check(seam < 0.5f, "  ...through an attribute-change node (m)", seam);
+			check(moved == 0, "  ...junctions stay put (moved)", float(moved));
+			check(off < 9.6f, "  ...worst distance from OSM's line (m)", off);
+		}
 		if (n2 >= 0 && chapman >= 0) {
 			const RoadEdge& e = r.edges[size_t(n2)];
 			// Across the lanes (2 x 3.5 m each side of the centre) every 50 m: flat within a few cm.
@@ -1195,10 +1251,13 @@ int main()
 				const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / 200000.0;
 				return sum != 0.0f ? float(ns) : 0.0f;
 			};
-			const float onRoad = bench(roadAt(e, 600.0f).x, roadAt(e, 600.0f).z, e.xz[2] - e.xz[0], e.xz[3] - e.xz[1]);
+			const RoadAt b = roadAt(e, 600.0f); // and on along its line for 22 km, across the Flats (as first measured)
+			const float onRoad = bench(b.x, b.z, 2250.0f * b.dx, 2250.0f * b.dz);
 			const float offRoad = bench(18000.0f, -25000.0f, 50.0f, 30.0f); // the Cape Point reserve
-			std::printf("     worldHeight %.0f ns on the N2, %.0f ns off the roads; a 65 x 65 physics tile %.2f / %.2f ms\n", onRoad, offRoad,
-				onRoad * 4225e-6f, offRoad * 4225e-6f);
+			const RoadAt bend = roadAt(r.edges[size_t(chapman)], 1500.0f); // 64 m across a bend on Chapman's Peak (smooth curves: dense arcs)
+			const float onBend = bench(bend.x - 32.0f, bend.z, 6.4f, 0.0f);
+			std::printf("     worldHeight %.0f ns on the N2, %.0f across Chapman's Peak, %.0f ns off the roads; a 65 x 65 physics tile %.2f / %.2f ms\n",
+				onRoad, onBend, offRoad, onRoad * 4225e-6f, offRoad * 4225e-6f);
 			check(onRoad < 1500.0f && offRoad < 1000.0f, "roads: worldHeight on a road (ns, loose bound)", onRoad);
 
 			// A Defender down the N2 at 100 km/h for 20 s: on its lane, the body riding smoothly.
@@ -1220,7 +1279,7 @@ int main()
 		const Roads& r = worldRoads();
 		int pass = -1;
 		for (size_t i = 0; i < r.edges.size(); ++i)
-			if (r.ways[size_t(r.edges[i].way)].name == "Sani Pass" && r.edges[i].xz.size() > 200)
+			if (r.ways[size_t(r.edges[i].way)].name == "Sani Pass" && roadLength(r.edges[i]) > 5000.0f)
 				pass = int(i);
 		check(pass >= 0, "roads: Sani Pass's switchbacks found (edge)", float(pass));
 		if (pass >= 0) {
