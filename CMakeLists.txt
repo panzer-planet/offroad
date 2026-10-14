@@ -94,7 +94,8 @@ target_compile_definitions(offroad PRIVATE OFFROAD_VEHICLE_DIR="${CMAKE_SOURCE_D
   OFFROAD_TEXTURE_DIR="${CMAKE_SOURCE_DIR}/assets/textures/"
   OFFROAD_SCENERY_DIR="${CMAKE_SOURCE_DIR}/assets/models/foliage/"
   OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
-  OFFROAD_BIOME_FILE="${CMAKE_SOURCE_DIR}/assets/scenery/biome.json")
+  OFFROAD_BIOME_FILE="${CMAKE_SOURCE_DIR}/assets/scenery/biome.json"
+  OFFROAD_CLOUD_CACHE="${CMAKE_SOURCE_DIR}/.cache/clouds.bin")
 target_link_libraries(offroad PRIVATE bgfx bimg_decode bimg bx glfw Jolt imgui)
 
 add_executable(vehicle_test tests/vehicle_test.cpp src/proving.cpp src/sim.cpp src/world.cpp)
@@ -108,7 +109,7 @@ add_executable(scenery_test tests/scenery_test.cpp src/scenery.cpp src/course.cp
 target_include_directories(scenery_test PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
   ${bgfx_SOURCE_DIR}/bgfx/3rdparty)
 target_compile_definitions(scenery_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
-  OFFROAD_BIOME_FILE="${CMAKE_SOURCE_DIR}/assets/scenery/biome.json")
+  OFFROAD_BIOME_FILE="${CMAKE_SOURCE_DIR}/assets/scenery/biome.json" OFFROAD_CLOUD_CACHE="${CMAKE_SOURCE_DIR}/.cache/clouds.bin")
 target_link_libraries(scenery_test PRIVATE bgfx bimg_decode bimg bx Jolt imgui)
 add_dependencies(scenery_test offroad) # the generated shader headers
 

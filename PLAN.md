@@ -932,8 +932,10 @@ constant, uniform exponential fog. In order of payoff:
    thickness = (map - 1 + c) / c): R the flat layer's Worley cells ~2 km apart plus value-noise clusters,
    G the volumetric clouds' puffs of three sizes (1.4 km to 300 m) summed and crowded by a few km of
    Perlin noise, B how tall they grow; and a 128^3 RGBA noise (Nubis's base shape, Perlin-Worley worn by
-   finer Worley, then Worley at three sizes), both generated off the main thread at start (~0.6 s on
-   every core, no clouds until they're up; load time unchanged). They drift on one wind
+   finer Worley, then Worley at three sizes), both generated off the main thread the first time (~0.6 s on
+   every core) and cached in `.cache/clouds.bin` (9 MB: a header with sky.cpp kCloudVersion, bumped with
+   the generator, and the sizes; written to a temp file and renamed), read in ~5 ms before the first frame
+   after that; sky_test checks the round trip and that a stale or short file is refused. They drift on one wind
    (the south-easter, ~10 m/s to the north-west, real clock); the noise also evolves slowly. One pass
    (fs_clouds, view kCloudView after the atmosphere tables) into a float target fs_sky lays over the sky,
    sun, moon and stars: **High** marches the layer (1.5 km thick from map.json "cloudBase", default 1500 m

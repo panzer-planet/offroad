@@ -8,6 +8,8 @@
 #include <cmath>
 #include <utility>
 #include <cstdio>
+#include <filesystem>
+#include <vector>
 #include <ctime>
 #include <initializer_list>
 
@@ -211,6 +213,35 @@ int main()
 		const float share = float(covered) / float(samples);
 		check(std::abs(share - 0.35f) < 0.05f, "clouds: coverage 0.35 covers ~35 % of the sky (share)", share);
 		check(cloudShadow(thickest) < 0.2f && cloudShadow(0.0f) == 1.0f, "clouds: their shadow darkens the ground under them", cloudShadow(thickest));
+	}
+	// The clouds' cache: the maps back byte for byte; a file from another version of the generator, or cut
+	// short by a crash, isn't read (and leaves what it was reading into alone).
+	{
+		const char* path = "sky_test_clouds.bin";
+		std::vector<unsigned char> weather, noise;
+		const bool wrote = cloudCacheWrite(path, cloudWeather(), cloudNoise());
+		check(wrote && cloudCacheRead(path, weather, noise) && weather == cloudWeather() && noise == cloudNoise(),
+			"clouds: cache round trip gives the same maps", float(weather.size() + noise.size()));
+		std::vector<char> bytes;
+		if (FILE* f = std::fopen(path, "rb")) {
+			bytes.resize(size_t(std::filesystem::file_size(path)));
+			bytes.resize(std::fread(bytes.data(), 1, bytes.size(), f));
+			std::fclose(f);
+		}
+		auto rewrite = [&](size_t size, bool stale) {
+			std::vector<char> b(bytes.begin(), bytes.begin() + std::min(size, bytes.size()));
+			if (stale)
+				b[8] ^= 1; // the version, after the magic
+			FILE* f = std::fopen(path, "wb");
+			std::fwrite(b.data(), 1, b.size(), f);
+			std::fclose(f);
+			std::vector<unsigned char> w{1}, n{2};
+			return !cloudCacheRead(path, w, n) && w.size() == 1 && n.size() == 1;
+		};
+		check(rewrite(bytes.size(), true), "clouds: a stale cache (another version) is rejected", 0.0f);
+		check(rewrite(bytes.size() - 1, false) && rewrite(20, false) && rewrite(0, false), "clouds: a truncated cache is rejected", 0.0f);
+		std::remove(path);
+		check(!cloudCacheRead(path, weather, noise), "clouds: no cache, nothing read", 0.0f);
 	}
 	std::printf("%d failure(s)\n", s_failures);
 	return s_failures ? 1 : 0;

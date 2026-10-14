@@ -292,7 +292,7 @@ static float s_tablesFor[2][4];     // the u_atmos they were last drawn with (ze
 static int s_cloudMode = 1;
 static float s_clouds[3][4];
 static bgfx::UniformHandle s_cloudsUniform, s_cloudRayUniform, s_cloudSamplers[4]; // s_weather, s_cloudNoise, s_cloudMap, s_cloudHistory
-static std::future<void> s_cloudMaps; // generated off the main thread (~0.8 s); no clouds until they're up
+static std::future<void> s_cloudMaps; // with no cache, generated off the main thread (~0.6 s); no clouds until they're up
 static bgfx::TextureHandle s_weather = BGFX_INVALID_HANDLE, s_cloudNoise = BGFX_INVALID_HANDLE, s_cloudTex[2];
 static bgfx::FrameBufferHandle s_cloudFb[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 static uint16_t s_cloudSize[2]; // the targets' size; 0 to remake them
@@ -366,6 +366,14 @@ static Callback s_callback;
 void renderScreenshot(const char* path)
 {
 	bgfx::requestScreenShot(BGFX_INVALID_HANDLE, path);
+}
+
+static void uploadClouds(const std::vector<unsigned char>& weather, const std::vector<unsigned char>& noise)
+{
+	s_weather = bgfx::createTexture2D(kCloudWeatherSize, kCloudWeatherSize, false, 1, bgfx::TextureFormat::RGBA8, 0,
+		bgfx::copy(weather.data(), uint32_t(weather.size())));
+	s_cloudNoise = bgfx::createTexture3D(kCloudNoiseSize, kCloudNoiseSize, kCloudNoiseSize, false, bgfx::TextureFormat::RGBA8, 0,
+		bgfx::copy(noise.data(), uint32_t(noise.size())));
 }
 
 // The cascades' depth maps and the scene's float target (HDR colour + depth, multisampled; Metal
@@ -538,10 +546,15 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	static const char* const kCloudNames[4] = {"s_weather", "s_cloudNoise", "s_cloudMap", "s_cloudHistory"};
 	for (int i = 0; i < 4; ++i)
 		s_cloudSamplers[i] = bgfx::createUniform(kCloudNames[i], bgfx::UniformType::Sampler);
-	s_cloudMaps = std::async(std::launch::async, [] {
-		cloudWeather();
-		cloudNoise();
-	});
+	// The clouds' maps from the cache (~5 ms), so they're up from the first frame; the first time, generated
+	// beside everything else and cached for the next.
+	if (std::vector<unsigned char> weather, noise; cloudCacheRead(OFFROAD_CLOUD_CACHE, weather, noise))
+		uploadClouds(weather, noise);
+	else
+		s_cloudMaps = std::async(std::launch::async, [] {
+			if (!cloudCacheWrite(OFFROAD_CLOUD_CACHE, cloudWeather(), cloudNoise()))
+				std::fprintf(stderr, "can't write %s\n", OFFROAD_CLOUD_CACHE);
+		});
 	createTargets();
 	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 10);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
@@ -956,14 +969,8 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 
 	// Clouds: the weather map drifting on the wind (the Cape's summer south-easter, ~10 m/s towards the
 	// north-west), placed relative to the origin. ponytail: one wind on every map, on the real clock.
-	if (!bgfx::isValid(s_weather) && s_cloudMaps.valid() && s_cloudMaps.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-		const std::vector<unsigned char>& weather = cloudWeather();
-		s_weather = bgfx::createTexture2D(kCloudWeatherSize, kCloudWeatherSize, false, 1, bgfx::TextureFormat::RGBA8, 0,
-			bgfx::copy(weather.data(), uint32_t(weather.size())));
-		const std::vector<unsigned char>& noise = cloudNoise();
-		s_cloudNoise = bgfx::createTexture3D(kCloudNoiseSize, kCloudNoiseSize, kCloudNoiseSize, false, bgfx::TextureFormat::RGBA8, 0,
-			bgfx::copy(noise.data(), uint32_t(noise.size())));
-	}
+	if (!bgfx::isValid(s_weather) && s_cloudMaps.valid() && s_cloudMaps.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+		uploadClouds(cloudWeather(), cloudNoise());
 	const int cloudMode = bgfx::isValid(s_weather) ? s_cloudMode : 0;
 	{
 		constexpr double kWind[2] = {7.0, 7.0}; // m/s, +x west, +z north

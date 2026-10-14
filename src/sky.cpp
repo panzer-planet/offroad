@@ -3,13 +3,17 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <filesystem>
 #include <future>
+#include <string>
 #include <thread>
 #include <utility>
 
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <unistd.h>
 
 static constexpr double kDeg = 3.14159265358979323846 / 180.0;
 
@@ -524,7 +528,10 @@ void skyLighting(const SkyBodies& b, float altitude, Lighting& l)
 	l.exposure *= std::max(kMiddayShown * std::pow(key * l.exposure / 1.3f, 0.75f), 0.25f + 2.25f * smoothstep(-10.0f, -16.0f, e));
 }
 
-// Clouds' maps: tiling noise from hashed lattices (period cells across), all in 0..1.
+// Clouds' maps: tiling noise from hashed lattices (period cells across), all in 0..1. They're cached
+// (cloudCacheRead): bump this whenever anything below changes what cloudWeather or cloudNoise make, or the
+// game keeps showing the old clouds from .cache/clouds.bin.
+constexpr uint32_t kCloudVersion = 1;
 static float hash01(uint32_t x, uint32_t y, uint32_t z, uint32_t seed)
 {
 	uint32_t h = x * 0x8da6b343u ^ y * 0xd8163841u ^ z * 0xcb1ab31fu ^ seed * 0x165667b1u;
@@ -664,6 +671,54 @@ const std::vector<unsigned char>& cloudNoise()
 	for (std::future<void>& w : work)
 		w.get();
 	return noise;
+}
+
+namespace {
+struct CloudHeader
+{
+	char magic[8] = {'O', 'F', 'F', 'C', 'L', 'O', 'U', 'D'};
+	uint32_t version = kCloudVersion, weatherSize = kCloudWeatherSize, noiseSize = kCloudNoiseSize, pad = 0;
+};
+constexpr size_t kWeatherBytes = size_t(kCloudWeatherSize) * kCloudWeatherSize * 4;
+constexpr size_t kNoiseBytes = size_t(kCloudNoiseSize) * kCloudNoiseSize * kCloudNoiseSize * 4;
+} // namespace
+
+bool cloudCacheRead(const char* path, std::vector<unsigned char>& weather, std::vector<unsigned char>& noise)
+{
+	FILE* f = std::fopen(path, "rb");
+	if (!f)
+		return false;
+	const CloudHeader want;
+	CloudHeader got;
+	std::vector<unsigned char> w(kWeatherBytes), n(kNoiseBytes);
+	const bool ok = std::fread(&got, sizeof(got), 1, f) == 1 && std::memcmp(&got, &want, sizeof(got)) == 0
+		&& std::fread(w.data(), 1, w.size(), f) == w.size() && std::fread(n.data(), 1, n.size(), f) == n.size() && std::fgetc(f) == EOF;
+	std::fclose(f);
+	if (ok) {
+		weather = std::move(w);
+		noise = std::move(n);
+	}
+	return ok;
+}
+
+bool cloudCacheWrite(const char* path, const std::vector<unsigned char>& weather, const std::vector<unsigned char>& noise)
+{
+	if (weather.size() != kWeatherBytes || noise.size() != kNoiseBytes)
+		return false;
+	std::error_code ignored;
+	std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ignored);
+	const std::string temp = std::string(path) + "." + std::to_string(getpid()); // two games starting at once don't share one
+	FILE* f = std::fopen(temp.c_str(), "wb");
+	if (!f)
+		return false;
+	const CloudHeader header;
+	bool ok = std::fwrite(&header, sizeof(header), 1, f) == 1 && std::fwrite(weather.data(), 1, weather.size(), f) == weather.size()
+		&& std::fwrite(noise.data(), 1, noise.size(), f) == noise.size();
+	ok = std::fclose(f) == 0 && ok;
+	ok = ok && std::rename(temp.c_str(), path) == 0;
+	if (!ok)
+		std::remove(temp.c_str());
+	return ok;
 }
 
 float cloudThickness(float x, float z, float coverage, bool volumetric)

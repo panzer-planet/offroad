@@ -46,11 +46,16 @@ void skyLighting(const SkyBodies& bodies, float altitude, Lighting& out);
 // m, its values spread evenly over 0..1 so coverage c covers that share of the sky (cloudThickness; R the
 // flat layer's cells, G the volumetric clouds', B how tall those grow), and a tiling 3D noise the
 // volumetric clouds build and erode their cells with (RGBA: Perlin-Worley, then Worley at 2x, 4x and 8x).
-// Generated once at start, off the main thread; uploaded by the renderer; lighting.sh reads the same maps.
+// Read from the cache at start, or generated off the main thread the first time (~0.6 s, longer on a busy
+// machine) and cached; uploaded by the renderer; lighting.sh reads the same maps.
 constexpr int kCloudWeatherSize = 512, kCloudNoiseSize = 128;
 constexpr float kCloudWeatherSpan = 32768.0f; // m
 const std::vector<unsigned char>& cloudWeather(); // RGBA8, row by row
 const std::vector<unsigned char>& cloudNoise();   // RGBA8, slice by slice
+// The two maps in a file (.cache/clouds.bin): false, and nothing read, if it's missing, short or from another
+// version of the generator; written beside it and renamed over it, so a crash never leaves half a file.
+bool cloudCacheRead(const char* path, std::vector<unsigned char>& weather, std::vector<unsigned char>& noise);
+bool cloudCacheWrite(const char* path, const std::vector<unsigned char>& weather, const std::vector<unsigned char>& noise);
 // The cloud layer's thickness (0 clear .. 1 a tall cell) at weather map position (x, z) m for a coverage
 // (0..1), the flat layer's or the volumetric clouds', and the share of the sun's light its shadow lets
 // through: lighting.sh cloudThickness, cloudShadow.
