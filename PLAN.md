@@ -387,8 +387,11 @@ the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine b
   their blades, every 2nd / 4th of LOD 0's, and vs_grass morphs each clump into the next over the 4 / 8 m
   before the switch, dropped blades thinning to nothing and the rest widening; no extra draws); grass
   shadows on High.
-- **Night:** headlight shadow map; eye adaptation from the image, not the sky model; far boulders glow
-  white at night (probably the same 8x lamps as the fynbos, fixed 2026-10-13; recheck).
+- **Night:** headlight shadow map; eye adaptation from the image, not the sky model; ~~far boulders glow
+  white at night~~ (rechecked 2026-10-14: still there on Sani's main beam. Not the boulders: the ground
+  round them went dark, the retroreflection fading out over 0.03 rad of grazing, i.e. everything past
+  ~30 m of flat ground, exactly where the main beam reaches, while a boulder facing the lamps took it in
+  full. Faded over 0.003 rad now; boulders sit ~2x the ground beside them, as facing vs retro should).
 - **Title and loading:** terrain behind the title screen; ~~the loading bar sits at 0 through the ~4 s
   synchronous part of loading~~ (done 2026-10-13: it steps to 65 % between the pieces; sceneryInit is
   still one ~1.6 s step on the cape).
