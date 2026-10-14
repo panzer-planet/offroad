@@ -580,9 +580,13 @@ int main(int argc, char** argv)
 			throttle += uiMapOpen() ? 0.0f : 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f)
 				- 0.5f * (pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f);
 			const float stick = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
-			// Past a 10 % dead zone, squared for fine control about the centre.
+			// Past a 10 % dead zone, cubed for fine control about the centre. The stick's full throw narrows
+			// with speed (half the lock at 50 km/h, a fifth from 100), as hands do on a real wheel: full lock
+			// at speed is far past what the tyres can use, so on a pad every correction overshot.
+			// ponytail: one curve for every vehicle; per-vehicle steering ratio if they need different feel.
 			const float s = std::max(std::abs(stick) - 0.1f, 0.0f) / 0.9f;
-			padTarget = std::copysign(s * s, stick);
+			const float kmh = std::abs(simStatus().speedKmh) / 50.0f;
+			padTarget = std::copysign(s * s * s, stick) * std::max(1.0f / (1.0f + kmh * kmh), 0.2f);
 			handBrakeKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_A] != 0;
 			engineKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_B] != 0;
 			lowKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_Y] != 0;
