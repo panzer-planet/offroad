@@ -20,6 +20,7 @@
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -131,6 +132,10 @@ struct Tile
 static std::unordered_map<uint64_t, std::unique_ptr<Tile>> s_tiles;
 static int s_lookTx = INT_MIN, s_lookTz; // tile under the look-ahead point at the last ring update
 static int s_tileStalls; // times the main thread had to build a tile itself
+// One hull per point set (a scenery kind's model), scaled per boulder: building the hull was ~2-3 ms a
+// boulder, the frame spikes when the near ring's colliders streamed in. ponytail: keyed by the points'
+// address, so the caller keeps them alive and unchanged until simShutdown (models live as long).
+static std::unordered_map<const float*, RefConst<Shape>> s_hulls;
 
 static uint64_t tileKey(int tx, int tz)
 {
@@ -875,6 +880,7 @@ void simShutdown()
 	worldPoolDrain(); // tiles still being built would be freed under the pool's feet
 	s_tiles.clear();
 	s_lookTx = INT_MIN;
+	s_hulls.clear();
 	s_physics.reset();
 	s_objectVsBroadPhaseFilter.reset();
 	s_objectLayerFilter.reset();
@@ -1113,15 +1119,20 @@ void simOverrideSurface(int surface)
 	s_surfaceOverride = surface;
 }
 
+static uint32_t addStatic(const Shape* shape, RVec3Arg position, QuatArg rotation, Surface surface = kRock)
+{
+	BodyCreationSettings body(shape, position, rotation, EMotionType::Static, Layers::kStatic);
+	body.mFriction = kSurfaces[surface].mu;
+	body.mUserData = uint64(surface) + 1; // the tyre model's surface (tyreForces)
+	return s_physics->GetBodyInterface().CreateAndAddBody(body, EActivation::DontActivate).GetIndexAndSequenceNumber();
+}
+
 static uint32_t addStatic(const ShapeSettings& settings, RVec3Arg position, QuatArg rotation, Surface surface = kRock)
 {
 	const ShapeSettings::ShapeResult shape = settings.Create();
 	if (shape.HasError())
 		return BodyID().GetIndexAndSequenceNumber();
-	BodyCreationSettings body(shape.Get(), position, rotation, EMotionType::Static, Layers::kStatic);
-	body.mFriction = kSurfaces[surface].mu;
-	body.mUserData = uint64(surface) + 1; // the tyre model's surface (tyreForces)
-	return s_physics->GetBodyInterface().CreateAndAddBody(body, EActivation::DontActivate).GetIndexAndSequenceNumber();
+	return addStatic(shape.Get(), position, rotation, surface);
 }
 
 uint32_t simAddTrunk(float x, float z, float radius, float height)
@@ -1132,11 +1143,18 @@ uint32_t simAddTrunk(float x, float z, float radius, float height)
 
 uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count)
 {
-	Array<Vec3> hull;
-	hull.reserve(size_t(count));
-	for (int i = 0; i < count; ++i)
-		hull.push_back(scale * Vec3(points[3 * i], points[3 * i + 1], points[3 * i + 2]));
-	return addStatic(ConvexHullShapeSettings(hull), RVec3(x, simTerrainHeight(x, z) - sink, z),
+	RefConst<Shape>& hull = s_hulls[points];
+	if (!hull) {
+		Array<Vec3> verts;
+		verts.reserve(size_t(count));
+		for (int i = 0; i < count; ++i)
+			verts.push_back(Vec3(points[3 * i], points[3 * i + 1], points[3 * i + 2]));
+		const ShapeSettings::ShapeResult shape = ConvexHullShapeSettings(verts).Create();
+		if (shape.HasError())
+			return BodyID().GetIndexAndSequenceNumber();
+		hull = shape.Get();
+	}
+	return addStatic(new ScaledShape(hull, Vec3::sReplicate(scale)), RVec3(x, simTerrainHeight(x, z) - sink, z),
 		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
 }
 
