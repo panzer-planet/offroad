@@ -535,12 +535,13 @@ static void dashboard(float t, bool autopilot, int headlights)
 	const float cut = simParams().cutRpm;
 	gauge(dl, ImVec2(origin.x + 100.0f, origin.y + 100.0f), r, st.rpm, std::ceil((cut + 500.0f) / 1000.0f) * 1000.0f,
 		1000.0f, 4, cut, 1000.0f, "x1000 r/min", text);
-	std::snprintf(text, sizeof(text), "%3.0f km/h", std::abs(st.speedKmh));
+	std::snprintf(text, sizeof(text), "%.0f km/h", std::abs(st.speedKmh)); // no padding: centred, it ran into the 160
 	const ImVec2 speedo(origin.x + size.x - 100.0f, origin.y + 100.0f);
 	gauge(dl, speedo, r, std::abs(st.speedKmh), 160.0f, 20.0f, 2, 1e9f, 1.0f, "km/h", text);
-	// Fuel: a small E-1/2-F bar in the speedo's open bottom, its lamp under it from 10 %.
+	// Fuel: a small E-1/2-F bar in the speedo's open bottom, its lamp under it from 10 %. Narrow and low
+	// enough that the E clears the needle at rest (it runs down-left to 0.86 r).
 	{
-		const float level = st.fuel / simParams().fuelTank, w = 0.3f * r, y = speedo.y + 0.62f * r;
+		const float level = st.fuel / simParams().fuelTank, w = 0.22f * r, y = speedo.y + 0.66f * r;
 		const bool low = level < 0.1f;
 		const ImU32 grey = IM_COL32(150, 155, 165, 255);
 		dl->AddRectFilled(ImVec2(speedo.x - w, y), ImVec2(speedo.x + w, y + 5.0f), IM_COL32(38, 40, 46, 255));
