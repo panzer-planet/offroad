@@ -74,7 +74,7 @@ bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc s
 # ponytail: assumes spirv is the first profile bgfx_compile_shaders emits (true on macOS).
 foreach(SHADER fs_lit fs_tex fs_sky fs_terrain fs_foliage fs_impostor fs_dust fs_grass vs_grass vs_foliage fs_water fs_skyview fs_aerial fs_clouds fs_aofilter)
   add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/lighting.sh
-    ${CMAKE_SOURCE_DIR}/shaders/grass.sh ${CMAKE_SOURCE_DIR}/shaders/wind.sh ${CMAKE_SOURCE_DIR}/shaders/atmosphere.sh ${CMAKE_SOURCE_DIR}/shaders/clouds.sh ${CMAKE_SOURCE_DIR}/shaders/ao.sh)
+    ${CMAKE_SOURCE_DIR}/shaders/grass.sh ${CMAKE_SOURCE_DIR}/shaders/wind.sh ${CMAKE_SOURCE_DIR}/shaders/atmosphere.sh ${CMAKE_SOURCE_DIR}/shaders/clouds.sh ${CMAKE_SOURCE_DIR}/shaders/ao.sh ${CMAKE_SOURCE_DIR}/shaders/sea.sh)
 endforeach()
 
 add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp
@@ -83,7 +83,7 @@ add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/course.c
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/vs_sky.sc shaders/fs_sky.sc
   shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/vs_foliage.sc shaders/fs_foliage.sc shaders/vs_shadow_inst.sc
   shaders/vs_impostor.sc shaders/fs_impostor.sc shaders/vs_grass.sc shaders/fs_grass.sc shaders/fs_tonemap.sc shaders/fs_bloom.sc shaders/vs_water.sc shaders/fs_water.sc shaders/fs_skyview.sc shaders/fs_aerial.sc shaders/fs_clouds.sc shaders/fs_taa.sc shaders/fs_aodepth.sc shaders/fs_ao.sc shaders/fs_aofilter.sc shaders/lighting.sh
-  shaders/ao.sh shaders/grass.sh shaders/wind.sh shaders/atmosphere.sh shaders/clouds.sh)
+  shaders/ao.sh shaders/grass.sh shaders/wind.sh shaders/atmosphere.sh shaders/clouds.sh shaders/sea.sh)
 # Prebuilt imgui shaders from the bgfx examples, so we don't compile our own.
 target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
   ${bgfx_SOURCE_DIR}/bgfx/3rdparty ${miniaudio_SOURCE_DIR})

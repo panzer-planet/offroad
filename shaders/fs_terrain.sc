@@ -3,6 +3,7 @@ $input v_normal, v_worldPos, v_color0, v_color1, v_texcoord0, v_road
 #include <bgfx_shader.sh>
 #include "lighting.sh"
 #include "grass.sh"
+#include "sea.sh"
 
 // Poly Haven ground textures (CC0), one per surface; see CREDITS.md. Stage 7 is the shadow map.
 SAMPLER2D(s_grass, 0);
@@ -238,21 +239,35 @@ void main()
 	float vary = mix(0.8 + 0.4 * patches, 0.9 + 0.2 * patches, roadMask);
 	albedo *= vary * vary;
 
-	// The shore: wet sand darker for a metre above the water, the swash's foam line rising and falling
-	// on it, and the seabed fading into the sea's colour with depth (the water drawn over it is
-	// partly see-through, fs_water).
-	if (u_sea.y > 0.0) {
-		float depth = u_sea.x - mapPos.y;
-		float swash = 0.04 * sin(u_sea.w * 0.7 + dot(xz, vec2(0.031, 0.047))) + 0.02 * sin(u_sea.w * 1.9 + xz.x * 0.11);
-		albedo *= mix(0.27, 1.0, smoothstep(-0.1, -1.0, depth - swash));
-		float foam = smoothstep(0.07, 0.0, abs(depth - swash)) * smoothstep(0.3, 0.8, valueNoise(xz * vec2(0.6, 2.3) + u_sea.w * 0.3));
-		albedo = mix(albedo, vec3(0.7, 0.75, 0.75), foam * step(-0.06, depth)); // at the water's edge, not up the dry sand
-		if (depth > 0.0)
+	// The shore (sea.sh): wet sand darker up to the swash's highest, the swash's sheet of water running up it
+	// and draining back, its foam at the front. Without the scene's copies (MSAA: the water drawn over it is
+	// partly see-through, fs_water) the seabed fades into the sea's colour with depth and carries the surf;
+	// with them (u_sea.y 2) the water does both.
+	float sheet = 0.0;
+	float depth = u_sea.x - mapPos.y;
+	if (u_sea.y > 0.0 && depth > -0.6) {
+		albedo *= mix(0.3, 1.0, smoothstep(0.2, 0.6, -depth));
+		if (depth < 0.05) { // the swash's reach (under 0.4 m) and the water's edge
+			float reach = swashReach(xz, u_sea.w);
+			sheet = smoothstep(reach + 0.01, reach - 0.02, -depth);
+			albedo *= 1.0 - 0.25 * sheet;
+			float lace = seaLace(xz * 0.6 + 1.5 * seaLace(xz * 0.07));
+			float bubbles = seaLace(xz * 1.7 + 4.0 * lace);
+			float front = smoothstep(0.025, 0.0, abs(-depth - reach)) * smoothstep(0.02, 0.1, reach) * smoothstep(0.4, 0.5, bubbles);
+			albedo = mix(albedo, vec3(0.7, 0.75, 0.75), max(front, 0.7 * sheet * smoothstep(0.62, 0.68, bubbles)));
+		}
+		if (depth > 0.0 && u_sea.y < 1.5) {
+			albedo = mix(albedo, vec3(0.7, 0.75, 0.75), surfFoam(xz, depth, u_sea.w));
 			albedo = mix(albedo * vec3(0.33, 0.7, 0.61), vec3(0.0001, 0.0014, 0.002), 1.0 - exp(-depth * 0.3));
+		}
 	}
-
 	// Road paint is retroreflective (glass beads): it sends the headlights back towards them.
 	vec3 color = shade(albedo, n, v_worldPos, kGroundRetro, sky);
+	if (sheet > 0.0) {
+		// The swash's sheet mirrors the sky. ponytail: no air in front of it (it's only seen near).
+		vec3 v = normalize(mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz - v_worldPos);
+		color += sheet * (0.02 + 0.98 * pow(1.0 - max(v.y, 0.0), 5.0)) * skyColor(reflect(-v, vec3(0.0, 1.0, 0.0)));
+	}
 	if (marks.x + marks.y > 0.0)
 		color += (kWhitePaint * marks.x + kYellowPaint * marks.y) * headlights(vec3(0.0, 1.0, 0.0), v_worldPos, kGroundRetro) * 2.0;
 	gl_FragColor = vec4(color, 1.0);
