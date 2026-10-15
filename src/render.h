@@ -194,4 +194,4 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 // (the far town's boxes): its vertex alpha is a material instead (fs_lit: lit window, corrugated iron, plaster),
 // and the two cross-fade, dithered, over the 500 m before fadeEnd.
 void meshDraw(const Mesh& mesh, const float model[16], float opacity = 1.0f, float glow = 0.0f, int shadowMask = kShadowNear,
-	int building = 0, float fadeEnd = 0.0f);
+	int building = 0, float fadeEnd = 0.0f, uint32_t indices = UINT32_MAX); // indices: the first n only (the far town's LOD)
