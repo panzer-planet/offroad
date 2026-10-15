@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -1981,6 +1982,406 @@ static void loadLanduse(const std::string& path)
 		}
 }
 
+// ---- inland water (PLAN.md, Inland water): water.json's lakes and rivers (tools/import_water.py), each at its own level ----
+// A lake's level is the low tenth of the ground round its shore; a river's runs down its course a little under the lowest
+// ground so far. worldHeight shapes the ground by the signed distance from the shore (negative in the water): a bed sloping
+// to a floor, the bank cut back above the water, and a lip where the ground outside falls away (a dam's wall). Lakes'
+// distances are sampled every kWaterNode m in per-leaf tiles (a tile deep in a big one is a single value); rivers' are their
+// segments', indexed per leaf.
+
+constexpr float kWaterNode = 4.0f;                           // m between a lake tile's samples
+constexpr int kWaterNodes = int(kLeafSize / kWaterNode) + 1; // a tile's side, its edges repeating its neighbours'
+constexpr int kTileNodes = kWaterNodes * kWaterNodes;
+constexpr float kBankReach = 16.0f; // m outside the water the ground is shaped
+constexpr float kBedReach = 40.0f;  // m inside it the distance is kept (the beds reach their floors well before)
+constexpr float kWaterEdge = 2.0f;  // m past the shore the surface is drawn (under the bank's lip)
+constexpr float kLakeSlope = 0.15f, kRiverSlope = 0.4f; // a bed's fall, m a m in from the shore
+namespace
+{
+	struct Lake
+	{
+		float level, depth; // its surface, and its floor that far under it
+	};
+	struct RiverSeg
+	{
+		float ax, az, bx, bz, la, lb; // ends and the levels there: the water's, a dry bed's own
+		float half, depth;            // m: half its width; its floor under the level, 0 dry
+		int river;
+	};
+	struct LakeNode // 4 bytes: the cape's lakes take 6.8 M of them
+	{
+		int16_t cm = int16_t(kBankReach * 100.0f); // m from the shore, in cm
+		uint16_t id = 0xffff;                       // its lake, 0xffff none
+		float d() const { return float(cm) * 0.01f; }
+		int lake() const { return id == 0xffff ? -1 : int(id); }
+	};
+	struct WaterSample
+	{
+		float d = FLT_MAX; // m from the shore, negative in the water
+		float level = 0.0f, depth = 0.0f, slope = 0.0f;
+		bool lake = false;
+		float keep = 6.0f; // m the ground may stand over the water and still be cut down to it (fading out to twice that)
+	};
+}
+static std::vector<Lake> s_lakes;
+static std::vector<int32_t> s_lakeTile;   // per leaf: -1 no lake near, >= 0 its tile of nodes, <= -2 all deep in lake -2 - k
+static std::vector<LakeNode> s_lakeNodes; // kTileNodes a tile
+static std::vector<RiverSeg> s_riverSegs; // each river's in order
+static std::vector<uint32_t> s_riverFirst, s_riverIds; // per leaf, the river segments within reach (CSR)
+
+static WaterSample lakeSample(float x, float z, size_t& tile)
+{
+	WaterSample w;
+	const int n = int(s_map.size / kLeafSize);
+	const float fx = (x + 0.5f * s_map.size) / kLeafSize, fz = (z + 0.5f * s_map.size) / kLeafSize;
+	const int tx = int(std::floor(fx)), tz = int(std::floor(fz));
+	tile = SIZE_MAX;
+	if (s_lakeTile.empty() || tx < 0 || tz < 0 || tx >= n || tz >= n)
+		return w;
+	tile = size_t(tz) * size_t(n) + size_t(tx);
+	if (const int32_t k = s_lakeTile[tile]; k <= -2) {
+		const Lake& l = s_lakes[size_t(-2 - k)];
+		w = {-kBedReach, l.level, l.depth, kLakeSlope, true};
+	} else if (k >= 0) {
+		const float u = (fx - float(tx)) * float(kWaterNodes - 1), v = (fz - float(tz)) * float(kWaterNodes - 1);
+		const int i = std::min(int(u), kWaterNodes - 2), j = std::min(int(v), kWaterNodes - 2);
+		const LakeNode* p = &s_lakeNodes[size_t(k) * kTileNodes + size_t(j) * kWaterNodes + size_t(i)];
+		const LakeNode* c[4] = {p, p + 1, p + kWaterNodes, p + kWaterNodes + 1};
+		const float a = u - float(i), b = v - float(j);
+		const float d = (c[0]->d() * (1.0f - a) + c[1]->d() * a) * (1.0f - b) + (c[2]->d() * (1.0f - a) + c[3]->d() * a) * b;
+		const LakeNode* most = nullptr; // the lake of the corner most in one
+		for (const LakeNode* q : c)
+			if (q->lake() >= 0 && (!most || q->cm < most->cm))
+				most = q;
+		if (most)
+			w = {d, s_lakes[size_t(most->lake())].level, s_lakes[size_t(most->lake())].depth, kLakeSlope, true};
+	}
+	return w;
+}
+
+// The water nearest (most inside) at (x, z): a lake's or a river's.
+static WaterSample waterSample(float x, float z)
+{
+	size_t t;
+	WaterSample w = lakeSample(x, z, t);
+	if (t == SIZE_MAX || s_riverFirst.empty())
+		return w;
+	for (uint32_t e = s_riverFirst[t]; e < s_riverFirst[t + 1]; ++e) {
+		const RiverSeg& s = s_riverSegs[s_riverIds[e]];
+		const float dx = s.bx - s.ax, dz = s.bz - s.az, px = x - s.ax, pz = z - s.az;
+		const float along = std::clamp((px * dx + pz * dz) / std::max(dx * dx + dz * dz, 1e-6f), 0.0f, 1.0f);
+		const float d = std::hypot(px - along * dx, pz - along * dz) - s.half;
+		if (d < w.d)
+			w = {d, s.la + along * (s.lb - s.la), s.depth, kRiverSlope, false, 12.0f};
+	}
+	return w;
+}
+
+// The ground h shaped by the water w: down to the bank's line (1:1 above the water, the bed's slope under it, to the floor),
+// the cut fading out where the ground stands 6-12 m over a lake, 12-24 m over a river (the 32 m DEM's valley floors are
+// higher than the river in a gorge: a slot is cut; where OSM's line runs up a valley side it isn't, and the water's hidden);
+// outside, at least a lip 0.3 m over the water, falling away 1:2 past 2 m.
+static float waterCarve(const WaterSample& w, float h)
+{
+	const float bank = std::max(w.level + (w.d < 0.0f ? w.slope * w.d : w.d), w.level - w.depth);
+	if (h > bank)
+		h -= (h - bank) * (1.0f - smoothstep(w.keep, 2.0f * w.keep, h - w.level));
+	if (w.d > 0.0f)
+		h = std::max(h, w.level + std::min(w.d, 0.3f) - 0.5f * std::max(w.d - 2.0f, 0.0f));
+	return h;
+}
+
+float waterLevelAt(float x, float z)
+{
+	const float sea = s_map.sea ? s_map.seaLevel : -FLT_MAX;
+	const WaterSample w = waterSample(x, z);
+	return w.d < kWaterEdge && w.depth > 0.0f ? std::max(sea, w.level) : sea;
+}
+
+static void loadWater(const std::string& path)
+{
+	std::ifstream file(path);
+	if (!file)
+		return;
+	std::stringstream text;
+	text << file.rdbuf();
+	const auto start = std::chrono::steady_clock::now();
+	const Json json = Json::parse(text.str());
+	const int n = int(s_map.size / kLeafSize), nodes = n * (kWaterNodes - 1) + 1; // the map's lattice of lake nodes
+	const float half = 0.5f * s_map.size;
+	s_lakeTile.assign(size_t(n) * size_t(n), -1);
+	int climbs = 0;
+	std::vector<float> shore, dist, cross;
+	std::vector<uint8_t> inside;
+	for (const Json& body : json["lakes"].items) {
+		if (s_lakes.size() == 0xffff)
+			break; // ponytail: LakeNode's 16-bit ids; a wider id if a map has more
+		// Its level: the low tenth of the ground every 4 m round its rings (a dam's wall and the 32 m DEM's slopes into the
+		// valley put the rest higher). Not a lake if half its shore stands 10 m over that (OSM's water on a slope).
+		shore.clear();
+		float x0 = FLT_MAX, z0 = FLT_MAX, x1 = -FLT_MAX, z1 = -FLT_MAX;
+		for (const Json& ring : body.items)
+			for (size_t p = 0; p + 3 < ring.items.size(); p += 2) {
+				const float ax = ring[p].num(), az = ring[p + 1].num(), bx = ring[p + 2].num(), bz = ring[p + 3].num();
+				const int steps = std::max(1, int(std::hypot(bx - ax, bz - az) / kWaterNode));
+				for (int s = 0; s < steps; ++s)
+					shore.push_back(bicubic(s_dem, ax + (bx - ax) * float(s) / float(steps), az + (bz - az) * float(s) / float(steps)));
+				x0 = std::min(x0, ax), x1 = std::max(x1, ax), z0 = std::min(z0, az), z1 = std::max(z1, az);
+			}
+		const int i0 = std::max(0, int(std::floor((x0 - kBedReach + half) / kWaterNode))), i1 = std::min(nodes - 1, int(std::ceil((x1 + kBedReach + half) / kWaterNode)));
+		const int j0 = std::max(0, int(std::floor((z0 - kBedReach + half) / kWaterNode))), j1 = std::min(nodes - 1, int(std::ceil((z1 + kBedReach + half) / kWaterNode)));
+		if (shore.empty() || i0 > i1 || j0 > j1)
+			continue; // off the map
+		std::sort(shore.begin(), shore.end());
+		const float level = shore[shore.size() / 10];
+		if (shore[shore.size() / 2] > level + 10.0f) {
+			++climbs;
+			continue;
+		}
+		// Its nodes within kBedReach: m to the nearest shore (squared here), signed by even-odd crossings along each row.
+		const int w = i1 - i0 + 1, h = j1 - j0 + 1;
+		dist.assign(size_t(w) * size_t(h), kBedReach * kBedReach);
+		inside.assign(dist.size(), 0);
+		for (const Json& ring : body.items)
+			for (size_t p = 0; p + 3 < ring.items.size(); p += 2) {
+				const float ax = ring[p].num(), az = ring[p + 1].num(), dx = ring[p + 2].num() - ax, dz = ring[p + 3].num() - az;
+				const int a0 = std::max(i0, int(std::floor((std::min(ax, ax + dx) - kBedReach + half) / kWaterNode)));
+				const int a1 = std::min(i1, int(std::ceil((std::max(ax, ax + dx) + kBedReach + half) / kWaterNode)));
+				const int b0 = std::max(j0, int(std::floor((std::min(az, az + dz) - kBedReach + half) / kWaterNode)));
+				const int b1 = std::min(j1, int(std::ceil((std::max(az, az + dz) + kBedReach + half) / kWaterNode)));
+				for (int j = b0; j <= b1; ++j)
+					for (int i = a0; i <= a1; ++i) {
+						const float px = float(i) * kWaterNode - half - ax, pz = float(j) * kWaterNode - half - az;
+						const float t = std::clamp((px * dx + pz * dz) / std::max(dx * dx + dz * dz, 1e-6f), 0.0f, 1.0f);
+						float& to = dist[size_t(j - j0) * size_t(w) + size_t(i - i0)];
+						to = std::min(to, (px - t * dx) * (px - t * dx) + (pz - t * dz) * (pz - t * dz));
+					}
+			}
+		for (int j = j0; j <= j1; ++j) {
+			const float z = float(j) * kWaterNode - half;
+			cross.clear();
+			for (const Json& ring : body.items)
+				for (size_t p = 0; p + 3 < ring.items.size(); p += 2) {
+					const float ax = ring[p].num(), az = ring[p + 1].num(), bx = ring[p + 2].num(), bz = ring[p + 3].num();
+					if ((az > z) != (bz > z))
+						cross.push_back(ax + (z - az) * (bx - ax) / (bz - az));
+				}
+			std::sort(cross.begin(), cross.end());
+			for (size_t k = 0; k + 1 < cross.size(); k += 2)
+				for (int i = std::max(i0, int(std::ceil((cross[k] + half) / kWaterNode))); i <= std::min(i1, int(std::floor((cross[k + 1] + half) / kWaterNode))); ++i)
+					inside[size_t(j - j0) * size_t(w) + size_t(i - i0)] = 1;
+		}
+		// Into each tile holding the node (two to four where it's on their edges), where it's the nearest lake's.
+		const int lake = int(s_lakes.size());
+		int wet = 0;
+		for (int j = j0; j <= j1; ++j)
+			for (int i = i0; i <= i1; ++i) {
+				const size_t at = size_t(j - j0) * size_t(w) + size_t(i - i0);
+				wet += inside[at];
+				if (!inside[at] && dist[at] >= kBankReach * kBankReach)
+					continue;
+				const float d = inside[at] ? -std::sqrt(dist[at]) : std::sqrt(dist[at]);
+				for (int tz = j / (kWaterNodes - 1); tz >= 0 && tz >= (j - 1) / (kWaterNodes - 1); --tz)
+					for (int tx = i / (kWaterNodes - 1); tx >= 0 && tx >= (i - 1) / (kWaterNodes - 1); --tx) {
+						if (tx >= n || tz >= n)
+							continue;
+						int32_t& k = s_lakeTile[size_t(tz) * size_t(n) + size_t(tx)];
+						if (k < 0) {
+							k = int32_t(s_lakeNodes.size() / kTileNodes);
+							s_lakeNodes.resize(s_lakeNodes.size() + kTileNodes);
+						}
+						LakeNode& q = s_lakeNodes[size_t(k) * kTileNodes + size_t(j - tz * (kWaterNodes - 1)) * kWaterNodes + size_t(i - tx * (kWaterNodes - 1))];
+						if (d < q.d())
+							q.cm = int16_t(std::lround(d * 100.0f)), q.id = uint16_t(lake);
+					}
+			}
+		// Deeper the bigger: a farm dam 1.5 m, a 200 m one 5 m, the big reservoirs 10 m.
+		s_lakes.push_back({level, std::clamp(0.025f * kWaterNode * std::sqrt(float(wet)), 1.5f, 10.0f)});
+	}
+	// Tiles deep in one lake as that lake alone.
+	std::vector<LakeNode> kept;
+	for (int32_t& k : s_lakeTile) {
+		if (k < 0)
+			continue;
+		const LakeNode* p = &s_lakeNodes[size_t(k) * kTileNodes];
+		bool deep = true;
+		for (int i = 0; i < kTileNodes && deep; ++i)
+			deep = p[i].cm <= -int(kBedReach * 100.0f) && p[i].id == p[0].id;
+		if (deep)
+			k = -2 - p[0].lake();
+		else {
+			k = int32_t(kept.size() / kTileNodes);
+			kept.insert(kept.end(), p, p + kTileNodes);
+		}
+	}
+	s_lakeNodes = std::move(kept);
+
+	// Rivers, highest source first: each one's level the lowest ground along it so far (every 8 m), carried on from where a
+	// river above ends at its start; the water 0.5 m under that, a dry bed 0.8 m.
+	std::vector<const Json*> rivers;
+	for (const Json& r : json["rivers"].items)
+		if (r.items.size() >= 6)
+			rivers.push_back(&r);
+	std::sort(rivers.begin(), rivers.end(), [](const Json* a, const Json* b) {
+		return bicubic(s_dem, (*a)[2].num(), (*a)[3].num()) > bicubic(s_dem, (*b)[2].num(), (*b)[3].num());
+	});
+	std::map<std::pair<long, long>, float> ends; // at a river's last point (dm), its lowest
+	auto key = [](float x, float z) { return std::make_pair(std::lround(x * 10.0f), std::lround(z * 10.0f)); };
+	for (size_t r = 0; r < rivers.size(); ++r) {
+		const Json& river = *rivers[r];
+		const float width = std::max(river[0].num(), 2.0f);
+		const bool dry = river[1].num() != 0.0f;
+		const float depth = dry ? 0.0f : std::clamp(0.1f * width, 0.6f, 2.0f), under = dry ? 0.8f : 0.5f;
+		const auto from = ends.find(key(river[2].num(), river[3].num()));
+		float low = from == ends.end() ? FLT_MAX : from->second, last = 0.0f;
+		for (size_t p = 2; p + 1 < river.items.size(); p += 2) {
+			const float bx = river[p].num(), bz = river[p + 1].num();
+			if (p > 2) {
+				const float ax = river[p - 2].num(), az = river[p - 1].num();
+				const int steps = std::max(1, int(std::hypot(bx - ax, bz - az) / 8.0f));
+				for (int s = 1; s < steps; ++s)
+					low = std::min(low, bicubic(s_dem, ax + (bx - ax) * float(s) / float(steps), az + (bz - az) * float(s) / float(steps)));
+			}
+			low = std::min(low, bicubic(s_dem, bx, bz));
+			if (p > 2)
+				s_riverSegs.push_back({river[p - 2].num(), river[p - 1].num(), bx, bz, last - under, low - under, 0.5f * width, depth, int(r)});
+			last = low;
+		}
+		const auto end = key(river[river.items.size() - 2].num(), river[river.items.size() - 1].num());
+		ends[end] = ends.count(end) ? std::min(ends[end], low) : low;
+	}
+	// The index: each segment in the leaves its reach's box touches.
+	s_riverFirst.assign(size_t(n) * size_t(n) + 1, 0);
+	for (int pass = 0; pass < 2; ++pass) {
+		for (uint32_t s = 0; s < s_riverSegs.size(); ++s) {
+			const RiverSeg& g = s_riverSegs[s];
+			const float reach = g.half + kBankReach;
+			const int tx0 = std::max(0, int(std::floor((std::min(g.ax, g.bx) - reach + half) / kLeafSize)));
+			const int tx1 = std::min(n - 1, int(std::floor((std::max(g.ax, g.bx) + reach + half) / kLeafSize)));
+			const int tz0 = std::max(0, int(std::floor((std::min(g.az, g.bz) - reach + half) / kLeafSize)));
+			const int tz1 = std::min(n - 1, int(std::floor((std::max(g.az, g.bz) + reach + half) / kLeafSize)));
+			for (int tz = tz0; tz <= tz1; ++tz)
+				for (int tx = tx0; tx <= tx1; ++tx) {
+					const size_t c = size_t(tz) * size_t(n) + size_t(tx);
+					if (pass == 0)
+						++s_riverFirst[c + 1];
+					else
+						s_riverIds[s_riverFirst[c]++] = s;
+				}
+		}
+		if (pass == 0) {
+			for (size_t c = 1; c < s_riverFirst.size(); ++c)
+				s_riverFirst[c] += s_riverFirst[c - 1];
+			s_riverIds.resize(s_riverFirst.back());
+		} else { // each cell's first moved on to the next's: back one
+			for (size_t c = s_riverFirst.size() - 1; c > 0; --c)
+				s_riverFirst[c] = s_riverFirst[c - 1];
+			s_riverFirst[0] = 0;
+		}
+	}
+	std::fprintf(stderr, "water: %zu lakes (%d on slopes left out) in %zu tiles (%zu nodes), %zu river segments, in %.0f ms\n", s_lakes.size(), climbs,
+		size_t(std::count_if(s_lakeTile.begin(), s_lakeTile.end(), [](int32_t k) { return k != -1; })), s_lakeNodes.size(), s_riverSegs.size(),
+		std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+}
+
+// The leaf's bounds widened for the beds carved in and the lips raised.
+static void waterBounds(size_t leaf, float& lo, float& hi)
+{
+	auto take = [&](float level, float depth) { lo = std::min(lo, level - depth), hi = std::max(hi, level + 0.3f); };
+	if (const int32_t k = s_lakeTile[leaf]; k <= -2)
+		take(s_lakes[size_t(-2 - k)].level, s_lakes[size_t(-2 - k)].depth);
+	else if (k >= 0)
+		for (int i = 0; i < kTileNodes; ++i)
+			if (const LakeNode& q = s_lakeNodes[size_t(k) * kTileNodes + size_t(i)]; q.lake() >= 0)
+				take(s_lakes[size_t(q.lake())].level, s_lakes[size_t(q.lake())].depth);
+	for (uint32_t e = s_riverFirst[leaf]; e < s_riverFirst[leaf + 1]; ++e) {
+		const RiverSeg& s = s_riverSegs[s_riverIds[e]];
+		take(std::min(s.la, s.lb), s.depth);
+		take(std::max(s.la, s.lb), s.depth);
+	}
+}
+
+void worldWaterQuads(std::vector<float>& xyz)
+{
+	xyz.clear();
+	auto quad = [&](float ax, float az, float ya, float bx, float bz, float yb, float cx, float cz, float yc, float dx, float dz, float yd) {
+		xyz.insert(xyz.end(), {ax, ya, az, bx, yb, bz, cx, yc, cz, dx, yd, dz});
+	};
+	// Lakes: a deep tile whole; else each row of cells within kWaterEdge of a lake, every run of them wholly in it (to a metre
+	// out) as one, a cell on its edge with the corners outside sunk 2 m: the shore is where the ground meets the water, never
+	// the mesh's edge hanging over ground that falls away (a sand spit, a dam's wall).
+	const int n = int(s_map.size / kLeafSize);
+	for (size_t t = 0; t < s_lakeTile.size(); ++t) {
+		const int32_t k = s_lakeTile[t];
+		const float x0 = float(t % size_t(n)) * kLeafSize - 0.5f * s_map.size, z0 = float(t / size_t(n)) * kLeafSize - 0.5f * s_map.size;
+		if (k <= -2) {
+			const float y = s_lakes[size_t(-2 - k)].level;
+			quad(x0, z0, y, x0, z0 + kLeafSize, y, x0 + kLeafSize, z0 + kLeafSize, y, x0 + kLeafSize, z0, y);
+			continue;
+		}
+		if (k < 0)
+			continue;
+		const LakeNode* p = &s_lakeNodes[size_t(k) * kTileNodes];
+		for (int j = 0; j < kWaterNodes - 1; ++j) {
+			const float za = z0 + float(j) * kWaterNode, zb = za + kWaterNode;
+			int runLake = -1, runStart = 0;
+			for (int i = 0; i <= kWaterNodes - 1; ++i) {
+				int lake = -1;     // the cell's: its corner most in one, if within the edge
+				bool whole = false; // all four corners in it
+				const LakeNode* c[4] = {};
+				if (i < kWaterNodes - 1) {
+					c[0] = p + j * kWaterNodes + i, c[1] = c[0] + 1, c[2] = c[0] + kWaterNodes, c[3] = c[2] + 1;
+					const LakeNode* most = nullptr;
+					for (const LakeNode* q : c)
+						if (q->lake() >= 0 && (!most || q->cm < most->cm))
+							most = q;
+					if (most && most->d() < kWaterEdge) {
+						lake = most->lake(), whole = true;
+						for (const LakeNode* q : c)
+							whole = whole && q->id == most->id && q->d() < 1.0f;
+					}
+				}
+				if (runLake >= 0 && (!whole || lake != runLake)) {
+					const float y = s_lakes[size_t(runLake)].level;
+					quad(x0 + float(runStart) * kWaterNode, za, y, x0 + float(runStart) * kWaterNode, zb, y, x0 + float(i) * kWaterNode, zb, y, x0 + float(i) * kWaterNode, za, y);
+					runLake = -1;
+				}
+				if (whole && runLake < 0)
+					runLake = lake, runStart = i;
+				else if (lake >= 0 && !whole) {
+					const float level = s_lakes[size_t(lake)].level, x = x0 + float(i) * kWaterNode;
+					float y[4];
+					for (int q = 0; q < 4; ++q)
+						y[q] = c[q]->lake() == lake && c[q]->d() < 1.0f ? level : level - 2.0f;
+					quad(x, za, y[0], x, zb, y[2], x + kWaterNode, zb, y[3], x + kWaterNode, za, y[1]);
+				}
+			}
+		}
+	}
+	// Flowing rivers: a ribbon kWaterEdge past each bank, mitred at the bends; not where it's under a lake.
+	for (size_t s = 0; s < s_riverSegs.size(); ++s) {
+		const RiverSeg& g = s_riverSegs[s];
+		size_t t;
+		if (g.depth <= 0.0f || lakeSample(0.5f * (g.ax + g.bx), 0.5f * (g.az + g.bz), t).d < -g.half - kWaterEdge)
+			continue;
+		// m to the left at each end: the bend's mitre (from the next or previous segment of the same river), capped at 2x.
+		auto side = [&](const RiverSeg* before, const RiverSeg* after, float* out) {
+			float ux = after->bx - after->ax, uz = after->bz - after->az, vx = before->bx - before->ax, vz = before->bz - before->az;
+			const float lu = std::max(std::hypot(ux, uz), 1e-3f), lv = std::max(std::hypot(vx, vz), 1e-3f);
+			ux /= lu, uz /= lu, vx /= lv, vz /= lv;
+			float mx = -(uz + vz), mz = ux + vx; // the mean direction turned left
+			const float lm = std::max(std::hypot(mx, mz), 1e-3f), cosine = std::max((mx * -uz + mz * ux) / lm, 0.5f);
+			out[0] = mx / lm / cosine * (g.half + kWaterEdge), out[1] = mz / lm / cosine * (g.half + kWaterEdge);
+		};
+		const RiverSeg* prev = s > 0 && s_riverSegs[s - 1].river == g.river ? &s_riverSegs[s - 1] : &g;
+		const RiverSeg* next = s + 1 < s_riverSegs.size() && s_riverSegs[s + 1].river == g.river ? &s_riverSegs[s + 1] : &g;
+		float a[2], b[2];
+		side(prev, &g, a);
+		side(&g, next, b);
+		quad(g.ax - a[0], g.az - a[1], g.la, g.ax + a[0], g.az + a[1], g.la, g.bx + b[0], g.bz + b[1], g.lb, g.bx - b[0], g.bz - b[1], g.lb);
+	}
+}
+
 // The two procedural maps.
 static float syntheticHeight(float x, float z)
 {
@@ -2022,6 +2423,9 @@ float worldHeight(float x, float z, float spacing)
 		if (const float w = buildingPad(x, z, ground, pad); w > 0.0f)
 			h += w * (1.0f - smoothstep(16.0f, 64.0f, spacing)) * (pad - h);
 	}
+	// Water: the beds and banks at every LOD (a lake is seen from far off), but not under a road (a ford, a causeway).
+	if (const WaterSample w = waterSample(x, z); w.d < kBankReach)
+		h += (1.0f - r.w * (1.0f - smoothstep(16.0f, 64.0f, spacing))) * (waterCarve(w, h) - h);
 	return h;
 }
 
@@ -2056,6 +2460,9 @@ Surface worldSurface(float x, float z, bool roads)
 		return provingSurface(x, z);
 	if (!s_map.real)
 		return generateSurface(x, z, std::atan(slope) * 180.0f / kPi);
+	// A lake's bed mud, a river's sand (flowing or dry), to just past the water.
+	if (const WaterSample w = waterSample(x, z); w.d < 1.0f)
+		return w.lake ? kMud : kSand;
 	// ponytail: slope, altitude and curvature only; satellite land cover when it looks wrong.
 	// Bare rock on the steep faces and the high plateau edges, scree below them, mud where the
 	// gentle ground is hollow (streams and vleis), dirt everywhere else (grass or earth by slope).
@@ -2243,6 +2650,8 @@ static void buildBounds()
 							hi = std::max(hi, s_segs[ids[k]].hi);
 						}
 					}
+				if (!s_lakeTile.empty())
+					waterBounds(size_t(iz) * n0 + ix, lo, hi);
 			} else {
 				for (int j = 0; j <= 16; ++j)
 					for (int i = 0; i <= 16; ++i) {
@@ -2414,6 +2823,33 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_dem.resize(raw.size());
 	for (size_t i = 0; i < raw.size(); ++i)
 		s_dem[i] = float(raw[i]) * scale;
+	// Inland pans: GLO-30's ~0 m flats away from the coast, which import_dem.py took for sea and gave a seabed. Only what the
+	// open sea reaches from the map's edge stays under it; the rest is lifted to just over it (water.json's vleis carve
+	// their own beds and levels).
+	if (s_map.sea) {
+		std::vector<uint8_t> open(s_dem.size(), 0);
+		std::vector<size_t> stack;
+		auto reach = [&](int ix, int iz) {
+			const size_t i = size_t(iz) * s_demN + ix;
+			if (ix >= 0 && iz >= 0 && ix < s_demN && iz < s_demN && !open[i] && s_dem[i] < s_map.seaLevel)
+				open[i] = 1, stack.push_back(i);
+		};
+		for (int k = 0; k < s_demN; ++k)
+			reach(k, 0), reach(k, s_demN - 1), reach(0, k), reach(s_demN - 1, k);
+		while (!stack.empty()) {
+			const int ix = int(stack.back() % size_t(s_demN)), iz = int(stack.back() / size_t(s_demN));
+			stack.pop_back();
+			reach(ix - 1, iz), reach(ix + 1, iz), reach(ix, iz - 1), reach(ix, iz + 1);
+		}
+		int lifted = 0;
+		for (size_t i = 0; i < s_dem.size(); ++i)
+			if (!open[i] && s_dem[i] < s_map.seaLevel) {
+				raw[i] = uint16_t(std::lround((s_map.seaLevel + 0.5f) / scale));
+				s_dem[i] = float(raw[i]) * scale;
+				++lifted;
+			}
+		std::fprintf(stderr, "sea: %d inland samples under it lifted out\n", lifted);
+	}
 	// Slope and curvature per sample, for the surface rules and the noise roughness.
 	s_demSlope.resize(raw.size());
 	s_demCurve.resize(raw.size());
@@ -2463,6 +2899,7 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_roadCells = int(s_map.size / kRoadCell);
 	loadBuildings(dir + "buildings.json");
 	loadLanduse(dir + "landuse.json");
+	loadWater(dir + "water.json");
 	paintRoads();
 	if (!s_buildings.empty())
 		std::fprintf(stderr, "buildings: %zu levelled and indexed in %.0f ms\n", s_buildings.size(),
@@ -2499,9 +2936,10 @@ void worldMapImage(int n, uint32_t* abgr, uint32_t (*dirt)(float x, float z, flo
 				// Row 0 is north (+Z), column 0 west (+X): north up, west on the left.
 				const float x = 0.5f * s_map.size - (float(i) + 0.5f) * px, z = 0.5f * s_map.size - (float(j) + 0.5f) * px;
 				const float a = worldAltitude(x, z);
+				const WaterSample lake = waterSample(x, z); // a lake or flowing river, as the sea by its bed's depth
 				float r, g, b;
-				if (s_map.sea && a < sea) { // shallow turquoise to deep blue over 60 m
-					const float d = std::min((sea - a) / 60.0f, 1.0f);
+				if ((s_map.sea && a < sea) || (lake.d < 0.0f && lake.depth > 0.0f)) { // shallow turquoise to deep blue over 60 m
+					const float d = lake.d < 0.0f && lake.depth > 0.0f ? std::min(lake.depth, -lake.slope * lake.d) / 60.0f : std::min((sea - a) / 60.0f, 1.0f);
 					r = 70.0f - 55.0f * d, g = 160.0f - 115.0f * d, b = 175.0f - 75.0f * d;
 				} else {
 					const Surface s = worldSurface(x, z, false); // the roads are drawn over it
@@ -2613,6 +3051,12 @@ void worldUnload()
 	s_landuse.clear();
 	s_rowAngle.clear();
 	s_landuseW = s_landuseH = 0;
+	s_lakes.clear();
+	s_lakeTile.clear();
+	s_lakeNodes.clear();
+	s_riverSegs.clear();
+	s_riverFirst.clear();
+	s_riverIds.clear();
 	s_proving = false;
 	s_features.clear();
 	s_dem.clear();

@@ -148,8 +148,8 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 		const float altitude = worldAltitude(x, z);
 		if (altitude < kind.altMin || altitude > kind.altMax)
 			return;
-		if (map.sea && worldHeight(x, z) < map.seaLevel + 0.3f)
-			return; // nothing grows (or lies) under the sea
+		if (const float water = waterLevelAt(x, z); water > -FLT_MAX && worldHeight(x, z) < water + 0.3f)
+			return; // nothing grows (or lies) under the sea or in a lake or river
 		// Riparian: wet-loving kinds thin out away from the stream lines, dry ones towards them.
 		const float wet = worldWetness(x, z);
 		if (kind.wet > 0 && cellRandom(sx, sz, salt + 7u) > std::clamp((wet - 0.25f) / 0.4f, 0.0f, 1.0f))

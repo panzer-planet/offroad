@@ -344,7 +344,8 @@ bool titleInit()
 	if (best < 1060)
 		return false; // under a kilometre: not worth a title
 	s_line.assign(metres.begin() + 2 * (bestStart + 30), metres.begin() + 2 * (bestStart + best - 30));
-	s_rng.seed(std::random_device{}());
+	// OFFROAD_TITLESEED=n: the same shots every run, for comparing screenshots.
+	s_rng.seed(std::getenv("OFFROAD_TITLESEED") ? unsigned(std::atoi(std::getenv("OFFROAD_TITLESEED"))) : std::random_device{}());
 	return true;
 }
 
@@ -486,7 +487,12 @@ TitleView titleFrame(float dt)
 		s_prevTime += dt;
 		s_blend = std::max(s_blend - dt, 0.0f);
 	}
-	float eye[3], at[3], fov;
+	// The depth of field's blur by the shot: a telephoto's background melts, a roadside camera's a little, the drone and
+	// the chase barely, the wide shot none. Stronger than a real lens at these distances (a 100 mm lens focused 200 m
+	// out is sharp to the horizon), for the look.
+	static constexpr float kBlur[kKinds] = {0.005f, 0.002f, 0.006f, 0.005f, 0.0f, 0.002f}; // roadside, orbit, long lens, wheel, wide, chase
+	const auto lens = [](const Shot& shot) { return shot.kind >= 0 ? kBlur[shot.kind] : 0.0f; };
+	float eye[3], at[3], fov, blur = lens(s_shot);
 	pose(s_shot, s_car, s_shotTime, eye, at, fov);
 	if (s_blend > 0.0f) {
 		float e0[3], a0[3], f0;
@@ -498,6 +504,7 @@ TitleView titleFrame(float dt)
 			at[k] = a0[k] + w * (at[k] - a0[k]);
 		}
 		fov = f0 + w * (fov - f0);
+		blur = lens(s_prev) + w * (blur - lens(s_prev));
 	}
 	s_bad = clearView(eye, s_car.p) ? 0.0f : s_bad + dt;
 	const float away = std::hypot(eye[0] - s_car.p[0], eye[1] - s_car.p[1], eye[2] - s_car.p[2]);
@@ -509,6 +516,8 @@ TitleView titleFrame(float dt)
 	std::copy(eye, eye + 3, view.eye);
 	std::copy(at, at + 3, view.at);
 	view.fov = fov;
+	view.focus = away;
+	view.blur = blur;
 	view.level = 0.5f * std::clamp(10.0f / std::max(away, 1.0f), 0.04f, 1.0f);
 	return view;
 }

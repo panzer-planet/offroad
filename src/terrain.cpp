@@ -45,6 +45,15 @@ struct BridgeTile
 };
 static std::vector<BridgeTile> s_bridgeTiles;
 constexpr float kBridgeTile = 1024.0f, kBridgeRange = 6000.0f; // m
+// Inland water (world.h worldWaterQuads), merged per kBridgeTile too, drawn to kWaterRange. ponytail: all resident, one
+// detail at every range (the cape's 2200 lakes and 370 km of river are ~110k quads).
+struct WaterTile
+{
+	float x0, z0, min[3], max[3];
+	Mesh mesh;
+};
+static std::vector<WaterTile> s_waterTiles;
+constexpr float kWaterRange = 30000.0f; // m
 static bgfx::IndexBufferHandle s_ib;
 static uint32_t s_frame;
 // Past a real map's edge: a ring of 8 km nodes two deep (to ~16 km, where the fog has it) built like any
@@ -306,6 +315,49 @@ static void buildBridges()
 	}
 }
 
+static void buildWater()
+{
+	std::vector<float> quads;
+	worldWaterQuads(quads);
+	struct Build
+	{
+		std::vector<Vertex> verts;
+		std::vector<uint32_t> indices;
+		float min[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, max[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+	};
+	std::unordered_map<uint64_t, Build> tiles;
+	for (size_t q = 0; q + 12 <= quads.size(); q += 12) {
+		const float* p = &quads[q];
+		const int tx = int(std::floor(p[0] / kBridgeTile)), tz = int(std::floor(p[2] / kBridgeTile));
+		Build& t = tiles[uint64_t(uint32_t(tx)) << 32 | uint32_t(tz)];
+		const uint32_t first = uint32_t(t.verts.size());
+		for (int c = 0; c < 4; ++c) {
+			t.verts.push_back({p[3 * c] - float(tx) * kBridgeTile, p[3 * c + 1], p[3 * c + 2] - float(tz) * kBridgeTile, 0, 1, 0, 0});
+			for (int a = 0; a < 3; ++a)
+				t.min[a] = std::min(t.min[a], p[3 * c + a]), t.max[a] = std::max(t.max[a], p[3 * c + a]);
+		}
+		t.indices.insert(t.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+	}
+	for (auto& [key, t] : tiles) {
+		WaterTile tile{float(int32_t(key >> 32)) * kBridgeTile, float(int32_t(key & 0xffffffffu)) * kBridgeTile, {}, {}, meshCreate(t.verts, t.indices)};
+		std::copy(t.min, t.min + 3, tile.min);
+		std::copy(t.max, t.max + 3, tile.max);
+		s_waterTiles.push_back(tile);
+	}
+}
+
+void terrainDrawWater(const float eye[3])
+{
+	float viewProj[16], planes[6][4];
+	renderViewProj(viewProj);
+	worldFrustumPlanes(viewProj, planes);
+	for (const WaterTile& t : s_waterTiles)
+		if (worldBoxDistance(eye, t.min, t.max) < kWaterRange && worldBoxInFrustum(planes, t.min, t.max)) {
+			const float corner[3] = {t.x0, 0.0f, t.z0};
+			renderWater(t.mesh, corner);
+		}
+}
+
 void terrainInit()
 {
 	// One index buffer for every node: the grid split on the (x, z)-(x+1, z+1) diagonal like Jolt's
@@ -328,6 +380,7 @@ void terrainInit()
 	s_ib = bgfx::createIndexBuffer(bgfx::copy(indices.data(), uint32_t(indices.size() * sizeof(uint16_t))));
 	s_frame = 1;
 	buildBridges();
+	buildWater();
 	// The root right now, so there is ground under the first frame.
 	Node& root = nodeGet({worldLevels(), 0, 0}, 0.0f);
 	int queued = 0;
@@ -375,6 +428,9 @@ void terrainShutdown()
 		meshDestroy(t.concrete);
 	}
 	s_bridgeTiles.clear();
+	for (WaterTile& t : s_waterTiles)
+		meshDestroy(t.mesh);
+	s_waterTiles.clear();
 	bgfx::destroy(s_ib);
 }
 
