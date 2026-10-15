@@ -1950,10 +1950,16 @@ void renderImgui(ImDrawData* data)
 	bgfx::setViewRect(kImguiView, 0, 0, uint16_t(w), uint16_t(h));
 
 	for (const ImDrawList* list : data->CmdLists) {
-		const uint32_t numVerts = uint32_t(list->VtxBuffer.size()), numIndices = uint32_t(list->IdxBuffer.size());
-		if (numVerts != bgfx::getAvailTransientVertexBuffer(numVerts, s_imguiLayout)
-			|| numIndices != bgfx::getAvailTransientIndexBuffer(numIndices))
-			continue; // out of transient memory: drop this list this frame, not the rest (a map flooding it took the dashboard)
+		// What fits in the transient memory left this frame: past that the list's tail is dropped (the commands whose
+		// vertices or indices lie beyond), not the whole list; the dashboard comes before the map in the foreground list.
+		const uint32_t numVerts = bgfx::getAvailTransientVertexBuffer(uint32_t(list->VtxBuffer.size()), s_imguiLayout);
+		const uint32_t numIndices = bgfx::getAvailTransientIndexBuffer(uint32_t(list->IdxBuffer.size()));
+		if (numVerts == 0 || numIndices == 0)
+			continue;
+		static bool warned;
+		if ((numVerts < uint32_t(list->VtxBuffer.size()) || numIndices < uint32_t(list->IdxBuffer.size())) && !std::exchange(warned, true))
+			std::fprintf(stderr, "ui: %d vertices, %d indices, room for %u, %u: the rest dropped this frame\n", list->VtxBuffer.size(),
+				list->IdxBuffer.size(), numVerts, numIndices);
 		bgfx::TransientVertexBuffer tvb;
 		bgfx::TransientIndexBuffer tib;
 		bgfx::allocTransientVertexBuffer(&tvb, numVerts, s_imguiLayout);
@@ -1961,7 +1967,8 @@ void renderImgui(ImDrawData* data)
 		std::memcpy(tvb.data, list->VtxBuffer.Data, numVerts * sizeof(ImDrawVert));
 		std::memcpy(tib.data, list->IdxBuffer.Data, numIndices * sizeof(ImDrawIdx));
 
-		for (const ImDrawCmd& cmd : list->CmdBuffer) {
+		for (int c = 0; c < list->CmdBuffer.size(); ++c) {
+			const ImDrawCmd& cmd = list->CmdBuffer[c];
 			if (cmd.UserCallback) {
 				if (cmd.UserCallback != ImDrawCallback_ResetRenderState)
 					cmd.UserCallback(list, &cmd);
@@ -1973,13 +1980,20 @@ void renderImgui(ImDrawData* data)
 			const float cy1 = std::min((cmd.ClipRect.w - y0) * sy, h);
 			if (cx1 <= cx0 || cy1 <= cy0 || cmd.ElemCount == 0)
 				continue;
+			// The command's vertices run to the next offset's (a list past 65535 vertices is drawn in parts), else the list's end.
+			uint32_t vtxEnd = uint32_t(list->VtxBuffer.size());
+			for (int n = c + 1; n < list->CmdBuffer.size(); ++n)
+				if (list->CmdBuffer[n].VtxOffset != cmd.VtxOffset) {
+					vtxEnd = list->CmdBuffer[n].VtxOffset;
+					break;
+				}
+			if (vtxEnd > numVerts || cmd.IdxOffset + cmd.ElemCount > numIndices)
+				break;
 			bgfx::setScissor(uint16_t(cx0), uint16_t(cy0), uint16_t(cx1 - cx0), uint16_t(cy1 - cy0));
 			bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_MSAA
 				| BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA));
 			bgfx::setTexture(0, s_imguiTexture, bgfx::TextureHandle{uint16_t(cmd.GetTexID())});
-			// From the command's offset to the list's end (past 65535 vertices a list is drawn in parts: the whole count
-			// from an offset ran off the buffer, and everything after the map, the dashboard too, wasn't drawn).
-			bgfx::setVertexBuffer(0, &tvb, cmd.VtxOffset, numVerts - cmd.VtxOffset);
+			bgfx::setVertexBuffer(0, &tvb, cmd.VtxOffset, vtxEnd - cmd.VtxOffset);
 			bgfx::setIndexBuffer(&tib, cmd.IdxOffset, cmd.ElemCount);
 			bgfx::submit(kImguiView, s_imguiProgram);
 		}

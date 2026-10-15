@@ -16,6 +16,7 @@
 #include <implot.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <chrono>
 #include <cmath>
@@ -144,6 +145,15 @@ void uiLoadVehicle(const char* path)
 // Map: the whole map as one texture built at load (worldMapImage), a corner minimap turning with
 // the truck, and Tab's full map with the trail driven so far.
 static bgfx::TextureHandle s_mapTexture = BGFX_INVALID_HANDLE;
+// The small buildings' coverage over the map's square on screen, redrawn when the view (key) moves: the full map's
+// and the minimap's.
+struct BuiltLayer
+{
+	bgfx::TextureHandle tex = BGFX_INVALID_HANDLE;
+	int w = 0, h = 0;
+	std::array<float, 5> key{};
+};
+static BuiltLayer s_built[2];
 static bool s_fullMap;
 static float s_viewX, s_viewZ, s_viewSpan; // the full map's view: its centre (world x, z) and metres across
 static std::vector<ImVec2> s_trail; // world x, z every 20 m
@@ -1064,6 +1074,11 @@ void uiMapShutdown()
 	if (bgfx::isValid(s_mapTexture))
 		bgfx::destroy(s_mapTexture);
 	s_mapTexture = BGFX_INVALID_HANDLE;
+	for (BuiltLayer& layer : s_built) {
+		if (bgfx::isValid(layer.tex))
+			bgfx::destroy(layer.tex);
+		layer = {};
+	}
 	s_fullMap = false;
 	s_trail.clear();
 	s_roadChains.clear();
@@ -1230,40 +1245,70 @@ static void mapOverlay(bool paused)
 			}
 	};
 	// Building footprints (worldBuildings) through toScreen inside the world box lo..hi, pale cream, under the
-	// roads; only from k 0.08 px a metre (a 10 m house ~1 px), and a dot when a building is under ~2 px.
-	// The buildings by minZ (worldBuildingsByZ): a box test over only the z band in view (every one of the cape's
-	// 1.2 M a frame was ~6 ms).
-	auto buildings = [&](auto toScreen, ImVec2 lo, ImVec2 hi, float k) {
+	// roads; only from k 0.08 px a metre (a 10 m house ~1 px). Under 6 px across a building is its box's coverage
+	// summed into layer, a texture over the map's square q0..q1 drawn as one quad and redrawn when the view (key)
+	// moves; from 6 px its polygon. As polygons or dots a city was unbounded: Khayelitsha at 4 px a house put
+	// 540,000 vertices in the UI's list, more than bgfx's transient buffers hold, and the whole list, the dashboard
+	// too, was dropped for the frame. The buildings by minZ (worldBuildingsByZ): a box test over only the z band
+	// in view (every one of the cape's 1.2 M a frame was ~6 ms).
+	auto buildings = [&](BuiltLayer& layer, auto toScreen, ImVec2 lo, ImVec2 hi, float k, ImVec2 q0, ImVec2 q1, std::array<float, 5> key) {
 		if (k < 0.08f)
 			return;
+		const int w = int(q1.x - q0.x + 0.5f), h = int(q1.y - q0.y + 0.5f);
+		const bool redraw = w != layer.w || h != layer.h || key != layer.key;
+		if (w != layer.w || h != layer.h) {
+			if (bgfx::isValid(layer.tex))
+				bgfx::destroy(layer.tex);
+			layer.tex = bgfx::createTexture2D(uint16_t(w), uint16_t(h), false, 1, bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP);
+			layer.w = w;
+			layer.h = h;
+		}
+		layer.key = key;
+		const ImU32 fill = IM_COL32(232, 224, 204, 255);
+		dl->AddImage(ImTextureRef(ImTextureID(layer.tex.idx)), q0, q1, ImVec2(0, 0), ImVec2(1, 1), fill); // under the polygons
 		static std::vector<ImVec2> ring;
-		// The dots: one a 2 px cell at most (zoomed out a city is hundreds of thousands, which overflowed the UI's
-		// vertex memory and dropped the map and the dashboard for the frame).
-		static std::vector<uint8_t> dotted;
-		const ImVec2 screen = ImGui::GetIO().DisplaySize;
-		const int cols = int(screen.x) / 2 + 1, rows = int(screen.y) / 2 + 1;
-		dotted.assign(size_t(cols) * size_t(rows), 0);
+		static std::vector<uint8_t> cover;
+		if (redraw)
+			cover.assign(size_t(w) * size_t(h), 0);
 		const std::vector<Building>& all = worldBuildings();
 		float tallest; // the most any spans in z
 		const std::vector<uint32_t>& byZ = worldBuildingsByZ(&tallest);
-		const ImU32 fill = IM_COL32(232, 224, 204, 255);
 		auto first = std::lower_bound(byZ.begin(), byZ.end(), lo.y - tallest, [&](uint32_t i, float z) { return all[i].minZ < z; });
 		for (auto it = first; it != byZ.end() && all[*it].minZ <= hi.y; ++it) {
 			const Building& b = all[*it];
 			if (b.maxX < lo.x || b.minX > hi.x || b.maxZ < lo.y)
 				continue;
-			if ((b.maxX - b.minX + b.maxZ - b.minZ) * k < 4.0f) {
-				const ImVec2 c = toScreen(ImVec2(0.5f * (b.minX + b.maxX), 0.5f * (b.minZ + b.maxZ)));
-				const int col = int(c.x) / 2, row = int(c.y) / 2;
-				if (col < 0 || row < 0 || col >= cols || row >= rows || std::exchange(dotted[size_t(row) * size_t(cols) + size_t(col)], 1))
-					continue;
-				dl->AddRectFilled(ImVec2(c.x - 0.7f, c.y - 0.7f), ImVec2(c.x + 0.7f, c.y + 0.7f), fill);
+			if (std::max(b.maxX - b.minX, b.maxZ - b.minZ) * k >= 6.0f) {
+				ring.clear();
+				for (size_t i = 0; i + 1 < b.xz.size(); i += 2)
+					ring.push_back(toScreen(ImVec2(b.xz[i], b.xz[i + 1])));
+				dl->AddConcavePolyFilled(ring.data(), int(ring.size()), fill);
 				continue;
 			}
-			ring.clear();
-			for (size_t i = 0; i + 1 < b.xz.size(); i += 2)
-				ring.push_back(toScreen(ImVec2(b.xz[i], b.xz[i + 1])));
-			dl->AddConcavePolyFilled(ring.data(), int(ring.size()), fill);
+			if (!redraw)
+				continue;
+			// Its box's corners on screen (the minimap turns), each pixel under the box given the part it covers.
+			float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
+			for (const ImVec2 c : {ImVec2(b.minX, b.minZ), ImVec2(b.maxX, b.minZ), ImVec2(b.minX, b.maxZ), ImVec2(b.maxX, b.maxZ)}) {
+				const ImVec2 s = toScreen(c);
+				x0 = std::min(x0, s.x - q0.x);
+				y0 = std::min(y0, s.y - q0.y);
+				x1 = std::max(x1, s.x - q0.x);
+				y1 = std::max(y1, s.y - q0.y);
+			}
+			for (int y = std::max(int(y0), 0); y < std::min(int(std::ceil(y1)), h); ++y)
+				for (int x = std::max(int(x0), 0); x < std::min(int(std::ceil(x1)), w); ++x) {
+					const float part = (std::min(x1, x + 1.0f) - std::max(x0, float(x))) * (std::min(y1, y + 1.0f) - std::max(y0, float(y)));
+					uint8_t& c = cover[size_t(y) * size_t(w) + size_t(x)];
+					c = uint8_t(std::min(255, int(c) + int(255.0f * part)));
+				}
+		}
+		if (redraw) { // white, the coverage its alpha, tinted by the quad's colour
+			const bgfx::Memory* mem = bgfx::alloc(uint32_t(cover.size() * 4));
+			uint32_t* px = reinterpret_cast<uint32_t*>(mem->data);
+			for (size_t i = 0; i < cover.size(); ++i)
+				px[i] = 0x00ffffffu | uint32_t(cover[i]) << 24;
+			bgfx::updateTexture2D(layer.tex, 0, 0, 0, 0, uint16_t(w), uint16_t(h), mem);
 		}
 	};
 	// Route shields ("N2", "M6") every 400 px along the chains, among the place names (after them, so names
@@ -1435,7 +1480,7 @@ static void mapOverlay(bool paused)
 		dl->AddImage(tex, p0, p1, uv0, uv1);
 		dl->PushClipRect(p0, p1, true);
 		const ImVec2 lo(s_viewX - 0.5f * s_viewSpan, s_viewZ - 0.5f * s_viewSpan), hi(s_viewX + 0.5f * s_viewSpan, s_viewZ + 0.5f * s_viewSpan);
-		buildings(toScreen, lo, hi, k);
+		buildings(s_built[0], toScreen, lo, hi, k, p0, p1, {s_viewX, s_viewZ, s_viewSpan, 0.0f, 0.0f});
 		roads(toScreen, lo, hi, std::clamp(1.5f + 0.5f * std::log2(map.size / s_viewSpan), 2.0f, 4.0f));
 		// Clear of the help line and the scale bar.
 		places(toScreen, ImVec2(p0.x, p0.y + 22.0f), p1, ImVec4(p0.x, p1.y - 52.0f, p0.x + 130.0f, p1.y), s_viewSpan > 40000.0f ? 1 : s_viewSpan > 20000.0f ? 2 : 3, false,
@@ -1501,7 +1546,8 @@ static void mapOverlay(bool paused)
 	dl->AddImageQuad(tex, p0, ImVec2(p0.x + side, p0.y), ImVec2(p0.x + side, p0.y + side), ImVec2(p0.x, p0.y + side),
 		uv(-h, -h), uv(h, -h), uv(h, h), uv(-h, h));
 	dl->PushClipRect(p0, ImVec2(p0.x + side, p0.y + side), true);
-	buildings(toScreen, ImVec2(px - 0.71f * across, pz - 0.71f * across), ImVec2(px + 0.71f * across, pz + 0.71f * across), k);
+	buildings(s_built[1], toScreen, ImVec2(px - 0.71f * across, pz - 0.71f * across), ImVec2(px + 0.71f * across, pz + 0.71f * across), k,
+		p0, ImVec2(p0.x + side, p0.y + side), {px, pz, across, fx, fz});
 	roads(toScreen, ImVec2(px - 0.71f * across, pz - 0.71f * across), ImVec2(px + 0.71f * across, pz + 0.71f * across), 2.0f);
 	places(toScreen, ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p0.x + side - 2.0f, p0.y + side - 2.0f),
 		ImVec4(p0.x, p0.y + side - 22.0f, p0.x + 54.0f, p0.y + side), across <= 8000.0f ? 3 : across <= 25000.0f ? 1 : 0, true,
