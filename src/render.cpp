@@ -291,6 +291,9 @@ constexpr bgfx::ViewId kVelocityView = kAoFilterView + 1, kDofDownView = kVeloci
 	kDofView = kDofBlurView + 1, kTileView = kDofView + 1, kNeighbourView = kTileView + 1, kMotionView = kNeighbourView + 1,
 	kFlareView = kMotionView + 1;
 constexpr int kPostViews = 8;
+// The scene's second half, into the same target after view 0: the water, the sea's and the lakes' (over copies of
+// the scene so far, blitted at its start), then the dust over it.
+constexpr bgfx::ViewId kWaterView = kFlareView + 1;
 constexpr float kBloomShare = 0.05f; // of the scene's light spread into the glow (camera lens and eye scatter)
 constexpr uint16_t kSkyViewW = 192, kSkyViewH = 108, kAerialW = 1024, kAerialH = 32; // atmosphere.sh's sizes
 constexpr uint16_t kShadowSize = 2048;  // texels per cascade
@@ -328,6 +331,11 @@ static float s_rock[4], s_soil[4] = {1.0f, 1.0f, 1.0f, 0.0f};
 static bgfx::UniformHandle s_noiseSampler;
 static bgfx::TextureHandle s_noise;
 static Mesh s_waterGrid;
+// The scene's colour and depth before the water, which fs_water reads for the water's depth, refraction and
+// soft edges: only without MSAA (bgfx's Metal backend resolves no multisampled depth); invalid under it.
+static bgfx::TextureHandle s_sceneCopy[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+static bgfx::UniformHandle s_waterUniform;
+static bool s_sceneCopied; // this frame
 // Reversed depth on the scene view: a float depth buffer with the near plane at 1 and the far at 0 keeps
 // ~constant relative precision all the way out, so distant low shores no longer fight the sea (24-bit
 // depth from 0.5 m was ~20 m of error at 10 km). Shadow views keep the usual less-than.
@@ -533,11 +541,22 @@ static void createTargets()
 	const bgfx::TextureHandle targets[2] = {
 		bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::RGBA16F, rt | BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP),
 		bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::D32F,
-			rt | (taa || aoRuns() || postRuns() ? BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP : BGFX_TEXTURE_RT_WRITE_ONLY))};
+			rt | (taa || s_msaa == 0 || postRuns() ? BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP : BGFX_TEXTURE_RT_WRITE_ONLY))};
 	s_hdr = bgfx::createFrameBuffer(2, targets, true);
 	s_hdrColor = targets[0];
 	s_hdrDepth = targets[1];
 	bgfx::setViewFrameBuffer(0, s_hdr);
+	bgfx::setViewFrameBuffer(kWaterView, s_hdr);
+	for (bgfx::TextureHandle& copy : s_sceneCopy)
+		if (bgfx::isValid(copy)) {
+			bgfx::destroy(copy);
+			copy = BGFX_INVALID_HANDLE;
+		}
+	if (taa || s_msaa == 0) {
+		s_sceneCopy[0] = bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_BLIT_DST | BGFX_SAMPLER_UVW_CLAMP);
+		s_sceneCopy[1] = bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::D32F,
+			BGFX_TEXTURE_BLIT_DST | BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP);
+	}
 	for (bgfx::FrameBufferHandle& fb : s_taaFb)
 		if (bgfx::isValid(fb)) {
 			bgfx::destroy(fb);
@@ -693,6 +712,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_material = bgfx::createUniform("u_material", bgfx::UniformType::Vec4);
 	// Draw in submit order, so translucent meshes drawn last land on top of what's behind them.
 	bgfx::setViewMode(0, bgfx::ViewMode::Sequential);
+	bgfx::setViewMode(kWaterView, bgfx::ViewMode::Sequential); // lakes, then the sea (failing under them), then dust
 
 	s_imguiLayout.begin()
 		.add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
@@ -888,6 +908,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_windUniform = bgfx::createUniform("u_wind", bgfx::UniformType::Vec4);
 	s_originUniform = bgfx::createUniform("u_origin", bgfx::UniformType::Vec4);
 	s_seaUniform = bgfx::createUniform("u_sea", bgfx::UniformType::Vec4);
+	s_waterUniform = bgfx::createUniform("u_water", bgfx::UniformType::Vec4);
 	s_rockUniform = bgfx::createUniform("u_rock", bgfx::UniformType::Vec4);
 	s_soilUniform = bgfx::createUniform("u_soil", bgfx::UniformType::Vec4);
 	s_noiseSampler = bgfx::createUniform("s_noise", bgfx::UniformType::Sampler);
@@ -944,9 +965,9 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 			{0.5f, 1.0f, 0.0f, 0, 1, 0, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f, 0, 1, 0, 0.0f, 0.0f}};
 		s_card = meshCreateTextured(card, {0, 1, 2, 0, 2, 3});
 	}
-	constexpr int kPre = 11 + kPostViews; // the views before the bloom
+	constexpr int kPre = 12 + kPostViews; // the views before the bloom
 	bgfx::ViewId order[kPre + 2 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kCloudView, kShadowView, kShadowView + 1, kShadowView + 2, 0,
-		kAoDepthView, kAoView, kAoFilterView, kTaaView, kVelocityView, kDofDownView, kDofBlurView, kDofView, kTileView, kNeighbourView,
+		kWaterView, kAoDepthView, kAoView, kAoFilterView, kTaaView, kVelocityView, kDofDownView, kDofBlurView, kDofView, kTileView, kNeighbourView,
 		kMotionView, kFlareView};
 	for (int i = 0; i < kMaxBloom; ++i) {
 		order[kPre + i] = bgfx::ViewId(kBloomView + i);                             // down, largest first
@@ -976,6 +997,10 @@ void renderShutdown()
 	bgfx::destroy(s_windUniform);
 	bgfx::destroy(s_originUniform);
 	bgfx::destroy(s_seaUniform);
+	bgfx::destroy(s_waterUniform);
+	for (bgfx::TextureHandle copy : s_sceneCopy)
+		if (bgfx::isValid(copy))
+			bgfx::destroy(copy);
 	bgfx::destroy(s_rockUniform);
 	bgfx::destroy(s_soilUniform);
 	bgfx::destroy(s_noiseSampler);
@@ -1278,6 +1303,10 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		bx::mtxMul(s_taaReproj, toPrevOrigin, s_taaPrev);
 		bx::mtxMul(s_taaPrev, view, depthProj); // the history is unjittered: the jitter averages out
 	}
+	bgfx::setViewRect(kWaterView, 0, 0, uint16_t(width), uint16_t(height));
+	bgfx::setViewTransform(kWaterView, view, sceneProj);
+	bgfx::touch(kWaterView);
+	s_sceneCopied = false;
 	// Ambient occlusion: the lit shaders find last frame's at a point through last frame's view (jittered, as
 	// its depth was); the filter goes from this frame's depth back to the world. A cut leaves none to read.
 	if (aoRuns()) {
@@ -1824,8 +1853,9 @@ static void bindLighting()
 	}
 	bgfx::setUniform(s_spotUniform, spot, 6);
 	bgfx::setUniform(s_originUniform, s_origin);
-	s_sea[3] = s_time;
-	bgfx::setUniform(s_seaUniform, s_sea);
+	// y: 2 where the water shades what's under it from the scene's copies (fs_terrain leaves the seabed untinted)
+	const float sea[4] = {s_sea[0], s_sea[1] * (bgfx::isValid(s_sceneCopy[0]) ? 2.0f : 1.0f), s_sea[2], s_time};
+	bgfx::setUniform(s_seaUniform, sea);
 	for (int i = 0; i < kMaxCascades; ++i)
 		bgfx::setTexture(uint8_t(7 + i), s_shadowSamplers[i], bgfx::getTexture(s_shadowMaps[i]));
 	bgfx::setTexture(10, s_tableSamplers[2], s_skyView);
@@ -2121,7 +2151,7 @@ void renderBillboards(const Billboard* billboards, int count, BillboardShape sha
 	const float look[4] = {float(shape), 0.0f, 0.0f, 0.0f}; // fs_dust's
 	bgfx::setUniform(s_material, look);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
-	bgfx::submit(0, s_billboardProgram);
+	bgfx::submit(kWaterView, s_billboardProgram); // after the water
 }
 
 const bgfx::VertexLayout& terrainVertexLayout()
@@ -2229,6 +2259,35 @@ void renderSetRock(const float rock[4], const float soil[3])
 	std::copy(rock, rock + 4, s_rock);
 }
 
+// The water's draw, the sea's (surf: its swell breaking on the shore) or a lake's, after the model, vertices and
+// indices are set. Without MSAA (TAA, Off): opaque, over copies of the scene so far (colour and depth, blitted once a
+// frame at the start of its view, ~0.3 ms), from which it finds the water's depth per pixel and what's seen through
+// it. Under MSAA (no readable depth): over the bed by alpha to coverage, depth-tested, not written (real blending
+// of a screenful into the multisampled float target cost 50-70 ms a frame on the Vega 20 at 4x).
+static void drawWater(bool surf)
+{
+	bindLighting();
+	const bool copies = bgfx::isValid(s_sceneCopy[0]);
+	if (copies) {
+		if (!s_sceneCopied)
+			for (int i = 0; i < 2; ++i) {
+				bgfx::TextureRegion dst, src;
+				dst.init(s_sceneCopy[i]);
+				src.init(i == 0 ? s_hdrColor : s_hdrDepth);
+				bgfx::blit(kWaterView, dst, src);
+			}
+		s_sceneCopied = true;
+		bgfx::setTexture(0, s_hdrSampler, s_sceneCopy[0]);
+		bgfx::setTexture(1, s_depthSampler, s_sceneCopy[1]);
+	}
+	const bgfx::Caps* caps = bgfx::getCaps();
+	const float water[4] = {copies ? 1.0f : 0.0f, caps->originBottomLeft ? 1.0f : -1.0f, caps->homogeneousDepth ? 1.0f : 0.0f, surf ? 1.0f : 0.0f};
+	bgfx::setUniform(s_waterUniform, water);
+	bgfx::setState(copies ? BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_Z | kSceneDepthTest
+		: BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
+	bgfx::submit(kWaterView, s_waterProgram);
+}
+
 void renderSea()
 {
 	if (s_sea[1] == 0.0f)
@@ -2238,13 +2297,7 @@ void renderSea()
 	bgfx::setTransform(model);
 	bgfx::setVertexBuffer(0, s_waterGrid.vb);
 	bgfx::setIndexBuffer(s_waterGrid.ib);
-	bindLighting();
-	// Over the seabed by alpha to coverage, depth-tested, not written: real blending of a screenful of water
-	// into the multisampled float target cost 50-70 ms a frame on the Vega 20 at 4x (High), coverage costs
-	// nothing; it dithers over the MSAA samples, so no MSAA (Low) makes it opaque. ponytail: a screen door
-	// on the pixels instead was tried and read as polka dots over all the water at 720p; skipped.
-	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
-	bgfx::submit(0, s_waterProgram);
+	drawWater(true);
 }
 
 void renderWater(const Mesh& mesh, const float corner[3])
@@ -2254,7 +2307,5 @@ void renderWater(const Mesh& mesh, const float corner[3])
 	bgfx::setTransform(model);
 	bgfx::setVertexBuffer(0, mesh.vb);
 	bgfx::setIndexBuffer(mesh.ib);
-	bindLighting();
-	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
-	bgfx::submit(0, s_waterProgram);
+	drawWater(false);
 }

@@ -711,10 +711,8 @@ or roads yet (stage 7).
   stays float map coordinates (1-2 mm steps 30 km out, under a pixel).
 - **Import:** `import_dem.py --sea --rainfall winter`: seabed from the distance to land (1:30 shelf for
   150 m, then 1:10, capped at 30 m), `"seaLevel": 0`; 2049^2 samples, 8 MB. Sand below 3 m above sea.
-- **Sea:** a grid round the eye to 30 km, seven Airy waves faded under a pixel, sky reflection and glint,
-  alpha to coverage over the seabed (real blending of a screenful into the 4x MSAA float target cost
-  50-70 ms on the Vega 20), opaque past the map edge; fs_terrain tints the seabed by depth, darkens wet
-  sand, draws a broken foam line. No scenery, grass or dust under water (or dust on the wet sand).
+- **Sea:** a grid round the eye to 30 km, sky reflection and glint; fs_terrain darkens wet sand. No scenery, grass
+  or dust under water (or dust on the wet sand). Depth-aware since 2026-10-15 (below).
 - **Wading:** body boxes (25 % of their volume keeps water out), axles and tyres buoyed and dragged
   (Cd 1, sea water). `engine.intakeHeight`: Defender 0.9 m (stock wing intake, owners' figure; rated to
   wade 0.5 m), LC79 1.8 m (factory A-pillar snorkel; LC79 rated 0.7 m without it) - both (verify). Under
@@ -732,9 +730,34 @@ Gaps:
   at the edge (so the edge heights stretch outward, in the fog), no LOD or physics; the edge wall is
   still invisible. Sea sides unchanged (opaque sea past the edge).
 - Water: reversed float depth on the scene view (2026-10-13), so distant low shores no longer fight the
-  sea. No shadows or refraction on it, no waves on the physics, no camera under water (it's
-  kept above). Alpha to coverage dithers (2x on Medium), opaque without MSAA (a pixel screen door on Low
-  was tried: polka dots over all the water at 720p, dropped; the water shader doesn't know the depth).
+  sea. No waves on the physics, no camera under water (it's kept above).
+- **Sea look ✅ (2026-10-15, fs_water / sea.sh / render.cpp drawWater):** without MSAA (TAA on Medium/High, Off on
+  Low) the water has its own view after view 0 (kWaterView, Sequential: lakes, then the sea, which fails under them,
+  then the dust and spray): the scene's colour and depth are blitted at its start (once a frame, ~0.3 ms with the
+  pass split) and the water reads them: the column per pixel (the bed's distance behind the surface along the view,
+  and its depth under v_worldPos.y, so lakes use their own level), Beer-Lambert (sea 0.45/0.09/0.07 per m: sand under
+  a metre or two turquoise, deeper blue-green; lakes 0.9/0.6/0.75, olive-brown, a metre or so to see through), the
+  bed refracted by the wave slopes (more with depth; never pulling in what stands in front, the wading truck),
+  the reflection faded over the last ~0.3 m of view path so it meets the sand without a line; opaque and
+  depth-written (TAA and AO see the surface). Surf (sea.sh, the sea only: u_water.w): a 9 s swell slowing as it
+  shoals (phase + 2 sqrt(depth), the made-up 1:30 shelf standing in for the distance to shore), a white bore on
+  each crest under ~1.5 m (break line wandering along the coast) torn into lace over a few metres, a scatter of
+  old slicks; fs_terrain's swash runs a sheet ~0.15-0.4 m up the sand and back on the same phase, darker, mirroring
+  the sky, a lacy foam front. Waves: 16 (30 m x 0.7^i to 0.14 m) spread by the golden angle about the wind, the
+  six longest bent by a sine warp (lakes skip them: a short chop), faded at 40 wavelengths' distance instead of 12
+  (the far sea had read as concentric stripes); the glint broadens far off (power 400 -> 60, energy kept), the
+  cascades darken glint and glow where there's any (elsewhere the clouds' shadow only), green light through the
+  crests looking into a low sun. MSAA (menu-only) keeps alpha to coverage and fs_terrain's depth tint and surf
+  on the seabed (u_sea.y 1; 2 under the copies).
+  GPU, Medium/Low/High 1080p, medians, main 57d16a6 -> this: Muizenberg beach 11.6 -> 12.3 / 4.8 -> 5.3 /
+  19.5 -> 20.5; Cape Point over the sea 10.2 -> 11.1 / 3.8 -> 4.4 / 15.5 -> 16.6; the cape spawn (no sea in view)
+  14.6 -> 15.3; Zeekoevlei from 30 m up, water filling the view, 14.7 -> 16.0-16.8 (Medium dips to ~50 fps there),
+  its other side 17.7 -> 19.2 (already over); wading at Muizenberg with spray 16.3 -> 18.0.
+  Gaps: the depth is the depth buffer's, so whatever is under the surface counts as bed (a white collar of surf
+  foam and no reflection where the wading truck's body meets the water); the surf assumes the made-up shelf (real
+  bathymetry would want a distance-to-shore field); no reflections of the land (sky only), no caustics, no
+  underwater view; Medium at a screenful of lake is ~1.5 ms dearer than before (the shader, not the copies:
+  stubbed flat it's +0.3); the lake meshes show a faint dotted seam at Zeekoevlei now they're opaque.
 - Water effects ✅ (2026-10-15, dust.cpp's particles): spray off each tyre in the water by its tread speed and
   depth (drops arcing and falling back in, a share as mist), a plume as a wheel hits the water over 2.5 m/s, the
   bumper's bow spray, foam lying flat on the surface (broken rings, fs_dust) round where it cuts the water,

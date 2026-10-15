@@ -1280,8 +1280,8 @@ int main(int argc, char** argv)
 				const float firing = st.engineRunning ? 1.0f : st.engineOn ? 0.3f : 0.0f; // cranking: compression only
 				audioUpdate(st.rpm, st.throttle * firing, firing, st.speedKmh / 3.6f, scrub, gravel);
 			}
+			terrainDrawWater(eye); // before the sea, which is hidden under the lakes below its level
 			renderSea();
-			terrainDrawWater(eye);
 			dustUpdate(frameDt);
 			dustDraw();
 			const float truckMs = float(1000.0 * (glfwGetTime() - tick)); // truck, audio, dust
