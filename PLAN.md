@@ -398,6 +398,12 @@ max roll, max lateral g, wheels up. vehicle_test drives it by pure pursuit (`OFF
 (gamepad) or ~39 (a hard driver) and rolled at ~79 (the smooth driver; one tuned sharper rolled it from
 ~69, the hardest only slid wide and flattened cones). AMS rolled a
 2007 Puma 110 at 60: ours is a little too stable on its side. The LC79 lifts a side but never rolled to 80.
+2026-10-15: at damping 0.5 no driver rolled the 110 to 80 (sides up from ~44 to ~69 km/h, roll capped at
+~12 deg): its 0.72 m CoG gave a static stability factor of 1.03, over the ~0.8-0.9 g its tyres give on
+tarmac once the inside pair is up, so it slid on two wheels and sat back down. Now 0.8 m kerb (SSF 0.93; a
+laden one higher still): the hard driver rolls it from ~59 km/h, as AMS's, the gamepad driver from ~74,
+still clean at 49; roll gradient 8.9 -> 11.6 deg/g, the 40 km/h flick still slides (up.y 0.96). The LC79
+(0.78 m, SSF 0.95, stiffer bars) and the Corolla are unchanged.
 The Corolla (quick hands) is clean to ~59 and never lifts a wheel to 80 (see its section).
 Gaps: the 3 m floor on lane 3 and its right-edge alignment are from memory of the standard; tyres pass
 through cones; no ESP (neither truck has it).

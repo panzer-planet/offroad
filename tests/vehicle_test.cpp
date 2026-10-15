@@ -825,8 +825,8 @@ int main()
 	}
 	check(std::abs(maxX - minX - 9.8f) < 0.5f, "full-lock circle, body centre (m)", maxX - minX);
 
-	// Body roll: steady circle at ~0.4 g. A soft Defender with anti-roll bars leans ~9 deg/g; with the
-	// old 0.85 m CoG and no bars it was over 20 and sat on its bump stops by 0.5 g.
+	// Body roll: steady circle at ~0.4 g. A soft Defender with anti-roll bars leans ~11.5 deg/g (~9 with
+	// the CoG at 0.72 m); with a 0.85 m CoG and no bars it was over 20 and sat on its bump stops by 0.5 g.
 	simPlace(0.0f, -150.0f, 0.0f);
 	run(1.0f, {});
 	DriverInput circle;
@@ -2020,6 +2020,11 @@ int main()
 		const ElkRun d50 = elkRun(50.0f, 1.7f, 0.6f);
 		print("110 ", 1.7f, 0.6f, d50);
 		check(d50.passed && d50.entry > 47.0f, "elk: Defender 110 at 50 km/h, gamepad steering: clean, upright", d50.maxRoll);
+		// A hard driver at 65 tips it onto its side, as AMS's did at 60 (it goes from ~59 here). With the CoG at
+		// 0.72 m (SSF 1.03, over the tyres' grip) no driver rolled it to 80.
+		const ElkRun d65 = elkRun(65.0f, 3.0f, 0.4f);
+		print("110 ", 3.0f, 0.4f, d65);
+		check(d65.rolled, "elk: Defender 110 at 65 km/h, hard driver: rolls", d65.maxRoll);
 		const ElkRun straight = elkRun(40.0f, 0.0f, 0.6f); // hands off: past the offset lane's cones, not through it
 		check(straight.cones == 0 && !straight.passed && provingElk()->lanesMissed == 1, "elk: straight on misses lane 2, fails",
 			float(provingElk()->lanesMissed));

@@ -97,8 +97,9 @@ struct VehicleParams
 	// body
 	float mass = 2040.0f;           // kg, 110 2.4 kerb; spec databases give 2040-2041 (no official source found)
 	float frontWeightShare = 0.53f; // (verify)
-	float cogHeight = 0.72f;        // m above ground: tall body, but chassis, axles and engine sit low;
-	                                // static stability factor ~1.03 (verify, needs tilt-test data)
+	float cogHeight = 0.8f;         // m above ground, kerb: static stability factor 0.93, among the lowest on the
+	                                // road. 0.72 (SSF 1.03) was over the ~0.8-0.9 g its tyres give on tarmac: it
+	                                // slid, never rolled. AMS's elk rolled a 2007 110 at 60 km/h (verify, tilt test)
 	float dragArea = 1.8f;          // m^2, Cd x frontal area: ~0.55 x 3.3 for the Defender's brick (verify)
 	float wheelbase = 2.794f;       // m
 	float track = 1.486f;           // m (verify)
