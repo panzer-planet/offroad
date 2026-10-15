@@ -47,10 +47,62 @@ for o in meshes:  # bake transforms into the meshes and drop the empty hierarchy
 for o in [o for o in scene.objects if o not in meshes]:
 	bpy.data.objects.remove(o, do_unlink=True)
 
-for o in meshes:  # the headlamp lens ("NOOR", light): the game finds the lamps by this material
+def srgb(hex_colour):
+	c = [int(hex_colour[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+	return [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c] + [1.0]
+
+
+def material(name, colour, metallic=0.0, roughness=0.5):
+	m = bpy.data.materials.new(name)
+	m.use_nodes = True
+	bsdf = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+	bsdf.inputs["Base Color"].default_value = srgb(colour)
+	bsdf.inputs["Metallic"].default_value = metallic
+	bsdf.inputs["Roughness"].default_value = roughness
+	return m
+
+
+# About half the source's materials are glTF's default flat grey with no texture: these are what
+# they are on the truck. The textured ones (seats, tyres, glass, gauges, bull bar...) are kept.
+M = {
+	"paint": material("Paint", "e8e2cf", roughness=0.3),  # French Vanilla (Toyota 058), the SA bakkie white
+	"lettering": material("Lettering", "1a1a1a", roughness=0.35),  # TOYOTA and 4WD on the tailgate
+	"chrome": material("Chrome", "e6e6e6", metallic=1.0, roughness=0.12),
+	"silver": material("Silver", "b4b4b4", metallic=1.0, roughness=0.3),
+	"galvanised": material("Galvanised", "a4a8aa", metallic=1.0, roughness=0.5),
+	"trim": material("Trim_Black", "1c1c1c", roughness=0.75),
+	"gloss_black": material("Black", "141414", roughness=0.4),
+	"interior": material("Interior", "3a3836", roughness=0.8),
+	"under": material("Underbody", "3a3632", metallic=0.5, roughness=0.7),
+	"lens": material("Main_Headlights", "dce0e6", roughness=0.05),  # the game finds the lamps by this name
+	"amber": material("Lamp_Amber", "f08a14", roughness=0.1),
+	"red": material("Lamp_Red", "a8100c", roughness=0.1),
+	"reflector": material("Lamp_Reflector", "c8c8c8", metallic=1.0, roughness=0.25),
+	"rim": material("Rim", "c8cacc", metallic=1.0, roughness=0.35),  # the six-spoke alloys (a flat white texture)
+}
+SOURCE_MATERIAL = {
+	"body": "paint", "TOYOTA": "lettering", "carpaint": "lettering", "chrome": "chrome", "chormes": "chrome",
+	"Material_1437": "lens", "HEADLIGHT_ORANGE": "amber", "Material_1466": "red", "S6BAT_FRONT": "reflector",
+	"s6bat_5lfy": "reflector", "material": "interior", "Material_14": "gloss_black", "Material_26": "gloss_black",
+	"Material_205": "gloss_black", "Material_207": "gloss_black", "Material_362": "gloss_black",
+	"Material_1566": "trim", "vehicle_generic_detail2": "trim", "iT_mattmetal__PAINT_4": "galvanised",
+	"vehicle_generic_434tyrewallblack": "rim",
+}
+BY_OBJECT = {  # "chrome" is most of the brightwork; on a 79 only the badges are chrome
+	"chrome001_": "trim", "handle001_": "trim", "window_b_metal_molding_": "trim", "windows_chrome001_": "trim",
+	"air_intake_2_": "trim", "anth_part2_": "trim", "door_step_": "trim", "hatch_": "trim", "trailer_bolt_": "trim",
+	"footstep_b_": "galvanised", "Object012_": "silver", "CHROME_002_": "silver", "Tube_": "under",
+	"BRAKE_": "red",
+}
+for o in meshes:
 	for slot in o.material_slots:
-		if slot.material and slot.material.name.startswith("Material_1437"):
-			slot.material.name = "Main_Headlights"
+		if not slot.material:
+			continue
+		key = next((k for p, k in BY_OBJECT.items() if o.name.startswith(p)), None)
+		key = key or SOURCE_MATERIAL.get(slot.material.name.split(".")[0])
+		if key:
+			slot.material = M[key]
+
 
 
 def join(objs, name):
