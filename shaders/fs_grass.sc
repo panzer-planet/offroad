@@ -21,7 +21,7 @@ void main()
 	// is behind them (strongest at a low sun). And the headlights.
 	vec3 soft = normalize(n + vec3(0.0, 1.0, 0.0));
 	float visible = sunVisibility(v_worldPos, vec3(0.0, 1.0, 0.0));
-	vec3 light = u_sunColor * max(dot(soft, u_sun.xyz), 0.0) * visible + ambientLight(soft);
+	vec3 light = u_sunColor * max(dot(soft, u_sun.xyz), 0.0) * visible + ambientLight(soft) * ambientOcclusion(v_worldPos);
 	light += u_sunColor * visible * pow(max(dot(-toEye, u_sun.xyz), 0.0), 4.0) * t * 0.8;
 	// The headlights as on flat ground: the terrain beyond the blades is lit that way, so the beam
 	// has no edge where the field thins out.

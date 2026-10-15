@@ -28,6 +28,7 @@ SAMPLER2DSHADOW(s_shadowMap2, 9);
 // (0..1, render.cpp: over 1.5 s when the maps are generated at start).
 uniform vec4 u_clouds[4];
 SAMPLER2D(s_weather, 12);
+#include "ao.sh"
 
 // Light is linear throughout (the tonemap encodes for the screen); colours picked by eye on sRGB (vertex
 // colours, the paint, foam) go through this. ponytail: the 2.2 power, not sRGB's exact curve.
@@ -239,17 +240,18 @@ vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float meta
 	vec3 h = normalize(u_sun.xyz + v);
 	float highlight = pow(max(dot(n, h), 0.0), shininess) * (shininess + 8.0) / 25.0;
 	vec3 sunLight = u_sunColor * ndotl * visible;
-	vec3 specular = reflectance * (highlight * sunLight + skyColor(reflect(-v, n)) * (1.0 - roughness) * 0.6);
-	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambientLight(n) + headlights(n, worldPos, 0.0)) + specular;
+	float ao = ambientOcclusion(worldPos); // the sky's light only, in the sky's reflection too
+	vec3 specular = reflectance * (highlight * sunLight + skyColor(reflect(-v, n)) * (1.0 - roughness) * 0.6 * ao);
+	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambientLight(n) * ao + headlights(n, worldPos, 0.0)) + specular;
 	return aerialPerspective(color, worldPos);
 }
 
 // retro: kGroundRetro for the ground, else 0 (headlights); sky: how much of the sky's light gets past the
-// hills round it (the terrain's), else 1.
+// hills round it (the terrain's), else 1. The ambient occlusion dims the sky's light only, never the sun's.
 vec3 shade(vec3 albedo, vec3 n, vec3 worldPos, float retro, float sky)
 {
 	// Warm sun plus sky/ground hemisphere ambient, so faces turned away from the sun still read.
 	float ndotl = max(dot(n, u_sun.xyz), 0.0);
 	vec3 sun = u_sunColor * ndotl * (ndotl > 0.0 ? sunVisibility(worldPos, n) : 1.0);
-	return aerialPerspective(albedo * (sun + ambientLight(n) * sky + headlights(n, worldPos, retro)), worldPos);
+	return aerialPerspective(albedo * (sun + ambientLight(n) * (sky * ambientOcclusion(worldPos)) + headlights(n, worldPos, retro)), worldPos);
 }
