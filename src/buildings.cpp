@@ -206,21 +206,51 @@ namespace
 }
 
 // Karoo town: whitewashed and cream plaster, corrugated iron roofs (galvanised grey, some red oxide or green),
-// sheds all iron. sRGB.
-static uint32_t wallColour(uint32_t id)
+// sheds all iron. sRGB. The Cape (worldMap().capePalette): suburbs of red, brown and buff face brick and white or
+// cream plaster under terracotta, red-brown and charcoal concrete tile, some iron; the townships' small houses
+// (under 40-70 m2, so a suburb's backyard rooms too) grey block and painted plaster under iron, some rusted or painted;
+// the big blocks (over 250 m2: flats, the CBD) plaster under grey.
+static bool township(uint32_t id, float area)
 {
+	return area < 40.0f + 30.0f * random01(id, 18);
+}
+
+static uint32_t wallColour(uint32_t id, float area)
+{
+	if (worldMap().capePalette) {
+		static const int kSuburb[][3] = {{156, 82, 60}, {128, 84, 64}, {200, 164, 120}, {118, 66, 52}, {238, 236, 228}, {234, 222, 192},
+			{212, 210, 202}, {222, 200, 162}};
+		static const int kTownship[][3] = {{150, 150, 146}, {168, 166, 160}, {128, 128, 126}, {214, 204, 170}, {168, 192, 186},
+			{214, 176, 160}, {220, 196, 128}, {206, 204, 196}};
+		const int* c = township(id, area) ? kTownship[hash(id, 11) % 8] : kSuburb[area > 250.0f ? 4 + hash(id, 11) % 4 : hash(id, 11) % 8];
+		return abgr(c[0], c[1], c[2]);
+	}
 	static const int kWalls[][3] = {{238, 236, 228}, {240, 238, 232}, {232, 222, 196}, {236, 226, 186}, {224, 222, 214}, {220, 190, 150},
 		{226, 200, 190}, {244, 242, 236}};
 	const int* c = kWalls[hash(id, 11) % 8];
 	return abgr(c[0], c[1], c[2]);
 }
 
-static uint32_t roofColour(uint32_t id, bool shed)
+// The roof's colour and material: iron, or a Cape house's tile (fs_lit's plaster); the Cape's shops, big blocks
+// and the rest galvanised and grey, as sheds.
+static uint32_t roofColour(uint32_t id, const Building& b, float area)
 {
+	const bool cape = worldMap().capePalette, shed = b.kind == Building::kShed || cape;
+	if (cape && b.kind == Building::kHouse && area < 250.0f) {
+		static const int kSuburb[][3] = {{156, 84, 60}, {126, 68, 52}, {92, 94, 98}, {98, 68, 56}, {70, 72, 76}, {116, 116, 114},
+			{150, 154, 156}, {96, 98, 100}}; // the last two iron
+		static const int kTownship[][3] = {{150, 154, 156}, {128, 132, 134}, {108, 110, 112}, {128, 80, 58}, {106, 68, 50}, {140, 62, 46},
+			{66, 98, 70}, {64, 88, 118}};
+		const uint32_t k = hash(id, 12) % 8;
+		if (township(id, area))
+			return iron(abgr(kTownship[k][0], kTownship[k][1], kTownship[k][2]));
+		const uint32_t c = abgr(kSuburb[k][0], kSuburb[k][1], kSuburb[k][2]);
+		return k >= 6 ? iron(c) : c;
+	}
 	static const int kRoofs[][3] = {{150, 154, 156}, {128, 132, 134}, {165, 168, 168}, {96, 100, 102}, {140, 62, 46}, {120, 58, 44},
 		{66, 98, 70}, {150, 154, 156}};
 	const int* c = kRoofs[shed ? hash(id, 12) % 4 : hash(id, 12) % 8];
-	return abgr(c[0], c[1], c[2]);
+	return iron(abgr(c[0], c[1], c[2]));
 }
 
 // One building's walls, roof and (detailed) windows and door.
@@ -232,8 +262,8 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 	const float storey = b.kind == Building::kShop ? 3.8f : 3.4f;
 	const float wallH = tank ? 2.6f : church ? 7.5f : shed ? 3.0f + std::clamp(std::sqrt(area) * 0.12f, 0.0f, 3.0f) : storey * float(b.levels);
 	const float top = b.base + wallH;
-	const uint32_t wall = shed ? iron(random01(id, 13) < 0.7f ? abgr(168, 170, 170) : abgr(132, 96, 70)) : tank ? iron(abgr(170, 166, 158)) : wallColour(id);
-	const uint32_t roof = iron(roofColour(id, shed));
+	const uint32_t wall = shed ? iron(random01(id, 13) < 0.7f ? abgr(168, 170, 170) : abgr(132, 96, 70)) : tank ? iron(abgr(170, 166, 158)) : wallColour(id, area);
+	const uint32_t roof = roofColour(id, b, area);
 	const V3 up{0, 1, 0};
 	// Walls: the rectangle when the footprint is about one (so the pitched roof fits), else the footprint itself;
 	// a church always (a cross-shaped nave as its long box, ponytail: no transepts).
@@ -429,7 +459,8 @@ static void buildFar(FarTile& f)
 	for (const uint32_t id : f.ids) {
 		const Building& b = all[id];
 		const Box& box = s_boxes[id];
-		const uint32_t wall = wallColour(id);
+		const float area = 4.0f * box.halfL * box.halfW * box.fill;
+		const uint32_t wall = wallColour(id, area);
 		const float y0 = b.base - 0.6f;
 		const float top = b.base + (b.kind == Building::kChurch ? 12.0f : b.kind == Building::kShed ? 4.0f : 3.4f * float(b.levels) + 1.2f);
 		const V3 u{box.ux * 1.25f * box.halfL, 0.0f, box.uz * 1.25f * box.halfL}, v{-box.uz * 1.25f * box.halfW, 0.0f, box.ux * 1.25f * box.halfW};
@@ -451,7 +482,7 @@ static void buildFar(FarTile& f)
 				: std::initializer_list<uint32_t>{p, q, q + 4, p, q + 4, p + 4});
 		}
 		g.face({{corner[0].x, top, corner[0].z}, {corner[1].x, top, corner[1].z}, {corner[2].x, top, corner[2].z}, {corner[3].x, top, corner[3].z}},
-			{0.0f, 1.0f, 0.0f}, blend(roofColour(id, b.kind == Building::kShed), wall, 0.5f));
+			{0.0f, 1.0f, 0.0f}, blend(wall, roofColour(id, b, area), 0.5f));
 	}
 	f.state.store(2, std::memory_order_release);
 }

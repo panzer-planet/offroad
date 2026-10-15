@@ -41,6 +41,9 @@ struct MapInfo
 	// map.json "buildingRange": m from the eye the buildings are drawn whole (buildings.cpp), plain boxes past it; a
 	// city's thousands a km2 want it short (the cape's 1.2 M).
 	float buildingRange = 7000.0f;
+	// map.json "buildingPalette": "cape" for face brick and tile roofs, townships' block and iron (buildings.cpp);
+	// else the Karoo's plaster and iron.
+	bool capePalette = false;
 };
 // A map label from assets/maps/<name>/places.json (tools/import_places.py, OpenStreetMap): rank 0 shows
 // on the whole map, higher ranks as the view closes in; the file lists them most important first, then

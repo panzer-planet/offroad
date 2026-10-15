@@ -1,8 +1,8 @@
 #pragma once
 
 // The map's buildings (world.h worldBuildings, from buildings.json): extruded from their footprints with a roof
-// by kind and size, vertex-coloured (whitewashed and cream plaster, corrugated iron roofs, iron sheds, a church
-// steeple), merged per 256 m chunk into one mesh per detail level, built on the world pool as the eye comes
+// by kind and size, vertex-coloured by the map's palette (the Karoo's plaster and iron, the Cape's brick and
+// tile; a church steeple), merged per 256 m chunk into one mesh per detail level, built on the world pool as the eye comes
 // within range and dropped behind it; past that a far town of plain boxes; box colliders for those near the truck.
 // See PLAN.md, Swartberg map.
 void buildingsInit(); // after worldLoad and simInit
