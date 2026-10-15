@@ -481,13 +481,14 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 		const float distance = std::max(std::sqrt(dx * dx + dy * dy + dz * dz), 0.5f);
 		const float pixels = kind.height * inst.scale / distance * pixelsPerRadian;
 		int lod = sceneryLodFor(int(inst.kind), pixels, inst.lod);
-		// Thinning: small things get sparser towards their end distance and fade over the last bit.
-		float fade = 1.0f;
+		// Thinning: small things get sparser towards their end distance, each in or out by its own random number
+		// (the switch cross-fades below, over kFadeTime). Fading by distance instead left a plant parked in its band
+		// half dissolved, and the band slid with the budget's pixelScale, so bushes dissolved and came back at any
+		// distance. A margin either side of the switch so that wobble can't flicker one.
 		if (kind.thin) {
 			const float end = kind.height * inst.scale * pixelsPerRadian / (kind.lods.back().minPixels * kind.pixelScale * s_detailScale);
 			const float density = 1.0f - std::clamp((distance - 0.55f * end) / (0.45f * end), 0.0f, 1.0f);
-			fade = std::clamp((density - inst.rnd) / 0.12f, 0.0f, 1.0f);
-			if (fade <= 0.0f)
+			if (density < inst.rnd + (inst.lod >= 0 ? -0.03f : 0.03f))
 				lod = -1;
 		}
 		if (inst.lod <= -2) {
@@ -503,7 +504,7 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 			emit(inst, kind, inst.lod, std::max(blend, 1e-3f), distance);
 			emit(inst, kind, inst.prevLod, -std::max(blend, 1e-3f), distance);
 		} else {
-			emit(inst, kind, inst.lod, std::min(fade, 1.0f) >= 1.0f ? 1.0f : fade, distance);
+			emit(inst, kind, inst.lod, 1.0f, distance);
 		}
 	};
 	for (auto& [key, slot] : s_cells) {
