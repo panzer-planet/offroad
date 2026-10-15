@@ -1654,6 +1654,28 @@ int main()
 			}
 		}
 	}
+	// The road driver's route through Prince Albert, from the R407 south of town to the street ~600 m east of it: every
+	// point near a road. Its streets are long straights (two vertices), and a turn's curve once spanned a whole one,
+	// cutting through the houses.
+	if (worldLoad("swartberg", OFFROAD_MAP_DIR)) {
+		const Roads& r = worldRoads();
+		RoadDriver driver;
+		const char* failed = roadDriverPlan(driver, -10355.0f, 7375.0f, 8.0f, -9645.0f, 8640.0f);
+		float worst = 0.0f;
+		for (size_t i = 0; i < driver.path.size(); i += 5) {
+			const RoadDriver::Point p = driver.path[i];
+			float nearest = 1e9f;
+			for (const RoadEdge& e : r.edges)
+				for (size_t k = 0; k + 3 < e.xz.size(); k += 2) {
+					const float ax = e.xz[k], az = e.xz[k + 1], dx = e.xz[k + 2] - ax, dz = e.xz[k + 3] - az;
+					const float u = std::clamp(((p.x - ax) * dx + (p.z - az) * dz) / std::max(dx * dx + dz * dz, 1e-4f), 0.0f, 1.0f);
+					nearest = std::min(nearest, std::hypot(p.x - ax - u * dx, p.z - az - u * dz));
+				}
+			worst = std::max(worst, nearest);
+		}
+		check(!failed && driver.path.size() > 1000, "road driver: a route through Prince Albert (m)", float(driver.path.size()));
+		check(worst < 8.0f, "road driver: ...its farthest point from a road's line (m)", worst);
+	}
 	if (worldLoad("sani", OFFROAD_MAP_DIR)) {
 		const Roads& r = worldRoads();
 		int pass = -1;

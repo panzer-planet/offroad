@@ -195,6 +195,17 @@ const char* roadDriverPlan(RoadDriver& d, float x, float z, float heading, float
 				centre.push_back(vertex(i));
 		}
 		centre.push_back(pointAt(leg.t1));
+		// Every 2 m: a straight is simplified to its two ends, and the trim below would drop a whole one, the turn's
+		// curve then spanning hundreds of metres (through Prince Albert's houses).
+		std::vector<std::pair<float, float>> dense{centre.front()};
+		for (size_t i = 1; i < centre.size(); ++i) {
+			const auto [ax, az] = centre[i - 1];
+			const auto [bx, bz] = centre[i];
+			const int steps = std::max(1, int(std::ceil(std::hypot(bx - ax, bz - az) / 2.0f)));
+			for (int j = 1; j <= steps; ++j)
+				dense.push_back({ax + (bx - ax) * float(j) / float(steps), az + (bz - az) * float(j) / float(steps)});
+		}
+		centre.swap(dense);
 		const float offset = side * laneOffset(way);
 		const float kmh = wayKmh(way);
 		const float trim = std::abs(prevOffset) + std::abs(offset) + 2.0f;
