@@ -173,14 +173,19 @@ int main(int argc, char** argv)
 
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
-	// pitch distance" sets the orbit (radians, m), OFFROAD_AA=0-4 the anti-aliasing and OFFROAD_AO=0/1 the
-	// ambient occlusion (with a preset, so unsaved).
+	// pitch distance" sets the orbit (radians, m), OFFROAD_AA=0-4 the anti-aliasing, OFFROAD_AO=0/1 the
+	// ambient occlusion and OFFROAD_POST=1,0,1 the motion blur, depth of field and lens flare (with a preset, so unsaved).
 	if (const char* preset = std::getenv("OFFROAD_PRESET")) {
 		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
 		if (const char* aa = std::getenv("OFFROAD_AA"))
 			settings().antiAliasing = std::clamp(std::atoi(aa), 0, 4);
 		if (const char* ao = std::getenv("OFFROAD_AO"))
 			settings().ambientOcclusion = std::atoi(ao) != 0;
+		if (int blur, focus, flare; std::getenv("OFFROAD_POST") && std::sscanf(std::getenv("OFFROAD_POST"), "%d,%d,%d", &blur, &focus, &flare) == 3) {
+			settings().motionBlur = blur != 0;
+			settings().depthOfField = focus != 0;
+			settings().lensFlare = flare != 0;
+		}
 	}
 	// OFFROAD_SHOTS="prefix t1 t2 ...": a screenshot at each wall time (s), as <prefix><t>.tga.
 	char shotPrefix[256] = "";
@@ -1087,8 +1092,10 @@ int main(int argc, char** argv)
 			// The cinematic's director has the camera instead, and the sound's level; between segments, behind the
 			// black, the next vehicle in its turn (its model a spare: no loading).
 			float black = 0.0f;
+			struct { float distance, blur; } titleFocus = {10.0f, 0.0f};
 			if (cinematic) {
 				const TitleView view = titleFrame(loading ? 0.0f : frameDt);
+				titleFocus = {view.focus, view.blur};
 				std::copy(view.eye, view.eye + 3, eye);
 				std::copy(view.at, view.at + 3, at);
 				renderSetFov(view.fov);
@@ -1124,6 +1131,17 @@ int main(int argc, char** argv)
 						lamps[side][k] = bodyMtx[k] * lampLocal[side][0] + bodyMtx[4 + k] * lampLocal[side][1] + bodyMtx[8 + k] * lampLocal[side][2]
 							+ bodyMtx[12 + k];
 				renderSetHeadlights(headlights, lamps, &bodyMtx[8], &bodyMtx[4]);
+			}
+			// The camera's effects: the title's director sets its own focus and has the blurs whatever the settings; the
+			// chase camera focuses on the truck, with only a little blur beyond it.
+			{
+				const GraphicsSettings& gs = settings();
+				const bool title = cinematic && !std::getenv("OFFROAD_POST"); // which measures it as set
+				renderSetPost(title || gs.motionBlur, title || gs.depthOfField, gs.lensFlare);
+				if (cinematic)
+					renderSetFocus(titleFocus.distance, titleFocus.blur);
+				else
+					renderSetFocus(std::hypot(eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2]), 0.0015f);
 			}
 			double tick = glfwGetTime();
 			renderBeginFrame(width, height, eye, at, pos);
@@ -1209,10 +1227,14 @@ int main(int argc, char** argv)
 			}
 			// The truck is 174k triangles: it casts only into the cascades its shadow (~5 m) can land in.
 			const int truckShadow = renderShadowMask(pos, 5.0f);
+			// For the motion blur, the wheels (turning) and the body move with the truck, not with the world.
+			const float tyre[3] = {0.5f * simParams().wheelWidth + 0.03f, simParams().wheelRadius + 0.03f, simParams().wheelRadius + 0.03f};
+			const float tyreMin[3] = {-tyre[0], -tyre[1], -tyre[2]};
 			for (int i = 0; i < kNumWheels; ++i) {
 				float wheelMtx[16];
 				simWheelTransform(i, wheelMtx);
 				wheelMtx[13] -= drawnSink;
+				renderMotionObject(i, wheelMtx, tyreMin, tyre, true);
 				if (physicsView)
 					meshDraw(wheel, wheelMtx);
 				else
@@ -1227,6 +1249,21 @@ int main(int argc, char** argv)
 			}
 			else
 				modelDraw(truck, "Body", bodyMtx, truckShadow);
+			{
+				// The body's bounds in its frame (the model's, else the inertia box), a few cm over.
+				float lo[3] = {-simParams().halfExtents[0], -simParams().halfExtents[1], -simParams().halfExtents[2]};
+				float hi[3] = {simParams().halfExtents[0], simParams().halfExtents[1], simParams().halfExtents[2]};
+				if (const int node = modelNode(truck, "Body"); node >= 0 && !physicsView && !truck.nodes[size_t(node)].empty()) {
+					std::fill(lo, lo + 3, 1e9f);
+					std::fill(hi, hi + 3, -1e9f);
+					for (const ModelPart& part : truck.nodes[size_t(node)])
+						for (int k = 0; k < 3; ++k) {
+							lo[k] = std::min(lo[k], part.min[k] - 0.05f);
+							hi[k] = std::max(hi[k], part.max[k] + 0.05f);
+						}
+				}
+				renderMotionObject(kNumWheels, bodyMtx, lo, hi, false);
+			}
 
 			{
 				// Sound follows the sim: engine rpm and pedal, speed, and how much the tyres are scrubbing.

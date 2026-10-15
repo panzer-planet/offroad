@@ -728,7 +728,10 @@ static UiAction pauseMenu()
 		// It needs the scene's depth, which the MSAA modes can't give it.
 		ImGui::BeginDisabled(s.antiAliasing > 0 && s.antiAliasing < 4);
 		ImGui::Checkbox("Ambient occlusion (TAA or AA off)", &s.ambientOcclusion);
+		ImGui::Checkbox("Motion blur (TAA or AA off)", &s.motionBlur);
+		ImGui::Checkbox("Depth of field (TAA or AA off)", &s.depthOfField);
 		ImGui::EndDisabled();
+		ImGui::Checkbox("Lens flare", &s.lensFlare);
 		ImGui::Checkbox("VSync", &s.vsync);
 		static const char* const kCaps[] = {"30 fps", "60 fps", "Off"};
 		ImGui::PushItemWidth(200.0f);
