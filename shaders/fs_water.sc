@@ -12,39 +12,43 @@ uniform vec4 u_water;  // x: 1 with the scene's copies (no MSAA), y: 1 if clip y
                        // z: 1 for -1..1 clip depth, w: 1 for the sea's surf (not on lakes)
 
 // Slope (xy) and height (z, m) of 16 deep-water waves (Airy: speed from the wavelength), 30 m down to
-// 0.14 m, spread +-75 degrees about the wind by the golden angle so no two line up, their crests bent by a
-// slow warp; each faded out before it's finer than a few pixels (TAA calms the rest), so the far sea doesn't
-// sparkle.
+// 0.14 m, spread +-40 degrees about the wind by the golden angle so no two line up (at +-75 neighbours crossed
+// near square: from above the glint lit a checkerboard), their crests bent by a slow warp and the short ones
+// by a fine noise one, so no lattice repeats; each faded out before it's finer than a few pixels (TAA calms
+// the rest), so the far sea doesn't sparkle.
 vec3 waves(vec2 p, float t, float dist, float swell)
 {
 	// direction, wavenumber (rad/m), angular frequency (rad/s, sqrt(g k)): 30 m x 0.7^i
 	vec4 w[16];
-	w[0] = vec4(0.7648, -0.6442, 0.20944, 1.43339);
-	w[1] = vec4(0.6162, 0.7876, 0.29920, 1.71323);
-	w[2] = vec4(0.9963, -0.0861, 0.42743, 2.04770);
-	w[3] = vec4(0.0501, 0.9987, 0.61061, 2.44747);
-	w[4] = vec4(0.8640, 0.5034, 0.87230, 2.92528);
-	w[5] = vec4(0.8936, -0.4489, 1.24614, 3.49638);
-	w[6] = vec4(0.4164, 0.9092, 1.78021, 4.17897);
-	w[7] = vec4(0.9890, 0.1477, 2.54315, 4.99483);
-	w[8] = vec4(-0.1833, 0.9831, 3.63307, 5.96996);
-	w[9] = vec4(0.7235, 0.6904, 5.19011, 7.13547);
-	w[10] = vec4(0.9734, -0.2291, 7.41444, 8.52852);
-	w[11] = vec4(0.1938, 0.9810, 10.59205, 10.19353);
-	w[12] = vec4(0.9277, 0.3734, 15.13151, 12.18360);
-	w[13] = vec4(0.8194, -0.5732, 21.61644, 14.56219);
-	w[14] = vec4(0.5433, 0.8395, 30.88062, 17.40514);
-	w[15] = vec4(1.0000, 0.0033, 44.11518, 20.80312);
+	w[0] = vec4(0.9965, 0.0837, 0.20944, 1.43339);
+	w[1] = vec4(0.5844, 0.8115, 0.29920, 1.71323);
+	w[2] = vec4(0.9158, 0.4017, 0.42743, 2.04770);
+	w[3] = vec4(0.9928, -0.1196, 0.61061, 2.44747);
+	w[4] = vec4(0.7364, 0.6765, 0.87230, 2.92528);
+	w[5] = vec4(0.9781, 0.2081, 1.24614, 3.49638);
+	w[6] = vec4(0.9481, -0.3180, 1.78021, 4.17897);
+	w[7] = vec4(0.8581, 0.5135, 2.54315, 4.99483);
+	w[8] = vec4(1.0000, 0.0060, 3.63307, 5.96996);
+	w[9] = vec4(0.6457, 0.7636, 5.19011, 7.13547);
+	w[10] = vec4(0.9442, 0.3293, 7.41444, 8.52852);
+	w[11] = vec4(0.9805, -0.1965, 10.59205, 10.19353);
+	w[12] = vec4(0.7868, 0.6172, 15.13151, 12.18360);
+	w[13] = vec4(0.9913, 0.1315, 21.61644, 14.56219);
+	w[14] = vec4(0.5447, 0.8387, 30.88062, 17.40514);
+	w[15] = vec4(0.8954, 0.4453, 44.11518, 20.80312);
 	vec3 sum = vec3(0.0, 0.0, 0.0);
 	// Patches of rougher and calmer water tens of metres across, so the pattern doesn't read as stripes.
 	float rough = 0.6 + 0.4 * sin(p.x * 0.021 + t * 0.05) * sin(p.y * 0.017 - t * 0.04);
-	vec2 q = swell > 0.5 ? p + 3.0 * vec2(sin(p.y * 0.023 + 1.3 * sin(p.x * 0.011)), sin(p.x * 0.019 + 1.1 * sin(p.y * 0.013))) : p;
+	vec2 q = p + 3.0 * vec2(sin(p.y * 0.023 + 1.3 * sin(p.x * 0.011)), sin(p.x * 0.019 + 1.1 * sin(p.y * 0.013)));
+	// The short waves' crests wander up to ~1 m over ~6 m (value noise, two scales at odd angles): aperiodic.
+	vec2 f = q + 1.6 * vec2(seaNoise(p * 0.17) - 0.5, seaNoise(p.yx * 0.17 + 31.7) - 0.5)
+		+ 0.6 * vec2(seaNoise(vec2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) * 0.53 + 7.3) - 0.5, seaNoise(p * 0.53 + 53.1) - 0.5);
 	for (int i = 0; i < 16; ++i) { // unrolled (constant bounds, no break): w stays in registers
 		float wavelength = 6.2831853 / w[i].z;
 		float fade = clamp(wavelength * 40.0 / dist - 0.5, 0.0, 1.0) * rough * (i < 6 ? swell : 1.0);
 		if (fade > 0.0) { // coherent: the far sea skips the short waves, lakes the swell
 			float steep = 0.035 + 0.001 * float(i);
-			float phase = dot(w[i].xy, i < 6 ? q : p) * w[i].z - w[i].w * t;
+			float phase = dot(w[i].xy, i < 6 ? q : f) * w[i].z - w[i].w * t;
 			sum += vec3(w[i].xy * steep * cos(phase), steep / w[i].z * sin(phase)) * fade;
 		}
 	}
