@@ -21,6 +21,7 @@ namespace
 
 	// Targets from the game thread; the audio thread eases towards them.
 	std::atomic<float> g_rpm{750.0f}, g_throttle{0.0f}, g_firing{1.0f}, g_speed{0.0f}, g_scrub{0.0f}, g_gravel{0.0f};
+	std::atomic<float> g_rush{0.0f}, g_splash{0.0f};
 	std::atomic<bool> g_muted{false}, g_paused{false};
 	std::atomic<float> g_level{1.0f};
 	// The engine's voice: an immutable copy, swapped whole by audioSetEngine.
@@ -61,6 +62,7 @@ namespace
 		float boost = 0.0f;       // 0..1 turbo spool
 		float turbinePhase = 0.0f, whooshLp = 0.0f;
 		float roar = 0.0f, scrubLp = 0.0f, windLp = 0.0f, windLp2 = 0.0f;
+		float rush = 0.0f, washLp = 0.0f, washLp2 = 0.0f, gurgle = 0.0f, splash = 0.0f, splashLp = 0.0f;
 		uint32_t seed = 0x1234567u;
 
 		float noise()
@@ -168,7 +170,18 @@ namespace
 			windLp2 += (windLp - windLp2) * (1.0f - std::exp(-2.0f * kPi * 250.0f / sampleRate));
 			const float wind = (windLp - windLp2) * std::min(speed * speed / 900.0f, 1.0f) * 0.5f;
 
-			return std::clamp((engine + tyres + wind) * 0.65f * volume, -1.0f, 1.0f); // headroom: full throttle peaks ~0.8
+			// Water: a wash through the wheels that gurgles (band-passed noise, its level wandering a few
+			// times a second), and a slap of broadband noise dying away as a wheel hits the water.
+			rush += (g_rush.load(std::memory_order_relaxed) - rush) * ease;
+			washLp += (n - washLp) * (1.0f - std::exp(-2.0f * kPi * 1400.0f / sampleRate));
+			washLp2 += (washLp - washLp2) * (1.0f - std::exp(-2.0f * kPi * 300.0f / sampleRate));
+			gurgle += (noise() - gurgle) * (1.0f - std::exp(-2.0f * kPi * 6.0f / sampleRate));
+			splash = splash * std::exp(-1.0f / (0.35f * sampleRate)) + g_splash.exchange(0.0f, std::memory_order_relaxed);
+			splashLp += (n - splashLp) * (1.0f - std::exp(-2.0f * kPi * 2500.0f / sampleRate));
+			const float water = (washLp - washLp2) * std::min(rush / 20.0f, 1.0f) * (0.6f + 4.0f * std::abs(gurgle))
+				+ splashLp * std::min(splash, 1.5f) * 0.5f;
+
+			return std::clamp((engine + tyres + wind + water) * 0.65f * volume, -1.0f, 1.0f); // headroom: full throttle peaks ~0.8
 		}
 	};
 
@@ -220,6 +233,13 @@ void audioUpdate(float rpm, float throttle, float firing, float speed, float scr
 	g_speed.store(std::abs(speed), std::memory_order_relaxed);
 	g_scrub.store(scrub, std::memory_order_relaxed);
 	g_gravel.store(std::clamp(gravel, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+void audioSetWater(float rush, float splash)
+{
+	g_rush.store(rush, std::memory_order_relaxed);
+	if (splash > 0.0f)
+		g_splash.fetch_add(std::min(splash / 10.0f, 1.0f), std::memory_order_relaxed);
 }
 
 // The audio thread may still be using the copy this one replaces, so that is freed a swap later.

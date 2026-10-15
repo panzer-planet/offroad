@@ -2476,6 +2476,11 @@ const MapInfo& worldMap()
 	return s_map;
 }
 
+float waterLevelAt(float, float)
+{
+	return s_map.sea ? s_map.seaLevel : -FLT_MAX; // ponytail: the sea only, until inland water has its own level
+}
+
 const std::vector<Place>& worldPlaces()
 {
 	return s_places;

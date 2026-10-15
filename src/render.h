@@ -173,8 +173,13 @@ void renderSetSea(bool sea, float level, float halfSize);
 void renderSetRock(const float rock[4], const float soil[3]);
 void renderSea();
 
-// Soft round sprites facing the camera, blended over the scene. Draw after everything solid.
-void renderBillboards(const Billboard* billboards, int count);
+// Sprites blended over the scene, drawn after everything solid. kPuff soft and round, facing the camera
+// (dust); kFoam a broken ring lying level (foam on the water); kDrops a tight bright core (water spray).
+enum BillboardShape { kPuff, kFoam, kDrops };
+void renderBillboards(const Billboard* billboards, int count, BillboardShape shape = kPuff);
+// The truck's wet paint and tyres for the textured draws until it's cleared (nullptr): up is its up axis
+// (unit), line the map point on its water line, amount 0 dry .. 1 just out of the water.
+void renderSetWet(const float up[3], const float line[3], float amount);
 
 Mesh meshCreate(const std::vector<Vertex>& verts, const std::vector<uint32_t>& indices);
 Mesh meshBox(float hx, float hy, float hz, uint32_t abgr);

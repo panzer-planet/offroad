@@ -7,6 +7,7 @@ SAMPLER2D(s_albedo, 0);
 SAMPLER2D(s_metalRough, 1); // glTF: green = roughness, blue = metalness
 uniform vec4 u_material; // rgb: base colour factor, a: alpha cutoff (0 = opaque)
 uniform vec4 u_pbr;      // x: roughness factor, y: metallic factor, z: cut-out fade (render.cpp)
+uniform vec4 u_wet[2];   // [0] xyz: the truck's up axis, w: its water line along it; [1].x: wetness (render.cpp renderSetWet)
 
 void main()
 {
@@ -18,6 +19,10 @@ void main()
 	if (cover <= 0.0)
 		discard;
 	vec4 mr = texture2D(s_metalRough, v_texcoord0);
-	gl_FragColor = vec4(shadeGlossy(texel.rgb * u_material.rgb, normalize(v_normal), v_worldPos,
-		clamp(mr.g * u_pbr.x, 0.05, 1.0), clamp(mr.b * u_pbr.y, 0.0, 1.0)), cover);
+	// Wet below the line it waded to: darker (rough grime and rubber the most: they soak it up) and glossier,
+	// drying out; a soft edge, the water's ripple.
+	float wet = u_wet[1].x * clamp((u_wet[0].w - dot(u_wet[0].xyz, v_worldPos)) / 0.06 + 0.5, 0.0, 1.0);
+	float roughness = clamp(mr.g * u_pbr.x, 0.05, 1.0);
+	gl_FragColor = vec4(shadeGlossy(texel.rgb * u_material.rgb * (1.0 - wet * (0.5 + 0.2 * roughness)), normalize(v_normal), v_worldPos,
+		mix(roughness, roughness * 0.6, wet), clamp(mr.b * u_pbr.y, 0.0, 1.0)), cover);
 }

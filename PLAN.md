@@ -732,9 +732,22 @@ Gaps:
   at the edge (so the edge heights stretch outward, in the fog), no LOD or physics; the edge wall is
   still invisible. Sea sides unchanged (opaque sea past the edge).
 - Water: reversed float depth on the scene view (2026-10-13), so distant low shores no longer fight the
-  sea. No shadows or refraction on it, no waves on the physics, no splash, no camera under water (it's
+  sea. No shadows or refraction on it, no waves on the physics, no camera under water (it's
   kept above). Alpha to coverage dithers (2x on Medium), opaque without MSAA (a pixel screen door on Low
   was tried: polka dots over all the water at 720p, dropped; the water shader doesn't know the depth).
+- Water effects ✅ (2026-10-15, dust.cpp's particles): spray off each tyre in the water by its tread speed and
+  depth (drops arcing and falling back in, a share as mist), a plume as a wheel hits the water over 2.5 m/s, the
+  bumper's bow spray, foam lying flat on the surface (broken rings, fs_dust) round where it cuts the water,
+  left behind as the wake's V; the body and tyres darker and glossier below the highest water line for 90 s
+  (fs_tex `u_wet`, one line in the truck's frame), drips off the body for 4 s out of the water; a gurgling
+  wash and an entry slap in the synth. The level comes from `waterLevelAt` (world.h), the effects' one call:
+  the sea today, inland water's own level when it has one. Spray up to 120/s a wheel (small, cheap to fill).
+  Medium 1080p, the Defender into False Bay off Strandfontein at 25 km/h: 57-60 fps, GPU 11.3-12.7 ms (13-14
+  on the beach before it), peak 720 particles; ploughing along the shallows at 7 km/h 58-60 fps, GPU 10.6-11.2.
+  Gaps: no wet sand trail or wet tyre prints; spray lit like the dust (no glints); drips only tiny specks at
+  10 m; the wet line darkens white paint only a little (it gets glossier instead); the wake's foam is a
+  plane at the water level (fine on the flat sea, a wave model would need it on the waves); the truck's
+  waterline isn't cut into the water (no displacement or ripples on the sea surface itself).
 - Wading: no flooding of the cab over time, no current or floating away (the LC79 holds the bottom at
   1.75 m), one displacement share for every body box. Intake heights unverified.
 - Texture coordinates are float map position: ~1 mm steps 30 km out (fine for 1-2 m repeats).

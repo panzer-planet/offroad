@@ -1209,6 +1209,7 @@ int main(int argc, char** argv)
 			}
 			// The truck is 174k triangles: it casts only into the cascades its shadow (~5 m) can land in.
 			const int truckShadow = renderShadowMask(pos, 5.0f);
+			dustWetTruck();
 			for (int i = 0; i < kNumWheels; ++i) {
 				float wheelMtx[16];
 				simWheelTransform(i, wheelMtx);
@@ -1227,6 +1228,7 @@ int main(int argc, char** argv)
 			}
 			else
 				modelDraw(truck, "Body", bodyMtx, truckShadow);
+			renderSetWet(nullptr, nullptr, 0.0f);
 
 			{
 				// Sound follows the sim: engine rpm and pedal, speed, and how much the tyres are scrubbing.
