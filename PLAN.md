@@ -1138,6 +1138,8 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
    - *Player:* right-click the Tab map (not a drag) routes there: "Route: 2.5 km, about 3 min", drawn blue on both maps
      with a ring at the end; P (real maps) re-plans from where the truck is and drives it, P again or any control takes
      over; the dashboard strip shows "AUTOPILOT  2.1 km to go". `OFFROAD_EVENTS` `t:dx,z` sets a destination and engages.
+     Driving a route yourself it works like a satnav (ui.cpp uiFollowRoute): more than 25 m off it re-plans from where
+     the truck is ("Recalculating"; off a road it keeps the old route and tries every 2 s), the end clears it ("Arrived").
    - *Numbers (scratch harness, Defender):* cape Spine Road over the N2 bridge and on through two junctions, 2.5 km in
      162 s, worst 0.82 m off the lane's middle; the N2 east 10.9 km at 115 km/h, nothing past 0.7 m; Chapman's Peak 2.5 km
      to its cliff section, arrives; two routes through stop signs (Kloof Road, New Eisleben Road), stop, wait, arrive; the

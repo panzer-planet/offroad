@@ -1112,6 +1112,28 @@ bool uiSetDestination(float x, float z)
 	return true;
 }
 
+void uiFollowRoute(double now)
+{
+	static double tried = -1e9; // the last re-plan tried: off a road it can't, so it keeps the old route and tries again
+	RoadDriver& d = roadAutopilot();
+	if (d.path.empty())
+		return;
+	float m[16];
+	simBodyTransform(m);
+	const float off = roadDriverTrack(d, m[12], m[14]);
+	if (d.index + 15 >= int(d.path.size()) && off < 15.0f) {
+		d = {};
+		uiMessage("Arrived");
+	} else if (off > 25.0f && now - tried > 2.0) {
+		tried = now;
+		RoadDriver again;
+		if (!roadDriverPlan(again, m[12], m[14], std::atan2(m[8], m[10]) * 57.29578f, d.destX, d.destZ)) {
+			d = std::move(again);
+			uiMessage("Recalculating");
+		}
+	}
+}
+
 static void arrow(ImDrawList* dl, ImVec2 c, ImVec2 d, float size) // d: unit screen direction
 {
 	const ImVec2 side(-d.y * 0.6f * size, d.x * 0.6f * size);

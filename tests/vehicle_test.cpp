@@ -1675,6 +1675,16 @@ int main()
 		}
 		check(!failed && driver.path.size() > 1000, "road driver: a route through Prince Albert (m)", float(driver.path.size()));
 		check(worst < 8.0f, "road driver: ...its farthest point from a road's line (m)", worst);
+		// The player driving it (ui.cpp uiFollowRoute): progress follows them along it, and a wrong turn shows as distance
+		// off it, which re-plans the route past 25 m.
+		float gap = 0.0f;
+		for (size_t i = 0; i < driver.path.size(); i += 10)
+			gap = std::max(gap, roadDriverTrack(driver, driver.path[i].x + 1.5f, driver.path[i].z));
+		check(gap < 2.0f && driver.index + 15 >= int(driver.path.size()), "road driver: tracked along it to the end, worst off (m)", gap);
+		driver.index = int(driver.path.size()) / 2;
+		const RoadDriver::Point half = driver.path[size_t(driver.index)];
+		check(roadDriverTrack(driver, half.x + 60.0f, half.z) > 25.0f, "road driver: ...60 m off it reads as left it (m)",
+			roadDriverTrack(driver, half.x + 60.0f, half.z));
 	}
 	if (worldLoad("sani", OFFROAD_MAP_DIR)) {
 		const Roads& r = worldRoads();

@@ -966,6 +966,8 @@ int main(int argc, char** argv)
 				roadPilot = false;
 				uiMessage("You have the wheel");
 			}
+			if (!roadPilot && map.real && !cinematic)
+				uiFollowRoute(now);
 			const double physicsStart = glfwGetTime();
 			const float inputMs = float(1000.0 * (physicsStart - frameStart)); // events, keys, respawn
 			while (simTime + kSimStep <= now) {

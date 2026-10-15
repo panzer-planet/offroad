@@ -309,6 +309,17 @@ const char* roadDriverPlan(RoadDriver& d, float x, float z, float heading, float
 	return nullptr;
 }
 
+float roadDriverTrack(RoadDriver& d, float x, float z)
+{
+	const int n = int(d.path.size());
+	if (n == 0)
+		return 0.0f;
+	auto distance = [&](int i) { return std::hypot(d.path[size_t(i)].x - x, d.path[size_t(i)].z - z); };
+	for (int k = 0; k < 40 && d.index + 1 < n && distance(d.index + 1) < distance(d.index); ++k)
+		++d.index;
+	return distance(d.index);
+}
+
 DriverInput roadDriverStep(RoadDriver& d, const char*& handBack)
 {
 	handBack = nullptr;
@@ -326,8 +337,7 @@ DriverInput roadDriverStep(RoadDriver& d, const char*& handBack)
 	if (status.manual && status.gear <= 0) // it only works the pedals (course.cpp's autopilot does the same)
 		simShift(1 - status.gear);
 	auto distance = [&](int i) { return std::hypot(d.path[size_t(i)].x - x, d.path[size_t(i)].z - z); };
-	for (int k = 0; k < 40 && d.index + 1 < n && distance(d.index + 1) < distance(d.index); ++k)
-		++d.index;
+	roadDriverTrack(d, x, z);
 
 	// What it can't handle: hand back. ponytail: no punctures or faults are modelled, so none to hand back for yet.
 	const RoadDriver::Point& here = d.path[size_t(d.index)];

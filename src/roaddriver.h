@@ -32,4 +32,7 @@ const char* roadDriverPlan(RoadDriver& d, float x, float z, float heading, float
 // driver gives the wheel back (arrived, low fuel, off the road, stuck, ...), else null.
 DriverInput roadDriverStep(RoadDriver& d, const char*& handBack);
 float roadDriverRemaining(const RoadDriver& d); // m left along the route
+// Moves d's progress on to the route's point nearest (x, z), up to 40 m a call; how far (x, z) is from that point. The
+// driver's own steps do it; the game does it while the player drives a route themselves (re-planned when they leave it).
+float roadDriverTrack(RoadDriver& d, float x, float z);
 RoadDriver& roadAutopilot(); // the player's
