@@ -1398,6 +1398,12 @@ Low 60 there. Baseline cape without them: 60 fps, GPU 12 ms.
   CBD that stands up); a far suburb merged into blocks or impostor tiles instead of boxes (the speck cull
   thins it past ~2-3 km); per-chunk range by density (Khayelitsha's ~10,000 a km2); a binary buildings file;
   far tiles keeping only the prefix they draw; a Cape palette (face brick, tile roofs) instead of the Karoo's.
+- The Cape palette (done): map.json `"buildingPalette": "cape"` (world.h capePalette; buildings.cpp wallColour,
+  roofColour). Houses: red, brown and buff face brick or white, cream, grey and sand plaster under terracotta,
+  red-brown, brown and charcoal/grey concrete tile (fs_lit's plaster material, no ridges), a quarter iron. Small
+  houses (under 40-70 m2, per building: the townships, a suburb's backyard rooms) grey block or painted plaster
+  under iron, galvanised, rusted, red, green or blue. Big blocks (over 250 m2: flats, the CBD) plaster under grey;
+  shops, sheds and churches grey iron. Swartberg's colours untouched (same hashes, same results).
 
 ## Deliberately deferred
 
