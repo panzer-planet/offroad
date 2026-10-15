@@ -58,20 +58,18 @@ static uint64_t nodeKey(const WorldNode& n)
 	return uint64_t(n.level) << 48 | uint64_t(n.ix) << 24 | uint64_t(n.iz);
 }
 
-// A road's style for fs_terrain, bytes 1-2 of TerrainVertex::road: lanes | oneway << 3 | unpaved << 4 | markings 0-7
-// << 5, then its half width x 8. Markings fade out round junctions (whose frames cross and bend), over 2.5 half
-// widths + 5 m (junction: m to the nearest); town streets and yards have none. ponytail: junction areas get no
-// paint at all; stop lines and gore chevrons are stage 4.
-static uint32_t roadStyle(const RoadWay& way, float half, float junction)
+// A road's style for fs_terrain, bytes 1-2 of TerrainVertex::road: lanes (0: no lines, town streets and yards) | oneway << 3
+// | unpaved << 4 | the line at the junction mouth ahead 0-4 << 5 (stop, give way, each kerb side + or -), then its half
+// width x 8 | urban << 7 (no yellow edges). ponytail: no gore chevrons or arrows.
+static uint32_t roadStyle(const RoadWay& way, const RoadPoint& rp)
 {
 	// A farm track is one lane of dirt (fs_terrain draws an unpaved single lane as two ruts).
 	const bool track = way.highway == "track";
-	const int lanes = track ? 1 : std::clamp(way.lanes > 0 ? way.lanes : way.oneway || way.highway == "service" ? 1 : 2, 1, 7);
-	const float near = 2.5f * half + 5.0f;
 	const bool painted = way.highway != "residential" && way.highway != "living_street" && way.highway != "service" && !track;
-	const int marks = painted ? int(std::lround(7.0f * std::clamp((junction - near) / 6.0f, 0.0f, 1.0f))) : 0;
-	return uint32_t(lanes | way.oneway << 3 | (way.surface != RoadWay::kPaved) << 4 | marks << 5) << 8
-		| uint32_t(std::lround(std::min(half * 8.0f, 255.0f))) << 16;
+	const int lanes = !painted && !track ? 0 : track ? 1 : std::clamp(way.lanes > 0 ? way.lanes : way.oneway ? 1 : 2, 1, 7);
+	const int stop = rp.stop == 0 ? 0 : 2 * std::abs(rp.stop) - (rp.stop > 0);
+	return uint32_t(lanes | way.oneway << 3 | (way.surface != RoadWay::kPaved) << 4 | stop << 5) << 8
+		| uint32_t(std::lround(std::min(rp.half * 8.0f, 127.0f)) | rp.urban << 7) << 16;
 }
 
 // Heights, normals and texture weights at this level's spacing, plus the height the parent level
@@ -165,16 +163,17 @@ static void buildNode(Node& n)
 				: (j & 1) ? 0.5f * (p(pi, pj) + p(pi, pj + 1))
 				: p(pi, pj);
 			// The nearest road's frame, for fs_terrain's lanes and markings: across with + on the kerb side
-			// (the left where they drive on the left), and a style byte: lanes | oneway << 3 | unpaved << 4 | markings 0-7 << 5.
+			// (the left where they drive on the left), and its style (roadStyle).
 			const RoadPoint& rp = roads[size_t(j + 1) * kB + i + 1];
 			uint32_t road = uint32_t(std::lround(w[7] * 255.0f)) | uint32_t(std::lround(w[6] * 255.0f)) << 24;
 			if (rp.edge >= 0)
-				road |= roadStyle(worldRoads().ways[size_t(worldRoads().edges[size_t(rp.edge)].way)], rp.half, rp.junction);
-			// In cm across (reach is the road's half width + its batter, under 50 m) and dm along, wrapped
+				road |= roadStyle(worldRoads().ways[size_t(worldRoads().edges[size_t(rp.edge)].way)], rp);
+			// In cm across (reach is the road's half width + its batter, under 50 m) and dm along (from the junction mouths
+			// where it has them, so lines end and dashes start there), wrapped
 			// (ponytail: a triangle across the wrap shows the dashes' mean, one in 3.2 km of each road).
 			const float across = worldMap().driveLeft ? rp.across : -rp.across;
 			const int16_t frame[2] = {int16_t(std::lround(std::clamp(across * 100.0f, -32767.0f, 32767.0f))),
-				int16_t(std::lround(std::fmod(rp.along, kRoadAlongWrap) * 10.0f))};
+				int16_t(std::lround(std::fmod(rp.mouth < FLT_MAX ? rp.mouth : rp.along, kRoadAlongWrap) * 10.0f))};
 			// Sky visibility, for the ambient (PLAN.md graphics 2): in 8 directions the horizon, the steepest rise to
 			// 4 samples out to 540 m, and the cosine-weighted share of the sky above it, 1 - sin^2. Carried as the
 			// normal's length (fs_terrain), the vertex having no spare bytes. By position only, so every level agrees.
@@ -248,9 +247,6 @@ static void upload(Node& n)
 static void buildBridges()
 {
 	const Roads& roads = worldRoads();
-	std::vector<int> degree(roads.nodes.size() / 2, 0); // junctions: 3+ edges (the markings fade round them)
-	for (const RoadEdge& e : roads.edges)
-		++degree[size_t(e.a)], ++degree[size_t(e.b)];
 	struct Build
 	{
 		std::vector<TerrainVertex> deck;
@@ -287,15 +283,13 @@ static void buildBridges()
 					continue;
 				}
 				const float across = b.frame[8 * q + 2 * c], along = b.frame[8 * q + 2 * c + 1];
-				float junction = FLT_MAX;
-				for (const int node : {edge.a, edge.b})
-					if (degree[size_t(node)] >= 3)
-						junction = std::min(junction, std::hypot(x - roads.nodes[2 * size_t(node)], z - roads.nodes[2 * size_t(node) + 1]));
-				const float kerb = worldMap().driveLeft ? across : -across;
-				const int16_t frame[2] = {int16_t(std::lround(kerb * 100.0f)), int16_t(std::lround(std::fmod(along + kRoadAlongWrap, kRoadAlongWrap) * 10.0f))};
+				RoadPoint rp{b.edge, across, along, half};
+				worldRoadMarks(rp);
+				const float kerb = worldMap().driveLeft ? across : -across, mark = rp.mouth < FLT_MAX ? rp.mouth : along;
+				const int16_t frame[2] = {int16_t(std::lround(kerb * 100.0f)), int16_t(std::lround(std::fmod(mark + kRoadAlongWrap, kRoadAlongWrap) * 10.0f))};
 				auto snorm = [](float v) { return int16_t(std::lround(v * 32767.0f)); };
 				t.deck.push_back({x - x0, y, z - z0, {snorm(n[0]), snorm(n[1]), snorm(n[2]), 0}, 0u, 0u, y, {frame[0], frame[1]},
-					(paved ? 255u << 24 : 255u) | roadStyle(way, half, junction)});
+					(paved ? 255u << 24 : 255u) | roadStyle(way, rp)});
 			}
 			std::vector<uint32_t>& indices = deck ? t.deckIndices : t.concreteIndices;
 			indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});

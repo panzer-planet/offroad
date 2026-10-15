@@ -148,9 +148,16 @@ struct RoadPoint
 	float across = 0.0f; // m from the centreline, + on the left of travel (a -> b)
 	float along = 0.0f;  // m from the edge's a end
 	float half = 0.0f;   // m: the flat road either side (lanes and shoulders)
-	float junction = FLT_MAX; // m to the nearer of its ends where 3+ edges meet
+	// Paint (fs_terrain): m along the road past the nearer junction mouth (where the roads it meets begin; negative
+	// inside it, mirrored halfway between two), FLT_MAX with neither end at one or where it is the through road.
+	float mouth = FLT_MAX;
+	int stop = 0;        // within 50 m of that mouth, the line across the lanes coming to it: 1 stop (solid), 2 give way
+	                     // (dashed); negative at the a end (those lanes are kerb side for b -> a travel, not a -> b)
+	bool urban = false;  // built up: no yellow edge lines (SA's mark rural roads and freeways)
 };
 float worldRoad(float x, float z, float spacing, Surface* surface = nullptr, RoadPoint* at = nullptr);
+// at's paint (mouth, stop, urban) from its edge and along (worldRoad's own; the bridge decks' frames, terrain.cpp).
+void worldRoadMarks(RoadPoint& at);
 // Bridges (roads stage 4): a bridge edge isn't carved into the ground (worldHeight, worldRoad and worldSurface
 // are the ground under it) but spans it as a deck at its profile, clearing the roads below. Its geometry, built
 // at load, for drawing (terrain.cpp) and colliding (sim.cpp): quads, 4 corners each, counter-clockwise seen

@@ -1418,6 +1418,172 @@ static void loadBuildings(const std::string& path)
 		ms(levelled, std::chrono::steady_clock::now()));
 }
 
+// ---- road paint (stage 3's gaps): junction mouths, stop and give-way lines, built-up roads ----
+
+namespace
+{
+	struct RoadPaint // per edge
+	{
+		float length;      // m along its polyline (RoadPoint::along's)
+		float mouth[2];    // m from the a and b nodes to where the junction's other roads begin; < 0: none (no junction, or the through road)
+		int stop[2];       // the line across the lanes coming to that mouth: 0 none, 1 stop (solid), 2 give way (dashed)
+		bool urban;        // built up along it
+	};
+}
+static std::vector<RoadPaint> s_paint;
+
+// OSM's classes, major to minor; links rank as minor roads (an off-ramp stops where it meets an arterial).
+static int roadRank(const RoadWay& way)
+{
+	static const char* const kClasses[] = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified"};
+	if (way.highway.ends_with("_link"))
+		return 1;
+	for (int k = 0; k < 6; ++k)
+		if (way.highway == kClasses[k])
+			return 7 - k;
+	return 1;
+}
+
+// After the roads and buildings. Junction mouths: each road that meets another at 30-150 degrees stops its lines where
+// the other's surface begins (half / sin + its own half / tan of the angle, at most 2.5 half widths + 5 m, which is also
+// the merges' and diverges'), except the through road (one carrying straight on, of the junction's highest class), whose
+// lines run on: the minor road's frame takes over its edge line across the mouth. A minor road (lower class, or the stem
+// of a T) gets a stop line there, a give-way line into a roundabout; OSM's stop, give_way and traffic_signals controls
+// win (signals at the node: every approach). Not at merges (another road within 30 degrees), nor on a oneway leaving.
+// Urban: 4 buildings and 30 a km within 50 m of the line (houses on both sides run ~100 a km, farmland a few); never
+// freeways or trunk roads, which keep their yellow edges through town. ponytail: per edge (a farmstead on a short edge
+// counts as town); OSM's place polygons if that shows.
+static void paintRoads()
+{
+	const auto start = std::chrono::steady_clock::now();
+	const Roads& r = s_roads;
+	s_paint.assign(r.edges.size(), {});
+	std::vector<std::vector<int>> at(r.nodes.size() / 2); // per node: edge * 2 + end
+	for (size_t k = 0; k < r.edges.size(); ++k) {
+		const RoadEdge& e = r.edges[k];
+		RoadPaint& p = s_paint[k];
+		p = {0.0f, {-1.0f, -1.0f}, {0, 0}, false};
+		for (size_t i = 0; i + 3 < e.xz.size(); i += 2)
+			p.length += std::hypot(e.xz[i + 2] - e.xz[i], e.xz[i + 3] - e.xz[i + 1]);
+		at[size_t(e.a)].push_back(int(2 * k));
+		at[size_t(e.b)].push_back(int(2 * k + 1));
+	}
+	std::vector<int> control(r.edges.size() * 2, -1); // OSM's control on each end
+	std::vector<bool> signals(at.size(), false);      // at the node itself: every approach
+	std::vector<bool> giveWay(at.size(), false);      // a give_way at the node: the minor roads' lines dashed
+	for (const RoadControl& c : r.controls) {
+		if (c.edge < 0 || size_t(c.edge) >= r.edges.size() || c.kind == RoadControl::kMiniRoundabout)
+			continue;
+		const RoadEdge& e = r.edges[size_t(c.edge)];
+		const float dA = std::hypot(c.x - r.nodes[2 * size_t(e.a)], c.z - r.nodes[2 * size_t(e.a) + 1]);
+		const float db = std::hypot(c.x - r.nodes[2 * size_t(e.b)], c.z - r.nodes[2 * size_t(e.b) + 1]);
+		const int end = db < dA ? 1 : 0, node = end ? e.b : e.a;
+		if (std::min(dA, db) < 1.0f) // which approach OSM can't say: the minor roads', as untagged
+			(c.kind == RoadControl::kSignals ? signals : giveWay)[size_t(node)] = c.kind != RoadControl::kStop;
+		else if (std::min(dA, db) < 40.0f)
+			control[size_t(c.edge) * 2 + size_t(end)] = c.kind == RoadControl::kGiveWay ? 2 : 1;
+	}
+	for (size_t n = 0; n < at.size(); ++n) {
+		if (!s_junction[n])
+			continue;
+		const size_t m = at[n].size();
+		std::vector<float> dx(m), dz(m);
+		for (size_t i = 0; i < m; ++i) { // the edge's direction away from the node (none on one smoothing left a point)
+			const RoadEdge& e = r.edges[size_t(at[n][i] / 2)];
+			dx[i] = dz[i] = 0.0f;
+			if (e.xz.size() < 4)
+				continue;
+			const size_t s = at[n][i] & 1 ? e.xz.size() - 2 : 0, t = at[n][i] & 1 ? e.xz.size() - 4 : 2;
+			const float len = std::max(std::hypot(e.xz[t] - e.xz[s], e.xz[t + 1] - e.xz[s + 1]), 1e-3f);
+			dx[i] = (e.xz[t] - e.xz[s]) / len, dz[i] = (e.xz[t + 1] - e.xz[s + 1]) / len;
+		}
+		for (size_t i = 0; i < m; ++i) {
+			const int k = at[n][i] / 2, end = at[n][i] & 1;
+			const RoadWay& way = r.ways[size_t(r.edges[size_t(k)].way)];
+			const float half = s_shapes[size_t(k)].half, cap = 2.5f * half + 5.0f;
+			if (dx[i] == 0.0f && dz[i] == 0.0f)
+				continue;
+			int rank = 0, ahead = 0; // the others' highest class, and the one carrying straight on's
+			bool merge = false, roundabout = false;
+			float mouth = 0.0f;
+			for (size_t j = 0; j < m; ++j) {
+				if (j == i)
+					continue;
+				const RoadWay& other = r.ways[size_t(r.edges[size_t(at[n][j] / 2)].way)];
+				const float cosine = dx[i] * dx[j] + dz[i] * dz[j], sine = std::sqrt(std::max(1.0f - cosine * cosine, 1e-4f));
+				rank = std::max(rank, roadRank(other));
+				roundabout |= other.roundabout && !way.roundabout;
+				if (dx[j] == 0.0f && dz[j] == 0.0f)
+					continue;
+				if (cosine < -0.866f)
+					ahead = std::max(ahead, roadRank(other));
+				else if (cosine > 0.866f)
+					merge = true, mouth = cap;
+				else
+					mouth = std::max(mouth, (s_shapes[size_t(at[n][j] / 2)].half + half * std::abs(cosine)) / sine);
+			}
+			const int osm = signals[n] ? 1 : control[size_t(at[n][i])];
+			if (ahead > 0 && roadRank(way) >= rank && osm < 0)
+				continue; // the through road
+			RoadPaint& p = s_paint[size_t(k)];
+			p.mouth[end] = std::min(mouth > 0.0f ? mouth : cap, cap) + 0.3f;
+			const bool leaving = way.oneway && end == 0;
+			if (leaving || way.roundabout)
+				continue;
+			const bool minor = roadRank(way) < rank || (roadRank(way) == rank && ahead == 0);
+			p.stop[end] = osm > 0 ? osm : merge ? 0 : roundabout ? 2 : minor ? (giveWay[n] ? 2 : 1) : 0;
+		}
+	}
+	// Built up: buildings counted once per edge (a stamp), their middles within 50 m of the line, looked up every 25 m.
+	std::vector<uint32_t> stamp(s_buildings.size(), UINT32_MAX);
+	for (size_t k = 0; k < r.edges.size(); ++k) {
+		const RoadEdge& e = r.edges[k];
+		const std::string& cls = r.ways[size_t(e.way)].highway;
+		if (cls.starts_with("motorway") || cls.starts_with("trunk") || s_buildings.empty())
+			continue;
+		int count = 0;
+		for (size_t i = 0; i + 3 < e.xz.size(); i += 2) {
+			const float ax = e.xz[i], az = e.xz[i + 1], sx = e.xz[i + 2] - ax, sz = e.xz[i + 3] - az, len2 = std::max(sx * sx + sz * sz, 1e-6f);
+			const int steps = int(std::sqrt(len2) / 25.0f) + 1;
+			for (int t = 0; t <= steps; ++t) {
+				uint32_t nb;
+				const uint32_t* ids = buildingCell(ax + sx * float(t) / float(steps), az + sz * float(t) / float(steps), nb);
+				for (uint32_t q = 0; q < nb; ++q) {
+					const Building& b = s_buildings[ids[q]];
+					if (stamp[ids[q]] == uint32_t(k))
+						continue;
+					const float px = 0.5f * (b.minX + b.maxX) - ax, pz = 0.5f * (b.minZ + b.maxZ) - az;
+					const float u = std::clamp((px * sx + pz * sz) / len2, 0.0f, 1.0f);
+					if ((px - u * sx) * (px - u * sx) + (pz - u * sz) * (pz - u * sz) < 50.0f * 50.0f)
+						stamp[ids[q]] = uint32_t(k), ++count;
+				}
+			}
+		}
+		s_paint[k].urban = count >= 4 && float(count) >= 0.03f * s_paint[k].length;
+	}
+	int lines[3] = {0, 0, 0};
+	float urban = 0.0f, total = 0.0f;
+	for (const RoadPaint& p : s_paint) {
+		++lines[p.stop[0]], ++lines[p.stop[1]];
+		urban += p.urban ? p.length : 0.0f, total += p.length;
+	}
+	if (!s_paint.empty())
+		std::fprintf(stderr, "roads: %d stop lines, %d give-way lines; %.0f of %.0f km built up (%.0f ms)\n", lines[1], lines[2], urban / 1000.0f,
+			total / 1000.0f, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+}
+
+void worldRoadMarks(RoadPoint& at)
+{
+	if (at.edge < 0 || size_t(at.edge) >= s_paint.size())
+		return;
+	const RoadPaint& p = s_paint[size_t(at.edge)];
+	at.urban = p.urban;
+	const float fromA = p.mouth[0] >= 0.0f ? at.along - p.mouth[0] : FLT_MAX, fromB = p.mouth[1] >= 0.0f ? p.length - at.along - p.mouth[1] : FLT_MAX;
+	at.mouth = std::min(fromA, fromB);
+	if (at.mouth < 50.0f)
+		at.stop = fromA < fromB ? -p.stop[0] : p.stop[1];
+}
+
 // ---- landuse: fields, orchards and the water lines, rasterised once onto an 8 m grid ----
 
 constexpr float kLanduseCell = 8.0f;
@@ -1588,12 +1754,7 @@ float worldRoad(float x, float z, float spacing, Surface* surface, RoadPoint* at
 		*surface = r.surface;
 	if (at) {
 		*at = r.at;
-		if (at->edge >= 0) {
-			const RoadEdge& e = s_roads.edges[size_t(at->edge)];
-			for (const int node : {e.a, e.b})
-				if (s_junction[size_t(node)])
-					at->junction = std::min(at->junction, std::hypot(x - s_roads.nodes[2 * size_t(node)], z - s_roads.nodes[2 * size_t(node) + 1]));
-		}
+		worldRoadMarks(*at);
 	}
 	return r.cover;
 }
@@ -2015,6 +2176,7 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_roadCells = int(s_map.size / kRoadCell);
 	loadBuildings(dir + "buildings.json");
 	loadLanduse(dir + "landuse.json");
+	paintRoads();
 	if (!s_buildings.empty())
 		std::fprintf(stderr, "buildings: %zu levelled and indexed in %.0f ms\n", s_buildings.size(),
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildingsStart).count());
@@ -2151,6 +2313,7 @@ void worldUnload()
 	s_shapes.clear();
 	s_bridges.clear();
 	s_junction.clear();
+	s_paint.clear();
 	s_segs.clear();
 	s_cellFirst.clear();
 	s_cellSegs.clear();

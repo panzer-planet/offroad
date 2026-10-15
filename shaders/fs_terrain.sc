@@ -139,7 +139,7 @@ void main()
 	float footprint = fwidth(xz.x) + fwidth(xz.y); // a unit-gradient frame changes no faster
 	bool valid = code > 0.5 && fwidth(code) < 0.5 && fwX < 2.5 * footprint + 1e-3 && (fwA < 2.5 * footprint + 1e-3 || fwA > 1600.0);
 	float roadW = min(v_texcoord0.x + v_texcoord0.y, 1.0), fwW = max(fwidth(roadW), 1e-3);
-	float halfW = floor(code / 256.0) / 8.0;
+	float halfW = mod(floor(code / 256.0), 128.0) / 8.0, urban = step(32768.0, code);
 	float roadMask = 0.0;
 	vec3 marks = vec3_splat(0.0); // white and yellow lines' coverage, for the headlights' retroreflection
 	// No frame (code 0: a proving ground's tarmac, terrain.cpp): plain asphalt, edged where the blurred
@@ -147,19 +147,36 @@ void main()
 	if (roadW > 0.003 || (code > 0.5 && abs(across) < halfW + fwX)) {
 		float style = mod(code, 256.0);
 		float lanes = mod(style, 8.0), oneway = mod(floor(style / 8.0), 2.0), unpaved = floor(style / 16.0);
+		float painted = step(0.5, lanes); // town streets and yards: no lines (lanes 0)
+		lanes = max(lanes, 2.0 - oneway);
 		roadMask = valid ? max(strip(across, 2.0 * halfW, fwX), smoothstep(0.75, 1.0, roadW))
 			: code > 0.5 ? roadW : clamp((roadW - 0.5) / fwW + 0.5, 0.0, 1.0);
 		float unpavedShare = valid ? unpaved : v_texcoord0.y / max(roadW, 1e-3);
 		float lum1 = pow(dot(gravel, vec3(0.3, 0.59, 0.11)), 1.0 / 2.2); // as picked, on sRGB
-		// Asphalt (SA's are mostly chip seal): the gravel's stone grain, grey, in blotches of wear and
-		// patching; oil darkening down each lane's middle.
+		// Asphalt (SA's are mostly chip seal): the gravel's stone grain, grey, in blotches of wear; in the lanes,
+		// patches and the wheel paths (below).
 		float blotch = valueNoise(xz * 0.45) * 0.6 + valueNoise(xz * 1.7) * 0.4;
 		vec3 asphalt = toLinear(vec3(0.22, 0.22, 0.23) * (0.3 + 1.4 * lum1) * (0.7 + 0.6 * blotch * blotch));
 		float looseShare = 0.45;
 		if (valid) {
 			float lane = unpaved > 0.5 ? 2.75 : 3.5, width = lanes * 0.5 * lane;
 			float inLane = mod(across + width, lane) - 0.5 * lane; // from the lane's middle
-			asphalt *= 1.0 - 0.2 * (1.0 - smoothstep(0.15, 0.6, abs(inLane))) * step(abs(across), width);
+			// Oil down each lane's middle; the wheel paths either side of it darker (the chips worn smooth, the
+			// binder come up), their mean once a pixel spans the lane. Patching: in some 6 m cells of a lane a
+			// rectangle of newer (darker) or older (paler) seal, square to the road (box-filtered like the paint).
+			float inside = step(abs(across), width);
+			float wheel = (1.0 - smoothstep(0.2, 0.5, abs(abs(inLane) - 0.9))) * (1.0 - smoothstep(0.5, 2.0, fwX));
+			asphalt *= 1.0 - (0.2 * (1.0 - smoothstep(0.15, 0.6, abs(inLane))) + 0.13 * wheel + 0.04 * smoothstep(0.5, 2.0, fwX)) * inside;
+			vec2 cell = vec2(floor(along / 6.0), floor((across + width) / lane));
+			float pick = hash(cell + vec2(0.37, 0.71));
+			if (pick < 0.14 && unpaved < 0.5) {
+				vec2 size = vec2(1.5, 0.8) + vec2(4.0, 1.8) * vec2(hash(cell + vec2(7.1, 0.3)), hash(cell + vec2(3.3, 5.9)));
+				size.y = min(size.y, lane);
+				vec2 mid = vec2(cell.x * 6.0 + 3.0 + (hash(cell + vec2(1.7, 2.9)) - 0.5) * (6.0 - size.x),
+					(cell.y + 0.5) * lane - width + (hash(cell + vec2(4.1, 8.3)) - 0.5) * (lane - size.y));
+				float seal = strip(along - mid.x, size.x, fwA) * strip(across - mid.y, size.y, fwX) * inside;
+				asphalt *= mix(1.0, pick < 0.08 ? 0.7 : 1.2, seal);
+			}
 			// Gravel: one pair of wheel tracks down the crown (everyone drives the middle), soft, fading out
 			// once a pixel is wider than them.
 			float tracks = (1.0 - smoothstep(0.12, 0.4, abs(abs(across) - 0.8))) * (1.0 - smoothstep(0.15, 0.5, fwX));
@@ -171,20 +188,32 @@ void main()
 				roadMask *= 0.3 + 0.7 * mix(ruts, 0.5, smoothstep(0.15, 0.5, fwX));
 				looseShare *= 0.5;
 			}
-			// SA markings: a yellow edge line on the kerb side, white on a oneway's median side, white lane
-			// lines (3 m in 12, a two-way road's centre 3 m in 9), a solid centre on four lanes and up.
-			float wear = (0.75 + 0.25 * lum1) * (1.0 - unpaved) * v_road.w;
+			// SA markings: a yellow edge line on the kerb side, white on a oneway's median side (rural roads and
+			// freeways: none built up), white lane lines (3 m in 12, a two-way road's centre 3 m in 9), a solid
+			// centre on four lanes and up; from the junction mouths on (along is from them), or from the stop line.
+			// That's across the lanes coming to the mouth: solid, or dashes for a give way.
+			float wear = (0.75 + 0.25 * lum1) * (1.0 - unpaved);
+			float stop = floor(v_road.w + 0.5);
+			float lines = painted * clamp((along - (stop > 0.5 ? 0.3 : 0.0)) / fwA + 0.5, 0.0, 1.0);
 			float yellow = strip(across - (width - 0.1), 0.15, fwX);
 			float edge2 = strip(across + (width - 0.1), 0.15, fwX);
 			yellow += edge2 * (1.0 - oneway);
 			float white = edge2 * oneway;
+			yellow *= lines * (1.0 - urban);
+			white *= lines * (1.0 - urban);
 			for (int k = 1; k < 7; ++k) {
 				if (float(k) >= lanes)
 					break;
 				float at = float(k) * lane - width;
 				bool centre = oneway < 0.5 && abs(at) < 0.01;
 				float solid = centre && lanes > 3.5 ? 1.0 : dashes(along, centre ? 9.0 : 12.0, 3.0, fwA);
-				white += strip(across - at, 0.1, fwX) * solid;
+				white += strip(across - at, 0.1, fwX) * solid * lines;
+			}
+			if (stop > 0.5) {
+				float side = mod(stop, 2.0) > 0.5 ? 1.0 : -1.0; // codes 1, 3 kerb side +; 2, 4 -
+				float lo = oneway > 0.5 || side > 0.0 ? -width * oneway : -width, hi = oneway > 0.5 || side > 0.0 ? width : 0.0;
+				float span = strip(across - 0.5 * (lo + hi), hi - lo, fwX) * (stop > 2.5 ? dashes(across - lo, 0.9, 0.6, fwX) : 1.0);
+				white += strip(along - 0.3, 0.5, fwA) * span;
 			}
 			marks = vec3(min(white, 1.0), min(yellow, 1.0), 0.0) * wear;
 		}
