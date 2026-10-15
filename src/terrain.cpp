@@ -3,6 +3,7 @@
 #include "world.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -31,6 +32,19 @@ namespace
 }
 
 static std::unordered_map<uint64_t, std::unique_ptr<Node>> s_nodes;
+// Bridges (world.h worldBridges), merged per kBridgeTile: the road surface in the terrain's vertex and shader (its
+// asphalt and markings run on from the approach's), the concrete vertex-coloured (fs_lit). Built once at init:
+// ~2 MB of decks and ~10 MB of concrete on the cape. ponytail: all resident; stream them like the nodes if a map
+// has many more.
+struct BridgeTile
+{
+	float x0, z0, min[3], max[3];
+	bgfx::VertexBufferHandle deck;
+	bgfx::IndexBufferHandle deckIndices;
+	Mesh concrete;
+};
+static std::vector<BridgeTile> s_bridgeTiles;
+constexpr float kBridgeTile = 1024.0f, kBridgeRange = 6000.0f; // m
 static bgfx::IndexBufferHandle s_ib;
 static uint32_t s_frame;
 // Past a real map's edge: a ring of 8 km nodes two deep (to ~16 km, where the fog has it) built like any
@@ -42,6 +56,22 @@ static std::vector<std::unique_ptr<Node>> s_ring;
 static uint64_t nodeKey(const WorldNode& n)
 {
 	return uint64_t(n.level) << 48 | uint64_t(n.ix) << 24 | uint64_t(n.iz);
+}
+
+// A road's style for fs_terrain, bytes 1-2 of TerrainVertex::road: lanes | oneway << 3 | unpaved << 4 | markings 0-7
+// << 5, then its half width x 8. Markings fade out round junctions (whose frames cross and bend), over 2.5 half
+// widths + 5 m (junction: m to the nearest); town streets and yards have none. ponytail: junction areas get no
+// paint at all; stop lines and gore chevrons are stage 4.
+static uint32_t roadStyle(const RoadWay& way, float half, float junction)
+{
+	// A farm track is one lane of dirt (fs_terrain draws an unpaved single lane as two ruts).
+	const bool track = way.highway == "track";
+	const int lanes = track ? 1 : std::clamp(way.lanes > 0 ? way.lanes : way.oneway || way.highway == "service" ? 1 : 2, 1, 7);
+	const float near = 2.5f * half + 5.0f;
+	const bool painted = way.highway != "residential" && way.highway != "living_street" && way.highway != "service" && !track;
+	const int marks = painted ? int(std::lround(7.0f * std::clamp((junction - near) / 6.0f, 0.0f, 1.0f))) : 0;
+	return uint32_t(lanes | way.oneway << 3 | (way.surface != RoadWay::kPaved) << 4 | marks << 5) << 8
+		| uint32_t(std::lround(std::min(half * 8.0f, 255.0f))) << 16;
 }
 
 // Heights, normals and texture weights at this level's spacing, plus the height the parent level
@@ -138,20 +168,8 @@ static void buildNode(Node& n)
 			// (the left where they drive on the left), and a style byte: lanes | oneway << 3 | unpaved << 4 | markings 0-7 << 5.
 			const RoadPoint& rp = roads[size_t(j + 1) * kB + i + 1];
 			uint32_t road = uint32_t(std::lround(w[7] * 255.0f)) | uint32_t(std::lround(w[6] * 255.0f)) << 24;
-			if (rp.edge >= 0) {
-				const RoadWay& way = worldRoads().ways[size_t(worldRoads().edges[size_t(rp.edge)].way)];
-				// A farm track is one lane of dirt (fs_terrain draws an unpaved single lane as two ruts).
-				const bool track = way.highway == "track";
-				const int lanes = track ? 1 : std::clamp(way.lanes > 0 ? way.lanes : way.oneway || way.highway == "service" ? 1 : 2, 1, 7);
-				// Markings fade out round junctions (whose frames cross and bend), over 2.5 half widths + 5 m.
-				// Town streets and yards have none. ponytail: junction areas get no paint at all; stop lines and
-				// gore chevrons are stage 4.
-				const float near = 2.5f * rp.half + 5.0f;
-				const bool painted = way.highway != "residential" && way.highway != "living_street" && way.highway != "service" && !track;
-				const int marks = painted ? int(std::lround(7.0f * std::clamp((rp.junction - near) / 6.0f, 0.0f, 1.0f))) : 0;
-				road |= uint32_t(lanes | way.oneway << 3 | (way.surface != RoadWay::kPaved) << 4 | marks << 5) << 8
-					| uint32_t(std::lround(std::min(rp.half * 8.0f, 255.0f))) << 16;
-			}
+			if (rp.edge >= 0)
+				road |= roadStyle(worldRoads().ways[size_t(worldRoads().edges[size_t(rp.edge)].way)], rp.half, rp.junction);
 			// In cm across (reach is the road's half width + its batter, under 50 m) and dm along, wrapped
 			// (ponytail: a triangle across the wrap shows the dashes' mean, one in 3.2 km of each road).
 			const float across = worldMap().driveLeft ? rp.across : -rp.across;
@@ -227,6 +245,73 @@ static void upload(Node& n)
 	n.state.store(3, std::memory_order_relaxed);
 }
 
+static void buildBridges()
+{
+	const Roads& roads = worldRoads();
+	std::vector<int> degree(roads.nodes.size() / 2, 0); // junctions: 3+ edges (the markings fade round them)
+	for (const RoadEdge& e : roads.edges)
+		++degree[size_t(e.a)], ++degree[size_t(e.b)];
+	struct Build
+	{
+		std::vector<TerrainVertex> deck;
+		std::vector<Vertex> concrete;
+		std::vector<uint32_t> deckIndices, concreteIndices;
+		float min[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, max[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+	};
+	std::unordered_map<uint64_t, Build> tiles;
+	const uint32_t concrete = 0xff969ca0u; // sRGB (160, 156, 150): weathered concrete, ABGR
+	for (const BridgeMesh& b : worldBridges()) {
+		const int tx = int(std::floor(0.5f * (b.min[0] + b.max[0]) / kBridgeTile)), tz = int(std::floor(0.5f * (b.min[2] + b.max[2]) / kBridgeTile));
+		Build& t = tiles[uint64_t(uint32_t(tx)) << 32 | uint32_t(tz)];
+		const float x0 = float(tx) * kBridgeTile, z0 = float(tz) * kBridgeTile;
+		for (int a = 0; a < 3; ++a)
+			t.min[a] = std::min(t.min[a], b.min[a]), t.max[a] = std::max(t.max[a], b.max[a]);
+		const RoadEdge& edge = roads.edges[size_t(b.edge)];
+		const RoadWay& way = roads.ways[size_t(edge.way)];
+		const float half = b.frame.empty() ? 0.0f : std::abs(b.frame[0]);
+		const bool paved = way.surface == RoadWay::kPaved;
+		for (size_t q = 0; q * 12 < b.xyz.size(); ++q) {
+			const float* p = &b.xyz[q * 12];
+			// The quad's normal from its diagonals (flat shaded).
+			const float d0[3] = {p[6] - p[0], p[7] - p[1], p[8] - p[2]}, d1[3] = {p[9] - p[3], p[10] - p[4], p[11] - p[5]};
+			float n[3] = {d0[1] * d1[2] - d0[2] * d1[1], d0[2] * d1[0] - d0[0] * d1[2], d0[0] * d1[1] - d0[1] * d1[0]};
+			const float len = std::max(std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), 1e-6f);
+			for (float& v : n)
+				v /= len;
+			const bool deck = int(q) < b.deckQuads;
+			const uint32_t first = uint32_t(deck ? t.deck.size() : t.concrete.size());
+			for (int c = 0; c < 4; ++c) {
+				const float x = p[3 * c], y = p[3 * c + 1], z = p[3 * c + 2];
+				if (!deck) {
+					t.concrete.push_back({x - x0, y, z - z0, n[0], n[1], n[2], concrete});
+					continue;
+				}
+				const float across = b.frame[8 * q + 2 * c], along = b.frame[8 * q + 2 * c + 1];
+				float junction = FLT_MAX;
+				for (const int node : {edge.a, edge.b})
+					if (degree[size_t(node)] >= 3)
+						junction = std::min(junction, std::hypot(x - roads.nodes[2 * size_t(node)], z - roads.nodes[2 * size_t(node) + 1]));
+				const float kerb = worldMap().driveLeft ? across : -across;
+				const int16_t frame[2] = {int16_t(std::lround(kerb * 100.0f)), int16_t(std::lround(std::fmod(along + kRoadAlongWrap, kRoadAlongWrap) * 10.0f))};
+				auto snorm = [](float v) { return int16_t(std::lround(v * 32767.0f)); };
+				t.deck.push_back({x - x0, y, z - z0, {snorm(n[0]), snorm(n[1]), snorm(n[2]), 0}, 0u, 0u, y, {frame[0], frame[1]},
+					(paved ? 255u << 24 : 255u) | roadStyle(way, half, junction)});
+			}
+			std::vector<uint32_t>& indices = deck ? t.deckIndices : t.concreteIndices;
+			indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+		}
+	}
+	for (auto& [key, t] : tiles) {
+		BridgeTile tile{float(int32_t(key >> 32)) * kBridgeTile, float(int32_t(key & 0xffffffffu)) * kBridgeTile, {}, {},
+			bgfx::createVertexBuffer(bgfx::copy(t.deck.data(), uint32_t(t.deck.size() * sizeof(TerrainVertex))), terrainVertexLayout()),
+			bgfx::createIndexBuffer(bgfx::copy(t.deckIndices.data(), uint32_t(t.deckIndices.size() * sizeof(uint32_t))), BGFX_BUFFER_INDEX32),
+			meshCreate(t.concrete, t.concreteIndices)};
+		std::copy(t.min, t.min + 3, tile.min);
+		std::copy(t.max, t.max + 3, tile.max);
+		s_bridgeTiles.push_back(tile);
+	}
+}
+
 void terrainInit()
 {
 	// One index buffer for every node: the grid split on the (x, z)-(x+1, z+1) diagonal like Jolt's
@@ -248,6 +333,7 @@ void terrainInit()
 		}
 	s_ib = bgfx::createIndexBuffer(bgfx::copy(indices.data(), uint32_t(indices.size() * sizeof(uint16_t))));
 	s_frame = 1;
+	buildBridges();
 	// The root right now, so there is ground under the first frame.
 	Node& root = nodeGet({worldLevels(), 0, 0}, 0.0f);
 	int queued = 0;
@@ -289,6 +375,12 @@ void terrainShutdown()
 		delete n->verts;
 	}
 	s_ring.clear();
+	for (BridgeTile& t : s_bridgeTiles) {
+		bgfx::destroy(t.deck);
+		bgfx::destroy(t.deckIndices);
+		meshDestroy(t.concrete);
+	}
+	s_bridgeTiles.clear();
 	bgfx::destroy(s_ib);
 }
 
@@ -360,6 +452,19 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		const float corner[3] = {min[0], 0.0f, min[2]};
 		const float lod[8] = {eye[0] - corner[0], eye[1], eye[2] - corner[2], 0.0f, 1e9f, 1.0f, 0.0f, 0.0f}; // no morph
 		meshDrawTerrainNode(n->vb, s_ib, corner, textures, lod, 0);
+	}
+	// Bridges within range: the deck's road surface as terrain (no morph), the concrete lit; both cast shadows on the
+	// roads under them.
+	for (const BridgeTile& t : s_bridgeTiles) {
+		if (worldBoxDistance(eye, t.min, t.max) > kBridgeRange || !worldBoxInFrustum(planes, t.min, t.max))
+			continue;
+		const float centre[3] = {0.5f * (t.min[0] + t.max[0]), 0.5f * (t.min[1] + t.max[1]), 0.5f * (t.min[2] + t.max[2])};
+		const int shadows = renderShadowMask(centre, 0.5f * std::hypot(t.max[0] - t.min[0], t.max[2] - t.min[2]));
+		const float corner[3] = {t.x0, 0.0f, t.z0};
+		const float lod[8] = {eye[0] - corner[0], eye[1], eye[2] - corner[2], 0.0f, 1e9f, 1.0f, 0.0f, 0.0f};
+		meshDrawTerrainNode(t.deck, t.deckIndices, corner, textures, lod, shadows);
+		const float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t.x0, 0, t.z0, 1};
+		meshDraw(t.concrete, model, 1.0f, 0.0f, shadows);
 	}
 	stats.triangles = stats.drawn * (kGrid - 1) * (kGrid - 1) * 2;
 	return stats;

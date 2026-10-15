@@ -723,37 +723,43 @@ static void separateGrades(std::vector<float>& nodeH)
 		float s, reach;  // m along the bridge, and either side of that the lower road's width spans
 		float ls, clear; // m along the lower road; the height the deck's surface must have over it
 	};
-	std::vector<Under> under;
-	for (size_t k = 0; k < edges.size(); ++k) {
-		if (!way(k).bridge)
-			continue;
-		const RoadEdge& b = edges[k];
-		for (size_t j = 0; j < edges.size(); ++j) {
-			const RoadEdge& o = edges[j];
-			const RoadWay& ow = way(j);
-			if (j == k || ow.tunnel || layer(ow) >= layer(way(k)) || o.minX > b.maxX || o.maxX < b.minX || o.minZ > b.maxZ
-				|| o.maxZ < b.minZ || o.a == b.a || o.a == b.b || o.b == b.a || o.b == b.b)
-				continue;
-			const bool freeway = ow.highway.starts_with("motorway") || ow.highway.starts_with("trunk");
-			float sb = 0.0f;
-			for (size_t i = 0; i + 3 < b.xz.size(); i += 2) {
-				const float bdx = b.xz[i + 2] - b.xz[i], bdz = b.xz[i + 3] - b.xz[i + 1], bl = std::hypot(bdx, bdz);
-				float so = 0.0f;
-				for (size_t m = 0; m + 3 < o.xz.size(); m += 2) {
-					const float odx = o.xz[m + 2] - o.xz[m], odz = o.xz[m + 3] - o.xz[m + 1], ol = std::hypot(odx, odz);
-					const float den = bdx * odz - bdz * odx, rx = o.xz[m] - b.xz[i], rz = o.xz[m + 1] - b.xz[i + 1];
-					const float t = den != 0.0f ? (rx * odz - rz * odx) / den : -1.0f, u = den != 0.0f ? (rx * bdz - rz * bdx) / den : -1.0f;
-					if (t >= 0.0f && t < 1.0f && u >= 0.0f && u < 1.0f) {
-						const float sine = std::abs(den) / std::max(bl * ol, 1e-6f); // a skew crossing spans more of the bridge
-						under.push_back({int(k), int(j), sb + t * bl, (s_shapes[j].half + 2.0f) / std::max(sine, 0.25f), so + u * ol,
-							(freeway ? 5.5f : 5.0f) + kDeckDepth});
+	// Per bridge, on the pool (every edge's box against each bridge's: ~30 ms on the cape on one core).
+	std::vector<std::vector<Under>> found(edges.size());
+	for (size_t k = 0; k < edges.size(); ++k)
+		if (way(k).bridge)
+			worldPoolPush(0, [&, k] {
+				const RoadEdge& b = edges[k];
+				std::vector<Under>& under = found[k];
+				for (size_t j = 0; j < edges.size(); ++j) {
+					const RoadEdge& o = edges[j];
+					const RoadWay& ow = way(j);
+					if (j == k || ow.tunnel || layer(ow) >= layer(way(k)) || o.minX > b.maxX || o.maxX < b.minX || o.minZ > b.maxZ
+						|| o.maxZ < b.minZ || o.a == b.a || o.a == b.b || o.b == b.a || o.b == b.b)
+						continue;
+					const bool freeway = ow.highway.starts_with("motorway") || ow.highway.starts_with("trunk");
+					float sb = 0.0f;
+					for (size_t i = 0; i + 3 < b.xz.size(); i += 2) {
+						const float bdx = b.xz[i + 2] - b.xz[i], bdz = b.xz[i + 3] - b.xz[i + 1], bl = std::hypot(bdx, bdz);
+						float so = 0.0f;
+						for (size_t m = 0; m + 3 < o.xz.size(); m += 2) {
+							const float odx = o.xz[m + 2] - o.xz[m], odz = o.xz[m + 3] - o.xz[m + 1], ol = std::hypot(odx, odz);
+							const float den = bdx * odz - bdz * odx, rx = o.xz[m] - b.xz[i], rz = o.xz[m + 1] - b.xz[i + 1];
+							const float t = den != 0.0f ? (rx * odz - rz * odx) / den : -1.0f, u = den != 0.0f ? (rx * bdz - rz * bdx) / den : -1.0f;
+							if (t >= 0.0f && t < 1.0f && u >= 0.0f && u < 1.0f) {
+								const float sine = std::abs(den) / std::max(bl * ol, 1e-6f); // a skew crossing spans more of the bridge
+								under.push_back({int(k), int(j), sb + t * bl, (s_shapes[j].half + 2.0f) / std::max(sine, 0.25f), so + u * ol,
+									(freeway ? 5.5f : 5.0f) + kDeckDepth});
+							}
+							so += ol;
+						}
+						sb += bl;
 					}
-					so += ol;
 				}
-				sb += bl;
-			}
-		}
-	}
+			});
+	worldPoolDrain();
+	std::vector<Under> under;
+	for (const std::vector<Under>& f : found)
+		under.insert(under.end(), f.begin(), f.end());
 	if (under.empty())
 		return;
 	// Lifts ramp at half a road's steepest grade (4 % on a freeway, 6 % other sealed roads): an interchange's ramp
@@ -877,121 +883,122 @@ static std::vector<BridgeMesh> s_bridges;
 static void buildBridges()
 {
 	constexpr float kParapet = 0.4f, kRail = 0.9f, kSpan = 30.0f, kLip = 1.5f, kSink = 0.25f;
-	for (size_t k = 0; k < s_roads.edges.size(); ++k) {
-		const RoadEdge& edge = s_roads.edges[k];
-		if (!s_roads.ways[size_t(edge.way)].bridge)
-			continue;
-		const RoadShape& shape = s_shapes[k];
-		BridgeMesh m{int(k), {}, {}, 0, shape.surface, {FLT_MAX, FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX, -FLT_MAX}};
-		const float length = shape.step * float(shape.h.size() - 1), half = shape.half, outer = half + kParapet;
-		// The centreline s m along (straight on past the ends: the lips), its left (unit, +across) and the deck's height.
-		struct At
-		{
-			float x, z, lx, lz, h;
-		};
-		auto at = [&](float s) {
-			const float out = std::max({-s, s - length, 0.0f}), end = s < 0.0f ? 0.0f : length;
-			const float slope = (profileAt(shape, end) - profileAt(shape, end + (s < 0.0f ? 1.0f : -1.0f))) * (out > 0.0f ? 1.0f : 0.0f);
-			const float h = profileAt(shape, s) + out * slope - kSink * out / kLip;
-			float s0 = 0.0f;
-			for (size_t i = 0; i + 3 < edge.xz.size(); i += 2) {
-				const float dx = edge.xz[i + 2] - edge.xz[i], dz = edge.xz[i + 3] - edge.xz[i + 1], l = std::max(std::hypot(dx, dz), 1e-4f);
-				if (s <= s0 + l || i + 4 >= edge.xz.size()) {
-					const float f = std::clamp((s - s0) / l, i == 0 ? -FLT_MAX : 0.0f, i + 4 >= edge.xz.size() ? FLT_MAX : 1.0f);
-					return At{edge.xz[i] + f * dx, edge.xz[i + 1] + f * dz, dz / l, -dx / l, h};
+	for (size_t k = 0; k < s_roads.edges.size(); ++k)
+		if (s_roads.ways[size_t(s_roads.edges[k].way)].bridge)
+			s_bridges.push_back({int(k), {}, {}, 0, s_shapes[k].surface, {FLT_MAX, FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX, -FLT_MAX}});
+	for (BridgeMesh& m : s_bridges) // on the pool, each its own
+		worldPoolPush(0, [&m] {
+			const RoadEdge& edge = s_roads.edges[size_t(m.edge)];
+			const RoadShape& shape = s_shapes[size_t(m.edge)];
+			const float length = shape.step * float(shape.h.size() - 1), half = shape.half, outer = half + kParapet;
+			// The centreline s m along (straight on past the ends: the lips), its left (unit, +across) and the deck's height.
+			struct At
+			{
+				float x, z, lx, lz, h;
+			};
+			auto at = [&](float s) {
+				const float out = std::max({-s, s - length, 0.0f}), end = s < 0.0f ? 0.0f : length;
+				const float slope = (profileAt(shape, end) - profileAt(shape, end + (s < 0.0f ? 1.0f : -1.0f))) * (out > 0.0f ? 1.0f : 0.0f);
+				const float h = profileAt(shape, s) + out * slope - kSink * out / kLip;
+				float s0 = 0.0f;
+				for (size_t i = 0; i + 3 < edge.xz.size(); i += 2) {
+					const float dx = edge.xz[i + 2] - edge.xz[i], dz = edge.xz[i + 3] - edge.xz[i + 1], l = std::max(std::hypot(dx, dz), 1e-4f);
+					if (s <= s0 + l || i + 4 >= edge.xz.size()) {
+						const float f = std::clamp((s - s0) / l, i == 0 ? -FLT_MAX : 0.0f, i + 4 >= edge.xz.size() ? FLT_MAX : 1.0f);
+						return At{edge.xz[i] + f * dx, edge.xz[i + 1] + f * dz, dz / l, -dx / l, h};
+					}
+					s0 += l;
 				}
-				s0 += l;
-			}
-			return At{edge.xz[0], edge.xz[1], 1.0f, 0.0f, h};
-		};
-		// One quad, wound counter-clockwise seen from out (a direction it faces), with its corners' frames.
-		auto quad = [&](const std::array<std::array<float, 3>, 4>& p, const std::array<float, 3>& out, const float* frame = nullptr) {
-			const float d0[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]}, d1[3] = {p[3][0] - p[1][0], p[3][1] - p[1][1], p[3][2] - p[1][2]};
-			const float n[3] = {d0[1] * d1[2] - d0[2] * d1[1], d0[2] * d1[0] - d0[0] * d1[2], d0[0] * d1[1] - d0[1] * d1[0]};
-			const bool flip = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0.0f;
-			for (int c = 0; c < 4; ++c) {
-				const int q = flip ? 3 - c : c;
-				m.xyz.insert(m.xyz.end(), p[size_t(q)].begin(), p[size_t(q)].end());
-				m.frame.insert(m.frame.end(), {frame ? frame[2 * q] : 0.0f, frame ? frame[2 * q + 1] : 0.0f});
-				for (int a = 0; a < 3; ++a)
-					m.min[a] = std::min(m.min[a], p[size_t(q)][size_t(a)]), m.max[a] = std::max(m.max[a], p[size_t(q)][size_t(a)]);
-			}
-		};
-		// The section, round from the left parapet's foot to the right one's: per corner whether it's at the outer
-		// face (else the road's edge) and its height (1 the parapet's top, -1 the slab's underside, 0 the road), and
-		// the outward normal of the side from it to the next (across, up; the right half's across mirrored).
-		static constexpr float kSection[8][2] = {{1, -1}, {1, 1}, {0, 1}, {0, 0}, {0, 0}, {0, 1}, {1, 1}, {1, -1}};
-		static constexpr float kNormal[8][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, 1}, {-1, 0}, {0, 1}, {1, 0}, {0, -1}};
-		auto corner = [&](const At& a, int c) {
-			const float u = (c < 4 ? 1.0f : -1.0f) * (kSection[c][0] > 0.5f ? outer : half);
-			const float y = kSection[c][1] > 0.5f ? kRail : kSection[c][1] < -0.5f ? -kDeckDepth : 0.0f;
-			return std::array<float, 3>{a.x + u * a.lx, a.h + y, a.z + u * a.lz};
-		};
-		const int n = int(shape.h.size()) - 1;
-		std::vector<float> along{-kLip};
-		for (int i = 0; i <= n; ++i)
-			along.push_back(float(i) * shape.step);
-		along.push_back(length + kLip);
-		std::vector<At> slices;
-		for (const float s : along)
-			slices.push_back(at(s));
-		for (int pass = 0; pass < 2; ++pass) // the road surface first (deckQuads), then the concrete
-			for (size_t i = 0; i + 1 < slices.size(); ++i) {
-				const At &a = slices[i], &b = slices[i + 1];
-				for (int c = 0; c < 8; ++c) {
-					if ((c == 3) != (pass == 0))
-						continue;
-					const int d = (c + 1) % 8;
-					const float s0 = along[i], s1 = along[i + 1];
-					const float frame[8] = {half, s0, -half, s0, -half, s1, half, s1};
-					const float nu = (c < 4 ? 1.0f : -1.0f) * kNormal[c][0];
-					quad({corner(a, c), corner(a, d), corner(b, d), corner(b, c)},
-						{nu * 0.5f * (a.lx + b.lx), kNormal[c][1], nu * 0.5f * (a.lz + b.lz)}, c == 3 ? frame : nullptr);
-					m.deckQuads += c == 3;
+				return At{edge.xz[0], edge.xz[1], 1.0f, 0.0f, h};
+			};
+			// One quad, wound counter-clockwise seen from out (a direction it faces), with its corners' frames.
+			auto quad = [&](const std::array<std::array<float, 3>, 4>& p, const std::array<float, 3>& out, const float* frame = nullptr) {
+				const float d0[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]}, d1[3] = {p[3][0] - p[1][0], p[3][1] - p[1][1], p[3][2] - p[1][2]};
+				const float n[3] = {d0[1] * d1[2] - d0[2] * d1[1], d0[2] * d1[0] - d0[0] * d1[2], d0[0] * d1[1] - d0[1] * d1[0]};
+				const bool flip = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0.0f;
+				for (int c = 0; c < 4; ++c) {
+					const int q = flip ? 3 - c : c;
+					m.xyz.insert(m.xyz.end(), p[size_t(q)].begin(), p[size_t(q)].end());
+					m.frame.insert(m.frame.end(), {frame ? frame[2 * q] : 0.0f, frame ? frame[2 * q + 1] : 0.0f});
+					for (int a = 0; a < 3; ++a)
+						m.min[a] = std::min(m.min[a], p[size_t(q)][size_t(a)]), m.max[a] = std::max(m.max[a], p[size_t(q)][size_t(a)]);
 				}
-			}
-		// The ends: the slab and the parapets' ends, facing back along the road.
-		for (const size_t i : {size_t(0), slices.size() - 1}) {
-			const At& a = slices[i];
-			const std::array<float, 3> out{(i == 0 ? 1.0f : -1.0f) * a.lz, 0.0f, (i == 0 ? -1.0f : 1.0f) * a.lx}; // -/+ along
-			auto p = [&](float u, float y) { return std::array<float, 3>{a.x + u * a.lx, a.h + y, a.z + u * a.lz}; };
-			quad({p(outer, -kDeckDepth), p(outer, kRail), p(half, kRail), p(half, -kDeckDepth)}, out);
-			quad({p(half, -kDeckDepth), p(half, 0.0f), p(-half, 0.0f), p(-half, -kDeckDepth)}, out);
-			quad({p(-half, -kDeckDepth), p(-half, kRail), p(-outer, kRail), p(-outer, -kDeckDepth)}, out);
-		}
-		// A wall from the ground (a metre in) up under the slab, across +-w, along +-t, at s; none if the ground is
-		// nearly up to the slab or clear is set and a road is under it.
-		auto pier = [&](float s, float w, float t, bool clear) {
-			const At a = at(s);
-			const float fx = -a.lz, fz = a.lx; // along
-			auto p = [&](float u, float v, float y) { return std::array<float, 3>{a.x + u * a.lx + v * fx, y, a.z + u * a.lz + v * fz}; };
-			float ground = FLT_MAX;
-			for (float u = -w; u <= w + 0.01f; u += std::max(0.5f * w, 0.1f))
-				for (const float v : {-t, t}) {
-					const auto q = p(u, v, 0.0f);
-					if (clear && worldRoad(q[0], q[2], 1.0f) > 0.0f)
-						return false;
-					ground = std::min(ground, worldHeight(q[0], q[2]));
+			};
+			// The section, round from the left parapet's foot to the right one's: per corner whether it's at the outer
+			// face (else the road's edge) and its height (1 the parapet's top, -1 the slab's underside, 0 the road), and
+			// the outward normal of the side from it to the next (across, up; the right half's across mirrored).
+			static constexpr float kSection[8][2] = {{1, -1}, {1, 1}, {0, 1}, {0, 0}, {0, 0}, {0, 1}, {1, 1}, {1, -1}};
+			static constexpr float kNormal[8][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, 1}, {-1, 0}, {0, 1}, {1, 0}, {0, -1}};
+			auto corner = [&](const At& a, int c) {
+				const float u = (c < 4 ? 1.0f : -1.0f) * (kSection[c][0] > 0.5f ? outer : half);
+				const float y = kSection[c][1] > 0.5f ? kRail : kSection[c][1] < -0.5f ? -kDeckDepth : 0.0f;
+				return std::array<float, 3>{a.x + u * a.lx, a.h + y, a.z + u * a.lz};
+			};
+			const int n = int(shape.h.size()) - 1;
+			std::vector<float> along{-kLip};
+			for (int i = 0; i <= n; ++i)
+				along.push_back(float(i) * shape.step);
+			along.push_back(length + kLip);
+			std::vector<At> slices;
+			for (const float s : along)
+				slices.push_back(at(s));
+			for (int pass = 0; pass < 2; ++pass) // the road surface first (deckQuads), then the concrete
+				for (size_t i = 0; i + 1 < slices.size(); ++i) {
+					const At &a = slices[i], &b = slices[i + 1];
+					for (int c = 0; c < 8; ++c) {
+						if ((c == 3) != (pass == 0))
+							continue;
+						const int d = (c + 1) % 8;
+						const float s0 = along[i], s1 = along[i + 1];
+						const float frame[8] = {half, s0, -half, s0, -half, s1, half, s1};
+						const float nu = (c < 4 ? 1.0f : -1.0f) * kNormal[c][0];
+						quad({corner(a, c), corner(a, d), corner(b, d), corner(b, c)},
+							{nu * 0.5f * (a.lx + b.lx), kNormal[c][1], nu * 0.5f * (a.lz + b.lz)}, c == 3 ? frame : nullptr);
+						m.deckQuads += c == 3;
+					}
 				}
-			const float top = a.h - kDeckDepth, bottom = ground - 1.0f;
-			if (top - ground < 0.5f)
-				return false;
-			quad({p(w, -t, bottom), p(w, t, bottom), p(w, t, top), p(w, -t, top)}, {a.lx, 0.0f, a.lz});
-			quad({p(-w, -t, bottom), p(-w, t, bottom), p(-w, t, top), p(-w, -t, top)}, {-a.lx, 0.0f, -a.lz});
-			quad({p(-w, t, bottom), p(w, t, bottom), p(w, t, top), p(-w, t, top)}, {fx, 0.0f, fz});
-			quad({p(-w, -t, bottom), p(w, -t, bottom), p(w, -t, top), p(-w, -t, top)}, {-fx, 0.0f, -fz});
-			return true;
-		};
-		pier(0.5f, outer, 0.5f, false);
-		pier(length - 0.5f, outer, 0.5f, false);
-		const int spans = int(std::ceil(length / kSpan));
-		for (int i = 1; i < spans; ++i)
-			for (int shift = 0; shift <= 12; shift += 2)
-				if (pier(float(i) * length / float(spans) + float(shift), 0.6f * half, 0.6f, true)
-					|| (shift > 0 && pier(float(i) * length / float(spans) - float(shift), 0.6f * half, 0.6f, true)))
-					break;
-		s_bridges.push_back(std::move(m));
-	}
+			// The ends: the slab and the parapets' ends, facing back along the road.
+			for (const size_t i : {size_t(0), slices.size() - 1}) {
+				const At& a = slices[i];
+				const std::array<float, 3> out{(i == 0 ? 1.0f : -1.0f) * a.lz, 0.0f, (i == 0 ? -1.0f : 1.0f) * a.lx}; // -/+ along
+				auto p = [&](float u, float y) { return std::array<float, 3>{a.x + u * a.lx, a.h + y, a.z + u * a.lz}; };
+				quad({p(outer, -kDeckDepth), p(outer, kRail), p(half, kRail), p(half, -kDeckDepth)}, out);
+				quad({p(half, -kDeckDepth), p(half, 0.0f), p(-half, 0.0f), p(-half, -kDeckDepth)}, out);
+				quad({p(-half, -kDeckDepth), p(-half, kRail), p(-outer, kRail), p(-outer, -kDeckDepth)}, out);
+			}
+			// A wall from the ground (a metre in) up under the slab, across +-w, along +-t, at s; none if the ground is
+			// nearly up to the slab or clear is set and a road is under it.
+			auto pier = [&](float s, float w, float t, bool clear) {
+				const At a = at(s);
+				const float fx = -a.lz, fz = a.lx; // along
+				auto p = [&](float u, float v, float y) { return std::array<float, 3>{a.x + u * a.lx + v * fx, y, a.z + u * a.lz + v * fz}; };
+				float ground = FLT_MAX;
+				for (float u = -w; u <= w + 0.01f; u += std::max(0.5f * w, 0.1f))
+					for (const float v : {-t, t}) {
+						const auto q = p(u, v, 0.0f);
+						if (clear && worldRoad(q[0], q[2], 1.0f) > 0.0f)
+							return false;
+						ground = std::min(ground, worldHeight(q[0], q[2]));
+					}
+				const float top = a.h - kDeckDepth, bottom = ground - 1.0f;
+				if (top - ground < 0.5f)
+					return false;
+				quad({p(w, -t, bottom), p(w, t, bottom), p(w, t, top), p(w, -t, top)}, {a.lx, 0.0f, a.lz});
+				quad({p(-w, -t, bottom), p(-w, t, bottom), p(-w, t, top), p(-w, -t, top)}, {-a.lx, 0.0f, -a.lz});
+				quad({p(-w, t, bottom), p(w, t, bottom), p(w, t, top), p(-w, t, top)}, {fx, 0.0f, fz});
+				quad({p(-w, -t, bottom), p(w, -t, bottom), p(w, -t, top), p(-w, -t, top)}, {-fx, 0.0f, -fz});
+				return true;
+			};
+			pier(0.5f, outer, 0.5f, false);
+			pier(length - 0.5f, outer, 0.5f, false);
+			const int spans = int(std::ceil(length / kSpan));
+			for (int i = 1; i < spans; ++i)
+				for (int shift = 0; shift <= 12; shift += 2)
+					if (pier(float(i) * length / float(spans) + float(shift), 0.6f * half, 0.6f, true)
+						|| (shift > 0 && pier(float(i) * length / float(spans) - float(shift), 0.6f * half, 0.6f, true)))
+						break;
+		});
+	worldPoolDrain();
 }
 
 const std::vector<BridgeMesh>& worldBridges()
