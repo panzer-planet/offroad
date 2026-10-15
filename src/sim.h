@@ -38,6 +38,7 @@ struct SimStatus
 	bool frontLocked, rearLocked;  // axle diff locks
 	bool engineOn, engineRunning;  // switched on (cranking until it runs), and firing
 	bool flooded;                  // the air intake is under water: stalled, won't start
+	bool stalled;                  // dragged under engine.stallRpm by the load: stopped until restarted
 	float waterDepth;              // m of water over the ground at the truck (0 on dry land)
 	float fuel, fuelRate;          // litres in the tank (VehicleParams::fuelTank full), and burning now in L/h
 	bool crawl;                    // the ECU's crawl is holding VehicleParams::crawlRpm
@@ -167,6 +168,7 @@ struct VehicleParams
 	// engine
 	float maxTorque = 360.0f;       // Nm @ ~2000 rpm
 	float idleRpm = 750.0f;
+	float stallRpm = 350.0f;        // dragged under this with the clutch in, it stops (verify: a diesel's ~350-450)
 	float cutRpm = 4400.0f;         // fuel cut; brochure has >= 90% power to 4350 rpm (exact cut unverified)
 	float engineInertia = 0.4f;     // kg m^2
 	float motoringDrag = 0.2f;      // diesel's motoring friction at the cut, x peak torque (verify)
@@ -314,6 +316,7 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("engine.displacement", displacement, 0.5f, 10.0f),
 	VEHICLE_PARAM("engine.peakTorque", maxTorque, 50.0f, 1000.0f, "maxTorque"),
 	VEHICLE_PARAM("engine.idleRpm", idleRpm, 400.0f, 1500.0f),
+	VEHICLE_PARAM("engine.stallRpm", stallRpm, 150.0f, 1000.0f),
 	VEHICLE_PARAM("engine.cutRpm", cutRpm, 2000.0f, 9000.0f),
 	VEHICLE_PARAM("engine.inertia", engineInertia, 0.05f, 2.0f, "engineInertia"),
 	VEHICLE_PARAM("engine.motoringDrag", motoringDrag, 0.0f, 1.0f),

@@ -937,6 +937,58 @@ int main()
 	simToggleEngine();
 	run(2.0f, {});
 	check(simStatus().engineRunning, "  ...refuelled, runs (rpm)", simStatus().rpm);
+	// Load stalls: pulling off up the 30 degree flank on the throttle, manual 3rd drags the engine under
+	// stallRpm as the driver lets the clutch up; I restarts it. Low first walks up; the auto box, in high
+	// first, can't climb it but slips its clutch rather than stall.
+	auto pullOff = [&](bool manual, int gear, bool low) {
+		simPlace(bestX, 45.0f, 90.0f);
+		if (low)
+			simToggleLowRange();
+		run(2.0f, hold);
+		if (manual) {
+			simToggleManual();
+			simShift(gear);
+		}
+		simBodyTransform(m);
+		const float x0 = m[12];
+		float lowest = 1e9f;
+		for (int i = 0; i < 4000; ++i) {
+			simStep(floor);
+			if (simStatus().engineRunning)
+				lowest = std::min(lowest, simStatus().rpm);
+		}
+		simBodyTransform(m);
+		const float climbed = m[12] - x0;
+		if (manual)
+			simToggleManual();
+		if (low)
+			simToggleLowRange();
+		return std::pair(climbed, lowest);
+	};
+	pullOff(true, 3, false);
+	check(!simStatus().engineRunning && !simStatus().engineOn && simStatus().stalled,
+		"manual 3rd up 30 deg: stalls (rpm)", simStatus().rpm);
+	simToggleEngine();
+	run(2.0f, hold);
+	check(simStatus().engineRunning && !simStatus().stalled && std::abs(simStatus().rpm - simParams().idleRpm) < 100.0f,
+		"  ...I restarts it, idles (rpm)", simStatus().rpm);
+	const auto [lowClimb, lowRpm] = pullOff(true, 1, true);
+	check(simStatus().engineRunning && lowClimb > 1.0f, "manual low 1st up 30 deg: climbs, no stall (m)", lowClimb);
+	check(lowRpm > simParams().idleRpm - 100.0f, "  ...lowest rpm", lowRpm);
+	// Not annoying: 2nd on the flat at a third of the pedal pulls off, lugging.
+	simPlace(0.0f, 0.0f, 0.0f);
+	run(1.0f, hold);
+	simToggleManual();
+	simShift(2);
+	DriverInput gentle;
+	gentle.forward = 0.3f;
+	run(6.0f, gentle);
+	check(simStatus().engineRunning && simStatus().speedKmh > 8.0f, "manual 2nd on the flat, 30 % pedal: pulls off (km/h)",
+		simStatus().speedKmh);
+	simToggleManual();
+	const auto [autoClimb, autoRpm] = pullOff(false, 0, false);
+	check(simStatus().engineRunning && autoClimb > -1.0f, "auto high 1st up 30 deg: no stall, slips (m climbed)", autoClimb);
+	check(autoRpm > simParams().idleRpm - 100.0f, "  ...lowest rpm", autoRpm);
 
 	simShutdown();
 
