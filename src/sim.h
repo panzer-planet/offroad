@@ -127,7 +127,7 @@ struct VehicleParams
 	int shapeCount = 3;
 	// suspension
 	float rideFrequency = 1.3f;     // Hz (verify)
-	float dampingRatio = 0.35f;     // (verify)
+	float dampingRatio = 0.5f;      // symmetric; 0.35 floated: three pitch swings after a dip (2026-10-15)
 	float coilSpacing = 1.0f;       // m between the coils on one axle (verify)
 	float frontBump = 0.085f, frontDroop = 0.105f; // m, ~190 mm total (verify)
 	float rearBump = 0.096f, rearDroop = 0.120f;   // m, ~216 mm total (verify)

@@ -152,7 +152,7 @@ Accuracy claims need checks. `tests/vehicle_test.cpp` runs headless (no bgfx) an
 - **Determinism:** same inputs twice → bit-identical state (needed for replays/regressions).
 - **Against published figures** ✅ (in vehicle_test): 0–100 km/h 16.1 s vs Land Rover's 15.8 s;
   80–0 braking on dirt 0.80 g with ABS, 0.65 g with it off and the wheels locking; full-lock
-  circle matches the 12.8 m turning circle geometry; body bounce 1.26 Hz for 1.3 Hz at 0.35 damping. Top speed
+  circle matches the 12.8 m turning circle geometry; body bounce ~1.17 Hz for 1.3 Hz at 0.5 damping (0.35 until 2026-10-15: it wallowed, roll overshooting 42 % after a turn). Top speed
   runs on a 5 km strip (LC79 156.5 km/h vs 160); for the Defender drag (CdA 1.8) + rolling
   resistance balance 90 kW at ~140 km/h. LC79 figures: see its section.
 

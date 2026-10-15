@@ -24,7 +24,7 @@
   },
   "suspension": {
     "rideFrequency": 1.4,
-    "dampingRatio": 0.4,
+    "dampingRatio": 0.5,
     "coilSpacing": 1,
     "front": {
       "bump": 0.085,
