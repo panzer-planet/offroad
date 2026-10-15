@@ -107,6 +107,8 @@ const MapInfo& worldMap();
 const std::vector<Place>& worldPlaces(); // empty without places.json
 const Roads& worldRoads();               // empty without roads.json
 const std::vector<Building>& worldBuildings(); // empty without buildings.json
+// worldBuildings' indices by minZ (made at load), and the most any spans in z.
+const std::vector<uint32_t>& worldBuildingsByZ(float* tallest);
 // m from (x, z) to the nearest building's wall, negative inside one; reach if none is nearer than that.
 float worldBuildingDistance(float x, float z, float reach);
 // Cultivated land from assets/maps/<name>/landuse.json (tools/import_landuse.py, OpenStreetMap) on an 8 m

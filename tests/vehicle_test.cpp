@@ -1735,6 +1735,28 @@ int main()
 	// The road driver's route through Prince Albert, from the R407 south of town to the street ~600 m east of it: every
 	// point near a road. Its streets are long straights (two vertices), and a turn's curve once spanned a whole one,
 	// cutting through the houses.
+	// buildings.bin: Swartberg's buildings read from the JSON (the cache removed, then written) and again from the cache
+	// are the same; a torn cache is refused (the JSON again).
+	std::remove(OFFROAD_MAP_DIR "swartberg/buildings.bin");
+	if (worldLoad("swartberg", OFFROAD_MAP_DIR)) {
+		const std::vector<Building> fromJson = worldBuildings();
+		auto same = [&] {
+			const std::vector<Building>& b = worldBuildings();
+			bool ok = b.size() == fromJson.size() && !b.empty();
+			for (size_t k = 0; ok && k < b.size(); ++k)
+				ok = b[k].kind == fromJson[k].kind && b[k].levels == fromJson[k].levels && b[k].name == fromJson[k].name && b[k].xz == fromJson[k].xz
+					&& b[k].minZ == fromJson[k].minZ && b[k].maxX == fromJson[k].maxX && b[k].base == fromJson[k].base;
+			return ok;
+		};
+		worldUnload();
+		std::ifstream cache(OFFROAD_MAP_DIR "swartberg/buildings.bin", std::ios::binary);
+		const std::string bytes((std::istreambuf_iterator<char>(cache)), std::istreambuf_iterator<char>());
+		check(bytes.size() > 1000 && worldLoad("swartberg", OFFROAD_MAP_DIR) && same(), "buildings: Swartberg's from buildings.bin as from the JSON", float(bytes.size()));
+		worldUnload();
+		std::ofstream(OFFROAD_MAP_DIR "swartberg/buildings.bin", std::ios::binary).write(bytes.data(), std::streamsize(bytes.size() - 5));
+		check(worldLoad("swartberg", OFFROAD_MAP_DIR) && same(), "buildings: ...a torn buildings.bin refused, the JSON read", float(worldBuildings().size()));
+		worldUnload();
+	}
 	if (worldLoad("swartberg", OFFROAD_MAP_DIR)) {
 		const Roads& r = worldRoads();
 		RoadDriver driver;

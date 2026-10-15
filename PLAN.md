@@ -1396,14 +1396,20 @@ Low 60 there. Baseline cape without them: 60 fps, GPU 12 ms.
   rows in the planned townships, nothing in the informal settlements).
 - A fuller solution: streets (OSM residential, the gap the footprints imply); heights (Overture/OSM levels, a
   CBD that stands up); a far suburb merged into blocks or impostor tiles instead of boxes (the speck cull
-  thins it past ~2-3 km); per-chunk range by density (Khayelitsha's ~10,000 a km2); a binary buildings file;
-  far tiles keeping only the prefix they draw; a Cape palette (face brick, tile roofs) instead of the Karoo's.
+  thins it past ~2-3 km); per-chunk range by density (Khayelitsha's ~10,000 a km2).
 - The Cape palette (done): map.json `"buildingPalette": "cape"` (world.h capePalette; buildings.cpp wallColour,
   roofColour). Houses: red, brown and buff face brick or white, cream, grey and sand plaster under terracotta,
   red-brown, brown and charcoal/grey concrete tile (fs_lit's plaster material, no ridges), a quarter iron. Small
   houses (under 40-70 m2, per building: the townships, a suburb's backyard rooms) grey block or painted plaster
   under iron, galvanised, rusted, red, green or blue. Big blocks (over 250 m2: flats, the CBD) plaster under grey;
   shops, sheds and churches grey iron. Swartberg's colours untouched (same hashes, same results).
+- Tech debt paid (2026-10-15): (1) buildings.bin next to buildings.json (gitignored): the buildings as read,
+  before the levelling, written at the first load (temp file, renamed, as clouds.bin), the JSON's size and
+  mtime in its header; the cape reads in ~0.4 s instead of ~2.8 (80 % of the loading screen at 3.2 s, was
+  4.6; a busy machine, so rough). vehicle_test checks Swartberg's round trip and a torn file refused. (2) The
+  minimap's minZ index made at load (world.cpp worldBuildingsByZ, ~70 ms in "indexed"): the first frame's ui
+  6 ms, was 78. (3) A city's far tiles keep only the boxes the kSpeck cut can ever draw (nearer than the fade
+  they're clipped): RSS ~2.2-2.3 GB after load, was ~2.7.
 
 ## Deliberately deferred
 
