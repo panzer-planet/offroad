@@ -1709,6 +1709,30 @@ int main()
 				std::printf("     %zu m, %zu stop signs, %d stops, %.0f km/h at most\n", driver.path.size(), driver.stops.size(), stops, fastest);
 				simShutdown();
 			}
+			// ...and its cruise control on the N2 straight (120): settled at the limit, not under it (a proportional throttle
+			// alone sat ~5 km/h under, its error what the drag needs).
+			for (const char* car : {"defender", "corolla"}) {
+				simInit();
+				simLoadParams((std::string(OFFROAD_VEHICLE_DIR) + car + "/vehicle.json").c_str());
+				simApplyParams();
+				const RoadAt start = roadAt(e, 50.0f), end = roadAt(e, roadLength(e) - 50.0f);
+				simPlace(start.x, start.z, std::atan2(start.dx, start.dz) * 57.2958f);
+				run(1.0f, {});
+				simBodyTransform(m);
+				RoadDriver driver;
+				const char* failed = roadDriverPlan(driver, m[12], m[14], std::atan2(m[8], m[10]) * 57.2958f, end.x, end.z);
+				const char* handBack = nullptr;
+				float lo = 1e9f, hi = 0.0f;
+				for (int i = 0; !failed && !handBack && driver.index < int(driver.path.size()) - 450; ++i) {
+					simStep(roadDriverStep(driver, handBack));
+					if (driver.index > 1300) // settled: ~1.2 km on from the start
+						lo = std::min(lo, simStatus().speedKmh), hi = std::max(hi, simStatus().speedKmh);
+				}
+				check(!failed && !handBack && lo > 118.5f && hi < 121.5f,
+					(std::string("road driver: ") + car + " cruising the N2 at 120, slowest settled (km/h)").c_str(), lo);
+				std::printf("     %.1f-%.1f km/h, %zu m\n", lo, hi, driver.path.size());
+				simShutdown();
+			}
 			// The title's cinematic (title.cpp): each vehicle 45 s along Chapman's Peak on the road driver, its director
 			// running at 60 fps, without the segment ending early (off its lane, stopped or rolled ends it).
 			check(titleInit(), "title: Chapman's Peak's stretch found", 0.0f);

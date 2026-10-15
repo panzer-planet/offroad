@@ -22,6 +22,7 @@ struct RoadDriver
 	int nextStop = 0;        // the first of stops[] not yet made
 	float held = 0.0f;       // s stood at that stop
 	float steer = 0.0f;
+	float hold = 0.15f;      // the cruise control's held throttle (its integral)
 	int stuckSteps = 0;
 };
 // Plans a route for a vehicle at (x, z) facing heading (degrees from +Z towards +X), on a road (within 6 m of its line),

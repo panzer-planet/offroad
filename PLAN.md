@@ -1157,6 +1157,8 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      targets: it stops, stands 2 s, goes on. Junction turns slow by their curvature (~15-25 km/h for a right angle).
    - *Driving:* course.cpp's pure pursuit (lookahead 4 + 0.6 v m: 6 + 0.6 v cut the junction curves by ~1 m) and cruise
      control, a firm full brake once the target is zero (the cliff section's 30 % let a proportional brake creep).
+     The throttle is proportional plus a held part integrating the error within 2 m/s of the target (proportional
+     alone settled where its error paid for the drag: 114.4 km/h for 120 in the Defender, 116.1 the Corolla; now 119.8-120.1).
    - *Hands back* (a message over the view): arrived (handbrake on, route cleared), any pedal, the wheel or the handbrake,
      low fuel (< 10 %), off the route by 6 m, the engine stopped or flooded, water over 0.3 m, stuck 5 s, or something
      unplanned (rolled, facing more than 60 deg off the route at speed).
@@ -1169,7 +1171,8 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      162 s, worst 0.82 m off the lane's middle; the N2 east 10.9 km at 115 km/h, nothing past 0.7 m; Chapman's Peak 2.5 km
      to its cliff section, arrives; two routes through stop signs (Kloof Road, New Eisleben Road), stop, wait, arrive; the
      Swartberg Pass 8.9 km (gravel, switchbacks) in 15.5 min, worst 0.77 m.
-   - *Test (vehicle_test):* the Spine Road route driven to "Arrived", within 1 m of its lane's middle throughout.
+   - *Test (vehicle_test):* the Spine Road route driven to "Arrived", within 1 m of its lane's middle throughout; the
+     Defender and the Corolla settled within 1.5 km/h of 120 down the N2 straight.
    - *Screenshots* (Medium, 10:30): `--map cape` `OFFROAD_EVENTS="20:-3502,4416,-21 22:d-4219,6283"`: the route on the Tab
      map and minimap, left lane onto the N2 bridge, parked on "Arrived"; `--map swartberg` `20:-12230,566,-90
      22:d-11020,-4390`: the pass in the left wheel track.
@@ -1178,7 +1181,7 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      crossing road's edge, are missed; no U-turns, so no route back the way you face; the start must be on a road; no
      lane changes (always the kerb lane, so a freeway's slow lane, and a two-lane oneway ramp's left lane); turn lanes,
      roundabout yielding and junction priority aren't modelled; speeds come from OSM's maxspeed or the class default
-     (urban 60 not told from rural); the cruise control sits ~5 km/h under 120.
+     (urban 60 not told from rural).
 6. **AI traffic** (own milestone): many road drivers spawned round the player, gaps, giving way.
 
 ## Graphics: breathtaking (plan, 2026-10-13)
