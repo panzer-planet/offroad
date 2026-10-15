@@ -4,7 +4,7 @@
   "chassis": {
     "mass": 2040,
     "frontWeightShare": 0.53,
-    "cogHeight": 0.72,
+    "cogHeight": 0.8,
     "inertiaHalfExtents": [0.895, 0.75, 2.22],
     "dragArea": 1.8,
     "torsionStiffness": 4000,
