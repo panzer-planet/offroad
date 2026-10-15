@@ -1490,6 +1490,31 @@ int main()
 				across = std::max(across, hi - lo);
 			}
 			check(across < 0.05f, "roads: N2 flat across its lanes, worst (m)", across);
+			// The N1's two carriageways at (2150, 20218), one 5 m above the other a few metres off: the higher one's batter
+			// reached over the lower one's lanes, 2.1 m across them. A road's own surface now outweighs another's batter.
+			{
+				int n1 = -1;
+				float closest = 1e9f;
+				for (size_t i = 0; i < r.edges.size(); ++i)
+					if (r.ways[size_t(r.edges[i].way)].ref == "N1")
+						for (float s = 0.0f; s < roadLength(r.edges[i]); s += 2.0f)
+							if (const RoadAt p = roadAt(r.edges[i], s); std::hypot(p.x - 2150.0f, p.z - 20218.0f) < closest)
+								closest = std::hypot(p.x - 2150.0f, p.z - 20218.0f), n1 = int(i);
+				float tilt = 1e9f;
+				if (n1 >= 0 && closest < 5.0f) {
+					tilt = 0.0f;
+					const RoadEdge& b = r.edges[size_t(n1)];
+					for (float s = 0.0f; s < roadLength(b); s += 2.0f)
+						if (const RoadAt p = roadAt(b, s); std::hypot(p.x - 2150.0f, p.z - 20218.0f) < 40.0f) {
+							RoadPoint at;
+							worldRoad(p.x, p.z, 1.0f, nullptr, &at);
+							const float u = at.half - 0.5f, h = worldHeight(p.x, p.z);
+							for (const float side : {-u, u})
+								tilt = std::max(tilt, std::abs(worldHeight(p.x + side * p.dz, p.z - side * p.dx) - h));
+						}
+				}
+				check(tilt < 0.15f, "roads: the N1 flat across its lanes beside its other carriageway 5 m up, worst (m)", tilt);
+			}
 			const RoadAt mid = roadAt(e, 1200.0f);
 			Surface beside;
 			check(worldSurface(mid.x, mid.z) == kTarmac && worldRoad(mid.x, mid.z, 1.0f, &beside) == 1.0f && beside == kTarmac
@@ -1668,11 +1693,83 @@ int main()
 					simBodyTransform(m);
 					check(made > 450.0f && off < 3.0f && m[5] > 0.99f && highest > 5.0f,
 						"bridges: Defender over Spine Road's deck at 80 km/h, highest over the ground (m)", highest);
-					// The worst (~4 m/s^2) are at the two ramp terminals before and after the bridge, lifted with it: their
-					// ramps leave the junction at their own slopes and blend into Spine Road there (no fillets yet).
-					check(accel < 5.0f, "  ...vertical body acceleration, worst (m/s^2)", accel);
+					// Was 4.7 at the two ramp terminals before and after the bridge, lifted with it: their ramps blended their
+					// own slopes and Spine Road's ends held level (a flat landing at each node) into its lanes. Now an approach
+					// is the through road's surface near the junction and every edge runs on past its ends at its slope.
+					check(accel < 3.0f, "  ...vertical body acceleration, worst (m/s^2)", accel);
 					std::printf("     %.0f m, worst %.2f m off the line, %.0f km/h\n", made, off, simStatus().speedKmh);
 					simShutdown();
+					// The surface itself through both terminals (the joins of a2-a1 and b1-b2), in each lane: vertical
+					// acceleration at 80 km/h from its curvature over 4 m (was 27 m/s^2 a lane's width off the line).
+					float bump = 0.0f;
+					for (const int node : {r.edges[size_t(a1)].a == br.a ? r.edges[size_t(a1)].b : r.edges[size_t(a1)].a,
+							 r.edges[size_t(b1)].a == br.b ? r.edges[size_t(b1)].b : r.edges[size_t(b1)].a}) {
+						float at = 0.0f, nearest = 1e9f;
+						for (float s = 0.0f; s < roadLength(over); s += 0.5f) {
+							const RoadAt p = roadAt(over, s);
+							if (const float d = std::hypot(p.x - r.nodes[2 * size_t(node)], p.z - r.nodes[2 * size_t(node) + 1]); d < nearest)
+								nearest = d, at = s;
+						}
+						for (const float u : {-1.75f, 1.75f})
+							for (float s = at - 25.0f; s <= at + 25.0f; s += 0.5f) {
+								float h[3];
+								for (int i = 0; i < 3; ++i) {
+									const RoadAt p = roadAt(over, s + 2.0f * float(i - 1));
+									h[i] = worldHeight(p.x + u * p.dz, p.z - u * p.dx);
+								}
+								bump = std::max(bump, std::abs(h[0] - 2.0f * h[1] + h[2]) / 4.0f * (80.0f / 3.6f) * (80.0f / 3.6f));
+							}
+					}
+					check(bump < 2.5f, "junctions: Spine Road's lanes through its ramp terminals, worst vertical at 80 km/h (m/s^2)", bump);
+					// Junction fillets: the corner between Spine Road (a2) and a ramp at its terminal is rounded to a kerb
+					// radius (10 m, a primary's) where it was the edges' sharp corner: along the corner's bisector the tarmac
+					// reaches past where the edges cross (P) by r (1 / sin(half the angle) - 1), and on two more rays from
+					// the arc's centre its edge is r out.
+					const int node = r.edges[size_t(a1)].a == br.a ? r.edges[size_t(a1)].b : r.edges[size_t(a1)].a;
+					const float nx = r.nodes[2 * size_t(node)], nz = r.nodes[2 * size_t(node) + 1];
+					auto leaving = [&](int edge) { // unit direction, and a point 20 m out
+						const RoadEdge& e = r.edges[size_t(edge)];
+						const float* p = e.a == node ? &e.xz[2] : &e.xz[e.xz.size() - 4];
+						const float dx = p[0] - nx, dz = p[1] - nz, l = std::hypot(dx, dz);
+						return std::array<float, 2>{dx / l, dz / l};
+					};
+					auto halfOf = [&](int edge) {
+						const std::array<float, 2> u = leaving(edge);
+						RoadPoint p;
+						worldRoad(nx + 20.0f * u[0], nz + 20.0f * u[1], 1.0f, nullptr, &p);
+						return p.half;
+					};
+					int ramp = -1;
+					for (size_t i = 0; i < r.edges.size() && ramp < 0; ++i)
+						if ((r.edges[i].a == node || r.edges[i].b == node) && r.ways[size_t(r.edges[i].way)].highway == "motorway_link") {
+							const std::array<float, 2> u0 = leaving(a2), u1 = leaving(int(i)), o = leaving(a1);
+							// the corner between them (under 180 degrees) mustn't hold Spine Road's other edge
+							const float c0 = u0[0] * u1[1] - u0[1] * u1[0], c1 = u0[0] * o[1] - u0[1] * o[0], c2 = o[0] * u1[1] - o[1] * u1[0];
+							ramp = c0 * c1 > 0.0f && c0 * c2 > 0.0f ? -1 : int(i);
+						}
+					check(ramp >= 0, "junctions: a ramp at Spine Road's terminal (edge)", float(ramp));
+					if (ramp >= 0) {
+						const std::array<float, 2> u0 = leaving(a2), u1 = leaving(ramp);
+						const float h0 = halfOf(a2), h1 = halfOf(ramp), cosine = u0[0] * u1[0] + u0[1] * u1[1], sine = std::sqrt(1.0f - cosine * cosine);
+						const float px = nx + h1 / sine * u0[0] + h0 / sine * u1[0], pz = nz + h1 / sine * u0[1] + h0 / sine * u1[1];
+						const float bl = std::hypot(u0[0] + u1[0], u0[1] + u1[1]), bx = (u0[0] + u1[0]) / bl, bz = (u0[1] + u1[1]) / bl;
+						float depth = 0.0f;
+						while (depth < 15.0f && worldRoad(px + depth * bx, pz + depth * bz, 1.0f) >= 0.5f)
+							depth += 0.02f;
+						const float sinHalf = std::sqrt(0.5f * (1.0f - cosine)), radius = depth / (1.0f / sinHalf - 1.0f);
+						const float cx = px + radius / sinHalf * bx, cz = pz + radius / sinHalf * bz;
+						float worst = 0.0f;
+						for (const float turn : {-0.5f, 0.5f}) { // rays from the centre towards the corner, either side of the bisector
+							const float a = turn * (0.5f * 3.14159f - 0.5f * std::acos(cosine)), dx = -bx * std::cos(a) + bz * std::sin(a), dz = -bz * std::cos(a) - bx * std::sin(a);
+							float rho = radius - 3.0f;
+							while (rho < radius + 3.0f && worldRoad(cx + rho * dx, cz + rho * dz, 1.0f) < 0.5f)
+								rho += 0.02f;
+							worst = std::max(worst, std::abs(rho - radius));
+						}
+						std::printf("     corner %.0f deg, tarmac %.2f m past the edges' crossing\n", std::acos(cosine) * 57.2958f, depth);
+						check(radius > 8.0f && radius < 12.0f, "junctions: Spine Road's corner with its ramp rounded, kerb radius (m)", radius);
+						check(worst < 0.15f, "  ...its edge on the arc, worst off (m)", worst);
+					}
 				}
 			}
 			// Roads stage 5, the road driver (roaddriver.cpp): a route planned from Spine Road south of the N2, over the
