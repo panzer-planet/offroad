@@ -350,11 +350,12 @@ static bgfx::TextureHandle s_hdrColor, s_hdrDepth; // kept: bgfx::getTexture(s_h
 static bgfx::FrameBufferHandle s_taaFb[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 static bgfx::TextureHandle s_taaTex[2];
 static bgfx::ProgramHandle s_taaProgram;
-static bgfx::UniformHandle s_taaUniform, s_taaReprojUniform, s_depthSampler, s_historySampler;
+static bgfx::UniformHandle s_taaUniform, s_taaMtxUniform, s_depthSampler, s_historySampler;
 static uint32_t s_taaFrame;
 static bool s_taaFresh = true; // no history to blend: new targets, or a camera cut
 static float s_taaPrev[16], s_taaPrevOrigin[3], s_taaPrevFov, s_taaPrevEye[3], s_taaPrevForward[3];
-static float s_taaReproj[16];
+static float s_taaMtx[2 + 2 * 5][16]; // fs_taa's u_taaMtx: [0] clip (jittered) to the world, [1] the world to last frame's
+                                    // clip, then the truck's boxes (motionMatrices: its own motion, not the camera's)
 static float s_taaDither; // u_far.z: the screen-door dithers' offset this frame, 0 without TAA
 // Ambient occlusion: asked for in the settings; it runs only where the scene's depth can be read (TAA, or no
 // MSAA: bgfx's Metal backend never resolves a multisampled depth). Targets, all half size: the depth in metres,
@@ -382,7 +383,7 @@ static float s_focus = 10.0f, s_dofBlur; // m; the circle of confusion at infini
 constexpr float kMaxDof = 0.009f;        // the largest circle (radius), a share of the screen's height
 constexpr float kShutter = 0.5f;         // of the frame: a 180 degree shutter
 constexpr float kMaxMotion = 0.015f;     // the longest half blur, a share of the screen's height
-constexpr int kMotionObjects = 5;
+constexpr int kMotionObjects = 5; // s_taaMtx has room for as many
 struct MotionObject
 {
 	float model[16], before[16]; // map coordinates, now and last frame
@@ -773,8 +774,8 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_taa"),
 		true);
-	s_taaUniform = bgfx::createUniform("u_taa", bgfx::UniformType::Vec4, 2);
-	s_taaReprojUniform = bgfx::createUniform("u_taaReproj", bgfx::UniformType::Mat4);
+	s_taaUniform = bgfx::createUniform("u_taa", bgfx::UniformType::Vec4, 3);
+	s_taaMtxUniform = bgfx::createUniform("u_taaMtx", bgfx::UniformType::Mat4, 2 + 2 * 5);
 	s_depthSampler = bgfx::createUniform("s_depth", bgfx::UniformType::Sampler);
 	s_historySampler = bgfx::createUniform("s_history", bgfx::UniformType::Sampler);
 	s_aoDepthProgram = bgfx::createProgram(
@@ -1040,7 +1041,7 @@ void renderShutdown()
 		if (bgfx::isValid(fb))
 			bgfx::destroy(fb);
 	bgfx::destroy(s_taaProgram);
-	for (bgfx::UniformHandle u : {s_taaUniform, s_taaReprojUniform, s_depthSampler, s_historySampler})
+	for (bgfx::UniformHandle u : {s_taaUniform, s_taaMtxUniform, s_depthSampler, s_historySampler})
 		bgfx::destroy(u);
 	for (bgfx::FrameBufferHandle fb : s_aoFb)
 		if (bgfx::isValid(fb))
@@ -1171,6 +1172,58 @@ void renderSetFocus(float distance, float blur)
 	s_dofBlur = blur;
 }
 
+// motionMatrices: for each object set this frame, the world (relative to the origin) to its box (-1..1, w 2 if
+// it's round) and its box to where it was last frame; bound, a sphere round them all. face: a wheel's turn only as
+// far as the eye sees its face (the motion blur), else its whole turn (TAA's history). Returns how many.
+static int motionMatrices(float (*out)[16], float bound[4], bool face)
+{
+	float sphere[4] = {}, set = 0.0f; // round them all, to spare the rest of the screen the tests
+	for (const MotionObject& o : s_motionObjects)
+		if (o.now) {
+			set += 1.0f;
+			for (int k = 0; k < 3; ++k)
+				sphere[k] += o.model[12 + k];
+		}
+	for (int k = 0; k < 3; ++k)
+		sphere[k] /= std::max(set, 1.0f);
+	for (const MotionObject& o : s_motionObjects)
+		if (o.now) // the box's corners are within its origin's offset plus its half diagonal of the origin
+			sphere[3] = std::max(sphere[3], std::hypot(o.model[12] - sphere[0], o.model[13] - sphere[1], o.model[14] - sphere[2])
+				+ 0.5f * std::hypot(o.min[0] + o.max[0], o.min[1] + o.max[1], o.min[2] + o.max[2])
+				+ 0.5f * std::hypot(o.max[0] - o.min[0], o.max[1] - o.min[1], o.max[2] - o.min[2]));
+	std::copy(sphere, sphere + 4, bound);
+	bound[0] -= s_origin[0];
+	bound[2] -= s_origin[2];
+	int count = 0;
+	for (const MotionObject& o : s_motionObjects) {
+		if (o.now) {
+			float box[16], model[16], before[16], now[16];
+			bx::mtxSRT(box, 0.5f * (o.max[0] - o.min[0]), 0.5f * (o.max[1] - o.min[1]), 0.5f * (o.max[2] - o.min[2]), 0.0f, 0.0f, 0.0f,
+				0.5f * (o.max[0] + o.min[0]), 0.5f * (o.max[1] + o.min[1]), 0.5f * (o.max[2] + o.min[2]));
+			fromOrigin(o.model, model);
+			fromOrigin(o.last ? o.before : o.model, before);
+			if (o.round && face) {
+				// A wheel's outline stands still while it turns: blurred only as far as the eye sees its face, where
+				// the turn stays inside the outline, not its tread edge on, where the blur would smear it up and down
+				// past its own shape. ponytail: the turn scaled linearly (along the chord, not the arc).
+				const float axis[3] = {model[0], model[1], model[2]}, to[3] = {model[12] - s_eye[0] + s_origin[0], model[13] - s_eye[1],
+					model[14] - s_eye[2] + s_origin[2]};
+				const float c = std::abs(axis[0] * to[0] + axis[1] * to[1] + axis[2] * to[2])
+					/ std::max(std::sqrt((axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]) * (to[0] * to[0] + to[1] * to[1] + to[2] * to[2])), 1e-6f);
+				const float seen = std::clamp((c - 0.25f) / 0.5f, 0.0f, 1.0f);
+				for (int k = 0; k < 12; ++k) // the turn; its hub still goes where it went
+					before[k] = model[k] + seen * (before[k] - model[k]);
+			}
+			bx::mtxMul(now, box, model);
+			bx::mtxInverse(out[2 * count], now);
+			out[2 * count][15] = o.round ? 2.0f : 1.0f;
+			bx::mtxMul(out[2 * count + 1], box, before);
+			++count;
+		}
+	}
+	return count;
+}
+
 void renderMotionObject(int slot, const float model[16], const float min[3], const float max[3], bool round)
 {
 	MotionObject& o = s_motionObjects[slot];
@@ -1296,11 +1349,10 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		sceneProj[8] += (2.0f * halton(k, 2) - 1.0f) / float(width) * sceneProj[11]; // clip x / w moves by the offset
 		sceneProj[9] += (2.0f * halton(k, 3) - 1.0f) / float(height) * sceneProj[11];
 		bgfx::setViewTransform(0, view, sceneProj);
-		float viewProj[16], inverse[16], toPrevOrigin[16];
+		float viewProj[16];
 		bx::mtxMul(viewProj, view, sceneProj);
-		bx::mtxInverse(inverse, viewProj);
-		bx::mtxMul(toPrevOrigin, inverse, shift);
-		bx::mtxMul(s_taaReproj, toPrevOrigin, s_taaPrev);
+		bx::mtxInverse(s_taaMtx[0], viewProj);
+		bx::mtxMul(s_taaMtx[1], shift, s_taaPrev);
 		bx::mtxMul(s_taaPrev, view, depthProj); // the history is unjittered: the jitter averages out
 	}
 	bgfx::setViewRect(kWaterView, 0, 0, uint16_t(width), uint16_t(height));
@@ -1502,14 +1554,16 @@ void renderEndFrame()
 	if (s_msaa == kTaa) {
 		const int target = s_taaFrame & 1;
 		const bgfx::Caps* caps = bgfx::getCaps();
-		const float taa[2][4] = {{s_taaFresh ? 0.0f : 0.9f, caps->originBottomLeft ? 1.0f : -1.0f,
-			caps->homogeneousDepth ? 2.0f : 1.0f, caps->homogeneousDepth ? -1.0f : 0.0f}, {s_light.exposure, 0.0f, 0.0f, 0.0f}};
+		float taa[3][4] = {{s_taaFresh ? 0.0f : 0.9f, caps->originBottomLeft ? 1.0f : -1.0f,
+			caps->homogeneousDepth ? 2.0f : 1.0f, caps->homogeneousDepth ? -1.0f : 0.0f}, {s_light.exposure, 0.0f, 0.0f, 0.0f}, {}};
+		// The truck moves with a chase camera: its pixels' history is where it was, not where the road was.
+		taa[1][1] = float(motionMatrices(s_taaMtx + 2, taa[2], false));
 		s_taaFresh = false;
 		bgfx::setViewFrameBuffer(kTaaView, s_taaFb[target]);
 		bgfx::setViewRect(kTaaView, 0, 0, uint16_t(s_swapChain.width), uint16_t(s_swapChain.height));
 		bgfx::setViewTransform(kTaaView, nullptr, nullptr);
-		bgfx::setUniform(s_taaUniform, taa, 2);
-		bgfx::setUniform(s_taaReprojUniform, s_taaReproj);
+		bgfx::setUniform(s_taaUniform, taa, 3);
+		bgfx::setUniform(s_taaMtxUniform, s_taaMtx, 2 + 2 * 5);
 		bgfx::setTexture(0, s_hdrSampler, s_hdrColor);
 		bgfx::setTexture(1, s_depthSampler, s_hdrDepth);
 		bgfx::setTexture(2, s_historySampler, s_taaTex[target ^ 1]);
@@ -1531,55 +1585,7 @@ void renderEndFrame()
 	const float height = float(s_swapChain.height);
 	const bool dof = s_dof && s_dofBlur * 0.5f * height > 0.25f;
 	if (postRuns() && (dof || s_motionBlur)) {
-		// The objects moving on their own: the world to each one's box (-1..1, w 2 if it's round), and the box to
-		// where it was last frame, relative to the origin now.
-		int count = 0;
-		float sphere[4] = {}, set = 0.0f; // round them all, to spare the rest of the screen the tests
-		for (const MotionObject& o : s_motionObjects)
-			if (o.now) {
-				set += 1.0f;
-				for (int k = 0; k < 3; ++k)
-					sphere[k] += o.model[12 + k];
-			}
-		for (int k = 0; k < 3; ++k)
-			sphere[k] /= std::max(set, 1.0f);
-		for (const MotionObject& o : s_motionObjects)
-			if (o.now) // the box's corners are within its origin's offset plus its half diagonal of the origin
-				sphere[3] = std::max(sphere[3], std::hypot(o.model[12] - sphere[0], o.model[13] - sphere[1], o.model[14] - sphere[2])
-					+ 0.5f * std::hypot(o.min[0] + o.max[0], o.min[1] + o.max[1], o.min[2] + o.max[2])
-					+ 0.5f * std::hypot(o.max[0] - o.min[0], o.max[1] - o.min[1], o.max[2] - o.min[2]));
-		std::copy(sphere, sphere + 4, s_motion[4]);
-		s_motion[4][0] -= s_origin[0];
-		s_motion[4][2] -= s_origin[2];
-		for (MotionObject& o : s_motionObjects) {
-			if (o.now) {
-				float box[16], model[16], before[16], now[16];
-				bx::mtxSRT(box, 0.5f * (o.max[0] - o.min[0]), 0.5f * (o.max[1] - o.min[1]), 0.5f * (o.max[2] - o.min[2]), 0.0f, 0.0f, 0.0f,
-					0.5f * (o.max[0] + o.min[0]), 0.5f * (o.max[1] + o.min[1]), 0.5f * (o.max[2] + o.min[2]));
-				fromOrigin(o.model, model);
-				fromOrigin(o.last ? o.before : o.model, before);
-				if (o.round) {
-					// A wheel's outline stands still while it turns: blurred only as far as the eye sees its face, where
-					// the turn stays inside the outline, not its tread edge on, where the blur would smear it up and down
-					// past its own shape. ponytail: the turn scaled linearly (along the chord, not the arc).
-					const float axis[3] = {model[0], model[1], model[2]}, to[3] = {model[12] - s_eye[0] + s_origin[0], model[13] - s_eye[1],
-						model[14] - s_eye[2] + s_origin[2]};
-					const float c = std::abs(axis[0] * to[0] + axis[1] * to[1] + axis[2] * to[2])
-						/ std::max(std::sqrt((axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]) * (to[0] * to[0] + to[1] * to[1] + to[2] * to[2])), 1e-6f);
-					const float face = std::clamp((c - 0.25f) / 0.5f, 0.0f, 1.0f);
-					for (int k = 0; k < 12; ++k) // the turn; its hub still goes where it went
-						before[k] = model[k] + face * (before[k] - model[k]);
-				}
-				bx::mtxMul(now, box, model);
-				bx::mtxInverse(s_motionMtx[2 + 2 * count], now);
-				s_motionMtx[2 + 2 * count][15] = o.round ? 2.0f : 1.0f;
-				bx::mtxMul(s_motionMtx[3 + 2 * count], box, before);
-				++count;
-			}
-			o.last = o.now;
-			o.now = false;
-			std::copy(o.model, o.model + 16, o.before);
-		}
+		const int count = motionMatrices(s_motionMtx + 2, s_motion[4], true);
 		s_motion[0][2] = float(count);
 		bgfx::setUniform(s_motionMtxUniform, s_motionMtx, 2 + 2 * kMotionObjects);
 		bgfx::setUniform(s_motionUniform, s_motion, 5);
@@ -1623,12 +1629,12 @@ void renderEndFrame()
 				scene = out;
 			}
 		}
-	} else
-		for (MotionObject& o : s_motionObjects) {
-			o.last = o.now;
-			o.now = false;
-			std::copy(o.model, o.model + 16, o.before);
-		}
+	}
+	for (MotionObject& o : s_motionObjects) {
+		o.last = o.now;
+		o.now = false;
+		std::copy(o.model, o.model + 16, o.before);
+	}
 	// The lens flare's meter: the scene over the sun's disc.
 	if (s_flareParams[0][3] > 0.0f) {
 		bgfx::setUniform(s_flareUniform, s_flareParams, 3);

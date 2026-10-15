@@ -5,17 +5,21 @@ $input v_worldPos
 // Temporal anti-aliasing (PLAN.md graphics 4): the scene, drawn each frame a sub-pixel off (render.cpp jitters
 // the projection along a Halton sequence), blended into what the last frames saw at the same spot, so edges,
 // grass blades, thin branches and glints average over 8 sample positions instead of flickering between pixels.
-// The history is found by the camera's motion alone (this pixel's depth back through last frame's view), and
-// is clipped to the colours round the pixel now (Salvi's variance box in YCoCg, Playdead's clip towards its
+// The history is found by the camera's motion (this pixel's depth back through last frame's view), the truck's
+// body and wheels by their own (render.cpp motionMatrices, as fs_velocity: a chase camera moves with the truck,
+// so by the camera's motion alone its history was the road it passed, clipped into a blur), and is clipped to the colours round the pixel now (Salvi's variance box in YCoCg, Playdead's clip towards its
 // centre), so whatever moved on its own (the truck, its wheels, swaying grass, dust) can't leave a trail.
 // Blended in HDR before the bloom and the tonemap, each colour weighted down by its brightness first (Karis),
 // so a lone glint can't burn into the history.
 SAMPLER2D(s_hdr, 0);     // this frame, point-sampled
 SAMPLER2D(s_depth, 1);   // its depth (reversed: 1 at the near plane, 0 the far)
 SAMPLER2D(s_history, 2); // the last frame's result, bilinear
-uniform vec4 u_taa[2];   // [0] x: the history's weight (0: none, after a cut), y: +1 or -1, uv's y to clip space's,
-                         // z, w: depth to clip space's z (scale, offset); [1] x: the exposure
-uniform mat4 u_taaReproj; // this frame's clip space (jittered) to the last frame's
+uniform vec4 u_taa[3];   // [0] x: the history's weight (0: none, after a cut), y: +1 or -1, uv's y to clip space's,
+                         // z, w: depth to clip space's z (scale, offset); [1] x: the exposure, y: objects;
+                         // [2] a sphere round them (centre, radius)
+uniform mat4 u_taaMtx[12]; // [0] this frame's clip space (jittered) to the world, [1] the world to last frame's clip
+                           // space, [2 + 2i] the world to object i's box (-1..1; w out 2 if it's round about x, a
+                           // wheel), [3 + 2i] its box to the world last frame
 
 vec3 toYCoCg(vec3 c)
 {
@@ -78,7 +82,18 @@ void main()
 	}
 	vec3 result = centre;
 	if (u_taa[0].x > 0.0) {
-		vec4 prev = mul(u_taaReproj, vec4(uv.x * 2.0 - 1.0, (uv.y * 2.0 - 1.0) * u_taa[0].y, depth * u_taa[0].z + u_taa[0].w, 1.0));
+		vec4 p = mul(u_taaMtx[0], vec4(uv.x * 2.0 - 1.0, (uv.y * 2.0 - 1.0) * u_taa[0].y, depth * u_taa[0].z + u_taa[0].w, 1.0));
+		vec3 world = p.xyz / p.w, off = world - u_taa[2].xyz;
+		for (int i = 0; i < 5; ++i) {
+			if (float(i) >= u_taa[1].y || dot(off, off) > u_taa[2].w * u_taa[2].w)
+				break;
+			vec4 q = mul(u_taaMtx[2 + 2 * i], vec4(world, 1.0));
+			if (q.w > 1.5 ? abs(q.x) <= 1.0 && dot(q.yz, q.yz) <= 1.0 : max(max(abs(q.x), abs(q.y)), abs(q.z)) <= 1.0) {
+				world = mul(u_taaMtx[3 + 2 * i], vec4(q.xyz, 1.0)).xyz;
+				break;
+			}
+		}
+		vec4 prev = mul(u_taaMtx[1], vec4(world, 1.0));
 		vec2 prevUv = vec2(prev.x, prev.y * u_taa[0].y) / prev.w * 0.5 + 0.5;
 		if (prevUv.x > 0.0 && prevUv.x < 1.0 && prevUv.y > 0.0 && prevUv.y < 1.0) {
 			vec3 mean = m1 / 9.0, sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3_splat(0.0)));
