@@ -1114,10 +1114,11 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      attribute-change nodes; junctions unmoved; within 9.6 m (the widest half width) of OSM's line; the
      stage 2-3 tests unchanged (Chapman's / Sani found by length now: the arcs changed the point counts).
      *Gaps:* a bend's cost in roadSample (above; arcs as primitives instead of their samples would bring it
-     back if it matters); junction approaches keep OSM's own last segment (no fillet into the crossing road);
+     back if it matters); (junction approaches keep OSM's own last segment: stage 4's junction fillets round the
+     corners they make with the crossing road);
      OSM's own noise (a 1 m wobble mapped as points) is followed, not faired; a vertex turning back on itself
      (> 177 deg) stays a point, and a sharp V where two ramps join only gets the half-width-capped arc.
-4. **Details:** bridges (done 2026-10-15, below), kerbs, junctions, signs. No tunnels.
+4. **Details:** bridges and junction geometry (done 2026-10-15, below), kerbs, junctions' paint, signs. No tunnels.
    *Bridges and grade separation* (`world.cpp` separateGrades / buildBridges, `terrain.cpp`, `sim.cpp` updateBridges; the
    user: "The overpass/intersections are indeed quite broken").
    - *Data:* every crossing of two edges without a shared node on the cape (444) and Swartberg has a bridge or tunnel
@@ -1158,20 +1159,66 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
    - *Tests (vehicle_test):* the N2 through the repro at 110 km/h, Defender and Corolla: on their lane, upright, body at
      most 1.26 / 0.72 m over the road (a launch would show), 0.9 / 1.3 m/s^2 vertical; the N2's grade under the bridge
      2.9 %; the deck's least clearance over it 5.7 m; the Defender over the deck at 80 km/h, 8.7 m over the N2's ground,
-     worst 4.3 m/s^2 (at the ramp terminals, below). The stage 2-3 tests unchanged, but the continuity round junctions
+     worst 4.3 m/s^2 (at the ramp terminals; 2.7 since the junction geometry, below). The stage 2-3 tests unchanged, but the continuity round junctions
      skips the ground under or within 3 m of a deck (abutment fill meeting the road below, steep by design) and
      Chapman's Peak got gentler (worst 34 -> 12 % over 20 m: its 31 m bridge on the cliff section followed the cliff
      face; now its deck runs straight).
    - *Screenshots* (`--map cape`, Medium, 10:30): the N2 under Spine Road `-3829.5,4797.8,64.9` (and `-3757.2,4832.0,64.1`),
      the deck `-3681.4,4883.5,-21`, the Waterfront ramps `17831,16539,90`; Swartberg's R353 over the river north of
      Prince Albert `-10312,13791,-15`.
-   - *Gaps:* ramp terminals lifted with a bridge blend their ramps' slopes into the through road (a firm ~4 m/s^2 bump at
-     80 km/h; junction fillets would fix it); a lower road isn't checked against a lifted one's batter beyond the
-     crossing itself; the deck is straight between its ends and its crests (no camber, no curve in a long viaduct's
+   - *Gaps:* (ramp terminals lifted with a bridge blended their ramps' slopes into the through road, and a lower road
+     wasn't kept clear of a lifted one's batter: junction geometry, below); the deck is straight between its ends and its crests (no camber, no curve in a long viaduct's
      profile beyond the vertical curves); piers are walls, no bearings, abutments only where the ground falls away;
      a road crossing a railway (not imported) gets no clearance; the deck's concrete is plain colour; bridges over
      water have no water drawn under them inland (rivers aren't drawn yet); the colliders and meshes are built for
      every bridge at load (streaming if a map has thousands).
+   *Junction geometry* (`world.cpp` buildJunctions, roadHeight, roadSample; done 2026-10-15): the road geometry's rough
+   edges at junctions and beside lifted roads.
+   - *Fillets:* at every junction (3+ edges) each corner between two neighbouring roads (15-150 deg; not beside a bridge
+     or tunnel) is rounded to a kerb radius: towns 6 m, tertiary 8, primary / secondary 10, freeways and their ramps 15
+     (the smaller of the two), x tan(half the angle) under 90 deg so a merge's nose stays a nose, and cut to the straight
+     each road leaves the node on (bending into the corner by up to 1 m overlaps the fillet, away from it 15 cm). The
+     circle tangent to both roads' edges; in the kite node - tangent - centre - tangent the road edge is the arc: tarmac
+     (worldRoad's cover and surface), carved (its batter from the arc), its height the two roads' surfaces blended by
+     the angle round the centre (each road's own on the radius to its tangent point, so nothing steps there), faded in
+     from the kite's sides. The markings' frame (RoadPoint) bends round the arc: |across| - half is m past the arc.
+     Indexed in the segment cells as a point at the centre reaching the node. Not where the edges cross behind the node
+     (a wide road on into a narrow one).
+   - *Through roads and approaches:* at a junction the two edges that carry straight on (within 30 deg, the widest pair)
+     are the through road; every other edge is an approach, which near the node is the through road's surface (out to
+     the through road's half width / sin(angle) + 1 m, then a 12 m fade into its own profile), so where their surfaces
+     overlap they agree. And every edge's profile carries on past its ends at its end slope (up to 8 m) and every
+     segment's past its vertices (up to its half width + 2 m, faded back off the road 4 m out): a segment ending at a
+     node or a vertex held its end's height, so a point a lane's width off the line took a flat landing (half the
+     road's own weight) there, the ramp terminals' bump (27 m/s^2 over 4 m at 80 km/h in Spine Road's lanes, a firm
+     4.7 in the Defender's body) and a cm-sized flat spot at every vertex of a graded road.
+   - *Batters off surfaces:* on a road's surface (strongest influence ~1, eased in from 0.9) other roads' contributions
+     weigh x (influence / strongest)^16, so a lifted road's batter no longer tilts the lanes of one beside it (the N1's
+     carriageways at (2150, 20218), one 5 m above the other a few metres off: 2.1 m across the lower one's lanes ->
+     9 cm); between the two the slope steepens instead, like a retaining wall.
+   - *Numbers (cape):* 4055 fillets, 3942 approaches (Swartberg 1352 / 727). Every road's lanes against its centre
+     (every 5 m away from its ends where the lanes' frame is its own, 291k samples): over 5 cm 18725 -> 10153, over
+     20 cm 7159 -> 5369, within 100 m of a bridge 825 -> 430 (the rest are OSM overlaps: links merging, widths that
+     touch, Settlers Way's link 10 m above its lanes). Roads at load 127-134 -> 139-152 ms (interleaved, a busy machine);
+     worldHeight unchanged on the N2 and off the roads, +10-15 % across a Chapman's Peak bend (the approaches' and the
+     fillets' checks, the 48-entry blend buffer). The continuity check round 3000 nodes (vehicle_test's is 400): the
+     same 17 steps as before (building pads, bridge caps) and one new, two 1.5 m batters crossing at a link junction
+     (20298, -7881).
+   - *Tests (vehicle_test):* Spine Road's lanes (+-1.75 m) through both ramp terminals, curvature over 4 m at 80 km/h:
+     1.6 m/s^2 (was 27); the Defender over the deck 4.7 -> 2.7 m/s^2 (bound 5 -> 3); the corner between Spine Road and
+     its ramp: tarmac 3.3 m past where the edges cross on the bisector, a 10.0 m radius, on two more rays its edge
+     within 2 cm of the arc; the N1 beside its other carriageway 5 m up, 9 cm across its lanes (was 2.1 m). Other road lines
+     moved a little (Chapman's at 50 1.4 -> 0.8 m/s^2; the road drivers' worst off lane within 2 cm; the parked truck's
+     wheel loads, the title's Chapman's drives by < 1.5 m); continuity round 400 nodes still 0 steps but the steepest
+     slope there 9.3 -> 15.8 (the wall between Strand Street and its lifted link at (20058, 15992), 7 m in ~0.5 m).
+   - *Screenshots* (Medium, 10:30, scratch roadgeo/): Spine Road's terminals `-3651,4804,-21` and `-3712,4963,159` (the
+     corners rounded), the N1 `2150,20216,96`, Strand Street `20062,15990,40` (the wall), the Waterfront ramps (unchanged).
+   - *Gaps:* walls where two roads' surfaces nearly touch at different heights are steep terrain, sawtoothed by the 1 m
+     mesh (Strand Street; retaining-wall meshes like the bridges' abutments if they matter); overlapping surfaces (OSM's
+     widths, merging links) still blend; a Y with no straight-on pair has no through road (its edges blend as before);
+     fillets only on the straight a road leaves the node on (a short first segment shrinks them), none at bridge ends;
+     an approach takes a ~12 m vertical curve into the through road's surface; bridge ends keep a small slope kink
+     (separateGrades corrects each edge's ends linearly: Spine Road's deck ends ~3.8 m/s^2 over 4 m at 80 km/h).
 5. **Road driver** (done 2026-10-15), shared by the player's road autopilot (un-parked, the user: "we need it either
    way") and AI traffic (`roaddriver.cpp`, a `RoadDriver` each; the player's is `roadAutopilot()`).
    - *Route:* Dijkstra by travel time (length / the way's maxspeed, capped at 120) over directed edges, so oneways hold

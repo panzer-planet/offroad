@@ -292,6 +292,7 @@ namespace
 		Surface surface;
 		float step;           // m between samples of h
 		std::vector<float> h; // the centreline's height, a to b
+		int join[2] = {-1, -1}; // s_joins at its a and b ends where it's an approach to a through road, else -1
 	};
 	struct RoadSeg // one polyline segment of an edge
 	{
@@ -300,6 +301,31 @@ namespace
 		float half;                             // its road's (RoadShape::half), so most segments are ruled out here
 		int edge;
 		bool bridge;                            // neither carved nor drawn on the ground: it caps it (roadSample)
+		int fillet = -1;                        // or not a segment but s_fillets' (ax, az its centre, half its reach)
+	};
+	// An approach's end at a junction with a through road (the two edges there that carry straight on): within reach
+	// of the node the approach is the through road's surface, then fades into its own profile over 12 m, so where they
+	// overlap both agree (blended, a ramp's slope across the through road's lanes bumped them, ~4 m/s^2 at 80 km/h).
+	struct RoadJoin
+	{
+		float x, z, ux, uz; // the node, and the through road's direction there (edge m[0] leaves along it, m[1] against)
+		int m[2];
+		bool fromB[2];      // m[i]'s b end is at the node
+		float reach;        // m along the approach
+		float lo, hi;       // the through road's profile within its reach (for the approach's segments' bounds)
+	};
+	// A kerb's radius where two roads at a junction meet (a fillet): the circle (centre c, radius r) tangent to both
+	// roads' edges in the corner between them. The kite node - tangent point - centre - tangent point bounds it: in it
+	// the road edge is the arc (m past it: r - the distance to c).
+	struct RoadFillet
+	{
+		float x, z;               // the node
+		float ux[2], uz[2];       // each road's direction leaving it
+		float nx[2], nz[2];       // and the normal towards the other road
+		float half[2], tangent[2]; // the half widths; m along each road to its tangent point
+		float cx, cz, r;
+		int edge[2];
+		bool fromB[2];
 	};
 	constexpr float kDeckDepth = 1.2f; // m from a bridge's road surface down to its slab's underside
 	struct RoadSample
@@ -317,8 +343,10 @@ namespace
 static std::vector<RoadShape> s_shapes;
 static std::vector<bool> s_junction; // per graph node: 3+ edges meet there
 static std::vector<RoadSeg> s_segs;
+static std::vector<RoadJoin> s_joins;
+static std::vector<RoadFillet> s_fillets;
 static int s_roadCells;                               // per side, kRoadCell each
-static std::vector<uint32_t> s_cellFirst, s_cellSegs; // the segments within reach of each cell
+static std::vector<uint32_t> s_cellFirst, s_cellSegs; // the segments (and fillets) within reach of each cell
 
 // The road segments within reach of (x, z).
 static const uint32_t* roadCell(float x, float z, uint32_t& n)
@@ -340,6 +368,30 @@ static float profileAt(const RoadShape& e, float s)
 	return e.h[size_t(i)] + (e.h[size_t(i) + 1] - e.h[size_t(i)]) * (at - float(i));
 }
 
+// The road's surface at (x, z), s m along edge k (its projection there): its profile, carried on past its ends at
+// their slope for up to 8 m (held level, an edge's end blended a flat landing into the road on past a node, a step
+// in the slope a lane's width off the line), and an approach to a junction the through road's surface near it.
+static float roadHeight(int k, float s, float x, float z, bool joins = true)
+{
+	const RoadShape& e = s_shapes[size_t(k)];
+	const float length = e.step * float(e.h.size() - 1), at = std::clamp(s, -8.0f, length + 8.0f) / e.step;
+	const int i = std::clamp(int(std::floor(at)), 0, int(e.h.size()) - 2);
+	float p = e.h[size_t(i)] + (e.h[size_t(i) + 1] - e.h[size_t(i)]) * (at - float(i));
+	for (const int end : {0, 1})
+		if (joins && e.join[end] >= 0) {
+			const RoadJoin& j = s_joins[size_t(e.join[end])];
+			const float from = end ? length - s : s;
+			if (from >= j.reach + 12.0f)
+				continue;
+			const float t = (x - j.x) * j.ux + (z - j.z) * j.uz;
+			const int m = t < 0.0f;
+			const RoadShape& through = s_shapes[size_t(j.m[m])];
+			const float tl = through.step * float(through.h.size() - 1), d = std::abs(t);
+			p += (1.0f - smoothstep(j.reach, j.reach + 12.0f, from)) * (profileAt(through, j.fromB[m] ? tl - d : d) - p);
+		}
+	return p;
+}
+
 // The roads at (x, z) for a caller sampling every `spacing` m; ground (the DEM height there) only when
 // carving, which sizes each batter from the cut or fill.
 static RoadSample roadSample(float x, float z, float spacing, const float* ground)
@@ -348,9 +400,77 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 	float nearest = FLT_MAX; // the frame's road: m past its edge (negative inside)
 	uint32_t n;
 	const uint32_t* ids = roadCell(x, z, n);
+	// The carving roads' influence, weight (before the sharpening below), height and noise share.
+	struct Carve
+	{
+		float w, weight, h, noise;
+	};
+	std::array<Carve, 48> carves;
+	size_t carving = 0;
 	float total = 0.0f;
+	auto carve = [&](float w, float weight, float h, float noise) {
+		r.w = std::max(r.w, w);
+		if (carving < carves.size()) {
+			carves[carving++] = {w, weight, h, noise};
+			return;
+		}
+		r.h += weight * h; // ponytail: past 48 in reach (none seen on the cape), unsharpened
+		r.noise += weight * noise;
+		total += weight;
+	};
 	for (uint32_t k = 0; k < n; ++k) {
 		const RoadSeg& s = s_segs[ids[k]];
+		if (s.fillet >= 0) {
+			// A junction's corner: road inside the arc's kite (m past its edge: u), else nothing (the two roads' own).
+			const RoadFillet& f = s_fillets[size_t(s.fillet)];
+			const float rx = x - f.x, rz = z - f.z;
+			float a[2], on[2];
+			for (int i = 0; i < 2; ++i) {
+				on[i] = rx * f.ux[i] + rz * f.uz[i];
+				a[i] = rx * f.nx[i] + rz * f.nz[i] - f.half[i];
+			}
+			if (a[0] < 0.0f || a[1] < 0.0f || on[0] > f.tangent[0] || on[1] > f.tangent[1])
+				continue;
+			const float u = f.r - std::hypot(x - f.cx, z - f.cz);
+			const RoadShape* e[2] = {&s_shapes[size_t(f.edge[0])], &s_shapes[size_t(f.edge[1])]};
+			float along[2];
+			for (int i = 0; i < 2; ++i)
+				along[i] = f.fromB[i] ? e[i]->step * float(e[i]->h.size() - 1) - on[i] : on[i];
+			if (!ground) {
+				const int i = a[0] <= a[1] ? 0 : 1; // the nearer road's frame and surface
+				const float cover = std::clamp((0.5f * spacing - u) / spacing, 0.0f, 1.0f);
+				if (cover > r.cover) {
+					r.cover = cover;
+					r.surface = e[0]->surface == kTarmac || e[1]->surface == kTarmac ? kTarmac : e[i]->surface;
+				}
+				if (u < nearest) { // its frame, the edge bent round the arc
+					nearest = u;
+					const float dx = f.fromB[i] ? -f.ux[i] : f.ux[i], dz = f.fromB[i] ? -f.uz[i] : f.uz[i];
+					const float across = f.half[i] + u;
+					r.at = {f.edge[i], f.nx[i] * dz - f.nz[i] * dx < 0.0f ? -across : across, along[i], e[i]->half};
+				}
+				continue;
+			}
+			r.edge = std::min(r.edge, u);
+			const float h0 = roadHeight(f.edge[0], along[0], x, z), h1 = roadHeight(f.edge[1], along[1], x, z);
+			// Road 0's share by the angle round the centre: all of it on the radius to its tangent point, none on road 1's,
+			// so there the fillet is that road's surface and batter.
+			const float vx = x - f.cx, vz = z - f.cz;
+			const float share = std::clamp(std::atan2(std::abs(vx * f.nz[1] - vz * f.nx[1]), -(vx * f.nx[1] + vz * f.nz[1]))
+				/ std::max(kPi - std::acos(std::clamp(f.ux[0] * f.ux[1] + f.uz[0] * f.uz[1], -1.0f, 1.0f)), 1e-3f), 0.0f, 1.0f);
+			const float p = h1 + share * (h0 - h1), slopes = e[1]->batter + share * (e[0]->batter - e[1]->batter);
+			const float batter = std::min(std::max(slopes * std::abs(p - *ground) + 1.0f, 1.5f * spacing), kBatterMax);
+			const float w = 1.0f - smoothstep(0.0f, batter, u);
+			if (w <= 0.0f)
+				continue;
+			// Faded out towards the kite's sides (the roads' edges, the radii to the tangent points), where the roads'
+			// own carving takes over, so nothing steps there.
+			const float taper = smoothstep(0.0f, 1.0f, a[0]) * smoothstep(0.0f, 1.0f, a[1]) * smoothstep(0.0f, 1.0f, std::min(a[0], a[1]) - u);
+			const float d = std::min(a[0] + f.half[0], a[1] + f.half[1]);
+			const float weight = w * w * taper / (0.01f + d * d * d * d);
+			carve(w, weight, p, e[1]->noise + share * (e[0]->noise - e[1]->noise));
+			continue;
+		}
 		const float px = x - s.ax, pz = z - s.az;
 		const float along = (px * s.dx + pz * s.dz) * s.invLen2, t = std::clamp(along, 0.0f, 1.0f);
 		if (s.bridge) {
@@ -398,9 +518,12 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 			}
 			continue;
 		}
-		const float at = (s.s0 + t * s.len) / e.step;
-		const int i = std::clamp(int(at), 0, int(e.h.size()) - 2);
-		const float p = e.h[size_t(i)] + (e.h[size_t(i) + 1] - e.h[size_t(i)]) * (at - float(i));
+		// The profile where the point is along the segment's line, carried on past its ends (up to the half width + 2 m):
+		// clamped to them, a point beside a vertex took that vertex's height from the segment it ends with as much weight as
+		// its own, a flat spot at each (on a 7 % grade a 2 cm step 20 cm before it). Clamped again 4 m off the road, where
+		// a batter's tail would only carry its slope into other roads' blends.
+		const float past = std::clamp(along * s.len - t * s.len, -s.half - 2.0f, s.half + 2.0f) * (1.0f - smoothstep(s.half, s.half + 4.0f, d));
+		const float p = roadHeight(s.edge, s.s0 + t * s.len + past, x, z);
 		// Cut and fill at ~1:1.5 (smoothstep's steepest is 1.5 x its mean), never sharper than the caller samples.
 		const float batter = std::min(std::max(e.batter * std::abs(p - *ground) + 1.0f, 1.5f * spacing), kBatterMax);
 		const float w = 1.0f - smoothstep(e.half, e.half + batter, d);
@@ -410,14 +533,27 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 		// and with the influence squared, so one whose batter only just reaches here fades in (with it alone, a road
 		// 6 m off at 1 % took a third from an embankment 13 m off: the ground fell 1.4 m in 10 cm).
 		const float weight = w * w / (0.01f + d2 * d2);
-		r.w = std::max(r.w, w);
-		r.h += weight * p;
-		r.noise += weight * e.noise;
+		carve(w, weight, p, e.noise);
+	}
+	// On a road's surface (the strongest influence ~1) another's batter hardly counts: its weight x (w / strongest)^16,
+	// eased in from a strongest of 0.9 to 1 (the N1's carriageway 5 m above the other a few metres off tilted its lanes
+	// by 2.1 m). So a road's own flat stays flat, and between two roads the slope steepens like a retaining wall.
+	const float sharp = smoothstep(0.9f, 1.0f, r.w);
+	for (size_t i = 0; i < carving; ++i) {
+		const Carve& c = carves[i];
+		float q = c.w / r.w;
+		for (int k = 0; k < 4; ++k)
+			q *= q;
+		const float weight = c.weight * (1.0f + sharp * (q - 1.0f));
+		r.h += weight * c.h;
+		r.noise += weight * c.noise;
 		total += weight;
 	}
 	if (total > 0.0f) {
 		r.h /= total;
 		r.noise /= total;
+	} else {
+		r.w = 0.0f; // a fillet's batter faded out with no road's in reach: nothing to blend to
 	}
 	return r;
 }
@@ -1039,6 +1175,121 @@ float worldTopHeight(float x, float z)
 	return top;
 }
 
+// m: a kerb's radius where a road turns into another (towns ~6, main roads ~10, a freeway's ramps 15).
+static float kerbRadius(const RoadWay& way)
+{
+	const std::string& c = way.highway;
+	return c.starts_with("motorway") || c.starts_with("trunk") ? 15.0f
+		: c.starts_with("primary") || c.starts_with("secondary") ? 10.0f
+		: c.starts_with("tertiary") ? 8.0f
+		: c == "track" ? 3.0f : 6.0f;
+}
+
+// Junctions (3+ edges), once the profiles are done: each through road's approaches (RoadJoin) and a fillet in each
+// corner between two neighbouring roads (RoadFillet; not beside a bridge or tunnel, nor where they carry nearly
+// straight on or run nearly together).
+static void buildJunctions()
+{
+	const std::vector<RoadEdge>& edges = s_roads.edges;
+	std::vector<std::vector<int>> at(s_roads.nodes.size() / 2); // edge ends at each node: 2 x edge, + 1 for a b end
+	for (size_t k = 0; k < edges.size(); ++k)
+		if (edges[k].a != edges[k].b) {
+			at[size_t(edges[k].a)].push_back(2 * int(k));
+			at[size_t(edges[k].b)].push_back(2 * int(k) + 1);
+		}
+	struct End
+	{
+		int edge;
+		bool fromB, ground;
+		float ux, uz, angle;
+	};
+	std::vector<End> ends;
+	for (size_t node = 0; node < at.size(); ++node) {
+		if (at[node].size() < 3)
+			continue;
+		const float nx = s_roads.nodes[2 * node], nz = s_roads.nodes[2 * node + 1];
+		ends.clear();
+		for (const int end : at[node]) {
+			const RoadEdge& e = edges[size_t(end / 2)];
+			const float* p = end & 1 ? &e.xz[e.xz.size() - 4] : &e.xz[2];
+			const float dx = p[0] - nx, dz = p[1] - nz, l = std::max(std::hypot(dx, dz), 1e-4f);
+			const RoadWay& way = s_roads.ways[size_t(e.way)];
+			ends.push_back({end / 2, (end & 1) != 0, !way.bridge && !way.tunnel, dx / l, dz / l, std::atan2(dx, dz)});
+		}
+		// The through road: the two that carry straight on (within 30 degrees), the widest pair if more do.
+		int t0 = -1, t1 = -1;
+		float widest = 0.0f;
+		for (size_t i = 0; i < ends.size(); ++i)
+			for (size_t j = i + 1; j < ends.size(); ++j) {
+				const float width = s_shapes[size_t(ends[i].edge)].half + s_shapes[size_t(ends[j].edge)].half;
+				if (ends[i].ux * ends[j].ux + ends[i].uz * ends[j].uz < -0.866f && width > widest
+					&& !s_roads.ways[size_t(edges[size_t(ends[i].edge)].way)].tunnel && !s_roads.ways[size_t(edges[size_t(ends[j].edge)].way)].tunnel)
+					widest = width, t0 = int(i), t1 = int(j);
+			}
+		if (t0 >= 0)
+			for (int c = 0; c < int(ends.size()); ++c)
+				if (c != t0 && c != t1 && ends[size_t(c)].ground) {
+					// Across the through road's half width from the node (further where it joins at a slant, a merge's).
+					const End &e = ends[size_t(c)], &t = ends[size_t(t0)];
+					const float sine = std::abs(e.ux * t.uz - e.uz * t.ux);
+					RoadJoin j{nx, nz, t.ux, t.uz, {t.edge, ends[size_t(t1)].edge}, {t.fromB, ends[size_t(t1)].fromB},
+						0.5f * widest / std::max(sine, 0.25f) + 1.0f, FLT_MAX, -FLT_MAX};
+					const float within = j.reach + 14.0f + s_shapes[size_t(e.edge)].half * 2.0f + kBatterMax; // m from the node a conformed point can be
+					for (int m = 0; m < 2; ++m) {
+						const RoadShape& through = s_shapes[size_t(j.m[m])];
+						const int n = int(through.h.size()) - 1, reach = std::min(n, int(std::ceil(within / through.step)));
+						const auto from = through.h.begin() + (j.fromB[m] ? n - reach : 0);
+						j.lo = std::min(j.lo, *std::min_element(from, from + reach + 1));
+						j.hi = std::max(j.hi, *std::max_element(from, from + reach + 1));
+					}
+					s_shapes[size_t(e.edge)].join[e.fromB] = int(s_joins.size());
+					s_joins.push_back(j);
+				}
+		// Fillets, in each corner between neighbours round the node.
+		std::sort(ends.begin(), ends.end(), [](const End& p, const End& q) { return p.angle < q.angle; });
+		for (size_t i = 0; i < ends.size(); ++i) {
+			const End &e0 = ends[i], &e1 = ends[(i + 1) % ends.size()];
+			const float angle = std::fmod(e1.angle - e0.angle + 4.0f * kPi, 2.0f * kPi); // the corner between them
+			if (!e0.ground || !e1.ground || e0.edge == e1.edge || angle < 0.26f || angle > 2.6f)
+				continue;
+			const float cosine = std::cos(angle), sine = std::sin(angle), tanHalf = std::tan(0.5f * angle);
+			RoadFillet f{nx, nz, {e0.ux, e1.ux}, {e0.uz, e1.uz}, {}, {}, {s_shapes[size_t(e0.edge)].half, s_shapes[size_t(e1.edge)].half}, {}, 0.0f, 0.0f,
+				0.0f, {e0.edge, e1.edge}, {e0.fromB, e1.fromB}};
+			for (int k = 0; k < 2; ++k) { // towards the other road
+				f.nx[k] = (f.ux[1 - k] - cosine * f.ux[k]) / sine;
+				f.nz[k] = (f.uz[1 - k] - cosine * f.uz[k]) / sine;
+			}
+			// Where the edges cross (m along each), and a sharp corner's radius cut so its arc ends within the class's
+			// radius of it (a merge's nose stays a nose), and on the straight each road leaves the node on.
+			float r = std::min(kerbRadius(s_roads.ways[size_t(edges[size_t(e0.edge)].way)]), kerbRadius(s_roads.ways[size_t(edges[size_t(e1.edge)].way)]))
+				* std::min(1.0f, tanHalf);
+			float corner[2];
+			for (int k = 0; k < 2; ++k) {
+				corner[k] = (f.half[1 - k] + f.half[k] * cosine) / sine;
+				const std::vector<float>& xz = edges[size_t(f.edge[k])].xz;
+				float straight = 0.0f;
+				for (size_t p = 1; p < xz.size() / 2; ++p) {
+					const size_t q = f.fromB[k] ? xz.size() / 2 - 1 - p : p;
+					const float rx = xz[2 * q] - nx, rz = xz[2 * q + 1] - nz;
+					if (const float off = rx * f.nx[k] + rz * f.nz[k]; off < -0.15f || off > 1.0f) // bending into the corner overlaps the fillet
+						break;
+					straight = rx * f.ux[k] + rz * f.uz[k];
+				}
+				r = std::min(r, (straight - corner[k]) * tanHalf);
+			}
+			if (r < 0.5f || corner[0] < 0.0f || corner[1] < 0.0f) // where the edges cross behind the node (a wide road on into a narrow one): no corner
+				continue;
+			f.r = r;
+			for (int k = 0; k < 2; ++k)
+				f.tangent[k] = corner[k] + r / tanHalf;
+			const float a = (f.half[1] + r) / sine, b = (f.half[0] + r) / sine;
+			f.cx = nx + a * f.ux[0] + b * f.ux[1];
+			f.cz = nz + a * f.uz[0] + b * f.uz[1];
+			s_fillets.push_back(f);
+		}
+	}
+}
+
 // Profiles every edge (on the pool) and indexes the segments by cell. After the DEM, before the bounds.
 static void buildRoads()
 {
@@ -1095,12 +1346,18 @@ static void buildRoads()
 	}
 	profiles(&nodeH);
 	separateGrades(nodeH);
+	buildJunctions();
 
 	// Segments, and per kRoadCell cell the ones within reach (CSR: count, then fill).
 	s_roadCells = int(s_map.size / kRoadCell);
 	const float half = 0.5f * s_map.size;
 	auto cell = [&](float v) { return int(std::floor((v + half) / kRoadCell)); };
 	std::vector<std::array<int, 4>> span; // cells x0, z0, x1, z1 per segment
+	auto spanOf = [&](const RoadSeg& seg) {
+		const float reach = seg.half + kBatterMax;
+		return std::array<int, 4>{std::max(0, cell(std::min(seg.ax, seg.ax + seg.dx) - reach)), std::max(0, cell(std::min(seg.az, seg.az + seg.dz) - reach)),
+			std::min(s_roadCells - 1, cell(std::max(seg.ax, seg.ax + seg.dx) + reach)), std::min(s_roadCells - 1, cell(std::max(seg.az, seg.az + seg.dz) + reach))};
+	};
 	for (size_t k = 0; k < s_roads.edges.size(); ++k) {
 		const RoadEdge& edge = s_roads.edges[k];
 		const RoadShape& shape = s_shapes[k];
@@ -1117,23 +1374,49 @@ static void buildRoads()
 			const int b = std::clamp(int(std::ceil((s0 + seg.len) / shape.step)), a, int(shape.h.size()) - 1);
 			seg.lo = *std::min_element(shape.h.begin() + a, shape.h.begin() + b + 1);
 			seg.hi = *std::max_element(shape.h.begin() + a, shape.h.begin() + b + 1);
+			// roadHeight's range wherever roadSample reads it (its batter bound): along the segment's line past its ends by
+			// up to the half width + 2 m, on past the edge's ends, and an approach's through road.
+			const float from = s0 - shape.half - 2.0f, to = s0 + seg.len + shape.half + 2.0f;
+			for (const float h : {roadHeight(int(k), from, 0.0f, 0.0f, false), roadHeight(int(k), to, 0.0f, 0.0f, false)})
+				seg.lo = std::min(seg.lo, h), seg.hi = std::max(seg.hi, h);
+			const int first = std::max(0, int(std::ceil(from / shape.step))), last = std::min(int(shape.h.size()) - 1, int(to / shape.step));
+			if (first <= last) {
+				seg.lo = std::min(seg.lo, *std::min_element(shape.h.begin() + first, shape.h.begin() + last + 1));
+				seg.hi = std::max(seg.hi, *std::max_element(shape.h.begin() + first, shape.h.begin() + last + 1));
+			}
+			const float length = shape.step * float(shape.h.size() - 1);
+			for (const int end : {0, 1})
+				if (const int j = shape.join[end]; j >= 0 && (end ? length - to : from) < s_joins[size_t(j)].reach + 12.0f)
+					seg.lo = std::min(seg.lo, s_joins[size_t(j)].lo), seg.hi = std::max(seg.hi, s_joins[size_t(j)].hi);
 			s0 += seg.len;
-			const float reach = shape.half + kBatterMax;
-			const std::array<int, 4> c = {std::max(0, cell(std::min(seg.ax, seg.ax + seg.dx) - reach)),
-				std::max(0, cell(std::min(seg.az, seg.az + seg.dz) - reach)), std::min(s_roadCells - 1, cell(std::max(seg.ax, seg.ax + seg.dx) + reach)),
-				std::min(s_roadCells - 1, cell(std::max(seg.az, seg.az + seg.dz) + reach))};
+			const std::array<int, 4> c = spanOf(seg);
 			if (c[0] > c[2] || c[1] > c[3])
 				continue; // off the map
 			s_segs.push_back(seg);
 			span.push_back(c);
 		}
 	}
+	for (size_t i = 0; i < s_fillets.size(); ++i) { // as segments of their own: a point at the arc's centre, reaching the node
+		const RoadFillet& f = s_fillets[i];
+		RoadSeg seg{f.cx, f.cz, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, FLT_MAX, -FLT_MAX, 0.0f, f.edge[0], false, int(i)};
+		for (int k = 0; k < 2; ++k) {
+			const RoadShape& e = s_shapes[size_t(f.edge[k])];
+			const float length = e.step * float(e.h.size() - 1);
+			for (float d = 0.0f; d <= f.tangent[k] + 2.0f; d += 2.0f)
+				seg.lo = std::min(seg.lo, roadHeight(f.edge[k], f.fromB[k] ? length - d : d, f.x, f.z)),
+				seg.hi = std::max(seg.hi, roadHeight(f.edge[k], f.fromB[k] ? length - d : d, f.x, f.z));
+		}
+		for (const float d : {std::hypot(f.x - f.cx, f.z - f.cz), std::hypot(f.x + f.tangent[0] * f.ux[0] - f.cx, f.z + f.tangent[0] * f.uz[0] - f.cz)})
+			seg.half = std::max(seg.half, d);
+		s_segs.push_back(seg);
+		span.push_back(spanOf(seg)); // a junction's: on the map
+	}
 	// Of a segment's box, only the cells it reaches (a long diagonal one's box is mostly out of reach).
 	auto reaches = [&](size_t k, int cx, int cz) {
 		const RoadSeg& seg = s_segs[k];
 		const float px = (float(cx) + 0.5f) * kRoadCell - half - seg.ax, pz = (float(cz) + 0.5f) * kRoadCell - half - seg.az;
 		const float t = std::clamp((px * seg.dx + pz * seg.dz) * seg.invLen2, 0.0f, 1.0f);
-		const float reach = s_shapes[size_t(seg.edge)].half + kBatterMax + 0.7072f * kRoadCell;
+		const float reach = seg.half + kBatterMax + 0.7072f * kRoadCell;
 		return (px - t * seg.dx) * (px - t * seg.dx) + (pz - t * seg.dz) * (pz - t * seg.dz) < reach * reach;
 	};
 	s_cellFirst.assign(size_t(s_roadCells) * size_t(s_roadCells) + 1, 0);
@@ -2170,8 +2453,8 @@ bool worldLoad(const char* name, const char* mapDir)
 	const auto roadsStart = std::chrono::steady_clock::now();
 	buildRoads();
 	if (!s_segs.empty())
-		std::fprintf(stderr, "roads: %zu edges profiled, %zu segments indexed (%zu cell entries) in %.0f ms\n", s_shapes.size(), s_segs.size(),
-			s_cellSegs.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - roadsStart).count());
+		std::fprintf(stderr, "roads: %zu edges profiled, %zu junction approaches, %zu fillets, %zu segments indexed (%zu cell entries) in %.0f ms\n",
+			s_shapes.size(), s_joins.size(), s_fillets.size(), s_segs.size(), s_cellSegs.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - roadsStart).count());
 	const auto buildingsStart = std::chrono::steady_clock::now();
 	s_roadCells = int(s_map.size / kRoadCell);
 	loadBuildings(dir + "buildings.json");
@@ -2315,6 +2598,8 @@ void worldUnload()
 	s_junction.clear();
 	s_paint.clear();
 	s_segs.clear();
+	s_joins.clear();
+	s_fillets.clear();
 	s_cellFirst.clear();
 	s_cellSegs.clear();
 	s_buildings.clear();
