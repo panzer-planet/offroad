@@ -1055,8 +1055,8 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      (its half / sin + this one's half / tan of the angle, + 0.3 m; at most 2.5 half widths + 5 m, which merges and diverges
      get); the through road (one carrying straight on, of the junction's highest class) has no mouth: its lines run on, and
      the minor road's frame (the most inside one) takes its edge line across the mouth, so that breaks there by itself. The
-     frame's along is now m from the nearer mouth (min of the two ends: mirrored halfway on an edge with two; from a with
-     none), so lines end crisply square to the road at it and dashes are laid out from it, as painters do.
+     frame's along is now m from the nearer mouth (min of the two ends: mirrored halfway on an edge with two; an end with
+     none from 6 m before its node, below), so lines end crisply square to the road at it and dashes are laid out from it, as painters do.
      *Stop and give-way lines:* a solid white bar 0.5 m deep across the approaching lanes (kerb side; a oneway's all) at the
      mouth, the lines ending in it: on a minor road (lower class, or a T's stem), a give-way (0.6 m dashes in 0.9) into a
      roundabout; OSM's stop / give_way / traffic_signals within 40 m of the end win, signals at the node itself give every
@@ -1073,6 +1073,19 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      *Numbers:* paintRoads at load ~20 ms on the cape (one pass, the urban count most of it), 2 ms Swartberg. GPU, interleaved A/B of the old and new fs_terrain (same C++), Medium,
      the machine under outside GPU load (other builds; ~27 fps from the CPU side): N2 13.50 / 13.36 vs 13.59 ms (min), the
      N1 Waterfront ramps 14.08 / 15.08 vs 14.29 / 14.31, a Cape Flats T junction 19.12 / 19.26 vs 19.64 / 19.05: within the noise.
+     *Seams at nodes (2026-10-15):* Prince Albert's Church Street where gravel streets meet it showed a pale patch with a
+     stepped outline and soft blocky steps along the tarmac's far edge (not the ground: worldHeight smooth there, under 0.3 m
+     in 1 m, no pad near). Two paint causes. (1) An end without a mouth (the through road, two edges joined, a dead end)
+     counted along from the edge's a end, so at every node a road carries on through, along jumped by an edge's length
+     (Church Street 0.4 -> 69 m): fs_terrain dropped the frame in each triangle across the seam, its edge the 3x3-blurred
+     weights' (soft, blocky) and no lines there. Now such an end counts from 6 m before its node (the middle of a centre
+     line's gap), so the two edges mirror into one pattern: nodes with an along jump on a road (12 m round them, same
+     way, > 3 m in 1 m) 627 -> 211 of 831 on Swartberg, 3638 -> 2100 of 9107 on the cape (the rest real mouths). (2) Near a minor road's mouth its frame (the most inside) owns vertices on the
+     through road's tarmac, and the frame's unpaved bit painted gravel over them, out to the frame's triangle-stepped
+     boundary: the colour is now the blend weights' (worldRoad's surface, tarmac where both cover), the frame's only where
+     they fade out, so a gravel street's mouth fades onto the tarmac like spilt dust. 142 of 831 Swartberg nodes had a
+     gravel frame on tarmac (or the reverse), the cape 2. Test: Church Street's verge across the seam, along steps 0.98 m
+     (was 69). Left: a corner's few triangles where two roads' frames meet still take the blurred weights' edge.
      *Tests:* the N2's frame has no mouth and isn't urban; Klipfontein Road Ext's T into New Eisleben Road has a stop line,
      its mouth 19 m on, the through road none; Prince Albert's Church Street urban, the R407 3 km south not.
      *Screenshots* (Medium, 10:30): Prince Albert's Church Street `--map swartberg` `-10243,8395,12`, a gravel street into it

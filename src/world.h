@@ -149,7 +149,8 @@ struct RoadPoint
 	float along = 0.0f;  // m from the edge's a end
 	float half = 0.0f;   // m: the flat road either side (lanes and shoulders)
 	// Paint (fs_terrain): m along the road past the nearer junction mouth (where the roads it meets begin; negative
-	// inside it, mirrored halfway between two), FLT_MAX with neither end at one or where it is the through road.
+	// inside it, mirrored halfway between two); an end without one (the through road, a node joining two edges, a dead
+	// end) counts from 6 m before its node, so the frame runs on through it (FLT_MAX only with no edge).
 	float mouth = FLT_MAX;
 	int stop = 0;        // within 50 m of that mouth, the line across the lanes coming to it: 1 stop (solid), 2 give way
 	                     // (dashed); negative at the a end (those lanes are kerb side for b -> a travel, not a -> b)

@@ -151,7 +151,11 @@ void main()
 		lanes = max(lanes, 2.0 - oneway);
 		roadMask = valid ? max(strip(across, 2.0 * halfW, fwX), smoothstep(0.75, 1.0, roadW))
 			: code > 0.5 ? roadW : clamp((roadW - 0.5) / fwW + 0.5, 0.0, 1.0);
-		float unpavedShare = valid ? unpaved : v_texcoord0.y / max(roadW, 1e-3);
+		// Gravel or tarmac by the blend weights (worldRoad's surface: the paved road's where two cover a junction), not
+		// the frame's road, which near a minor road's mouth is that road's over the through road's tarmac; the frame's
+		// only where the weights fade out (a narrow road on a coarse level).
+		float unpavedShare = v_texcoord0.y / max(roadW, 1e-3);
+		unpavedShare = valid ? mix(unpaved, unpavedShare, smoothstep(0.0, 0.1, roadW)) : unpavedShare;
 		float lum1 = pow(dot(gravel, vec3(0.3, 0.59, 0.11)), 1.0 / 2.2); // as picked, on sRGB
 		// Asphalt (SA's are mostly chip seal): the gravel's stone grain, grey, in blotches of wear; in the lanes,
 		// patches and the wheel paths (below).
