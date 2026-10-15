@@ -38,6 +38,9 @@ struct MapInfo
 	// wall (sim.cpp) holds the truck inside their union; the rest is scenery. Empty: the whole map.
 	std::vector<float> playArea;
 	float roughness = 1.0f;     // map.json "roughness": the off-road ditches and hummocks, 0 none .. 2 (world.cpp microRelief)
+	// map.json "buildingRange": m from the eye the buildings are drawn whole (buildings.cpp), plain boxes past it; a
+	// city's thousands a km2 want it short (the cape's 1.2 M).
+	float buildingRange = 7000.0f;
 };
 // A map label from assets/maps/<name>/places.json (tools/import_places.py, OpenStreetMap): rank 0 shows
 // on the whole map, higher ranks as the view closes in; the file lists them most important first, then

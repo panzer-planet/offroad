@@ -1228,14 +1228,29 @@ static void mapOverlay(bool paused)
 	};
 	// Building footprints (worldBuildings) through toScreen inside the world box lo..hi, pale cream, under the
 	// roads; only from k 0.08 px a metre (a 10 m house ~1 px), and a dot when a building is under ~2 px.
-	// ponytail: a box test over every building a frame (18,000, ~0.1 ms); bucket them if a map has far more.
+	// The buildings by minZ, made once a map: a box test over only the z band in view (every one of the cape's
+	// 1.2 M a frame was ~6 ms).
 	auto buildings = [&](auto toScreen, ImVec2 lo, ImVec2 hi, float k) {
 		if (k < 0.08f)
 			return;
 		static std::vector<ImVec2> ring;
+		static std::vector<uint32_t> byZ;
+		static const Building* sorted = nullptr;
+		static float tallest = 0.0f; // the most any spans in z
+		const std::vector<Building>& all = worldBuildings();
+		if (sorted != all.data() || byZ.size() != all.size()) {
+			sorted = all.data();
+			byZ.resize(all.size());
+			tallest = 0.0f;
+			for (uint32_t i = 0; i < all.size(); ++i)
+				byZ[i] = i, tallest = std::max(tallest, all[i].maxZ - all[i].minZ);
+			std::sort(byZ.begin(), byZ.end(), [&](uint32_t a, uint32_t b) { return all[a].minZ < all[b].minZ; });
+		}
 		const ImU32 fill = IM_COL32(232, 224, 204, 255);
-		for (const Building& b : worldBuildings()) {
-			if (b.maxX < lo.x || b.minX > hi.x || b.maxZ < lo.y || b.minZ > hi.y)
+		auto first = std::lower_bound(byZ.begin(), byZ.end(), lo.y - tallest, [&](uint32_t i, float z) { return all[i].minZ < z; });
+		for (auto it = first; it != byZ.end() && all[*it].minZ <= hi.y; ++it) {
+			const Building& b = all[*it];
+			if (b.maxX < lo.x || b.minX > hi.x || b.maxZ < lo.y)
 				continue;
 			if ((b.maxX - b.minX + b.maxZ - b.minZ) * k < 4.0f) {
 				const ImVec2 c = toScreen(ImVec2(0.5f * (b.minX + b.maxX), 0.5f * (b.minZ + b.maxZ)));

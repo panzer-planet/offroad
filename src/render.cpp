@@ -1527,9 +1527,11 @@ static void bindLighting()
 	bgfx::setTexture(13, s_aoSampler, s_aoLast < 0 ? s_skyView : s_aoTex[s_aoLast]); // without AO, any texture: unread
 }
 
-void meshDraw(const Mesh& mesh, const float model[16], float opacity, float glow, int shadowMask, int building, float fadeEnd)
+void meshDraw(const Mesh& mesh, const float model[16], float opacity, float glow, int shadowMask, int building, float fadeEnd, uint32_t indices)
 {
 	castShadow(mesh, model, shadowMask);
+	if (indices != UINT32_MAX)
+		bgfx::setIndexBuffer(mesh.ib, 0, indices);
 	bindLighting();
 	const float uniform[4] = {opacity, glow, float(building), fadeEnd};
 	bgfx::setUniform(s_opacity, uniform);

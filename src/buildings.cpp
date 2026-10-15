@@ -1,5 +1,6 @@
 #include "buildings.h"
 #include "render.h"
+#include "settings.h"
 #include "sim.h"
 #include "world.h"
 
@@ -16,13 +17,14 @@ namespace
 {
 	constexpr float kPi = 3.14159265f;
 	constexpr float kChunk = 256.0f;     // m: buildings merge into one mesh per chunk (by their centre)
-	constexpr float kRange = 7000.0f;    // m: chunks built and drawn within this of the eye (a house is ~1 px there)
 	constexpr float kDetail = 450.0f;    // m: the detailed mesh (windows, doors, eaves' undersides) within this
 	constexpr float kColliders = 120.0f; // m: buildings with colliders round the truck
 	constexpr int kUploadsPerFrame = 6;  // chunk meshes made a frame (a teleport would otherwise make hundreds)
 	constexpr int kCollidersPerFrame = 32;
-	constexpr float kFade = 500.0f;     // m: the near chunks fade out and the far town's boxes in over this, to kRange
+	constexpr float kFade = 500.0f;     // m: the near chunks fade out and the far town's boxes in over this, to s_range
 	constexpr float kFarTile = 2048.0f; // m: the far town's boxes merge into one mesh per tile
+	constexpr float kSpeck = 200.0f;    // a city's far box is drawn out to its halfL + halfW times this (~4.5 px across at 1080p)
+	constexpr float kTownRange = 7000.0f; // m: the buildings' range on a map of towns (MapInfo's default); a city's is shorter
 
 	// A footprint's minimum-area bounding rectangle: centre, unit long axis (ux, uz), half length and width,
 	// and how much of it the footprint fills (a rectangle ~1, an L ~0.75, a round tank 0.79).
@@ -46,16 +48,23 @@ namespace
 static std::vector<Box> s_boxes; // per building
 static std::unordered_map<uint64_t, std::unique_ptr<Chunk>> s_chunks;
 static std::unordered_map<uint32_t, uint32_t> s_bodies; // building -> Jolt body, near the truck
-// The far town past kRange: every building one plain box, so Prince Albert still reads from Die Top (15 km).
+// The far town past the range: every building one plain box, so Prince Albert still reads from Die Top (15 km).
+// Built on the pool like the chunks, within the far plane (the cape's 1.2 M boxes all at once were ~800 MB).
 struct FarTile
 {
 	float x0, z0; // its corner, the mesh's origin
 	float min[3], max[3];
-	Mesh mesh;
+	std::vector<uint32_t> ids; // biggest first (halfL + halfW), so a distant tile draws the first few only
+	std::vector<float> sizes;  // their halfL + halfW, m
+	std::atomic<int> state{0}; // as Chunk's
+	std::vector<Vertex> verts;
+	std::vector<uint32_t> indices;
+	Mesh mesh = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 };
-static std::vector<FarTile> s_far;
+static std::vector<std::unique_ptr<FarTile>> s_far;
+static float s_range = kTownRange; // m: chunks built and drawn within this of the eye (worldMap().buildingRange)
 static bool s_loading;
-static char s_stats[96];
+static char s_stats[128];
 static int s_pending;
 
 static uint32_t hash(uint32_t a, uint32_t salt)
@@ -260,7 +269,7 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 		const V3 mid{0.5f * (a.x + c.x) - cx, 0.0f, 0.5f * (a.z + c.z) - cz};
 		if (dot(out, mid) < 0.0f)
 			out = out * -1.0f;
-		if (shed || tank) {
+		if (shed || tank || !detailed) { // the plain mesh (450 m on, the band ~1 px) without the band: the vertices are the cost
 			g.face({a, c, {c.x, top, c.z}, {a.x, top, a.z}}, out, wall);
 		} else { // a dirty band at the foot: dark at the bottom (under the ground), clean 0.7 m up
 			const float band = b.base + 0.7f;
@@ -364,6 +373,7 @@ static void buildChunk(Chunk& c)
 void buildingsInit()
 {
 	const std::vector<Building>& all = worldBuildings();
+	s_range = worldMap().buildingRange;
 	s_boxes.resize(all.size());
 	for (size_t k = 0; k < all.size(); ++k) {
 		const Building& b = all[k];
@@ -382,40 +392,68 @@ void buildingsInit()
 		c.min[2] = std::min(c.min[2], b.minZ - 1.0f), c.max[2] = std::max(c.max[2], b.maxZ + 1.0f);
 		c.min[1] = std::min(c.min[1], b.base - 1.0f), c.max[1] = std::max(c.max[1], b.base + 35.0f);
 	}
-	// The far boxes: the footprint's rectangle a quarter bigger (a house is a pixel or less out there, and a
-	// speck at all beats nothing), up to about the eaves and a bit, whitewashed walls, a top between the roof's
-	// colour and the walls' (sunlit iron). ~10 triangles a building, made once.
-	std::unordered_map<uint64_t, std::pair<std::vector<Vertex>, std::vector<uint32_t>>> tiles;
+	// The far tiles: which buildings, and their box (filled on the pool, buildFar).
+	std::unordered_map<uint64_t, FarTile*> tiles;
 	for (size_t k = 0; k < all.size(); ++k) {
 		const Building& b = all[k];
 		const Box& box = s_boxes[k];
 		const int tx = int(std::floor(box.cx / kFarTile)), tz = int(std::floor(box.cz / kFarTile));
-		auto& [verts, indices] = tiles[uint64_t(uint32_t(tx)) << 32 | uint32_t(tz)];
-		Geo g{verts, indices, {float(tx) * kFarTile, 0.0f, float(tz) * kFarTile}};
-		const uint32_t id = uint32_t(k), wall = wallColour(id);
+		FarTile*& f = tiles[uint64_t(uint32_t(tx)) << 32 | uint32_t(tz)];
+		if (!f) {
+			f = s_far.emplace_back(std::make_unique<FarTile>()).get();
+			f->x0 = float(tx) * kFarTile, f->z0 = float(tz) * kFarTile;
+			f->min[0] = f->min[1] = f->min[2] = FLT_MAX, f->max[0] = f->max[1] = f->max[2] = -FLT_MAX;
+		}
+		f->ids.push_back(uint32_t(k));
+		const float r = 1.25f * (box.halfL + box.halfW);
+		f->min[0] = std::min(f->min[0], box.cx - r), f->max[0] = std::max(f->max[0], box.cx + r);
+		f->min[2] = std::min(f->min[2], box.cz - r), f->max[2] = std::max(f->max[2], box.cz + r);
+		f->min[1] = std::min(f->min[1], b.base - 0.6f), f->max[1] = std::max(f->max[1], b.base + 15.0f);
+	}
+	for (const auto& f : s_far) {
+		auto size = [](uint32_t id) { return s_boxes[id].halfL + s_boxes[id].halfW; };
+		std::stable_sort(f->ids.begin(), f->ids.end(), [&](uint32_t a, uint32_t b) { return size(a) > size(b); });
+		for (const uint32_t id : f->ids)
+			f->sizes.push_back(size(id));
+	}
+	std::fprintf(stderr, "buildings: %zu in %zu chunks, %zu far tiles, drawn whole within %.0f m\n", all.size(), s_chunks.size(), s_far.size(), s_range);
+}
+
+// The far boxes: the footprint's rectangle a quarter bigger (a house is a pixel or less out there, and a speck at
+// all beats nothing), up to about the eaves and a bit, whitewashed walls, a top between the roof's colour and the
+// walls' (sunlit iron). ~10 triangles a building.
+static void buildFar(FarTile& f)
+{
+	const std::vector<Building>& all = worldBuildings();
+	Geo g{f.verts, f.indices, {f.x0, 0.0f, f.z0}};
+	for (const uint32_t id : f.ids) {
+		const Building& b = all[id];
+		const Box& box = s_boxes[id];
+		const uint32_t wall = wallColour(id);
 		const float y0 = b.base - 0.6f;
 		const float top = b.base + (b.kind == Building::kChurch ? 12.0f : b.kind == Building::kShed ? 4.0f : 3.4f * float(b.levels) + 1.2f);
 		const V3 u{box.ux * 1.25f * box.halfL, 0.0f, box.uz * 1.25f * box.halfL}, v{-box.uz * 1.25f * box.halfW, 0.0f, box.ux * 1.25f * box.halfW};
 		const V3 c{box.cx, 0.0f, box.cz};
 		V3 corner[4] = {c - u - v, c + u - v, c + u + v, c - u + v};
-		for (int e = 0; e < 4; ++e) {
-			const V3 p = corner[e], q = corner[(e + 1) % 4];
-			g.face({{p.x, y0, p.z}, {q.x, y0, q.z}, {q.x, top, q.z}, {p.x, top, p.z}}, (p + q) * 0.5f - c, wall);
+		// The walls on 8 shared corners (normals out along the diagonals, a few px don't show the rounding): 12
+		// vertices a box rather than 20; the Vega 20 is bound by them at ~6 ns each.
+		const uint32_t first = uint32_t(f.verts.size());
+		for (int k = 0; k < 8; ++k) {
+			const V3 p = corner[k % 4], n = p - c;
+			const float len = std::max(std::sqrt(dot(n, n)), 1e-3f);
+			f.verts.push_back({p.x - f.x0, k < 4 ? y0 : top, p.z - f.z0, n.x / len, 0.0f, n.z / len, wall});
+		}
+		for (uint32_t e = 0; e < 4; ++e) {
+			const uint32_t p = first + e, q = first + (e + 1) % 4; // bottom; + 4 the top
+			const V3 a = corner[e], d = corner[(e + 1) % 4];
+			const bool flip = dot(cross(d - a, V3{0.0f, 1.0f, 0.0f}), (a + d) * 0.5f - c) < 0.0f; // as Geo::face
+			f.indices.insert(f.indices.end(), flip ? std::initializer_list<uint32_t>{p, q + 4, q, p, p + 4, q + 4}
+				: std::initializer_list<uint32_t>{p, q, q + 4, p, q + 4, p + 4});
 		}
 		g.face({{corner[0].x, top, corner[0].z}, {corner[1].x, top, corner[1].z}, {corner[2].x, top, corner[2].z}, {corner[3].x, top, corner[3].z}},
 			{0.0f, 1.0f, 0.0f}, blend(roofColour(id, b.kind == Building::kShed), wall, 0.5f));
 	}
-	for (auto& [key, tile] : tiles) {
-		FarTile f{float(int32_t(key >> 32)) * kFarTile, float(int32_t(key & 0xffffffffu)) * kFarTile, {FLT_MAX, FLT_MAX, FLT_MAX},
-			{-FLT_MAX, -FLT_MAX, -FLT_MAX}, meshCreate(tile.first, tile.second)};
-		for (const Vertex& vert : tile.first) {
-			const float p[3] = {vert.x + f.x0, vert.y, vert.z + f.z0};
-			for (int a = 0; a < 3; ++a)
-				f.min[a] = std::min(f.min[a], p[a]), f.max[a] = std::max(f.max[a], p[a]);
-		}
-		s_far.push_back(f);
-	}
-	std::fprintf(stderr, "buildings: %zu in %zu chunks, %zu far tiles\n", all.size(), s_chunks.size(), s_far.size());
+	f.state.store(2, std::memory_order_release);
 }
 
 static void dropMeshes(Chunk& c)
@@ -432,8 +470,9 @@ void buildingsShutdown()
 	worldPoolDrain();
 	for (auto& [key, c] : s_chunks)
 		dropMeshes(*c);
-	for (FarTile& f : s_far)
-		meshDestroy(f.mesh);
+	for (const auto& f : s_far)
+		if (bgfx::isValid(f->mesh.vb))
+			meshDestroy(f->mesh);
 	s_far.clear();
 	for (const auto& [id, body] : s_bodies)
 		simRemoveStatic(body);
@@ -466,7 +505,7 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 		Chunk& c = *slot;
 		const float d = boxDistance2d(eye, c.min, c.max);
 		int state = c.state.load(std::memory_order_acquire);
-		if (d > kRange + 500.0f) { // well out of range: free it (a job in flight finishes first)
+		if (d > s_range + 500.0f) { // well out of range: free it (a job in flight finishes first)
 			if (state == 3 || state == 2) {
 				dropMeshes(c);
 				for (int lod = 0; lod < 2; ++lod)
@@ -475,7 +514,7 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 			}
 			continue;
 		}
-		if (d > kRange)
+		if (d > s_range)
 			continue;
 		if (state == 0) {
 			c.state.store(1);
@@ -504,23 +543,63 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 			continue;
 		const float centre[3] = {0.5f * (c.min[0] + c.max[0]), 0.5f * (c.min[1] + c.max[1]), 0.5f * (c.min[2] + c.max[2])};
 		const float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.min[0], 0, c.min[2], 1};
-		meshDraw(c.mesh[lod], model, 1.0f, glow, d < 600.0f ? renderShadowMask(centre, 0.5f * (c.max[0] - c.min[0]) + 20.0f) : 0, 1, kRange);
+		meshDraw(c.mesh[lod], model, 1.0f, glow, d < 600.0f ? renderShadowMask(centre, 0.5f * (c.max[0] - c.min[0]) + 20.0f) : 0, 1, s_range);
 		++chunks;
 		drawn += int(c.ids.size());
 	}
 	// The far town, where any of a tile lies past the start of the fade (fs_lit discards the boxes' pixels short of it).
-	int far = 0;
-	for (const FarTile& f : s_far) {
+	int far = 0, farBoxes = 0;
+	const float farPlane = settingsFarPlane();
+	for (const auto& tile : s_far) {
+		FarTile& f = *tile;
 		float reach = 0.0f; // to the farthest corner, squared
 		for (int a = 0; a < 3; ++a) {
 			const float d = std::max(std::abs(f.min[a] - eye[a]), std::abs(f.max[a] - eye[a]));
 			reach += d * d;
 		}
-		if (reach < (kRange - kFade) * (kRange - kFade) || !worldBoxInFrustum(planes, f.min, f.max))
+		reach = std::sqrt(reach);
+		const float d = boxDistance2d(eye, f.min, f.max);
+		int state = f.state.load(std::memory_order_acquire);
+		if (d > farPlane + kFarTile || reach < s_range - kFade - kFarTile) { // well out of the band: free it
+			if (state == 3 || state == 2) {
+				if (bgfx::isValid(f.mesh.vb))
+					meshDestroy(f.mesh);
+				f.mesh = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+				f.verts = {}, f.indices = {};
+				f.state.store(0);
+			}
+			continue;
+		}
+		if (d > farPlane || reach < s_range - kFade)
+			continue;
+		if (state == 0) {
+			f.state.store(1);
+			FarTile* p = &f;
+			worldPoolPush(3 + int(d / kChunk), [p] { buildFar(*p); });
+			continue;
+		}
+		if (state == 2 && uploads > 0) {
+			--uploads;
+			f.mesh = meshCreate(f.verts, f.indices);
+			f.verts = {}, f.indices = {};
+			f.state.store(3);
+			state = 3;
+		}
+		if (state != 3 || !worldBoxInFrustum(planes, f.min, f.max))
+			continue;
+		// A city (a map with a short buildingRange) draws a tile's boxes ~4.5 px across or more (kSpeck) from its
+		// nearest point (no nearer than the fade: vs_lit clips the ones inside), biggest first: far boxes cost
+		// ~0.15 ms a thousand on the Vega 20, and the Flats' 65,000 at 1.5 px were 9 ms. A town draws them all, a
+		// speck at all beats nothing (Prince Albert from 14 km). ponytail: the threshold is in m at 1080p, not from
+		// the fov or the window's height; a fuller fix merges a far suburb into blocks or impostors.
+		const size_t n = s_range >= kTownRange ? f.sizes.size()
+			: size_t(std::partition_point(f.sizes.begin(), f.sizes.end(), [&](float s) { return s * kSpeck >= std::max(d, s_range - kFade); }) - f.sizes.begin());
+		if (n == 0)
 			continue;
 		const float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, f.x0, 0, f.z0, 1};
-		meshDraw(f.mesh, model, 1.0f, 0.0f, 0, 2, kRange);
+		meshDraw(f.mesh, model, 1.0f, 0.0f, 0, 2, s_range, uint32_t(n * 30));
 		++far;
+		farBoxes += int(n);
 	}
 	// Colliders: boxes for the buildings near the truck, the chunks round it (3 x 3), a budget a frame.
 	int budget = s_loading ? INT32_MAX : kCollidersPerFrame;
@@ -555,7 +634,7 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 				--budget;
 			}
 		}
-	std::snprintf(s_stats, sizeof(s_stats), "buildings %d in %d chunks, %d far tiles, %zu colliders, glow %.2f", drawn, chunks, far, s_bodies.size(), glow);
+	std::snprintf(s_stats, sizeof(s_stats), "buildings %d in %d chunks, %d far boxes in %d tiles, %zu colliders, glow %.2f", drawn, chunks, farBoxes, far, s_bodies.size(), glow);
 }
 
 const char* buildingsStats()

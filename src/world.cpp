@@ -1186,25 +1186,36 @@ static const uint32_t* buildingCell(float x, float z, uint32_t& n)
 	return s_buildIds.data() + s_buildFirst[c];
 }
 
-// The pad at (x, z): its weight (1 on the footprint and apron) and height, from the nearest building in reach.
+// The pad at (x, z): its weight (1 on the footprint and apron) and height. On a footprint or apron, that building's
+// base; on batters, their bases blended by inverse square distance past the apron (the nearest alone stepped the
+// ground where two batters met, everywhere in a city), weighted by the strongest.
 static float buildingPad(float x, float z, float ground, float& h)
 {
 	uint32_t n;
 	const uint32_t* ids = buildingCell(x, z, n);
-	float best = FLT_MAX, w = 0.0f;
+	float on = FLT_MAX, w = 0.0f, sum = 0.0f, sumH = 0.0f;
 	for (uint32_t k = 0; k < n; ++k) {
 		const Building& b = s_buildings[ids[k]];
 		const float reach = kApron + kPadBatter;
 		if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach)
 			continue;
 		const float d = buildingDistance(b, x, z);
-		if (d >= best)
+		if (d <= kApron) {
+			if (d < on)
+				on = d, h = b.base;
 			continue;
-		best = d;
+		}
 		const float batter = std::min(2.0f * std::abs(b.base - ground) + 1.0f, kPadBatter);
-		w = 1.0f - smoothstep(kApron, kApron + batter, d);
-		h = b.base;
+		const float wb = 1.0f - smoothstep(kApron, kApron + batter, d);
+		if (wb <= 0.0f)
+			continue;
+		const float k2 = wb / std::max((d - kApron) * (d - kApron), 1e-6f);
+		sum += k2, sumH += k2 * b.base, w = std::max(w, wb);
 	}
+	if (on < FLT_MAX)
+		return 1.0f;
+	if (sum > 0.0f)
+		h = sumH / sum;
 	return w;
 }
 
@@ -1234,10 +1245,13 @@ static void loadBuildings(const std::string& path)
 	std::ifstream file(path);
 	if (!file)
 		return;
-	std::stringstream text;
-	text << file.rdbuf();
-	const Json parsed = Json::parse(text.str());
-	for (const Json& j : parsed["buildings"].items) { // [kind, levels, name, x0, z0, ...]
+	const auto start = std::chrono::steady_clock::now();
+	// One building a line, as the importer writes them, parsed a line at a time (the cape's 1.2 M as one Json
+	// tree took ~2 GB).
+	for (std::string line; std::getline(file, line);) {
+		if (line.empty() || line[0] != '[')
+			continue;
+		const Json j = Json::parse(line); // [kind, levels, name, x0, z0, ...]; the trailing "," or "]}" is ignored
 		Building b{Building::Kind(std::clamp(int(j[0].num()), 0, 4)), std::clamp(int(j[1].num(1.0f)), 1, 4), j[2].str(), {}, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0f};
 		for (size_t i = 3; i + 1 < j.items.size(); i += 2) {
 			const float x = j[i].num(), z = j[i + 1].num();
@@ -1247,6 +1261,7 @@ static void loadBuildings(const std::string& path)
 		if (b.xz.size() >= 6 && std::abs(b.minX) < 0.5f * s_map.size && std::abs(b.minZ) < 0.5f * s_map.size)
 			s_buildings.push_back(std::move(b));
 	}
+	const auto parsed = std::chrono::steady_clock::now();
 	for (size_t first = 0; first < s_buildings.size(); first += 512)
 		worldPoolPush(0, [first] {
 			for (size_t k = first; k < std::min(first + 512, s_buildings.size()); ++k) {
@@ -1269,6 +1284,7 @@ static void loadBuildings(const std::string& path)
 			}
 		});
 	worldPoolDrain();
+	const auto levelled = std::chrono::steady_clock::now();
 	const size_t loaded = s_buildings.size();
 	std::erase_if(s_buildings, [](const Building& b) { return std::isnan(b.base); });
 	if (loaded != s_buildings.size())
@@ -1291,6 +1307,9 @@ static void loadBuildings(const std::string& path)
 	std::vector<uint32_t> fill(s_buildFirst.begin(), s_buildFirst.end() - 1);
 	for (size_t k = 0; k < s_buildings.size(); ++k)
 		cells(s_buildings[k], [&](size_t c) { s_buildIds[fill[c]++] = uint32_t(k); });
+	const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+	std::fprintf(stderr, "buildings: read %.0f ms, levelled %.0f ms, indexed %.0f ms\n", ms(start, parsed), ms(parsed, levelled),
+		ms(levelled, std::chrono::steady_clock::now()));
 }
 
 // ---- landuse: fields, orchards and the water lines, rasterised once onto an 8 m grid ----
@@ -1804,6 +1823,7 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.clouds = std::clamp(meta["clouds"].num(0.35f), 0.0f, 1.0f);
 	s_map.cloudBase = meta["cloudBase"].num(1500.0f);
 	s_map.roughness = std::clamp(meta["roughness"].num(1.0f), 0.0f, 2.0f);
+	s_map.buildingRange = std::clamp(meta["buildingRange"].num(7000.0f), 1000.0f, 7000.0f);
 	for (const Json& box : meta["playArea"].items)
 		for (int k = 0; k < 4; ++k)
 			s_map.playArea.push_back(box[k].num());
