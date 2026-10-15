@@ -1,8 +1,9 @@
 # Writes assets/maps/<name>/buildings.json, the map's buildings, from two footprint sources:
-#   python3 -I tools/import_buildings.py swartberg
+#   python3 -I tools/import_buildings.py swartberg [--fetch]
+#   python3 -I tools/import_buildings.py cape     (no streets box: Microsoft's alone, ~1.2 M, see PLAN.md)
 #
 # - OpenStreetMap buildings in the map.json "roads" "streets" box: .cache/osm/core_buildings.json, an Overpass
-#   `nwr[building](box); out geom;` (fetched if missing), with their tags: type and name;
+#   `nwr[building](box); out geom;` (fetched only with --fetch), with their tags: type and name;
 # - Microsoft's Global ML Building Footprints over the whole map: .cache/buildings/<name>_ms.geojsonl, one GeoJSON
 #   polygon a line (cut from the dataset's quadkey CSVs; heights are -1, unknown, here). ODbL, see CREDITS.md.
 # OSM wins where they overlap: a Microsoft footprint whose centre lies in an OSM one (or holds an OSM one's centre)
@@ -16,6 +17,7 @@
 # A Microsoft footprint gets its kind from where it stands: in a town (6+ buildings within 100 m) a house or, over
 # 400 m2, a shop; out on a farm a house, or a shed when it is under 40 m2 or over 180 m2.
 # Data (c) OpenStreetMap contributors, ODbL; Microsoft Global ML Building Footprints, ODbL.
+import itertools
 import json
 import math
 import os
@@ -36,6 +38,9 @@ SHOPS = {"retail", "commercial", "hotel", "office", "public", "school", "hospita
 def fetch_osm(box):
 	path = os.path.join(ROOT, ".cache", "osm", "core_buildings.json")
 	if not os.path.exists(path):
+		if "--fetch" not in sys.argv:
+			print(f"{path} missing: Microsoft's footprints alone (--fetch queries Overpass for it)")
+			return []
 		query = f"[out:json][timeout:180];nwr[building]({','.join(f'{v:.4f}' for v in box)});out geom;"
 		request = urllib.request.Request(OVERPASS, urllib.parse.urlencode({"data": query}).encode(),
 			headers={"User-Agent": "offroad-sim buildings (tools/import_buildings.py, one query per map)"})
@@ -88,10 +93,10 @@ def main():
 	with open(os.path.join(out_dir, "map.json")) as f:
 		meta = json.load(f)
 	lat0, lon0, half = meta["lat"], meta["lon"], 0.5 * meta["size"]
-	box = meta["roads"]["streets"]
+	box = meta["roads"].get("streets")  # no streets box (the cape): Microsoft's footprints alone
 
 	osm = []  # (kind, levels, name, poly)
-	for e in fetch_osm(box):
+	for e in fetch_osm(box) if box else []:
 		tags = e.get("tags", {})
 		rings = [e.get("geometry")] if e["type"] == "way" else \
 			[m["geometry"] for m in e.get("members", []) if m.get("role") == "outer" and "geometry" in m]
@@ -134,20 +139,25 @@ def main():
 	for p in everything:
 		c = centre(p)
 		cells.setdefault((int(c[0] // 100), int(c[1] // 100)), []).append(c)
-	def neighbours(c):
+	def in_town(c):
+		"""More than 6 within 100 m (itself among them); stops at the 7th (a city's cells hold hundreds)."""
 		gx, gz = int(c[0] // 100), int(c[1] // 100)
-		return sum(math.hypot(o[0] - c[0], o[1] - c[1]) < 100 for i in (-1, 0, 1) for j in (-1, 0, 1) for o in cells.get((gx + i, gz + j), []))
+		near = (1 for i in (-1, 0, 1) for j in (-1, 0, 1) for o in cells.get((gx + i, gz + j), [])
+			if (o[0] - c[0]) ** 2 + (o[1] - c[1]) ** 2 < 100 * 100)
+		return sum(itertools.islice(near, 7)) > 6
 	buildings, from_osm = osm, len(osm)
 	for p in ms:
 		a = area(p)
-		town = neighbours(centre(p)) > 6
+		town = in_town(centre(p))
 		kind = ("shop" if a > 400 else "house") if town else "shed" if a < 40 or a > 180 else "house"
 		buildings.append([kind, 0, "", p])
 
 	# A few double-storey buildings on the main street: big ones within 30 m of Church Street, one in three.
-	with open(os.path.join(ROOT, ".cache", "osm", "core_roads.json")) as f:
-		street = [project(lat0, lon0, g["lat"], g["lon"]) for e in json.load(f)["elements"]
-			if e["type"] == "way" and e["tags"].get("name") in ("Church Street", "Kerkstraat") for g in e["geometry"]]
+	street = []
+	if box and os.path.exists(os.path.join(ROOT, ".cache", "osm", "core_roads.json")):
+		with open(os.path.join(ROOT, ".cache", "osm", "core_roads.json")) as f:
+			street = [project(lat0, lon0, g["lat"], g["lon"]) for e in json.load(f)["elements"]
+				if e["type"] == "way" and e["tags"].get("name") in ("Church Street", "Kerkstraat") for g in e["geometry"]]
 	for i, b in enumerate(buildings):
 		if b[1] == 0 and b[0] in ("house", "shop") and area(b[3]) > 120 and i % 3 == 0:
 			c = centre(b[3])

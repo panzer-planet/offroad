@@ -11,3 +11,5 @@ assets/models/landcruiser79_source.glb
 sani_map.ppm
 .claude/worktrees/
 assets/models/corolla_source.glb
+# The cape's 1.2 M buildings (105 MB): python3 -I tools/import_buildings.py cape (see PLAN.md, Buildings)
+assets/maps/cape/buildings.json
