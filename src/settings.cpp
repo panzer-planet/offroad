@@ -21,10 +21,9 @@ void settingsPreset(int level)
 	preset.sound = s_settings.sound;
 	preset.minimap = s_settings.minimap;
 	preset.resolution = level == 0 ? 0 : 2;
-	// TAA on Medium and High (no dearer than MSAA 4x, calmer grass), which the ambient occlusion needs: its depth.
-	// Medium's AO costs ~0.25 ms at Prince Albert. 8x is menu-only: ~+9 ms GPU on High in the valley.
-	preset.antiAliasing = level == 0 ? 0 : 4;
-	preset.shadows = preset.bloom = preset.ambientOcclusion = level > 0;
+	preset.antiAliasing = std::min(level, 2); // 8x is menu-only: ~+9 ms GPU on High in the valley, too much for any preset
+	preset.shadows = preset.bloom = level > 0;
+	preset.ambientOcclusion = level == 2;
 	preset.clouds = level == 2 ? 2 : 1;
 	preset.terrainDetail = preset.foliageDetail = preset.viewDistance = level;
 	preset.frameCap = level == 2 ? 0 : 1;
