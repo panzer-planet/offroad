@@ -11,12 +11,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
+#include <unistd.h>
 
 namespace
 {
@@ -1155,6 +1157,8 @@ static void buildRoads()
 
 static std::vector<Building> s_buildings;
 static std::vector<uint32_t> s_buildFirst, s_buildIds; // per kRoadCell cell, the buildings within reach (CSR)
+static std::vector<uint32_t> s_buildByZ;                // worldBuildingsByZ
+static float s_buildTallest;
 constexpr float kApron = 1.0f;     // m of level ground round a building's walls
 constexpr float kPadBatter = 10.0f; // m: the widest blend back to the ground
 
@@ -1238,29 +1242,122 @@ const std::vector<Building>& worldBuildings()
 	return s_buildings;
 }
 
-// Reads buildings.json (tools/import_buildings.py), levels each footprint at the mean of the ground round it
-// (the roads already carved) and indexes them per cell. After the roads, before the bounds.
+const std::vector<uint32_t>& worldBuildingsByZ(float* tallest)
+{
+	*tallest = s_buildTallest;
+	return s_buildByZ;
+}
+
+// buildings.bin, next to buildings.json: the buildings as read from it (before the levelling, which follows the
+// roads and the ground), the cape's 1.2 M in a fraction of the JSON's 2.6 s. Its header holds the JSON's size and
+// mtime, so a regenerated JSON is parsed again and the cache rewritten (to a temp file, renamed, as sky.cpp's
+// clouds.bin). Bump the version whenever what it holds changes. Then per building: kind and levels (uint8 each),
+// the name's length (uint16), the footprint's float count (uint32), the name, the footprint.
+constexpr uint32_t kBuildingsVersion = 1;
+struct BuildingsHeader
+{
+	char magic[8] = {'O', 'F', 'F', 'B', 'L', 'D', 'N', 'G'};
+	uint32_t version = kBuildingsVersion, pad = 0;
+	uint64_t size = 0;
+	int64_t mtime = 0;
+};
+
+static bool readBuildingsCache(const std::string& path, const BuildingsHeader& want)
+{
+	FILE* f = std::fopen(path.c_str(), "rb");
+	if (!f)
+		return false;
+	std::vector<char> data;
+	BuildingsHeader got;
+	bool ok = std::fread(&got, sizeof(got), 1, f) == 1 && std::memcmp(&got, &want, sizeof(got)) == 0 && std::fseek(f, 0, SEEK_END) == 0;
+	if (ok) {
+		data.resize(size_t(std::ftell(f)) - sizeof(got));
+		ok = std::fseek(f, long(sizeof(got)), SEEK_SET) == 0 && std::fread(data.data(), 1, data.size(), f) == data.size();
+	}
+	std::fclose(f);
+	size_t at = 0;
+	while (ok && at + 8 <= data.size()) {
+		uint8_t kind, levels;
+		uint16_t nameLen;
+		uint32_t floats;
+		std::memcpy(&kind, &data[at], 1), std::memcpy(&levels, &data[at + 1], 1), std::memcpy(&nameLen, &data[at + 2], 2), std::memcpy(&floats, &data[at + 4], 4);
+		at += 8;
+		if (at + nameLen + size_t(floats) * 4 > data.size())
+			break;
+		Building b{Building::Kind(kind), levels, std::string(&data[at], nameLen), std::vector<float>(floats), FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0f};
+		at += nameLen;
+		std::memcpy(b.xz.data(), &data[at], size_t(floats) * 4);
+		at += size_t(floats) * 4;
+		for (size_t i = 0; i + 1 < b.xz.size(); i += 2)
+			b.minX = std::min(b.minX, b.xz[i]), b.maxX = std::max(b.maxX, b.xz[i]), b.minZ = std::min(b.minZ, b.xz[i + 1]), b.maxZ = std::max(b.maxZ, b.xz[i + 1]);
+		s_buildings.push_back(std::move(b));
+	}
+	if (ok && at == data.size())
+		return true;
+	s_buildings.clear(); // stale, short or torn: the JSON
+	return false;
+}
+
+static void writeBuildingsCache(const std::string& path, const BuildingsHeader& header)
+{
+	std::vector<char> data(reinterpret_cast<const char*>(&header), reinterpret_cast<const char*>(&header) + sizeof(header));
+	for (const Building& b : s_buildings) {
+		const uint8_t kind = uint8_t(b.kind), levels = uint8_t(b.levels);
+		const uint16_t nameLen = uint16_t(std::min<size_t>(b.name.size(), 65535));
+		const uint32_t floats = uint32_t(b.xz.size());
+		const size_t at = data.size();
+		data.resize(at + 8 + nameLen + size_t(floats) * 4);
+		std::memcpy(&data[at], &kind, 1), std::memcpy(&data[at + 1], &levels, 1), std::memcpy(&data[at + 2], &nameLen, 2), std::memcpy(&data[at + 4], &floats, 4);
+		std::memcpy(&data[at + 8], b.name.data(), nameLen);
+		std::memcpy(&data[at + 8 + nameLen], b.xz.data(), size_t(floats) * 4);
+	}
+	const std::string temp = path + "." + std::to_string(getpid()); // two games starting at once don't share one
+	FILE* f = std::fopen(temp.c_str(), "wb");
+	if (!f)
+		return;
+	bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+	ok = std::fclose(f) == 0 && ok;
+	ok = ok && std::rename(temp.c_str(), path.c_str()) == 0;
+	if (!ok)
+		std::remove(temp.c_str());
+}
+
+// Reads buildings.json (tools/import_buildings.py), from its cache buildings.bin when that's current, levels each
+// footprint at the mean of the ground round it (the roads already carved) and indexes them per cell. After the
+// roads, before the bounds.
 static void loadBuildings(const std::string& path)
 {
-	std::ifstream file(path);
-	if (!file)
+	std::error_code error;
+	BuildingsHeader header;
+	header.size = uint64_t(std::filesystem::file_size(path, error));
+	if (error)
 		return;
+	header.mtime = int64_t(std::filesystem::last_write_time(path, error).time_since_epoch().count());
+	const std::string cache = path.substr(0, path.size() - 4) + "bin"; // buildings.json -> buildings.bin
 	const auto start = std::chrono::steady_clock::now();
-	// One building a line, as the importer writes them, parsed a line at a time (the cape's 1.2 M as one Json
-	// tree took ~2 GB).
-	for (std::string line; std::getline(file, line);) {
-		if (line.empty() || line[0] != '[')
-			continue;
-		const Json j = Json::parse(line); // [kind, levels, name, x0, z0, ...]; the trailing "," or "]}" is ignored
-		Building b{Building::Kind(std::clamp(int(j[0].num()), 0, 4)), std::clamp(int(j[1].num(1.0f)), 1, 4), j[2].str(), {}, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0f};
-		for (size_t i = 3; i + 1 < j.items.size(); i += 2) {
-			const float x = j[i].num(), z = j[i + 1].num();
-			b.xz.insert(b.xz.end(), {x, z});
-			b.minX = std::min(b.minX, x), b.maxX = std::max(b.maxX, x), b.minZ = std::min(b.minZ, z), b.maxZ = std::max(b.maxZ, z);
+	const bool cached = readBuildingsCache(cache, header);
+	if (!cached) {
+		std::ifstream file(path);
+		if (!file)
+			return;
+		// One building a line, as the importer writes them, parsed a line at a time (the cape's 1.2 M as one Json
+		// tree took ~2 GB).
+		for (std::string line; std::getline(file, line);) {
+			if (line.empty() || line[0] != '[')
+				continue;
+			const Json j = Json::parse(line); // [kind, levels, name, x0, z0, ...]; the trailing "," or "]}" is ignored
+			Building b{Building::Kind(std::clamp(int(j[0].num()), 0, 4)), std::clamp(int(j[1].num(1.0f)), 1, 4), j[2].str(), {}, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0f};
+			for (size_t i = 3; i + 1 < j.items.size(); i += 2) {
+				const float x = j[i].num(), z = j[i + 1].num();
+				b.xz.insert(b.xz.end(), {x, z});
+				b.minX = std::min(b.minX, x), b.maxX = std::max(b.maxX, x), b.minZ = std::min(b.minZ, z), b.maxZ = std::max(b.maxZ, z);
+			}
+			if (b.xz.size() >= 6)
+				s_buildings.push_back(std::move(b));
 		}
-		if (b.xz.size() >= 6 && std::abs(b.minX) < 0.5f * s_map.size && std::abs(b.minZ) < 0.5f * s_map.size)
-			s_buildings.push_back(std::move(b));
+		writeBuildingsCache(cache, header);
 	}
+	std::erase_if(s_buildings, [](const Building& b) { return std::abs(b.minX) >= 0.5f * s_map.size || std::abs(b.minZ) >= 0.5f * s_map.size; });
 	const auto parsed = std::chrono::steady_clock::now();
 	for (size_t first = 0; first < s_buildings.size(); first += 512)
 		worldPoolPush(0, [first] {
@@ -1307,8 +1404,17 @@ static void loadBuildings(const std::string& path)
 	std::vector<uint32_t> fill(s_buildFirst.begin(), s_buildFirst.end() - 1);
 	for (size_t k = 0; k < s_buildings.size(); ++k)
 		cells(s_buildings[k], [&](size_t c) { s_buildIds[fill[c]++] = uint32_t(k); });
+	// By minZ, for the minimap (sorted on the first frame it was an 80 ms hitch on the cape).
+	std::vector<std::pair<float, uint32_t>> byZ(s_buildings.size());
+	s_buildTallest = 0.0f;
+	for (size_t k = 0; k < s_buildings.size(); ++k)
+		byZ[k] = {s_buildings[k].minZ, uint32_t(k)}, s_buildTallest = std::max(s_buildTallest, s_buildings[k].maxZ - s_buildings[k].minZ);
+	std::sort(byZ.begin(), byZ.end());
+	s_buildByZ.resize(byZ.size());
+	for (size_t k = 0; k < byZ.size(); ++k)
+		s_buildByZ[k] = byZ[k].second;
 	const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
-	std::fprintf(stderr, "buildings: read %.0f ms, levelled %.0f ms, indexed %.0f ms\n", ms(start, parsed), ms(parsed, levelled),
+	std::fprintf(stderr, "buildings: read %.0f ms%s, levelled %.0f ms, indexed %.0f ms\n", ms(start, parsed), cached ? " (buildings.bin)" : "", ms(parsed, levelled),
 		ms(levelled, std::chrono::steady_clock::now()));
 }
 
@@ -2050,6 +2156,7 @@ void worldUnload()
 	s_buildings.clear();
 	s_buildFirst.clear();
 	s_buildIds.clear();
+	s_buildByZ.clear();
 	s_landuse.clear();
 	s_rowAngle.clear();
 	s_landuseW = s_landuseH = 0;

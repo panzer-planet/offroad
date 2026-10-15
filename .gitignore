@@ -13,3 +13,5 @@ sani_map.ppm
 assets/models/corolla_source.glb
 # The cape's 1.2 M buildings (105 MB): python3 -I tools/import_buildings.py cape (see PLAN.md, Buildings)
 assets/maps/cape/buildings.json
+# Every map's buildings.json cached at its first load (world.cpp loadBuildings)
+assets/maps/*/buildings.bin

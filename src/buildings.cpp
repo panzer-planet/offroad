@@ -415,7 +415,15 @@ void buildingsInit()
 		std::stable_sort(f->ids.begin(), f->ids.end(), [&](uint32_t a, uint32_t b) { return size(a) > size(b); });
 		for (const uint32_t id : f->ids)
 			f->sizes.push_back(size(id));
+		// A city's tile never draws a box nearer than the fade's start (buildingsDraw's kSpeck cut): keep only those
+		// it can (~0.5 GB less on the cape: most houses never were).
+		if (s_range < kTownRange) {
+			const size_t n = size_t(std::partition_point(f->sizes.begin(), f->sizes.end(), [](float s) { return s * kSpeck >= s_range - kFade; }) - f->sizes.begin());
+			f->ids.resize(n), f->sizes.resize(n);
+			f->ids.shrink_to_fit(), f->sizes.shrink_to_fit();
+		}
 	}
+	std::erase_if(s_far, [](const std::unique_ptr<FarTile>& f) { return f->ids.empty(); });
 	std::fprintf(stderr, "buildings: %zu in %zu chunks, %zu far tiles, drawn whole within %.0f m\n", all.size(), s_chunks.size(), s_far.size(), s_range);
 }
 
