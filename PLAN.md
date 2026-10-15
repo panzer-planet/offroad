@@ -726,8 +726,8 @@ or roads yet (stage 7).
 - Headline (1080p, spawn): Medium 60 fps, GPU 7.5 ms; High 30 fps capped, GPU 12.8 ms; wading 8.5 / 14 ms.
 
 Gaps:
-- Seabed is made up (no bathymetry; False Bay is really 30-80 m); inland zero-height pans become little
-  seas; vleis at sea level near the coast are sand.
+- Seabed is made up (no bathymetry; False Bay is really 30-80 m). ~~Inland zero-height pans become little
+  seas~~ (lifted out at load, 2026-10-15: Inland water); vleis at sea level near the coast are sand unless OSM maps them.
 - Map edge (2026-10-13): a ring of 8 km terrain nodes two deep past the land sides, from the DEM clamped
   at the edge (so the edge heights stretch outward, in the fog), no LOD or physics; the edge wall is
   still invisible. Sea sides unchanged (opaque sea past the edge).
@@ -852,7 +852,7 @@ Gaps:
   1.5 km, where its 32 m texels go blocky). Tank and shed kinds are guesses by size.
 - No poplars (no model: the trees are the syringa tinted), no lucerne or vine model of their own (grass and
   shrubs), Orchards' and vineyards' rows run along each field's long axis (its minimum bounding rectangle, rasterised as worldRowAngle beside the landuse grid, +16 MB); fruit and olive trees thin at distance like the bush.
-- Farm dams and reservoirs aren't water (no inland water yet); the furrows are only wet ground.
+- ~~Farm dams and reservoirs aren't water~~ (Inland water, 2026-10-15); the furrows are only wet ground.
 - The pass on the 32 m DEM: the ledges are steep batters, not walls (no wall geometry, no parapets); Die Hel's
   descent (the Elands Pass's hairpins) not checked closely.
 - The play area's wall is invisible, no fence; ui.cpp fades in "Turn back: edge of the map" over its last 150 m.
@@ -861,6 +861,53 @@ Gaps:
 - Karoo colours are by eye on one GPU. The mountains' orange in low sun was mostly the soil tint on their earth
   (the 32 m DEM leaves few true rock faces): soil 245/212/182 -> 226/208/194 and rock 108/82/66 -> 104/93/84, a
   weathered grey-ochre at noon, still warm at 17:30. No reddish strata of their own (the bands only shade).
+
+## Inland water (2026-10-15)
+
+Lakes, dams, vleis and rivers from OSM, each at its own level, drawn with the sea's water shader; wading and flooding
+in them as in the sea.
+- **Import:** `python3 -I tools/import_water.py <map>` reads `.cache/osm/<map>_inland_water.json` (Overpass `out geom`
+  of natural=water, landuse=reservoir, waterways) -> `assets/maps/<map>/water.json` (committed, 250 / 760 KB): lakes as
+  rings (multipolygons joined, islands by even-odd, 600 m2 up; not wastewater, basins, harbours, river areas, canals,
+  wetlands, pools), waterway=river lines with a width (OSM's, else 8 m flowing, 12 m dry) and dry = intermittent or
+  seasonal. Swartberg 311 lakes, 94 rivers (48 dry), 940 km; cape 2180 lakes, 159 rivers (12 dry), 373 km. Streams and
+  canals left out (the cape's 1900 streams; the leiwater furrows stay landuse.json's wet ground).
+- **Levels (world.cpp loadWater):** a lake's is the low tenth of the DEM every 4 m round its shore (none on the maps
+  climbs 10 m round half its shore: those would be skipped); a river's is the lowest ground so far down its course (every
+  8 m, carried on from a river ending at its start), the water 0.5 m under it, a dry bed 0.8 m.
+- **Ground (worldHeight):** by the signed distance to the shore: under the bank's line (1:1 above the water, 1:6.7 under
+  a lake, 1:2.5 under a river) to a floor (lakes 0.025 x sqrt(area), 1.5-10 m; rivers 10 % of the width, 0.6-2 m; dry
+  beds flat), the cut fading out where the ground stands 6-12 m over a lake, 12-24 m over a river (the 32 m DEM's gorges
+  get a slot; a line up a valley side stays hidden); outside, a lip 0.3 m over the water to 2 m, then 1:2 down (dam
+  walls, sand spits). Not under a road (fords, causeways), at every LOD. Lakes' distances on a 4 m lattice in per-leaf
+  tiles (int16 cm + lake id; a tile deep in one lake a single value): cape 6.8 M nodes (27 MB), Swartberg 1.1 M; rivers'
+  segments indexed per leaf. Load: cape 160-200 ms, Swartberg 35-40 ms. Surface: a lake's bed mud, a river's sand.
+- **Water:** `waterLevelAt(x, z)` (world.h, main's one call for it): a lake's or flowing river's level, else the sea's,
+  else -FLT_MAX. Wading, flooding (sim.cpp), spray and dust (dust.cpp), scenery and the chase camera use it.
+- **Drawn:** terrain.cpp builds the quads (worldWaterQuads) into per-km meshes at init, drawn after the sea to 30 km
+  with the water program (render.cpp renderWater; fs_water untouched: v_worldPos.y is the surface). Lakes: deep tiles
+  one quad, whole cells merged along rows, edge cells with their outside corners sunk 2 m, so the shore is where the
+  ground meets the water (the mesh edge hung stair-stepped over Sandvlei's spits before). Flowing rivers: a ribbon 2 m
+  past each bank, mitred. The map image and minimap: blue by depth like the sea.
+- **Inland pans:** samples under the sea level the open sea doesn't reach from the map's edge (4-connected) are lifted
+  to 0.5 m over it at load (the cape's 2345: import_dem.py had made GLO-30's ~0 m flats seabed).
+- Tests: Oukloof Dam 6 m deep and flat, 8 cm under its shore's ground; the Defender floods driving into it at 0.88 m;
+  28 dry river beds sand and not water; Zeekoevlei 4 m above the sea, not the sea. Moved: the cape's map image +9600
+  sea-blue pixels (lakes) and -560 dirt; the N2 drives' worst vertical 0.381 -> 0.372, 1.125 -> 1.135 m/s2 (a canal by
+  the N2 near x -6 km is carved inside the drive's 64 m physics tiles: Jolt's heightfield quantises a tile by its
+  range); the R407 plan 1.164 -> 1.177 (its 8 m height samples see two town dams' banks beside the road); the ice-wheel
+  and elk lines in the third decimal / a cone are codegen (the same with the old early return in wade()).
+- Numbers (Medium 1080p, interleaved runs): Oukloof 60 fps GPU 11.0 vs 10.9 ms; Zeekoevlei filling the view 60 fps,
+  GPU 15.0 vs 13.0 ms (the alpha-to-coverage water); no new hitches (spikes 3-4 in both). Load +0.1 s on each map.
+
+Gaps:
+- No depth tint of a lake's bed (fs_terrain's is the sea's level only): the bed is mud under the water's 60-100 %
+  cover. No flow, current or waves of their own on rivers; levels are guesses from a 32 m DEM (a dam's real level
+  varies; intermittent dams are drawn full).
+- Rivers in gorges are slots with 1:1 walls; where OSM's line runs up a valley side of the DEM the river is hidden
+  (puddles where it's partly cut). Confluences meet at whichever is nearer, a small step in the water between them.
+- ponytail: all water meshes resident, one detail at every range; LakeNode's 16-bit ids (65534 lakes a map).
+- Streams, canals and furrows aren't water; bridges over rivers now have water under them where the river is mapped.
 
 ## Overlanding (direction, 2026-10-13)
 
@@ -1196,7 +1243,7 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      wasn't kept clear of a lifted one's batter: junction geometry, below); the deck is straight between its ends and its crests (no camber, no curve in a long viaduct's
      profile beyond the vertical curves); piers are walls, no bearings, abutments only where the ground falls away;
      a road crossing a railway (not imported) gets no clearance; the deck's concrete is plain colour; bridges over
-     water have no water drawn under them inland (rivers aren't drawn yet); the colliders and meshes are built for
+     water have water under them inland only where OSM maps the river (Inland water); the colliders and meshes are built for
      every bridge at load (streaming if a map has thousands).
    *Junction geometry* (`world.cpp` buildJunctions, roadHeight, roadSample; done 2026-10-15): the road geometry's rough
    edges at junctions and beside lifted roads.

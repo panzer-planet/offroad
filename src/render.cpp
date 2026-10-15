@@ -2246,3 +2246,15 @@ void renderSea()
 	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
 	bgfx::submit(0, s_waterProgram);
 }
+
+void renderWater(const Mesh& mesh, const float corner[3])
+{
+	float model[16];
+	bx::mtxTranslate(model, corner[0] - s_origin[0], corner[1], corner[2] - s_origin[2]);
+	bgfx::setTransform(model);
+	bgfx::setVertexBuffer(0, mesh.vb);
+	bgfx::setIndexBuffer(mesh.ib);
+	bindLighting();
+	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
+	bgfx::submit(0, s_waterProgram);
+}

@@ -183,6 +183,9 @@ void renderSetSea(bool sea, float level, float halfSize);
 // multiplies the earth and gravel textures (linear, world.h WorldMap::soil).
 void renderSetRock(const float rock[4], const float soil[3]);
 void renderSea();
+// Inland water (terrain.cpp, world.h worldWaterQuads): a mesh of its surface, its vertices relative to corner (map
+// coordinates), drawn as the sea is.
+void renderWater(const Mesh& mesh, const float corner[3]);
 
 // Sprites blended over the scene, drawn after everything solid. kPuff soft and round, facing the camera
 // (dust); kFoam a broken ring lying level (foam on the water); kDrops a tight bright core (water spray).
