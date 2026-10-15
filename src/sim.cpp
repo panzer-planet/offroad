@@ -1160,7 +1160,7 @@ static float forwardSpeed()
 	return s_chassis->GetWorldTransform().GetAxisZ().Dot(s_chassis->GetLinearVelocity());
 }
 
-// Wading (the sea, lakes and rivers: world.h worldWaterLevel). Every box below the surface (body shapes, axle housings, tyres as boxes
+// Wading (the sea, lakes and rivers: world.h waterLevelAt). Every box below the surface (body shapes, axle housings, tyres as boxes
 // round them) is buoyed by the water it keeps out and dragged by what it pushes through; the engine
 // floods once the air intake goes under.
 constexpr float kWaterDensity = 1025.0f; // kg/m^3, sea water
@@ -1179,7 +1179,7 @@ static void wadeBox(Body& body, RMat44Arg frame, Vec3Arg half, float displacemen
 	const float reach = std::abs(axes[0].GetY()) * half.GetX() + std::abs(axes[1].GetY()) * half.GetY()
 		+ std::abs(axes[2].GetY()) * half.GetZ(); // half its height, as it's turned
 	const RVec3 centre = frame.GetTranslation();
-	const float level = worldWaterLevel(float(centre.GetX()), float(centre.GetZ()));
+	const float level = waterLevelAt(float(centre.GetX()), float(centre.GetZ()));
 	const float depth = std::clamp(float(Real(level) - (centre.GetY() - reach)), 0.0f, 2.0f * reach);
 	if (depth <= 0.0f)
 		return;
@@ -1274,10 +1274,10 @@ static void wade()
 	for (int i = 0; i < kNumWheels; ++i) // the tyre's air: a cylinder is pi/4 of its box
 		wadeBox(wheelBody(i), wheelFrame(i), Vec3(0.5f * p.wheelWidth, p.wheelRadius, p.wheelRadius), 0.785f);
 	const RVec3 centre = chassis.GetTranslation();
-	s_waterDepth = std::max(0.0f, worldWaterLevel(float(centre.GetX()), float(centre.GetZ())) - simTerrainHeight(float(centre.GetX()), float(centre.GetZ())));
+	s_waterDepth = std::max(0.0f, waterLevelAt(float(centre.GetX()), float(centre.GetZ())) - simTerrainHeight(float(centre.GetX()), float(centre.GetZ())));
 	// The intake over the front axle; under water, the cylinders fill and it stops dead.
 	const RVec3 intake = chassis * Vec3(0.0f, p.intakeHeight - p.bodyCentreHeight, p.frontAxleOffset);
-	s_flooded = intake.GetY() < Real(worldWaterLevel(float(intake.GetX()), float(intake.GetZ())));
+	s_flooded = intake.GetY() < Real(waterLevelAt(float(intake.GetX()), float(intake.GetZ())));
 	if (s_flooded && s_engineOn)
 		s_engineOn = s_engineRunning = false;
 }

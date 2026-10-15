@@ -104,6 +104,10 @@ struct Building
 bool worldLoad(const char* name, const char* mapDir);
 void worldUnload(); // also stops the worker pool
 const MapInfo& worldMap();
+// The water's surface at (x, z) (worldHeight's scale): a lake's or flowing river's where there is one (or the sea's, if
+// higher; inland water below), else the sea level on a map with one, else -FLT_MAX. Under water where the ground is lower;
+// wading, flooding, the effects (dust.cpp), scenery and the camera all ask here.
+float waterLevelAt(float x, float z);
 const std::vector<Place>& worldPlaces(); // empty without places.json
 const Roads& worldRoads();               // empty without roads.json
 const std::vector<Building>& worldBuildings(); // empty without buildings.json
@@ -121,9 +125,6 @@ int worldLanduse(float x, float z);
 float worldRowAngle(float x, float z);
 // Inland water from assets/maps/<name>/water.json (tools/import_water.py, OpenStreetMap): lakes, dams and vleis each at a
 // level from the ground round its shore, rivers along their course; worldHeight carves their beds (a dry river's, sand, too).
-// The water's surface at (x, z): a lake's or flowing river's where there is one (or the sea's, if higher), else the sea
-// level on a map with one, else -FLT_MAX. Under water where the ground is lower.
-float worldWaterLevel(float x, float z);
 // Their surface for drawing (terrain.cpp): quads, 4 corners each (x, y, z per corner), in map coordinates.
 void worldWaterQuads(std::vector<float>& xyz);
 // The whole map as an n x n ABGR image, north up and west left: hill-shaded surface colours, the

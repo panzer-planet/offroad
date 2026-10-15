@@ -40,6 +40,10 @@
 #include <generated/shaders/spirv/fs_aodepth.sc.bin.h>
 #include <generated/shaders/spirv/fs_ao.sc.bin.h>
 #include <generated/shaders/spirv/fs_aofilter.sc.bin.h>
+#include <generated/shaders/spirv/fs_velocity.sc.bin.h>
+#include <generated/shaders/spirv/fs_motion.sc.bin.h>
+#include <generated/shaders/spirv/fs_dof.sc.bin.h>
+#include <generated/shaders/spirv/fs_flare.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -70,6 +74,10 @@
 #include <generated/shaders/glsl/fs_aodepth.sc.bin.h>
 #include <generated/shaders/glsl/fs_ao.sc.bin.h>
 #include <generated/shaders/glsl/fs_aofilter.sc.bin.h>
+#include <generated/shaders/glsl/fs_velocity.sc.bin.h>
+#include <generated/shaders/glsl/fs_motion.sc.bin.h>
+#include <generated/shaders/glsl/fs_dof.sc.bin.h>
+#include <generated/shaders/glsl/fs_flare.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -100,6 +108,10 @@
 #include <generated/shaders/essl/fs_aodepth.sc.bin.h>
 #include <generated/shaders/essl/fs_ao.sc.bin.h>
 #include <generated/shaders/essl/fs_aofilter.sc.bin.h>
+#include <generated/shaders/essl/fs_velocity.sc.bin.h>
+#include <generated/shaders/essl/fs_motion.sc.bin.h>
+#include <generated/shaders/essl/fs_dof.sc.bin.h>
+#include <generated/shaders/essl/fs_flare.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -131,6 +143,10 @@
 #	include <generated/shaders/metal/fs_aodepth.sc.bin.h>
 #	include <generated/shaders/metal/fs_ao.sc.bin.h>
 #	include <generated/shaders/metal/fs_aofilter.sc.bin.h>
+#	include <generated/shaders/metal/fs_velocity.sc.bin.h>
+#	include <generated/shaders/metal/fs_motion.sc.bin.h>
+#	include <generated/shaders/metal/fs_dof.sc.bin.h>
+#	include <generated/shaders/metal/fs_flare.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -162,6 +178,10 @@
 #	include <generated/shaders/dxbc/fs_aodepth.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_ao.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_aofilter.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_velocity.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_motion.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_dof.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_flare.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -192,6 +212,10 @@
 #	include <generated/shaders/dxil/fs_aodepth.sc.bin.h>
 #	include <generated/shaders/dxil/fs_ao.sc.bin.h>
 #	include <generated/shaders/dxil/fs_aofilter.sc.bin.h>
+#	include <generated/shaders/dxil/fs_velocity.sc.bin.h>
+#	include <generated/shaders/dxil/fs_motion.sc.bin.h>
+#	include <generated/shaders/dxil/fs_dof.sc.bin.h>
+#	include <generated/shaders/dxil/fs_flare.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -238,6 +262,10 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_aodepth),
 	BGFX_EMBEDDED_SHADER(fs_ao),
 	BGFX_EMBEDDED_SHADER(fs_aofilter),
+	BGFX_EMBEDDED_SHADER(fs_velocity),
+	BGFX_EMBEDDED_SHADER(fs_motion),
+	BGFX_EMBEDDED_SHADER(fs_dof),
+	BGFX_EMBEDDED_SHADER(fs_flare),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -257,6 +285,12 @@ constexpr bgfx::ViewId kTaaView = kCloudView + 1; // TAA's resolve (fs_taa), aft
 // of two targets in turn, which the lit shaders read the next frame. After the scene, before TAA.
 constexpr bgfx::ViewId kAoDepthView = kTaaView + 1, kAoView = kAoDepthView + 1, kAoFilterView = kAoView + 1;
 constexpr float kAoRadius = 1.2f; // m
+// Depth of field (fs_dof: taken down, gathered, laid over the scene), motion blur (fs_velocity, then fs_motion: the
+// tiles, their neighbourhoods, the gather) and the lens flare's meter (fs_flare): after TAA's resolve, before the bloom.
+constexpr bgfx::ViewId kVelocityView = kAoFilterView + 1, kDofDownView = kVelocityView + 1, kDofBlurView = kDofDownView + 1,
+	kDofView = kDofBlurView + 1, kTileView = kDofView + 1, kNeighbourView = kTileView + 1, kMotionView = kNeighbourView + 1,
+	kFlareView = kMotionView + 1;
+constexpr int kPostViews = 8;
 constexpr float kBloomShare = 0.05f; // of the scene's light spread into the glow (camera lens and eye scatter)
 constexpr uint16_t kSkyViewW = 192, kSkyViewH = 108, kAerialW = 1024, kAerialH = 32; // atmosphere.sh's sizes
 constexpr uint16_t kShadowSize = 2048;  // texels per cascade
@@ -329,6 +363,37 @@ static bool aoRuns()
 {
 	return s_ao && (s_msaa == 0 || s_msaa == kTaa);
 }
+// Depth of field, motion blur and lens flare (renderSetPost). The two blurs need the scene's depth, so not under MSAA.
+// They write s_postTex, then (the second) s_hdrColor again, which nothing reads after TAA's resolve or before them.
+static bool s_motionBlur, s_dof, s_flare;
+static bool postRuns()
+{
+	return (s_motionBlur || s_dof) && (s_msaa == 0 || s_msaa == kTaa);
+}
+static float s_focus = 10.0f, s_dofBlur; // m; the circle of confusion at infinity, a share of the screen's height
+constexpr float kMaxDof = 0.009f;        // the largest circle (radius), a share of the screen's height
+constexpr float kShutter = 0.5f;         // of the frame: a 180 degree shutter
+constexpr float kMaxMotion = 0.015f;     // the longest half blur, a share of the screen's height
+constexpr int kMotionObjects = 5;
+struct MotionObject
+{
+	float model[16], before[16]; // map coordinates, now and last frame
+	float min[3], max[3];        // the box in its own frame
+	bool round, now, last;       // round about x (a wheel); set this frame, last frame
+};
+static MotionObject s_motionObjects[kMotionObjects];
+static float s_motionMtx[2 + 2 * kMotionObjects][16], s_motion[5][4];
+static float s_motionPrev[16]; // last frame's view-projection (unjittered, its origin)
+static bool s_motionFresh = true;
+static uint32_t s_motionFrame;
+static float s_flareParams[3][4];
+static bgfx::FrameBufferHandle s_velocityFb = BGFX_INVALID_HANDLE, s_postFb = BGFX_INVALID_HANDLE, s_sceneFb = BGFX_INVALID_HANDLE,
+	s_tileFb[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}, s_dofFb[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}, s_flareFb = BGFX_INVALID_HANDLE;
+static bgfx::TextureHandle s_velocityTex, s_postTex, s_tileTex[2], s_dofTex[2], s_flareTex;
+static uint16_t s_tileSize[2];
+static bgfx::ProgramHandle s_velocityProgram, s_motionProgram, s_dofProgram, s_flareProgram;
+static bgfx::UniformHandle s_motionMtxUniform, s_motionUniform, s_motionBlurUniform, s_velocitySampler, s_tilesSampler, s_dofUniform,
+	s_dofSampler, s_flareUniform, s_flareSampler;
 static bgfx::ProgramHandle s_tonemapProgram;
 static bgfx::UniformHandle s_hdrSampler, s_tonemapUniform;
 static int s_bloom = kMaxBloom; // levels, 0 off
@@ -366,7 +431,8 @@ static bgfx::ProgramHandle s_billboardProgram;
 static float s_view[16]; // this frame's camera, for facing billboards at it
 static bgfx::ProgramHandle s_skyProgram;
 static Mesh s_skyDome;
-static bgfx::UniformHandle s_metalRough, s_pbr;
+static bgfx::UniformHandle s_metalRough, s_pbr, s_wetUniform;
+static float s_wet[8]; // fs_tex's u_wet: the up axis and the water line along it (origin-relative), the wetness
 static bgfx::VertexLayout s_terrainLayout;
 static bgfx::ProgramHandle s_terrainProgram;
 static bgfx::UniformHandle s_groundSamplers[kGroundTextures];
@@ -383,6 +449,7 @@ static bgfx::UniformHandle s_grassUniform, s_pushUniform;
 static float s_grass[4], s_push[8][4];
 static float s_viewProj[16];
 static void bindLighting();
+static void fromOrigin(const float model[16], float out[16]);
 static bgfx::VertexLayout s_imguiLayout;
 static bgfx::ProgramHandle s_imguiProgram;
 static bgfx::UniformHandle s_imguiTexture;
@@ -452,6 +519,11 @@ static void createTargets()
 {
 	if (bgfx::isValid(s_hdr))
 		bgfx::destroy(s_hdr);
+	for (bgfx::FrameBufferHandle* fb : {&s_velocityFb, &s_postFb, &s_sceneFb, &s_tileFb[0], &s_tileFb[1], &s_dofFb[0], &s_dofFb[1], &s_flareFb})
+		if (bgfx::isValid(*fb)) {
+			bgfx::destroy(*fb);
+			*fb = BGFX_INVALID_HANDLE;
+		}
 	// The MSAA modes are values of the RT field, not bits to OR onto BGFX_TEXTURE_RT (RT | X2 is X4).
 	static constexpr uint64_t kRt[] = {BGFX_TEXTURE_RT, BGFX_TEXTURE_RT_MSAA_X2, BGFX_TEXTURE_RT_MSAA_X4, BGFX_TEXTURE_RT_MSAA_X8, BGFX_TEXTURE_RT};
 	const uint64_t rt = kRt[s_msaa];
@@ -461,7 +533,7 @@ static void createTargets()
 	const bgfx::TextureHandle targets[2] = {
 		bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::RGBA16F, rt | BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP),
 		bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::D32F,
-			rt | (taa || aoRuns() ? BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP : BGFX_TEXTURE_RT_WRITE_ONLY))};
+			rt | (taa || aoRuns() || postRuns() ? BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP : BGFX_TEXTURE_RT_WRITE_ONLY))};
 	s_hdr = bgfx::createFrameBuffer(2, targets, true);
 	s_hdrColor = targets[0];
 	s_hdrDepth = targets[1];
@@ -477,6 +549,42 @@ static void createTargets()
 			s_taaFb[i] = bgfx::createFrameBuffer(1, &s_taaTex[i], true);
 		}
 	s_taaFresh = true;
+	// Depth of field and motion blur: the blur and distance per pixel, the two full-size targets they write in turn
+	// (s_hdrColor's on its own), the motion's tiles, the depth of field at half size; and the flare's meter.
+	s_motionFresh = true;
+	if (postRuns()) {
+		s_velocityTex = bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP);
+		s_velocityFb = bgfx::createFrameBuffer(1, &s_velocityTex, true);
+		s_postTex = bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | BGFX_SAMPLER_UVW_CLAMP);
+		s_postFb = bgfx::createFrameBuffer(1, &s_postTex, true);
+		s_sceneFb = bgfx::createFrameBuffer(1, &s_hdrColor, false);
+		s_tileSize[0] = uint16_t((w + 15) / 16);
+		s_tileSize[1] = uint16_t((h + 15) / 16);
+		const uint16_t hw = uint16_t((w + 1) / 2), hh = uint16_t((h + 1) / 2);
+		for (int i = 0; i < 2; ++i) {
+			s_tileTex[i] = bgfx::createTexture2D(s_tileSize[0], s_tileSize[1], false, 1, bgfx::TextureFormat::RG16F,
+				BGFX_TEXTURE_RT | BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP);
+			s_tileFb[i] = bgfx::createFrameBuffer(1, &s_tileTex[i], true);
+			s_dofTex[i] = bgfx::createTexture2D(hw, hh, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | BGFX_SAMPLER_UVW_CLAMP);
+			s_dofFb[i] = bgfx::createFrameBuffer(1, &s_dofTex[i], true);
+		}
+		bgfx::setViewFrameBuffer(kVelocityView, s_velocityFb);
+		bgfx::setViewRect(kVelocityView, 0, 0, w, h);
+		bgfx::setViewFrameBuffer(kTileView, s_tileFb[0]);
+		bgfx::setViewFrameBuffer(kNeighbourView, s_tileFb[1]);
+		for (bgfx::ViewId view : {kTileView, kNeighbourView})
+			bgfx::setViewRect(view, 0, 0, s_tileSize[0], s_tileSize[1]);
+		bgfx::setViewFrameBuffer(kDofDownView, s_dofFb[0]);
+		bgfx::setViewFrameBuffer(kDofBlurView, s_dofFb[1]);
+		for (bgfx::ViewId view : {kDofDownView, kDofBlurView})
+			bgfx::setViewRect(view, 0, 0, hw, hh);
+		for (bgfx::ViewId view : {kDofView, kMotionView})
+			bgfx::setViewRect(view, 0, 0, w, h);
+	}
+	s_flareTex = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP);
+	s_flareFb = bgfx::createFrameBuffer(1, &s_flareTex, true);
+	bgfx::setViewFrameBuffer(kFlareView, s_flareFb);
+	bgfx::setViewRect(kFlareView, 0, 0, 1, 1);
 	for (bgfx::FrameBufferHandle& fb : s_aoFb)
 		if (bgfx::isValid(fb)) {
 			bgfx::destroy(fb);
@@ -668,6 +776,18 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_aoSampler = bgfx::createUniform("s_ao", bgfx::UniformType::Sampler);
 	s_aoRawSampler = bgfx::createUniform("s_aoRaw", bgfx::UniformType::Sampler);
 	s_cloudsUniform = bgfx::createUniform("u_clouds", bgfx::UniformType::Vec4, 4);
+	for (auto [program, name] : {std::pair{&s_velocityProgram, "fs_velocity"}, {&s_motionProgram, "fs_motion"}, {&s_dofProgram, "fs_dof"},
+			 {&s_flareProgram, "fs_flare"}})
+		*program = bgfx::createProgram(bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"), bgfx::createEmbeddedShader(kShaders, renderer, name), true);
+	s_motionMtxUniform = bgfx::createUniform("u_motionMtx", bgfx::UniformType::Mat4, 2 + 2 * kMotionObjects);
+	s_motionUniform = bgfx::createUniform("u_motion", bgfx::UniformType::Vec4, 5);
+	s_motionBlurUniform = bgfx::createUniform("u_motionBlur", bgfx::UniformType::Vec4);
+	s_dofUniform = bgfx::createUniform("u_dof", bgfx::UniformType::Vec4, 2);
+	s_flareUniform = bgfx::createUniform("u_flare", bgfx::UniformType::Vec4, 3);
+	s_velocitySampler = bgfx::createUniform("s_velocity", bgfx::UniformType::Sampler);
+	s_tilesSampler = bgfx::createUniform("s_tiles", bgfx::UniformType::Sampler);
+	s_dofSampler = bgfx::createUniform("s_dof", bgfx::UniformType::Sampler);
+	s_flareSampler = bgfx::createUniform("s_flare", bgfx::UniformType::Sampler);
 	s_cloudRayUniform = bgfx::createUniform("u_cloudRay", bgfx::UniformType::Vec4, 7);
 	static const char* const kCloudNames[4] = {"s_weather", "s_cloudNoise", "s_cloudMap", "s_cloudHistory"};
 	for (int i = 0; i < 4; ++i)
@@ -751,6 +871,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	for (int i = 0; i < kGroundTextures; ++i)
 		s_groundSamplers[i] = bgfx::createUniform(kGroundSamplerNames[i], bgfx::UniformType::Sampler);
 	s_pbr = bgfx::createUniform("u_pbr", bgfx::UniformType::Vec4);
+	s_wetUniform = bgfx::createUniform("u_wet", bgfx::UniformType::Vec4, 2);
 	s_foliageProgram = bgfx::createProgram(
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_foliage"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_foliage"),
@@ -823,15 +944,17 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 			{0.5f, 1.0f, 0.0f, 0, 1, 0, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f, 0, 1, 0, 0.0f, 0.0f}};
 		s_card = meshCreateTextured(card, {0, 1, 2, 0, 2, 3});
 	}
-	bgfx::ViewId order[13 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kCloudView, kShadowView, kShadowView + 1, kShadowView + 2, 0,
-		kAoDepthView, kAoView, kAoFilterView, kTaaView};
+	constexpr int kPre = 11 + kPostViews; // the views before the bloom
+	bgfx::ViewId order[kPre + 2 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kCloudView, kShadowView, kShadowView + 1, kShadowView + 2, 0,
+		kAoDepthView, kAoView, kAoFilterView, kTaaView, kVelocityView, kDofDownView, kDofBlurView, kDofView, kTileView, kNeighbourView,
+		kMotionView, kFlareView};
 	for (int i = 0; i < kMaxBloom; ++i) {
-		order[11 + i] = bgfx::ViewId(kBloomView + i);                             // down, largest first
-		order[11 + kMaxBloom + i] = bgfx::ViewId(kBloomView + 2 * kMaxBloom - 1 - i); // up, smallest first
+		order[kPre + i] = bgfx::ViewId(kBloomView + i);                             // down, largest first
+		order[kPre + kMaxBloom + i] = bgfx::ViewId(kBloomView + 2 * kMaxBloom - 1 - i); // up, smallest first
 	}
-	order[11 + 2 * kMaxBloom] = kTonemapView;
-	order[12 + 2 * kMaxBloom] = kImguiView;
-	bgfx::setViewOrder(0, 13 + 2 * kMaxBloom, order);
+	order[kPre + 2 * kMaxBloom] = kTonemapView;
+	order[kPre + 1 + 2 * kMaxBloom] = kImguiView;
+	bgfx::setViewOrder(0, kPre + 2 + 2 * kMaxBloom, order);
 	return true;
 }
 
@@ -861,6 +984,7 @@ void renderShutdown()
 	meshDestroy(s_waterGrid);
 	meshDestroy(s_card);
 	bgfx::destroy(s_pbr);
+	bgfx::destroy(s_wetUniform);
 	bgfx::destroy(s_metalRough);
 	meshDestroy(s_skyDome);
 	meshDestroy(s_fullscreen);
@@ -900,6 +1024,14 @@ void renderShutdown()
 	bgfx::destroy(s_aoProgram);
 	bgfx::destroy(s_aoFilterProgram);
 	for (bgfx::UniformHandle u : {s_aoUniform, s_aoPassUniform, s_aoMtxUniform, s_aoPrevUniform, s_aoSampler, s_aoRawSampler})
+		bgfx::destroy(u);
+	for (bgfx::FrameBufferHandle fb : {s_velocityFb, s_postFb, s_sceneFb, s_tileFb[0], s_tileFb[1], s_dofFb[0], s_dofFb[1], s_flareFb})
+		if (bgfx::isValid(fb))
+			bgfx::destroy(fb);
+	for (bgfx::ProgramHandle program : {s_velocityProgram, s_motionProgram, s_dofProgram, s_flareProgram})
+		bgfx::destroy(program);
+	for (bgfx::UniformHandle u : {s_motionMtxUniform, s_motionUniform, s_motionBlurUniform, s_dofUniform, s_flareUniform, s_velocitySampler,
+			 s_tilesSampler, s_dofSampler, s_flareSampler})
 		bgfx::destroy(u);
 	bgfx::destroy(s_tonemapProgram);
 	bgfx::destroy(s_hdrSampler);
@@ -996,6 +1128,32 @@ void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool b
 		const uint16_t size = i < s_cascades ? kShadowSize : 1;
 		bgfx::setViewRect(bgfx::ViewId(kShadowView + i), 0, 0, size, size);
 	}
+}
+
+void renderSetPost(bool motionBlur, bool depthOfField, bool lensFlare)
+{
+	const bool before = postRuns();
+	s_motionBlur = motionBlur;
+	s_dof = depthOfField;
+	s_flare = lensFlare;
+	if (postRuns() != before)
+		createTargets(); // the depth readable, the targets
+}
+
+void renderSetFocus(float distance, float blur)
+{
+	s_focus = distance;
+	s_dofBlur = blur;
+}
+
+void renderMotionObject(int slot, const float model[16], const float min[3], const float max[3], bool round)
+{
+	MotionObject& o = s_motionObjects[slot];
+	std::copy(model, model + 16, o.model);
+	std::copy(min, min + 3, o.min);
+	std::copy(max, max + 3, o.max);
+	o.round = round;
+	o.now = true;
 }
 
 void renderSetFov(float degrees)
@@ -1132,6 +1290,41 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		std::copy(std::begin(viewProj), std::end(viewProj), s_aoPrevViewProj);
 		if (cut)
 			s_aoLast = -1;
+	}
+	// Motion blur: this frame's clip space back to the world, and the world into the last frame's, both unjittered
+	// (TAA's jitter is in the depth only, a fraction of a pixel: no blur from it). After a cut, none.
+	{
+		float viewProj[16];
+		bx::mtxMul(viewProj, view, depthProj);
+		bx::mtxInverse(s_motionMtx[0], viewProj);
+		bx::mtxMul(s_motionMtx[1], shift, s_motionPrev);
+		std::copy(std::begin(viewProj), std::end(viewProj), s_motionPrev);
+		s_motionFresh = s_motionFresh || cut;
+		const float motion[4][4] = {{s_motionFresh ? 0.0f : 0.5f * kShutter, kMaxMotion * float(height), 0.0f, caps->originBottomLeft ? 1.0f : -1.0f},
+			{caps->homogeneousDepth ? 2.0f : 1.0f, caps->homogeneousDepth ? -1.0f : 0.0f, 0.0f, 0.0f}, {eyeV.x, eyeV.y, eyeV.z, 0.0f},
+			{forward.x, forward.y, forward.z, 0.0f}};
+		std::copy(&motion[0][0], &motion[0][0] + 16, &s_motion[0][0]);
+		s_motionFresh = false;
+		// The lens flare: the sun on the screen (the moon at night, fainter), if it's in front and near the frame. The meter
+		// (fs_flare) reads the scene over the disc's inner 85 % (radius 0.004 rad); 30 x 0.8 is the disc's mean (fs_sky).
+		s_flareParams[0][3] = 0.0f;
+		const bool sun = s_light.sunDisc > 0.0f;
+		const float* to = sun ? s_light.sun : s_light.moonDir;
+		const float len = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+		float clip[4];
+		const float dir[4] = {to[0] / len, to[1] / len, to[2] / len, 0.0f};
+		bx::vec4MulMtx(clip, dir, viewProj);
+		const float disc = sun ? s_light.sunDisc * 0.8f : 0.95f * 0.5f * s_light.moonDisc; // the moon: half lit, say
+		if (s_flare && clip[3] > 0.0f && disc > 0.0f && std::abs(clip[0]) < 1.3f * clip[3] && std::abs(clip[1]) < 1.3f * clip[3]) {
+			const float u = 0.5f + 0.5f * clip[0] / clip[3], v = 0.5f + 0.5f * clip[1] / clip[3] * (caps->originBottomLeft ? 1.0f : -1.0f);
+			const float* c = s_light.sunColor;
+			const float luma = sun ? 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2] : 1.0f;
+			const float strength = sun ? 1.0f : 0.3f;
+			const float flare[3][4] = {{u, v, float(width) / float(height), 1.0f},
+				{c[0] * strength, c[1] * strength, c[2] * strength, (sun ? 0.004f : 0.0045f) / (2.0f * tanY)},
+				{1.0f / std::max(disc * luma, 1e-6f), 0.2f + 0.3f * u, 0.0f, 0.0f}};
+			std::copy(&flare[0][0], &flare[0][0] + 12, &s_flareParams[0][0]);
+		}
 	}
 	std::copy(s_origin, s_origin + 3, s_taaPrevOrigin);
 	std::copy(eye, eye + 3, s_taaPrevEye);
@@ -1297,6 +1490,122 @@ void renderEndFrame()
 		bgfx::submit(kTaaView, s_taaProgram);
 		scene = s_taaTex[target];
 	}
+	// Depth of field, then motion blur, each into the full-size target the last didn't write (the first s_postTex).
+	const auto pass = [](bgfx::ViewId view, bgfx::ProgramHandle program) {
+		bgfx::setViewTransform(view, nullptr, nullptr);
+		bgfx::setVertexBuffer(0, s_fullscreen.vb);
+		bgfx::setIndexBuffer(s_fullscreen.ib);
+		bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+		bgfx::submit(view, program);
+	};
+	constexpr uint32_t kBilinear = BGFX_SAMPLER_UVW_CLAMP; // the scene's own sampler is point without TAA
+	const float height = float(s_swapChain.height);
+	const bool dof = s_dof && s_dofBlur * 0.5f * height > 0.25f;
+	if (postRuns() && (dof || s_motionBlur)) {
+		// The objects moving on their own: the world to each one's box (-1..1, w 2 if it's round), and the box to
+		// where it was last frame, relative to the origin now.
+		int count = 0;
+		float sphere[4] = {}, set = 0.0f; // round them all, to spare the rest of the screen the tests
+		for (const MotionObject& o : s_motionObjects)
+			if (o.now) {
+				set += 1.0f;
+				for (int k = 0; k < 3; ++k)
+					sphere[k] += o.model[12 + k];
+			}
+		for (int k = 0; k < 3; ++k)
+			sphere[k] /= std::max(set, 1.0f);
+		for (const MotionObject& o : s_motionObjects)
+			if (o.now) // the box's corners are within its origin's offset plus its half diagonal of the origin
+				sphere[3] = std::max(sphere[3], std::hypot(o.model[12] - sphere[0], o.model[13] - sphere[1], o.model[14] - sphere[2])
+					+ 0.5f * std::hypot(o.min[0] + o.max[0], o.min[1] + o.max[1], o.min[2] + o.max[2])
+					+ 0.5f * std::hypot(o.max[0] - o.min[0], o.max[1] - o.min[1], o.max[2] - o.min[2]));
+		std::copy(sphere, sphere + 4, s_motion[4]);
+		s_motion[4][0] -= s_origin[0];
+		s_motion[4][2] -= s_origin[2];
+		for (MotionObject& o : s_motionObjects) {
+			if (o.now) {
+				float box[16], model[16], before[16], now[16];
+				bx::mtxSRT(box, 0.5f * (o.max[0] - o.min[0]), 0.5f * (o.max[1] - o.min[1]), 0.5f * (o.max[2] - o.min[2]), 0.0f, 0.0f, 0.0f,
+					0.5f * (o.max[0] + o.min[0]), 0.5f * (o.max[1] + o.min[1]), 0.5f * (o.max[2] + o.min[2]));
+				fromOrigin(o.model, model);
+				fromOrigin(o.last ? o.before : o.model, before);
+				if (o.round) {
+					// A wheel's outline stands still while it turns: blurred only as far as the eye sees its face, where
+					// the turn stays inside the outline, not its tread edge on, where the blur would smear it up and down
+					// past its own shape. ponytail: the turn scaled linearly (along the chord, not the arc).
+					const float axis[3] = {model[0], model[1], model[2]}, to[3] = {model[12] - s_eye[0] + s_origin[0], model[13] - s_eye[1],
+						model[14] - s_eye[2] + s_origin[2]};
+					const float c = std::abs(axis[0] * to[0] + axis[1] * to[1] + axis[2] * to[2])
+						/ std::max(std::sqrt((axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]) * (to[0] * to[0] + to[1] * to[1] + to[2] * to[2])), 1e-6f);
+					const float face = std::clamp((c - 0.25f) / 0.5f, 0.0f, 1.0f);
+					for (int k = 0; k < 12; ++k) // the turn; its hub still goes where it went
+						before[k] = model[k] + face * (before[k] - model[k]);
+				}
+				bx::mtxMul(now, box, model);
+				bx::mtxInverse(s_motionMtx[2 + 2 * count], now);
+				s_motionMtx[2 + 2 * count][15] = o.round ? 2.0f : 1.0f;
+				bx::mtxMul(s_motionMtx[3 + 2 * count], box, before);
+				++count;
+			}
+			o.last = o.now;
+			o.now = false;
+			std::copy(o.model, o.model + 16, o.before);
+		}
+		s_motion[0][2] = float(count);
+		bgfx::setUniform(s_motionMtxUniform, s_motionMtx, 2 + 2 * kMotionObjects);
+		bgfx::setUniform(s_motionUniform, s_motion, 5);
+		bgfx::setTexture(1, s_depthSampler, s_hdrDepth);
+		pass(kVelocityView, s_velocityProgram);
+		bool first = true;
+		const auto output = [&](bgfx::ViewId view) {
+			bgfx::setViewFrameBuffer(view, first ? s_postFb : s_sceneFb);
+			const bgfx::TextureHandle out = first ? s_postTex : s_hdrColor;
+			first = false;
+			return out;
+		};
+		if (dof) {
+			const float circle = 0.5f * height * s_dofBlur;
+			// The gather reaches the largest circle there can be: three times the far one (a near one can be larger), within kMaxDof.
+			const float reach = std::min(0.5f * height * kMaxDof, std::max(3.0f * circle, 2.0f));
+			for (int mode = 0; mode < 3; ++mode) {
+				const float params[2][4] = {{float(mode), s_focus, circle, reach}, {1.0f / float(s_swapChain.width), 1.0f / height, 0.0f, 0.0f}};
+				bgfx::setUniform(s_dofUniform, params, 2);
+				bgfx::setTexture(0, s_hdrSampler, mode == 1 ? s_dofTex[0] : scene, mode == 1 ? UINT32_MAX : kBilinear);
+				bgfx::setTexture(1, s_dofSampler, mode == 2 ? s_dofTex[1] : s_velocityTex); // never the target
+				bgfx::setTexture(2, s_velocitySampler, s_velocityTex);
+				const bgfx::ViewId view = mode == 0 ? kDofDownView : mode == 1 ? kDofBlurView : kDofView;
+				const bgfx::TextureHandle out = mode == 2 ? output(view) : scene;
+				pass(view, s_dofProgram);
+				scene = out;
+			}
+		}
+		if (s_motionBlur) {
+			const float tile[2] = {1.0f / float(s_tileSize[0]), 1.0f / float(s_tileSize[1])};
+			const float modes[3][4] = {{0.0f, 0.0f, 1.0f / float(s_swapChain.width), 1.0f / height}, {1.0f, 0.0f, 0.0f, 0.0f},
+				{2.0f, float(s_motionFrame++ % 64), tile[0], tile[1]}};
+			for (int mode = 0; mode < 3; ++mode) {
+				bgfx::setUniform(s_motionBlurUniform, modes[mode]);
+				bgfx::setTexture(0, s_hdrSampler, mode == 0 ? s_velocityTex : mode == 1 ? s_tileTex[0] : scene, mode == 2 ? kBilinear : UINT32_MAX);
+				bgfx::setTexture(1, s_velocitySampler, s_velocityTex);
+				bgfx::setTexture(2, s_tilesSampler, mode == 2 ? s_tileTex[1] : s_velocityTex);
+				const bgfx::ViewId view = mode == 0 ? kTileView : mode == 1 ? kNeighbourView : kMotionView;
+				const bgfx::TextureHandle out = mode == 2 ? output(view) : scene;
+				pass(view, s_motionProgram);
+				scene = out;
+			}
+		}
+	} else
+		for (MotionObject& o : s_motionObjects) {
+			o.last = o.now;
+			o.now = false;
+			std::copy(o.model, o.model + 16, o.before);
+		}
+	// The lens flare's meter: the scene over the sun's disc.
+	if (s_flareParams[0][3] > 0.0f) {
+		bgfx::setUniform(s_flareUniform, s_flareParams, 3);
+		bgfx::setTexture(0, s_hdrSampler, scene, kBilinear);
+		pass(kFlareView, s_flareProgram);
+	}
 	// Bloom: down the levels from the scene, then each level's blur added up into the one above.
 	for (int i = 0; i < s_bloom; ++i) {
 		const bool first = i == 0;
@@ -1328,6 +1637,8 @@ void renderEndFrame()
 	bgfx::setUniform(s_tonemapUniform, tonemap);
 	bgfx::setTexture(0, s_hdrSampler, scene);
 	bgfx::setTexture(1, s_bloomSampler, s_bloom ? s_bloomTex[0] : scene);
+	bgfx::setTexture(2, s_flareSampler, s_flareTex);
+	bgfx::setUniform(s_flareUniform, s_flareParams, 3);
 	bgfx::setVertexBuffer(0, s_fullscreen.vb);
 	bgfx::setIndexBuffer(s_fullscreen.ib);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
@@ -1686,6 +1997,7 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	// z: fs_tex's cut-out fade, none without MSAA (alpha to coverage can't fade one sample)
 	const float pbrFade[4] = {pbr[0], pbr[1], s_msaa > 0 && s_msaa != kTaa ? 0.15f : 0.0f, pbr[3]};
 	bgfx::setUniform(s_pbr, pbrFade);
+	bgfx::setUniform(s_wetUniform, s_wet, 2);
 	// No culling: the glTF materials are two-sided.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
@@ -1756,7 +2068,17 @@ void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Ins
 	bgfx::submit(0, s_impostorProgram);
 }
 
-void renderBillboards(const Billboard* billboards, int count)
+void renderSetWet(const float up[3], const float line[3], float amount)
+{
+	std::fill(std::begin(s_wet), std::end(s_wet), 0.0f);
+	if (!up)
+		return;
+	std::copy(up, up + 3, s_wet);
+	s_wet[3] = up[0] * (line[0] - s_origin[0]) + up[1] * line[1] + up[2] * (line[2] - s_origin[2]);
+	s_wet[4] = amount;
+}
+
+void renderBillboards(const Billboard* billboards, int count, BillboardShape shape)
 {
 	struct BillboardVertex
 	{
@@ -1771,7 +2093,12 @@ void renderBillboards(const Billboard* billboards, int count)
 	bgfx::allocTransientVertexBuffer(&tvb, uint32_t(count) * 4, s_billboardLayout);
 	bgfx::allocTransientIndexBuffer(&tib, uint32_t(count) * 6, true);
 	// The camera's right and up axes are the first two rows of the view matrix.
-	const float right[3] = {s_view[0], s_view[4], s_view[8]}, up[3] = {s_view[1], s_view[5], s_view[9]};
+	float right[3] = {s_view[0], s_view[4], s_view[8]}, up[3] = {s_view[1], s_view[5], s_view[9]};
+	if (shape == kFoam) {
+		const float east[3] = {1, 0, 0}, south[3] = {0, 0, 1};
+		std::copy(east, east + 3, right);
+		std::copy(south, south + 3, up);
+	}
 	auto* verts = reinterpret_cast<BillboardVertex*>(tvb.data);
 	auto* indices = reinterpret_cast<uint32_t*>(tib.data);
 	for (int i = 0; i < count; ++i) {
@@ -1791,6 +2118,8 @@ void renderBillboards(const Billboard* billboards, int count)
 	bgfx::setIndexBuffer(&tib);
 	// Blended over the scene, depth-tested but not written, so puffs overlap softly.
 	bindLighting();
+	const float look[4] = {float(shape), 0.0f, 0.0f, 0.0f}; // fs_dust's
+	bgfx::setUniform(s_material, look);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
 	bgfx::submit(0, s_billboardProgram);
 }

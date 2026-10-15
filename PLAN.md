@@ -726,15 +726,28 @@ or roads yet (stage 7).
 - Headline (1080p, spawn): Medium 60 fps, GPU 7.5 ms; High 30 fps capped, GPU 12.8 ms; wading 8.5 / 14 ms.
 
 Gaps:
-- Seabed is made up (no bathymetry; False Bay is really 30-80 m); inland zero-height pans become little
-  seas; vleis at sea level near the coast are sand.
+- Seabed is made up (no bathymetry; False Bay is really 30-80 m). ~~Inland zero-height pans become little
+  seas~~ (lifted out at load, 2026-10-15: Inland water); vleis at sea level near the coast are sand unless OSM maps them.
 - Map edge (2026-10-13): a ring of 8 km terrain nodes two deep past the land sides, from the DEM clamped
   at the edge (so the edge heights stretch outward, in the fog), no LOD or physics; the edge wall is
   still invisible. Sea sides unchanged (opaque sea past the edge).
 - Water: reversed float depth on the scene view (2026-10-13), so distant low shores no longer fight the
-  sea. No shadows or refraction on it, no waves on the physics, no splash, no camera under water (it's
+  sea. No shadows or refraction on it, no waves on the physics, no camera under water (it's
   kept above). Alpha to coverage dithers (2x on Medium), opaque without MSAA (a pixel screen door on Low
   was tried: polka dots over all the water at 720p, dropped; the water shader doesn't know the depth).
+- Water effects ✅ (2026-10-15, dust.cpp's particles): spray off each tyre in the water by its tread speed and
+  depth (drops arcing and falling back in, a share as mist), a plume as a wheel hits the water over 2.5 m/s, the
+  bumper's bow spray, foam lying flat on the surface (broken rings, fs_dust) round where it cuts the water,
+  left behind as the wake's V; the body and tyres darker and glossier below the highest water line for 90 s
+  (fs_tex `u_wet`, one line in the truck's frame), drips off the body for 4 s out of the water; a gurgling
+  wash and an entry slap in the synth. The level comes from `waterLevelAt` (world.h), the effects' one call:
+  the sea today, inland water's own level when it has one. Spray up to 120/s a wheel (small, cheap to fill).
+  Medium 1080p, the Defender into False Bay off Strandfontein at 25 km/h: 57-60 fps, GPU 11.3-12.7 ms (13-14
+  on the beach before it), peak 720 particles; ploughing along the shallows at 7 km/h 58-60 fps, GPU 10.6-11.2.
+  Gaps: no wet sand trail or wet tyre prints; spray lit like the dust (no glints); drips only tiny specks at
+  10 m; the wet line darkens white paint only a little (it gets glossier instead); the wake's foam is a
+  plane at the water level (fine on the flat sea, a wave model would need it on the waves); the truck's
+  waterline isn't cut into the water (no displacement or ripples on the sea surface itself).
 - Wading: no flooding of the cab over time, no current or floating away (the LC79 holds the bottom at
   1.75 m), one displacement share for every body box. Intake heights unverified.
 - Texture coordinates are float map position: ~1 mm steps 30 km out (fine for 1-2 m repeats).
@@ -839,7 +852,7 @@ Gaps:
   1.5 km, where its 32 m texels go blocky). Tank and shed kinds are guesses by size.
 - No poplars (no model: the trees are the syringa tinted), no lucerne or vine model of their own (grass and
   shrubs), Orchards' and vineyards' rows run along each field's long axis (its minimum bounding rectangle, rasterised as worldRowAngle beside the landuse grid, +16 MB); fruit and olive trees thin at distance like the bush.
-- Farm dams and reservoirs aren't water (no inland water yet); the furrows are only wet ground.
+- ~~Farm dams and reservoirs aren't water~~ (Inland water, 2026-10-15); the furrows are only wet ground.
 - The pass on the 32 m DEM: the ledges are steep batters, not walls (no wall geometry, no parapets); Die Hel's
   descent (the Elands Pass's hairpins) not checked closely.
 - The play area's wall is invisible, no fence; ui.cpp fades in "Turn back: edge of the map" over its last 150 m.
@@ -848,6 +861,53 @@ Gaps:
 - Karoo colours are by eye on one GPU. The mountains' orange in low sun was mostly the soil tint on their earth
   (the 32 m DEM leaves few true rock faces): soil 245/212/182 -> 226/208/194 and rock 108/82/66 -> 104/93/84, a
   weathered grey-ochre at noon, still warm at 17:30. No reddish strata of their own (the bands only shade).
+
+## Inland water (2026-10-15)
+
+Lakes, dams, vleis and rivers from OSM, each at its own level, drawn with the sea's water shader; wading and flooding
+in them as in the sea.
+- **Import:** `python3 -I tools/import_water.py <map>` reads `.cache/osm/<map>_inland_water.json` (Overpass `out geom`
+  of natural=water, landuse=reservoir, waterways) -> `assets/maps/<map>/water.json` (committed, 250 / 760 KB): lakes as
+  rings (multipolygons joined, islands by even-odd, 600 m2 up; not wastewater, basins, harbours, river areas, canals,
+  wetlands, pools), waterway=river lines with a width (OSM's, else 8 m flowing, 12 m dry) and dry = intermittent or
+  seasonal. Swartberg 311 lakes, 94 rivers (48 dry), 940 km; cape 2180 lakes, 159 rivers (12 dry), 373 km. Streams and
+  canals left out (the cape's 1900 streams; the leiwater furrows stay landuse.json's wet ground).
+- **Levels (world.cpp loadWater):** a lake's is the low tenth of the DEM every 4 m round its shore (none on the maps
+  climbs 10 m round half its shore: those would be skipped); a river's is the lowest ground so far down its course (every
+  8 m, carried on from a river ending at its start), the water 0.5 m under it, a dry bed 0.8 m.
+- **Ground (worldHeight):** by the signed distance to the shore: under the bank's line (1:1 above the water, 1:6.7 under
+  a lake, 1:2.5 under a river) to a floor (lakes 0.025 x sqrt(area), 1.5-10 m; rivers 10 % of the width, 0.6-2 m; dry
+  beds flat), the cut fading out where the ground stands 6-12 m over a lake, 12-24 m over a river (the 32 m DEM's gorges
+  get a slot; a line up a valley side stays hidden); outside, a lip 0.3 m over the water to 2 m, then 1:2 down (dam
+  walls, sand spits). Not under a road (fords, causeways), at every LOD. Lakes' distances on a 4 m lattice in per-leaf
+  tiles (int16 cm + lake id; a tile deep in one lake a single value): cape 6.8 M nodes (27 MB), Swartberg 1.1 M; rivers'
+  segments indexed per leaf. Load: cape 160-200 ms, Swartberg 35-40 ms. Surface: a lake's bed mud, a river's sand.
+- **Water:** `waterLevelAt(x, z)` (world.h, main's one call for it): a lake's or flowing river's level, else the sea's,
+  else -FLT_MAX. Wading, flooding (sim.cpp), spray and dust (dust.cpp), scenery and the chase camera use it.
+- **Drawn:** terrain.cpp builds the quads (worldWaterQuads) into per-km meshes at init, drawn after the sea to 30 km
+  with the water program (render.cpp renderWater; fs_water untouched: v_worldPos.y is the surface). Lakes: deep tiles
+  one quad, whole cells merged along rows, edge cells with their outside corners sunk 2 m, so the shore is where the
+  ground meets the water (the mesh edge hung stair-stepped over Sandvlei's spits before). Flowing rivers: a ribbon 2 m
+  past each bank, mitred. The map image and minimap: blue by depth like the sea.
+- **Inland pans:** samples under the sea level the open sea doesn't reach from the map's edge (4-connected) are lifted
+  to 0.5 m over it at load (the cape's 2345: import_dem.py had made GLO-30's ~0 m flats seabed).
+- Tests: Oukloof Dam 6 m deep and flat, 8 cm under its shore's ground; the Defender floods driving into it at 0.88 m;
+  28 dry river beds sand and not water; Zeekoevlei 4 m above the sea, not the sea. Moved: the cape's map image +9600
+  sea-blue pixels (lakes) and -560 dirt; the N2 drives' worst vertical 0.381 -> 0.372, 1.125 -> 1.135 m/s2 (a canal by
+  the N2 near x -6 km is carved inside the drive's 64 m physics tiles: Jolt's heightfield quantises a tile by its
+  range); the R407 plan 1.164 -> 1.177 (its 8 m height samples see two town dams' banks beside the road); the ice-wheel
+  and elk lines in the third decimal / a cone are codegen (the same with the old early return in wade()).
+- Numbers (Medium 1080p, interleaved runs): Oukloof 60 fps GPU 11.0 vs 10.9 ms; Zeekoevlei filling the view 60 fps,
+  GPU 15.0 vs 13.0 ms (the alpha-to-coverage water); no new hitches (spikes 3-4 in both). Load +0.1 s on each map.
+
+Gaps:
+- No depth tint of a lake's bed (fs_terrain's is the sea's level only): the bed is mud under the water's 60-100 %
+  cover. No flow, current or waves of their own on rivers; levels are guesses from a 32 m DEM (a dam's real level
+  varies; intermittent dams are drawn full).
+- Rivers in gorges are slots with 1:1 walls; where OSM's line runs up a valley side of the DEM the river is hidden
+  (puddles where it's partly cut). Confluences meet at whichever is nearer, a small step in the water between them.
+- ponytail: all water meshes resident, one detail at every range; LakeNode's 16-bit ids (65534 lakes a map).
+- Streams, canals and furrows aren't water; bridges over rivers now have water under them where the river is mapped.
 
 ## Overlanding (direction, 2026-10-13)
 
@@ -1183,7 +1243,7 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      wasn't kept clear of a lifted one's batter: junction geometry, below); the deck is straight between its ends and its crests (no camber, no curve in a long viaduct's
      profile beyond the vertical curves); piers are walls, no bearings, abutments only where the ground falls away;
      a road crossing a railway (not imported) gets no clearance; the deck's concrete is plain colour; bridges over
-     water have no water drawn under them inland (rivers aren't drawn yet); the colliders and meshes are built for
+     water have water under them inland only where OSM maps the river (Inland water); the colliders and meshes are built for
      every bridge at load (streaming if a map has thousands).
    *Junction geometry* (`world.cpp` buildJunctions, roadHeight, roadSample; done 2026-10-15): the road geometry's rough
    edges at junctions and beside lifted roads.
@@ -1394,6 +1454,28 @@ constant, uniform exponential fog. In order of payoff:
    screen while the world moves under it) relies on the clip: no trail seen at 40 km/h, but its rolling
    wheels soften; same for swaying grass. Upscaling (MetalFX/FSR) still open, TAA's jitter and history
    are its base. The flat cloud layer's quarter-res stair-steps are untouched (not scene geometry).
+   **Lens flare, depth of field, motion blur** done 2026-10-15 (settings "Motion blur", "Depth of field", "Lens
+   flare"; presets: Low none, Medium flare + motion blur, High all three; the title has both blurs whatever the
+   settings). After TAA's resolve, before the bloom: fs_velocity (each pixel's blur from its depth, the last frame's
+   unjittered view-projection and a 180 degree shutter, half length clamped to 1.5 % of the screen's height; the
+   truck's body box and its four wheel cylinders (renderMotionObject) go back through their own last transforms, so
+   the chased truck stays sharp and the wheels blur round, as far as the eye sees their face: edge on, a turning
+   tread smeared the tyre past its outline), then depth of field, then motion blur (fs_motion: McGuire 2012's
+   reconstruction over 16 px tiles' neighbourhood maximum, 14 taps along it and the pixel's own blur, Jimenez 2014).
+   Depth of field (fs_dof): a thin lens's circle, blur x |1 - focus / distance| (renderSetFocus), at half size,
+   Gustafsson's golden-angle gather (a sharp thing keeps its edge in front of a blurred background), laid over the
+   full-size scene. The title's director focuses on the car with a blur per shot (long lens 0.6 % of the height at
+   infinity, roadside and wheel 0.5, drone and chase 0.2, wide none; 1.2 % on the long lens read as a tilt-shift
+   toy); the game focuses on the truck at 0.15 % (High). Both need the scene's depth, so not under MSAA (as the AO).
+   Lens flare: fs_flare meters the scene over the sun's disc (the moon's at night, at 0.3) into one texel, so a hill,
+   the truck, a cloud or the screen's edge dims it as it dims the disc, in every AA mode, no read back; fs_tonemap adds
+   six tinted ghosts on the line through the centre, a faint ring and a six-point star, in the sun's light before the
+   exposure. GPU, Medium 1080p (two interleaved rounds, the median of 12 s): cape spawn (parked) off 13.9 ms, flare
+   within the noise, motion blur +0.8 (~0.55 of it the velocity pass), depth of field +1.3 (High only); N2 at 110 km/h motion blur
+   +1.2; title (Medium, seed 3) 9.1 -> 10.4 with both (motion blur ~1.2, depth of field ~0.2 in its wide shot). Gaps:
+   no blurs under MSAA; nothing else moves on its own (the camera's blur only); the truck's shadow on the road
+   smears with the ground at speed (it moves with the truck); no bokeh shapes or highlights' brightening; the long
+   lens shows the road's LOD-wavy edges at 250 m (there without the effects too).
    The sunset is a softer orange than the old clipped yellow-white
    band; the Cape's haze 5 reads paler now that the sky shows at its real brightness. ~~Far shrub LODs
    (ShrubFar / impostors 30-150 m) read near-black since graphics 1-2 (the sky-lit ambient)~~ (fixed

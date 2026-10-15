@@ -1976,7 +1976,7 @@ int main()
 		float deepest = 0.0f, dx = 0.0f, dz = 0.0f, lo = FLT_MAX, hi = -FLT_MAX;
 		for (float z = 5501.0f; z <= 6176.0f; z += 20.0f) // its OSM outline's box
 			for (float x = -17396.0f; x <= -15762.0f; x += 20.0f)
-				if (const float w = worldWaterLevel(x, z); w > worldHeight(x, z)) {
+				if (const float w = waterLevelAt(x, z); w > worldHeight(x, z)) {
 					lo = std::min(lo, w), hi = std::max(hi, w);
 					if (w - worldHeight(x, z) > deepest)
 						deepest = w - worldHeight(x, z), dx = x, dz = z;
@@ -1991,12 +1991,12 @@ int main()
 			if (river.items.size() >= 8 && std::abs(river[4].num()) < 30000.0f && std::abs(river[5].num()) < 30000.0f) {
 				const float x = 0.5f * (river[4].num() + river[6].num()), z = 0.5f * (river[5].num() + river[7].num());
 				if (river[1].num() != 0.0f)
-					dry += worldWaterLevel(x, z) < worldHeight(x, z) && worldSurface(x, z) == kSand ? 1 : -1000;
+					dry += waterLevelAt(x, z) < worldHeight(x, z) && worldSurface(x, z) == kSand ? 1 : -1000;
 			}
 		check(dry > 10, "water: dry rivers' beds sand, not water (rivers)", float(dry));
 		// From the shore east of its deepest point, crawl in towards it in low range.
 		float sx = dx;
-		while (sx < dx + 2000.0f && worldWaterLevel(sx, dz) > worldHeight(sx, dz) - 0.5f)
+		while (sx < dx + 2000.0f && waterLevelAt(sx, dz) > worldHeight(sx, dz) - 0.5f)
 			sx += 2.0f;
 		check(worldHeight(sx + 10.0f, dz) - lo > 0.0f && worldHeight(sx + 10.0f, dz) - lo < 3.0f, "  ...level with the ground on its shore (m under it)",
 			worldHeight(sx + 10.0f, dz) - lo);
@@ -2020,7 +2020,7 @@ int main()
 		simShutdown();
 	}
 	if (worldLoad("cape", OFFROAD_MAP_DIR)) {
-		const float w = worldWaterLevel(12772.0f, 954.0f);
+		const float w = waterLevelAt(12772.0f, 954.0f);
 		check(w > worldMap().seaLevel + 0.5f && w > worldHeight(12772.0f, 954.0f) + 1.0f, "water: Zeekoevlei a lake above the sea (m up)", w - worldMap().seaLevel);
 	}
 	if (worldLoad("sani", OFFROAD_MAP_DIR)) {

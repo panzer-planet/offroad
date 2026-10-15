@@ -2091,7 +2091,7 @@ static float waterCarve(const WaterSample& w, float h)
 	return h;
 }
 
-float worldWaterLevel(float x, float z)
+float waterLevelAt(float x, float z)
 {
 	const float sea = s_map.sea ? s_map.seaLevel : -FLT_MAX;
 	const WaterSample w = waterSample(x, z);
