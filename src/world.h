@@ -104,6 +104,9 @@ struct Building
 bool worldLoad(const char* name, const char* mapDir);
 void worldUnload(); // also stops the worker pool
 const MapInfo& worldMap();
+// The water's surface at (x, z) (worldHeight's scale), or -FLT_MAX where there's none: the effects' one
+// call for it (dust.cpp), so lakes and rivers with their own level only need it here.
+float waterLevelAt(float x, float z);
 const std::vector<Place>& worldPlaces(); // empty without places.json
 const Roads& worldRoads();               // empty without roads.json
 const std::vector<Building>& worldBuildings(); // empty without buildings.json

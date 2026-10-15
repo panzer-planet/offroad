@@ -1230,6 +1230,7 @@ int main(int argc, char** argv)
 			// For the motion blur, the wheels (turning) and the body move with the truck, not with the world.
 			const float tyre[3] = {0.5f * simParams().wheelWidth + 0.03f, simParams().wheelRadius + 0.03f, simParams().wheelRadius + 0.03f};
 			const float tyreMin[3] = {-tyre[0], -tyre[1], -tyre[2]};
+			dustWetTruck();
 			for (int i = 0; i < kNumWheels; ++i) {
 				float wheelMtx[16];
 				simWheelTransform(i, wheelMtx);
@@ -1264,6 +1265,7 @@ int main(int argc, char** argv)
 				}
 				renderMotionObject(kNumWheels, bodyMtx, lo, hi, false);
 			}
+			renderSetWet(nullptr, nullptr, 0.0f);
 
 			{
 				// Sound follows the sim: engine rpm and pedal, speed, and how much the tyres are scrubbing.

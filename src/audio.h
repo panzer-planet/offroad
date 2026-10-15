@@ -51,6 +51,9 @@ void audioShutdown();
 void audioUpdate(float rpm, float throttle, float firing, float speed, float scrub, float gravel);
 // Hands the audio thread a copy (no locks: an atomic pointer swap). Call on every vehicle load.
 void audioSetEngine(const EngineSound& sound);
+// Once a frame: rush, m/s of tread through the water x how deep (0..1 a wheel), summed over the wheels;
+// splash, a wheel hitting the water this frame (~ m/s, 0 none).
+void audioSetWater(float rush, float splash);
 void audioSetMuted(bool muted);
 // The overall gain, 1 in the game: the title's cinematic turns it down with the camera's distance.
 void audioSetLevel(float level);

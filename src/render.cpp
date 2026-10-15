@@ -431,7 +431,8 @@ static bgfx::ProgramHandle s_billboardProgram;
 static float s_view[16]; // this frame's camera, for facing billboards at it
 static bgfx::ProgramHandle s_skyProgram;
 static Mesh s_skyDome;
-static bgfx::UniformHandle s_metalRough, s_pbr;
+static bgfx::UniformHandle s_metalRough, s_pbr, s_wetUniform;
+static float s_wet[8]; // fs_tex's u_wet: the up axis and the water line along it (origin-relative), the wetness
 static bgfx::VertexLayout s_terrainLayout;
 static bgfx::ProgramHandle s_terrainProgram;
 static bgfx::UniformHandle s_groundSamplers[kGroundTextures];
@@ -870,6 +871,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	for (int i = 0; i < kGroundTextures; ++i)
 		s_groundSamplers[i] = bgfx::createUniform(kGroundSamplerNames[i], bgfx::UniformType::Sampler);
 	s_pbr = bgfx::createUniform("u_pbr", bgfx::UniformType::Vec4);
+	s_wetUniform = bgfx::createUniform("u_wet", bgfx::UniformType::Vec4, 2);
 	s_foliageProgram = bgfx::createProgram(
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_foliage"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_foliage"),
@@ -982,6 +984,7 @@ void renderShutdown()
 	meshDestroy(s_waterGrid);
 	meshDestroy(s_card);
 	bgfx::destroy(s_pbr);
+	bgfx::destroy(s_wetUniform);
 	bgfx::destroy(s_metalRough);
 	meshDestroy(s_skyDome);
 	meshDestroy(s_fullscreen);
@@ -1994,6 +1997,7 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	// z: fs_tex's cut-out fade, none without MSAA (alpha to coverage can't fade one sample)
 	const float pbrFade[4] = {pbr[0], pbr[1], s_msaa > 0 && s_msaa != kTaa ? 0.15f : 0.0f, pbr[3]};
 	bgfx::setUniform(s_pbr, pbrFade);
+	bgfx::setUniform(s_wetUniform, s_wet, 2);
 	// No culling: the glTF materials are two-sided.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
@@ -2064,7 +2068,17 @@ void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Ins
 	bgfx::submit(0, s_impostorProgram);
 }
 
-void renderBillboards(const Billboard* billboards, int count)
+void renderSetWet(const float up[3], const float line[3], float amount)
+{
+	std::fill(std::begin(s_wet), std::end(s_wet), 0.0f);
+	if (!up)
+		return;
+	std::copy(up, up + 3, s_wet);
+	s_wet[3] = up[0] * (line[0] - s_origin[0]) + up[1] * line[1] + up[2] * (line[2] - s_origin[2]);
+	s_wet[4] = amount;
+}
+
+void renderBillboards(const Billboard* billboards, int count, BillboardShape shape)
 {
 	struct BillboardVertex
 	{
@@ -2079,7 +2093,12 @@ void renderBillboards(const Billboard* billboards, int count)
 	bgfx::allocTransientVertexBuffer(&tvb, uint32_t(count) * 4, s_billboardLayout);
 	bgfx::allocTransientIndexBuffer(&tib, uint32_t(count) * 6, true);
 	// The camera's right and up axes are the first two rows of the view matrix.
-	const float right[3] = {s_view[0], s_view[4], s_view[8]}, up[3] = {s_view[1], s_view[5], s_view[9]};
+	float right[3] = {s_view[0], s_view[4], s_view[8]}, up[3] = {s_view[1], s_view[5], s_view[9]};
+	if (shape == kFoam) {
+		const float east[3] = {1, 0, 0}, south[3] = {0, 0, 1};
+		std::copy(east, east + 3, right);
+		std::copy(south, south + 3, up);
+	}
 	auto* verts = reinterpret_cast<BillboardVertex*>(tvb.data);
 	auto* indices = reinterpret_cast<uint32_t*>(tib.data);
 	for (int i = 0; i < count; ++i) {
@@ -2099,6 +2118,8 @@ void renderBillboards(const Billboard* billboards, int count)
 	bgfx::setIndexBuffer(&tib);
 	// Blended over the scene, depth-tested but not written, so puffs overlap softly.
 	bindLighting();
+	const float look[4] = {float(shape), 0.0f, 0.0f, 0.0f}; // fs_dust's
+	bgfx::setUniform(s_material, look);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
 	bgfx::submit(0, s_billboardProgram);
 }
