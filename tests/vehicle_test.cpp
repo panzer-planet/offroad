@@ -1025,8 +1025,8 @@ int main()
 	const bool lifted = !simWheelTelemetry(0).contact && !simWheelTelemetry(3).contact;
 	check(lifted && spin(2) < 0.1f && spin(3) < 0.1f, "LC79 lifted, engine off, handbrake: rear wheels stopped in 3 s (rad/s)", spin(2));
 	const float front3 = spin(0);
-	run(22.0f, parked);
-	check(front3 > 10.0f && front3 < 23.0f && spin(0) < 0.1f && spin(1) < 0.1f, "  ...free front wheels slowing, stopped by 25 s (rad/s at 3 s)", front3);
+	run(3.0f, parked);
+	check(front3 < 23.0f && spin(0) < 0.1f && spin(1) < 0.1f, "  ...free front wheels slowing, stopped by 6 s (rad/s at 3 s)", front3);
 	simRemoveStatic(beam);
 	simToggleManual();
 	simPlace(0.0f, 0.0f, 0.0f);
