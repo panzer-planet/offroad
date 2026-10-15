@@ -25,6 +25,7 @@ struct TitleView
 	float fov;   // vertical, degrees
 	float black; // 0..1
 	float level; // the sound's gain
+	float focus, blur; // the depth of field (render.h renderSetFocus): on the car, the blur by the lens
 	bool next;
 };
 TitleView titleFrame(float dt);

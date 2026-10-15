@@ -1394,6 +1394,28 @@ constant, uniform exponential fog. In order of payoff:
    screen while the world moves under it) relies on the clip: no trail seen at 40 km/h, but its rolling
    wheels soften; same for swaying grass. Upscaling (MetalFX/FSR) still open, TAA's jitter and history
    are its base. The flat cloud layer's quarter-res stair-steps are untouched (not scene geometry).
+   **Lens flare, depth of field, motion blur** done 2026-10-15 (settings "Motion blur", "Depth of field", "Lens
+   flare"; presets: Low none, Medium flare + motion blur, High all three; the title has both blurs whatever the
+   settings). After TAA's resolve, before the bloom: fs_velocity (each pixel's blur from its depth, the last frame's
+   unjittered view-projection and a 180 degree shutter, half length clamped to 1.5 % of the screen's height; the
+   truck's body box and its four wheel cylinders (renderMotionObject) go back through their own last transforms, so
+   the chased truck stays sharp and the wheels blur round, as far as the eye sees their face: edge on, a turning
+   tread smeared the tyre past its outline), then depth of field, then motion blur (fs_motion: McGuire 2012's
+   reconstruction over 16 px tiles' neighbourhood maximum, 14 taps along it and the pixel's own blur, Jimenez 2014).
+   Depth of field (fs_dof): a thin lens's circle, blur x |1 - focus / distance| (renderSetFocus), at half size,
+   Gustafsson's golden-angle gather (a sharp thing keeps its edge in front of a blurred background), laid over the
+   full-size scene. The title's director focuses on the car with a blur per shot (long lens 0.6 % of the height at
+   infinity, roadside and wheel 0.5, drone and chase 0.2, wide none; 1.2 % on the long lens read as a tilt-shift
+   toy); the game focuses on the truck at 0.15 % (High). Both need the scene's depth, so not under MSAA (as the AO).
+   Lens flare: fs_flare meters the scene over the sun's disc (the moon's at night, at 0.3) into one texel, so a hill,
+   the truck, a cloud or the screen's edge dims it as it dims the disc, in every AA mode, no read back; fs_tonemap adds
+   six tinted ghosts on the line through the centre, a faint ring and a six-point star, in the sun's light before the
+   exposure. GPU, Medium 1080p (two interleaved rounds, the median of 12 s): cape spawn (parked) off 13.9 ms, flare
+   within the noise, motion blur +0.8 (~0.55 of it the velocity pass), depth of field +1.3 (High only); N2 at 110 km/h motion blur
+   +1.2; title (Medium, seed 3) 9.1 -> 10.4 with both (motion blur ~1.2, depth of field ~0.2 in its wide shot). Gaps:
+   no blurs under MSAA; nothing else moves on its own (the camera's blur only); the truck's shadow on the road
+   smears with the ground at speed (it moves with the truck); no bokeh shapes or highlights' brightening; the long
+   lens shows the road's LOD-wavy edges at 250 m (there without the effects too).
    The sunset is a softer orange than the old clipped yellow-white
    band; the Cape's haze 5 reads paler now that the sky shows at its real brightness. ~~Far shrub LODs
    (ShrubFar / impostors 30-150 m) read near-black since graphics 1-2 (the sky-lit ambient)~~ (fixed

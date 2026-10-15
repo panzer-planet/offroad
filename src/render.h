@@ -31,6 +31,17 @@ void renderResize(int width, int height);
 // into the sky over its last quarter; bloom: the glow round bright light; clouds 0 none, 1 a flat layer,
 // 2 volumetric; ao: ambient occlusion, under TAA or without anti-aliasing only (it needs the scene's depth).
 void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds, bool ao);
+// The camera's effects (PLAN.md graphics 4), set each frame (the title has the blurs whatever the settings): motion
+// blur (a 180 degree shutter), depth of field (renderSetFocus) and the sun's lens flare. The blurs need the scene's
+// depth, so they're off under MSAA; the flare works in every mode.
+void renderSetPost(bool motionBlur, bool depthOfField, bool lensFlare);
+// The depth of field: the distance in focus (m from the eye) and the blur, a thin lens's circle of confusion at
+// infinity as a share of the screen's height (blur x |1 - focus / distance| at any distance); 0 none.
+void renderSetFocus(float distance, float blur);
+// Things moving on their own, for the motion blur: slot 0-4 is at model (map coordinates) this frame, its box
+// min..max in its own frame, round about its x axis (a wheel) or not. Set each frame it's drawn; the first match
+// counts, so the wheels before the body. The rest of the scene stands still.
+void renderMotionObject(int slot, const float model[16], const float min[3], const float max[3], bool round);
 // Everything the lit shaders know about the light, set once a frame (before renderBeginFrame) and
 // read by every lit shader through u_light (lighting.sh). The sky model (sky.h skyLighting) fills it
 // from the sun, the moon and the atmosphere. Nothing else may hard-code a light colour. The "sun" is the
