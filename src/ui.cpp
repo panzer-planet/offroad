@@ -1237,6 +1237,12 @@ static void mapOverlay(bool paused)
 		if (k < 0.08f)
 			return;
 		static std::vector<ImVec2> ring;
+		// The dots: one a 2 px cell at most (zoomed out a city is hundreds of thousands, which overflowed the UI's
+		// vertex memory and dropped the map and the dashboard for the frame).
+		static std::vector<uint8_t> dotted;
+		const ImVec2 screen = ImGui::GetIO().DisplaySize;
+		const int cols = int(screen.x) / 2 + 1, rows = int(screen.y) / 2 + 1;
+		dotted.assign(size_t(cols) * size_t(rows), 0);
 		const std::vector<Building>& all = worldBuildings();
 		float tallest; // the most any spans in z
 		const std::vector<uint32_t>& byZ = worldBuildingsByZ(&tallest);
@@ -1248,6 +1254,9 @@ static void mapOverlay(bool paused)
 				continue;
 			if ((b.maxX - b.minX + b.maxZ - b.minZ) * k < 4.0f) {
 				const ImVec2 c = toScreen(ImVec2(0.5f * (b.minX + b.maxX), 0.5f * (b.minZ + b.maxZ)));
+				const int col = int(c.x) / 2, row = int(c.y) / 2;
+				if (col < 0 || row < 0 || col >= cols || row >= rows || std::exchange(dotted[size_t(row) * size_t(cols) + size_t(col)], 1))
+					continue;
 				dl->AddRectFilled(ImVec2(c.x - 0.7f, c.y - 0.7f), ImVec2(c.x + 0.7f, c.y + 0.7f), fill);
 				continue;
 			}

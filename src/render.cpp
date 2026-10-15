@@ -1953,7 +1953,7 @@ void renderImgui(ImDrawData* data)
 		const uint32_t numVerts = uint32_t(list->VtxBuffer.size()), numIndices = uint32_t(list->IdxBuffer.size());
 		if (numVerts != bgfx::getAvailTransientVertexBuffer(numVerts, s_imguiLayout)
 			|| numIndices != bgfx::getAvailTransientIndexBuffer(numIndices))
-			break; // out of transient memory; drop the rest of the UI this frame
+			continue; // out of transient memory: drop this list this frame, not the rest (a map flooding it took the dashboard)
 		bgfx::TransientVertexBuffer tvb;
 		bgfx::TransientIndexBuffer tib;
 		bgfx::allocTransientVertexBuffer(&tvb, numVerts, s_imguiLayout);
@@ -1977,7 +1977,9 @@ void renderImgui(ImDrawData* data)
 			bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_MSAA
 				| BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA));
 			bgfx::setTexture(0, s_imguiTexture, bgfx::TextureHandle{uint16_t(cmd.GetTexID())});
-			bgfx::setVertexBuffer(0, &tvb, cmd.VtxOffset, numVerts);
+			// From the command's offset to the list's end (past 65535 vertices a list is drawn in parts: the whole count
+			// from an offset ran off the buffer, and everything after the map, the dashboard too, wasn't drawn).
+			bgfx::setVertexBuffer(0, &tvb, cmd.VtxOffset, numVerts - cmd.VtxOffset);
 			bgfx::setIndexBuffer(&tib, cmd.IdxOffset, cmd.ElemCount);
 			bgfx::submit(kImguiView, s_imguiProgram);
 		}
