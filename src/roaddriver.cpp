@@ -196,15 +196,37 @@ const char* roadDriverPlan(RoadDriver& d, float x, float z, float heading, float
 		}
 		centre.push_back(pointAt(leg.t1));
 		// Every 2 m: a straight is simplified to its two ends, and the trim below would drop a whole one, the turn's
-		// curve then spanning hundreds of metres (through Prince Albert's houses).
+		// curve then spanning hundreds of metres (through Prince Albert's houses). Each vertex's corner is rounded,
+		// straying at most 1.5 m from it and taking at most half of either side: simplified to a metre, a gentle bend
+		// comes as long straights with small kinks, which the bend speeds (over 6 m) read as tight corners.
 		std::vector<std::pair<float, float>> dense{centre.front()};
-		for (size_t i = 1; i < centre.size(); ++i) {
-			const auto [ax, az] = centre[i - 1];
-			const auto [bx, bz] = centre[i];
-			const int steps = std::max(1, int(std::ceil(std::hypot(bx - ax, bz - az) / 2.0f)));
+		auto to = [&](float x, float z) {
+			const auto [ax, az] = dense.back();
+			const int steps = std::max(1, int(std::ceil(std::hypot(x - ax, z - az) / 2.0f)));
 			for (int j = 1; j <= steps; ++j)
-				dense.push_back({ax + (bx - ax) * float(j) / float(steps), az + (bz - az) * float(j) / float(steps)});
+				dense.push_back({ax + (x - ax) * float(j) / float(steps), az + (z - az) * float(j) / float(steps)});
+		};
+		for (size_t i = 1; i + 1 < centre.size(); ++i) {
+			const auto [px, pz] = centre[i - 1];
+			const auto [vx, vz] = centre[i];
+			const auto [nx, nz] = centre[i + 1];
+			const float l0 = std::hypot(vx - px, vz - pz), l1 = std::hypot(nx - vx, nz - vz);
+			const float half = l0 > 0.01f && l1 > 0.01f ? 0.5f * std::acos(std::clamp(((vx - px) * (nx - vx) + (vz - pz) * (nz - vz)) / (l0 * l1), -1.0f, 1.0f)) : 0.0f;
+			if (half < 1e-3f) {
+				to(vx, vz);
+				continue;
+			}
+			// A quadratic Bezier on the corner, c along either side: its apex is 0.5 c sin(half) inside the vertex.
+			const float c = std::min({0.5f * l0, 0.5f * l1, 3.0f / std::sin(half)});
+			const float ax = vx - c * (vx - px) / l0, az = vz - c * (vz - pz) / l0, bx = vx + c * (nx - vx) / l1, bz = vz + c * (nz - vz) / l1;
+			to(ax, az);
+			const int steps = std::max(2, int(std::ceil(c)));
+			for (int j = 1; j <= steps; ++j) {
+				const float u = float(j) / float(steps);
+				dense.push_back({(1 - u) * (1 - u) * ax + 2 * u * (1 - u) * vx + u * u * bx, (1 - u) * (1 - u) * az + 2 * u * (1 - u) * vz + u * u * bz});
+			}
 		}
+		to(centre.back().first, centre.back().second);
 		centre.swap(dense);
 		const float offset = side * laneOffset(way);
 		const float kmh = wayKmh(way);

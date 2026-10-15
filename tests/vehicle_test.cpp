@@ -1685,6 +1685,16 @@ int main()
 		const RoadDriver::Point half = driver.path[size_t(driver.index)];
 		check(roadDriverTrack(driver, half.x + 60.0f, half.z) > 25.0f, "road driver: ...60 m off it reads as left it (m)",
 			roadDriverTrack(driver, half.x + 60.0f, half.z));
+		// The R407 south out of town, 100 km/h, bending: planned near the limit but for its S-bend (1.26 before the corners
+		// were rounded: simplified to its metre, a gentle bend comes as straights with small kinks, and measured over 6 m
+		// each read as a tight corner).
+		RoadDriver open;
+		failed = roadDriverPlan(open, -10350.0f, 7406.0f, 190.0f, -11300.0f, 5250.0f);
+		float seconds = 0.0f, atLimit = 0.0f;
+		for (const RoadDriver::Point& p : open.path)
+			seconds += 3.6f / std::max(p.kmh, 5.0f), atLimit += 3.6f / 100.0f;
+		check(!failed && open.path.size() > 2000 && seconds < 1.2f * atLimit, "road driver: R407 south, planned time over the limit's",
+			seconds / std::max(atLimit, 1.0f));
 	}
 	if (worldLoad("sani", OFFROAD_MAP_DIR)) {
 		const Roads& r = worldRoads();
