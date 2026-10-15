@@ -37,6 +37,9 @@
 #include <generated/shaders/spirv/fs_aerial.sc.bin.h>
 #include <generated/shaders/spirv/fs_clouds.sc.bin.h>
 #include <generated/shaders/spirv/fs_taa.sc.bin.h>
+#include <generated/shaders/spirv/fs_aodepth.sc.bin.h>
+#include <generated/shaders/spirv/fs_ao.sc.bin.h>
+#include <generated/shaders/spirv/fs_aofilter.sc.bin.h>
 #include <generated/shaders/glsl/vs_lit.sc.bin.h>
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
@@ -64,6 +67,9 @@
 #include <generated/shaders/glsl/fs_aerial.sc.bin.h>
 #include <generated/shaders/glsl/fs_clouds.sc.bin.h>
 #include <generated/shaders/glsl/fs_taa.sc.bin.h>
+#include <generated/shaders/glsl/fs_aodepth.sc.bin.h>
+#include <generated/shaders/glsl/fs_ao.sc.bin.h>
+#include <generated/shaders/glsl/fs_aofilter.sc.bin.h>
 #include <generated/shaders/essl/vs_lit.sc.bin.h>
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
@@ -91,6 +97,9 @@
 #include <generated/shaders/essl/fs_aerial.sc.bin.h>
 #include <generated/shaders/essl/fs_clouds.sc.bin.h>
 #include <generated/shaders/essl/fs_taa.sc.bin.h>
+#include <generated/shaders/essl/fs_aodepth.sc.bin.h>
+#include <generated/shaders/essl/fs_ao.sc.bin.h>
+#include <generated/shaders/essl/fs_aofilter.sc.bin.h>
 #if BX_PLATFORM_OSX
 #	include <generated/shaders/metal/vs_lit.sc.bin.h>
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
@@ -119,6 +128,9 @@
 #	include <generated/shaders/metal/fs_aerial.sc.bin.h>
 #	include <generated/shaders/metal/fs_clouds.sc.bin.h>
 #	include <generated/shaders/metal/fs_taa.sc.bin.h>
+#	include <generated/shaders/metal/fs_aodepth.sc.bin.h>
+#	include <generated/shaders/metal/fs_ao.sc.bin.h>
+#	include <generated/shaders/metal/fs_aofilter.sc.bin.h>
 #elif BX_PLATFORM_WINDOWS
 #	include <generated/shaders/dxbc/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
@@ -147,6 +159,9 @@
 #	include <generated/shaders/dxbc/fs_aerial.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_clouds.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_taa.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_aodepth.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_ao.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_aofilter.sc.bin.h>
 #	include <generated/shaders/dxil/vs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
@@ -174,6 +189,9 @@
 #	include <generated/shaders/dxil/fs_aerial.sc.bin.h>
 #	include <generated/shaders/dxil/fs_clouds.sc.bin.h>
 #	include <generated/shaders/dxil/fs_taa.sc.bin.h>
+#	include <generated/shaders/dxil/fs_aodepth.sc.bin.h>
+#	include <generated/shaders/dxil/fs_ao.sc.bin.h>
+#	include <generated/shaders/dxil/fs_aofilter.sc.bin.h>
 #endif
 
 #include <imgui/vs_ocornut_imgui.bin.h>
@@ -217,6 +235,9 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_aerial),
 	BGFX_EMBEDDED_SHADER(fs_clouds),
 	BGFX_EMBEDDED_SHADER(fs_taa),
+	BGFX_EMBEDDED_SHADER(fs_aodepth),
+	BGFX_EMBEDDED_SHADER(fs_ao),
+	BGFX_EMBEDDED_SHADER(fs_aofilter),
 	BGFX_EMBEDDED_SHADER(vs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
@@ -232,6 +253,10 @@ constexpr int kMaxBloom = 6;
 constexpr bgfx::ViewId kBloomView = 8;
 constexpr bgfx::ViewId kCloudView = kBloomView + 2 * kMaxBloom; // the clouds (fs_clouds), after the tables
 constexpr bgfx::ViewId kTaaView = kCloudView + 1; // TAA's resolve (fs_taa), after the scene, before the bloom
+// Ambient occlusion (fs_ao, fs_aofilter, ao.sh): the raw AO at half the screen's size, then filtered into one
+// of two targets in turn, which the lit shaders read the next frame. After the scene, before TAA.
+constexpr bgfx::ViewId kAoDepthView = kTaaView + 1, kAoView = kAoDepthView + 1, kAoFilterView = kAoView + 1;
+constexpr float kAoRadius = 1.2f; // m
 constexpr float kBloomShare = 0.05f; // of the scene's light spread into the glow (camera lens and eye scatter)
 constexpr uint16_t kSkyViewW = 192, kSkyViewH = 108, kAerialW = 1024, kAerialH = 32; // atmosphere.sh's sizes
 constexpr uint16_t kShadowSize = 2048;  // texels per cascade
@@ -289,6 +314,21 @@ static bool s_taaFresh = true; // no history to blend: new targets, or a camera 
 static float s_taaPrev[16], s_taaPrevOrigin[3], s_taaPrevFov, s_taaPrevEye[3], s_taaPrevForward[3];
 static float s_taaReproj[16];
 static float s_taaDither; // u_far.z: the screen-door dithers' offset this frame, 0 without TAA
+// Ambient occlusion: asked for in the settings; it runs only where the scene's depth can be read (TAA, or no
+// MSAA: bgfx's Metal backend never resolves a multisampled depth). Targets, all half size: the depth in metres,
+// the raw AO, then two filtered.
+static bool s_ao;
+static bgfx::FrameBufferHandle s_aoFb[4] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+static bgfx::TextureHandle s_aoTex[4];
+static int s_aoLast = -1; // the filtered target last frame wrote, which the lit shaders read; -1 none (or a cut)
+static uint32_t s_aoFrame;
+static float s_aoPrevViewProj[16], s_aoPrev[16], s_aoProj[16], s_aoInvProj[16], s_aoInvViewProj[16];
+static bgfx::ProgramHandle s_aoDepthProgram, s_aoProgram, s_aoFilterProgram;
+static bgfx::UniformHandle s_aoUniform, s_aoPassUniform, s_aoMtxUniform, s_aoPrevUniform, s_aoSampler, s_aoRawSampler;
+static bool aoRuns()
+{
+	return s_ao && (s_msaa == 0 || s_msaa == kTaa);
+}
 static bgfx::ProgramHandle s_tonemapProgram;
 static bgfx::UniformHandle s_hdrSampler, s_tonemapUniform;
 static int s_bloom = kMaxBloom; // levels, 0 off
@@ -417,11 +457,11 @@ static void createTargets()
 	const uint64_t rt = kRt[s_msaa];
 	const bool taa = s_msaa == kTaa;
 	const uint16_t w = uint16_t(s_swapChain.width), h = uint16_t(s_swapChain.height);
-	// TAA reads the depth back to reproject the history; otherwise it's never read.
+	// TAA reads the depth back to reproject the history, and the AO to find what's round each pixel.
 	const bgfx::TextureHandle targets[2] = {
 		bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::RGBA16F, rt | BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP),
 		bgfx::createTexture2D(w, h, false, 1, bgfx::TextureFormat::D32F,
-			rt | (taa ? BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP : BGFX_TEXTURE_RT_WRITE_ONLY))};
+			rt | (taa || aoRuns() ? BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP : BGFX_TEXTURE_RT_WRITE_ONLY))};
 	s_hdr = bgfx::createFrameBuffer(2, targets, true);
 	s_hdrColor = targets[0];
 	s_hdrDepth = targets[1];
@@ -437,6 +477,24 @@ static void createTargets()
 			s_taaFb[i] = bgfx::createFrameBuffer(1, &s_taaTex[i], true);
 		}
 	s_taaFresh = true;
+	for (bgfx::FrameBufferHandle& fb : s_aoFb)
+		if (bgfx::isValid(fb)) {
+			bgfx::destroy(fb);
+			fb = BGFX_INVALID_HANDLE;
+		}
+	s_aoLast = -1;
+	if (aoRuns()) {
+		const uint16_t aw = uint16_t((w + 1) / 2), ah = uint16_t((h + 1) / 2);
+		for (int i = 0; i < 4; ++i) {
+			s_aoTex[i] = bgfx::createTexture2D(aw, ah, false, 1, i == 0 ? bgfx::TextureFormat::R32F : bgfx::TextureFormat::RG16F,
+				BGFX_TEXTURE_RT | BGFX_SAMPLER_UVW_CLAMP | (i < 2 ? BGFX_SAMPLER_POINT : 0)); // the filtered: bilinear for the lit shaders
+			s_aoFb[i] = bgfx::createFrameBuffer(1, &s_aoTex[i], true);
+		}
+		for (bgfx::ViewId view : {kAoDepthView, kAoView, kAoFilterView})
+			bgfx::setViewRect(view, 0, 0, aw, ah);
+		bgfx::setViewFrameBuffer(kAoDepthView, s_aoFb[0]);
+		bgfx::setViewFrameBuffer(kAoView, s_aoFb[1]);
+	}
 
 	for (bgfx::FrameBufferHandle fb : {s_skyViewFb, s_aerialFb})
 		if (bgfx::isValid(fb))
@@ -591,6 +649,24 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_taaReprojUniform = bgfx::createUniform("u_taaReproj", bgfx::UniformType::Mat4);
 	s_depthSampler = bgfx::createUniform("s_depth", bgfx::UniformType::Sampler);
 	s_historySampler = bgfx::createUniform("s_history", bgfx::UniformType::Sampler);
+	s_aoDepthProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_aodepth"),
+		true);
+	s_aoProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_ao"),
+		true);
+	s_aoFilterProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_aofilter"),
+		true);
+	s_aoUniform = bgfx::createUniform("u_ao", bgfx::UniformType::Vec4);
+	s_aoPassUniform = bgfx::createUniform("u_aoPass", bgfx::UniformType::Vec4, 4);
+	s_aoMtxUniform = bgfx::createUniform("u_aoMtx", bgfx::UniformType::Mat4);
+	s_aoPrevUniform = bgfx::createUniform("u_aoPrev", bgfx::UniformType::Mat4);
+	s_aoSampler = bgfx::createUniform("s_ao", bgfx::UniformType::Sampler);
+	s_aoRawSampler = bgfx::createUniform("s_aoRaw", bgfx::UniformType::Sampler);
 	s_cloudsUniform = bgfx::createUniform("u_clouds", bgfx::UniformType::Vec4, 4);
 	s_cloudRayUniform = bgfx::createUniform("u_cloudRay", bgfx::UniformType::Vec4, 7);
 	static const char* const kCloudNames[4] = {"s_weather", "s_cloudNoise", "s_cloudMap", "s_cloudHistory"};
@@ -747,14 +823,15 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 			{0.5f, 1.0f, 0.0f, 0, 1, 0, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f, 0, 1, 0, 0.0f, 0.0f}};
 		s_card = meshCreateTextured(card, {0, 1, 2, 0, 2, 3});
 	}
-	bgfx::ViewId order[10 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kCloudView, kShadowView, kShadowView + 1, kShadowView + 2, 0, kTaaView};
+	bgfx::ViewId order[13 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kCloudView, kShadowView, kShadowView + 1, kShadowView + 2, 0,
+		kAoDepthView, kAoView, kAoFilterView, kTaaView};
 	for (int i = 0; i < kMaxBloom; ++i) {
-		order[8 + i] = bgfx::ViewId(kBloomView + i);                             // down, largest first
-		order[8 + kMaxBloom + i] = bgfx::ViewId(kBloomView + 2 * kMaxBloom - 1 - i); // up, smallest first
+		order[11 + i] = bgfx::ViewId(kBloomView + i);                             // down, largest first
+		order[11 + kMaxBloom + i] = bgfx::ViewId(kBloomView + 2 * kMaxBloom - 1 - i); // up, smallest first
 	}
-	order[8 + 2 * kMaxBloom] = kTonemapView;
-	order[9 + 2 * kMaxBloom] = kImguiView;
-	bgfx::setViewOrder(0, 10 + 2 * kMaxBloom, order);
+	order[11 + 2 * kMaxBloom] = kTonemapView;
+	order[12 + 2 * kMaxBloom] = kImguiView;
+	bgfx::setViewOrder(0, 13 + 2 * kMaxBloom, order);
 	return true;
 }
 
@@ -815,6 +892,14 @@ void renderShutdown()
 			bgfx::destroy(fb);
 	bgfx::destroy(s_taaProgram);
 	for (bgfx::UniformHandle u : {s_taaUniform, s_taaReprojUniform, s_depthSampler, s_historySampler})
+		bgfx::destroy(u);
+	for (bgfx::FrameBufferHandle fb : s_aoFb)
+		if (bgfx::isValid(fb))
+			bgfx::destroy(fb);
+	bgfx::destroy(s_aoDepthProgram);
+	bgfx::destroy(s_aoProgram);
+	bgfx::destroy(s_aoFilterProgram);
+	for (bgfx::UniformHandle u : {s_aoUniform, s_aoPassUniform, s_aoMtxUniform, s_aoPrevUniform, s_aoSampler, s_aoRawSampler})
 		bgfx::destroy(u);
 	bgfx::destroy(s_tonemapProgram);
 	bgfx::destroy(s_hdrSampler);
@@ -890,18 +975,19 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 	std::copy(&spot[0][0], &spot[0][0] + 24, &s_spot[0][0]);
 }
 
-void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds)
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds, bool ao)
 {
 	s_farPlane = farPlane;
 	s_cloudMode = clouds;
 	s_bloom = bloom ? kMaxBloom : 0;
 	const uint32_t reset = vsync ? BGFX_RESET_VSYNC : 0;
 	msaa = std::clamp(msaa, 0, kTaa);
-	if (reset != s_reset || msaa != s_msaa) {
+	if (reset != s_reset || msaa != s_msaa || ao != s_ao) {
 		if (reset != s_reset)
 			bgfx::reset(reset, &s_swapChain);
 		s_reset = reset;
 		s_msaa = msaa;
+		s_ao = ao;
 		createTargets();
 	}
 	// Unused cascades (and all of them with shadows off) rasterise into one texel; the shaders skip them.
@@ -1004,10 +1090,15 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	// jitter) and the UI stay put. A cut (a respawn, a teleport, a new map, the title's director) leaves nothing
 	// worth reprojecting: a jump of over 4 m or 12 degrees in a frame, or a new field of view, starts afresh.
 	s_taaDither = 0.0f;
+	const float moved = std::hypot(eye[0] - s_taaPrevEye[0], eye[1] - s_taaPrevEye[1], eye[2] - s_taaPrevEye[2]);
+	const float turned = forward.x * s_taaPrevForward[0] + forward.y * s_taaPrevForward[1] + forward.z * s_taaPrevForward[2];
+	const bool cut = moved > 4.0f || turned < 0.978f || s_fov != s_taaPrevFov;
+	float sceneProj[16]; // the projection the scene is drawn with
+	std::copy(std::begin(depthProj), std::end(depthProj), sceneProj);
+	float shift[16]; // this frame's origin to the last one's
+	bx::mtxTranslate(shift, s_origin[0] - s_taaPrevOrigin[0], 0.0f, s_origin[2] - s_taaPrevOrigin[2]);
 	if (s_msaa == kTaa) {
-		const float moved = std::hypot(eye[0] - s_taaPrevEye[0], eye[1] - s_taaPrevEye[1], eye[2] - s_taaPrevEye[2]);
-		const float turned = forward.x * s_taaPrevForward[0] + forward.y * s_taaPrevForward[1] + forward.z * s_taaPrevForward[2];
-		if (moved > 4.0f || turned < 0.978f || s_fov != s_taaPrevFov)
+		if (cut)
 			s_taaFresh = true;
 		const auto halton = [](int i, int base) {
 			float f = 1.0f, r = 0.0f;
@@ -1019,24 +1110,35 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		};
 		const int k = int(s_taaFrame++ % 8) + 1;
 		s_taaDither = std::fmod(0.618034f * float(s_taaFrame % 64), 1.0f);
-		float jittered[16], viewProj[16], inverse[16], shift[16], toPrevOrigin[16];
-		std::copy(std::begin(depthProj), std::end(depthProj), jittered);
-		jittered[8] += (2.0f * halton(k, 2) - 1.0f) / float(width) * jittered[11]; // clip x / w moves by the offset
-		jittered[9] += (2.0f * halton(k, 3) - 1.0f) / float(height) * jittered[11];
-		bgfx::setViewTransform(0, view, jittered);
-		bx::mtxMul(viewProj, view, jittered);
+		sceneProj[8] += (2.0f * halton(k, 2) - 1.0f) / float(width) * sceneProj[11]; // clip x / w moves by the offset
+		sceneProj[9] += (2.0f * halton(k, 3) - 1.0f) / float(height) * sceneProj[11];
+		bgfx::setViewTransform(0, view, sceneProj);
+		float viewProj[16], inverse[16], toPrevOrigin[16];
+		bx::mtxMul(viewProj, view, sceneProj);
 		bx::mtxInverse(inverse, viewProj);
-		bx::mtxTranslate(shift, s_origin[0] - s_taaPrevOrigin[0], 0.0f, s_origin[2] - s_taaPrevOrigin[2]);
 		bx::mtxMul(toPrevOrigin, inverse, shift);
 		bx::mtxMul(s_taaReproj, toPrevOrigin, s_taaPrev);
 		bx::mtxMul(s_taaPrev, view, depthProj); // the history is unjittered: the jitter averages out
-		std::copy(s_origin, s_origin + 3, s_taaPrevOrigin);
-		std::copy(eye, eye + 3, s_taaPrevEye);
-		s_taaPrevForward[0] = forward.x;
-		s_taaPrevForward[1] = forward.y;
-		s_taaPrevForward[2] = forward.z;
-		s_taaPrevFov = s_fov;
 	}
+	// Ambient occlusion: the lit shaders find last frame's at a point through last frame's view (jittered, as
+	// its depth was); the filter goes from this frame's depth back to the world. A cut leaves none to read.
+	if (aoRuns()) {
+		float viewProj[16];
+		bx::mtxMul(viewProj, view, sceneProj);
+		bx::mtxMul(s_aoPrev, shift, s_aoPrevViewProj);
+		bx::mtxInverse(s_aoInvViewProj, viewProj);
+		bx::mtxInverse(s_aoInvProj, sceneProj);
+		std::copy(std::begin(sceneProj), std::end(sceneProj), s_aoProj);
+		std::copy(std::begin(viewProj), std::end(viewProj), s_aoPrevViewProj);
+		if (cut)
+			s_aoLast = -1;
+	}
+	std::copy(s_origin, s_origin + 3, s_taaPrevOrigin);
+	std::copy(eye, eye + 3, s_taaPrevEye);
+	s_taaPrevForward[0] = forward.x;
+	s_taaPrevForward[1] = forward.y;
+	s_taaPrevForward[2] = forward.z;
+	s_taaPrevFov = s_fov;
 	// Culling (renderViewProj) works in map coordinates.
 	float mapView[16];
 	bx::mtxLookAt(mapView, {eye[0], eye[1], eye[2]}, {at[0], at[1], at[2]}, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
@@ -1144,6 +1246,35 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 
 void renderEndFrame()
 {
+	// Ambient occlusion from this frame's depth: at half size in metres (fs_aodepth), the AO (fs_ao), filtered into
+	// the target the last frame didn't write (fs_aofilter), for the lit shaders to read the next frame.
+	if (aoRuns()) {
+		const bgfx::Caps* caps = bgfx::getCaps();
+		const int target = s_aoLast == 2 ? 3 : 2;
+		const float pass[4][4] = {
+			{caps->originBottomLeft ? 1.0f : -1.0f, caps->homogeneousDepth ? 2.0f : 1.0f, caps->homogeneousDepth ? -1.0f : 0.0f, float(s_aoFrame++ % 64)},
+			{kAoRadius, 0.5f * float(s_swapChain.height) * s_aoProj[5], s_aoLast < 0 ? 0.0f : 0.9f, 0.0f},
+			{1.0f / float(s_swapChain.width), 1.0f / float(s_swapChain.height), 0.0f, 0.0f},
+			{s_aoProj[8], s_aoProj[9], 1.0f / s_aoProj[0], 1.0f / s_aoProj[5]}};
+		const auto submit = [&](bgfx::ViewId view, bgfx::ProgramHandle program, const float* mtx, bgfx::TextureHandle depth) {
+			bgfx::setViewTransform(view, nullptr, nullptr);
+			bgfx::setUniform(s_aoPassUniform, pass, 4);
+			bgfx::setUniform(s_aoMtxUniform, mtx);
+			bgfx::setTexture(1, s_depthSampler, depth);
+			bgfx::setVertexBuffer(0, s_fullscreen.vb);
+			bgfx::setIndexBuffer(s_fullscreen.ib);
+			bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+			bgfx::submit(view, program);
+		};
+		bgfx::setViewFrameBuffer(kAoFilterView, s_aoFb[target]);
+		submit(kAoDepthView, s_aoDepthProgram, s_aoInvProj, s_hdrDepth);
+		submit(kAoView, s_aoProgram, s_aoInvProj, s_aoTex[0]);
+		bgfx::setUniform(s_aoPrevUniform, s_aoPrev);
+		bgfx::setTexture(0, s_aoRawSampler, s_aoTex[1]);
+		bgfx::setTexture(13, s_aoSampler, s_aoTex[s_aoLast < 0 ? 1 : s_aoLast]); // unread without a history
+		submit(kAoFilterView, s_aoFilterProgram, s_aoInvViewProj, s_hdrDepth);
+		s_aoLast = target;
+	}
 	// TAA's resolve (fs_taa) into this frame's history target; the bloom and the tonemap read it from there.
 	bgfx::TextureHandle scene = s_hdrColor;
 	if (s_msaa == kTaa) {
@@ -1390,6 +1521,10 @@ static void bindLighting()
 	bgfx::setTexture(11, s_tableSamplers[3], s_aerial);
 	bgfx::setUniform(s_cloudsUniform, s_clouds, 4);
 	bgfx::setTexture(12, s_cloudSamplers[0], s_weather);
+	const float ao[4] = {s_aoLast < 0 ? 0.0f : 1.0f, bgfx::getCaps()->originBottomLeft ? 1.0f : -1.0f, 0.0f, 0.0f};
+	bgfx::setUniform(s_aoUniform, ao);
+	bgfx::setUniform(s_aoPrevUniform, s_aoPrev);
+	bgfx::setTexture(13, s_aoSampler, s_aoLast < 0 ? s_skyView : s_aoTex[s_aoLast]); // without AO, any texture: unread
 }
 
 void meshDraw(const Mesh& mesh, const float model[16], float opacity, float glow, int shadowMask, int building, float fadeEnd)

@@ -172,11 +172,14 @@ int main(int argc, char** argv)
 
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
-	// pitch distance" sets the orbit (radians, m), OFFROAD_AA=0-4 the anti-aliasing (with a preset, so unsaved).
+	// pitch distance" sets the orbit (radians, m), OFFROAD_AA=0-4 the anti-aliasing and OFFROAD_AO=0/1 the
+	// ambient occlusion (with a preset, so unsaved).
 	if (const char* preset = std::getenv("OFFROAD_PRESET")) {
 		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
 		if (const char* aa = std::getenv("OFFROAD_AA"))
 			settings().antiAliasing = std::clamp(std::atoi(aa), 0, 4);
+		if (const char* ao = std::getenv("OFFROAD_AO"))
+			settings().ambientOcclusion = std::atoi(ao) != 0;
 	}
 	// OFFROAD_SHOTS="prefix t1 t2 ...": a screenshot at each wall time (s), as <prefix><t>.tga.
 	char shotPrefix[256] = "";
@@ -206,7 +209,8 @@ int main(int argc, char** argv)
 
 	// The title's backdrop, set up and begun for one frame: the sky over Sani right now, looking east.
 	auto titleSky = [&] {
-		renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom, settings().clouds);
+		renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom, settings().clouds,
+			settings().ambientOcclusion);
 		Lighting lighting;
 		skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), 2000.0f,
 			lighting);
@@ -668,7 +672,7 @@ int main(int argc, char** argv)
 			int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
 			if (const char* forced = std::getenv("OFFROAD_CASCADES")) // for measuring
 				cascades = std::clamp(std::atoi(forced), 0, kMaxCascades);
-			renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom, gs.clouds);
+			renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom, gs.clouds, gs.ambientOcclusion);
 			worldSetRangeFactor(settingsTerrainRange());
 			scenerySetDetail(settingsFoliageScale());
 			float grassRange, grassDensity;

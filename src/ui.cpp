@@ -720,6 +720,10 @@ static UiAction pauseMenu()
 		ImGui::PopItemWidth();
 		ImGui::Checkbox("Shadows", &s.shadows);
 		ImGui::Checkbox("Bloom", &s.bloom);
+		// It needs the scene's depth, which the MSAA modes can't give it.
+		ImGui::BeginDisabled(s.antiAliasing > 0 && s.antiAliasing < 4);
+		ImGui::Checkbox("Ambient occlusion (TAA or AA off)", &s.ambientOcclusion);
+		ImGui::EndDisabled();
 		ImGui::Checkbox("VSync", &s.vsync);
 		static const char* const kCaps[] = {"30 fps", "60 fps", "Off"};
 		ImGui::PushItemWidth(200.0f);

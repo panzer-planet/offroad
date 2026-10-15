@@ -21,8 +21,10 @@ void settingsPreset(int level)
 	preset.sound = s_settings.sound;
 	preset.minimap = s_settings.minimap;
 	preset.resolution = level == 0 ? 0 : 2;
-	preset.antiAliasing = std::min(level, 2); // 8x is menu-only: ~+9 ms GPU on High in the valley, too much for any preset
-	preset.shadows = preset.bloom = level > 0;
+	// TAA on Medium and High (no dearer than MSAA 4x, calmer grass), which the ambient occlusion needs: its depth.
+	// Medium's AO costs ~0.25 ms at Prince Albert. 8x is menu-only: ~+9 ms GPU on High in the valley.
+	preset.antiAliasing = level == 0 ? 0 : 4;
+	preset.shadows = preset.bloom = preset.ambientOcclusion = level > 0;
 	preset.clouds = level == 2 ? 2 : 1;
 	preset.terrainDetail = preset.foliageDetail = preset.viewDistance = level;
 	preset.frameCap = level == 2 ? 0 : 1;
@@ -45,6 +47,7 @@ bool settingsLoad(const char* path)
 	s.frameCap = level("frameCap", s.frameCap, 2);
 	s.shadows = j["shadows"].num(s.shadows) != 0.0f;
 	s.bloom = j["bloom"].num(s.bloom) != 0.0f;
+	s.ambientOcclusion = j["ambientOcclusion"].num(s.ambientOcclusion) != 0.0f;
 	s.clouds = level("clouds", s.clouds, 2);
 	s.terrainDetail = level("terrainDetail", s.terrainDetail, 2);
 	s.foliageDetail = level("foliageDetail", s.foliageDetail, 2);
@@ -63,9 +66,9 @@ bool settingsSave(const char* path)
 		return false;
 	const GraphicsSettings& s = s_settings;
 	std::fprintf(f,
-		"{\n  \"resolution\": %d,\n  \"antiAliasing\": %d,\n  \"vsync\": %s,\n  \"frameCap\": %d,\n  \"shadows\": %s,\n  \"bloom\": %s,\n  \"clouds\": %d,\n"
+		"{\n  \"resolution\": %d,\n  \"antiAliasing\": %d,\n  \"vsync\": %s,\n  \"frameCap\": %d,\n  \"shadows\": %s,\n  \"bloom\": %s,\n  \"ambientOcclusion\": %s,\n  \"clouds\": %d,\n"
 		"  \"terrainDetail\": %d,\n  \"foliageDetail\": %d,\n  \"viewDistance\": %d,\n  \"showStats\": %s,\n  \"timeOfDay\": %d,\n  \"sound\": %s,\n  \"minimap\": %d\n}\n",
-		s.resolution, s.antiAliasing, s.vsync ? "true" : "false", s.frameCap, s.shadows ? "true" : "false", s.bloom ? "true" : "false", s.clouds, s.terrainDetail,
+		s.resolution, s.antiAliasing, s.vsync ? "true" : "false", s.frameCap, s.shadows ? "true" : "false", s.bloom ? "true" : "false", s.ambientOcclusion ? "true" : "false", s.clouds, s.terrainDetail,
 		s.foliageDetail, s.viewDistance, s.showStats ? "true" : "false", s.timeOfDay, s.sound ? "true" : "false", s.minimap);
 	return std::fclose(f) == 0;
 }

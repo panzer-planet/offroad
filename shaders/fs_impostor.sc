@@ -42,5 +42,5 @@ void main()
 		+ 0.25 * (1.0 + dot(toEye, u_sun.xyz)) * up;
 	float backlit = pow(max(dot(-toEye, u_sun.xyz), 0.0), 6.0) * 0.5 * 0.35 * up;
 	vec3 sun = u_sunColor * (clump * sunVisibility(v_worldPos, n) + backlit * vec3(1.0, 1.0, 0.82));
-	gl_FragColor = vec4(aerialPerspective(albedo * (sun + ambientLight(n) + headlights(n, v_worldPos, 0.0)), v_worldPos), 1.0);
+	gl_FragColor = vec4(aerialPerspective(albedo * (sun + ambientLight(n) * ambientOcclusion(v_worldPos) + headlights(n, v_worldPos, 0.0)), v_worldPos), 1.0);
 }

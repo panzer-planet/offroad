@@ -29,8 +29,8 @@ void renderShutdown();
 void renderResize(int width, int height);
 // Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x, 4 TAA (temporal, without MSAA); farPlane (m): the view distance, the scene fading
 // into the sky over its last quarter; bloom: the glow round bright light; clouds 0 none, 1 a flat layer,
-// 2 volumetric.
-void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds);
+// 2 volumetric; ao: ambient occlusion, under TAA or without anti-aliasing only (it needs the scene's depth).
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds, bool ao);
 // Everything the lit shaders know about the light, set once a frame (before renderBeginFrame) and
 // read by every lit shader through u_light (lighting.sh). The sky model (sky.h skyLighting) fills it
 // from the sun, the moon and the atmosphere. Nothing else may hard-code a light colour. The "sun" is the

@@ -4,11 +4,12 @@
 struct GraphicsSettings
 {
 	int resolution = 2;    // render size cap: 0 1280x720, 1 1600x900, 2 1920x1080
-	int antiAliasing = 2;  // 0 off, 1 MSAA 2x, 2 MSAA 4x, 3 MSAA 8x, 4 TAA (no MSAA)
+	int antiAliasing = 4;  // 0 off, 1 MSAA 2x, 2 MSAA 4x, 3 MSAA 8x, 4 TAA (no MSAA)
 	bool vsync = true;
 	int frameCap = 1;      // 0 30 fps, 1 60 fps, 2 none
 	bool shadows = true;
 	bool bloom = true;     // the glow round bright light (render.cpp, fs_bloom)
+	bool ambientOcclusion = true; // the sky's light shut out round things (fs_ao); with TAA or no anti-aliasing only
 	int clouds = 1;        // 0 off, 1 a flat layer, 2 volumetric (render.cpp, fs_clouds)
 	int terrainDetail = 1; // 0 low, 1 medium, 2 high (high is for the 30 fps target)
 	int foliageDetail = 1; // 0 low, 1 medium, 2 high
