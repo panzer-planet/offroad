@@ -78,7 +78,7 @@ foreach(SHADER fs_lit fs_tex fs_sky fs_terrain fs_foliage fs_impostor fs_dust fs
 endforeach()
 
 add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp
-  src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/title.cpp src/ui.cpp src/world.cpp
+  src/roaddriver.cpp src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/title.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/vs_sky.sc shaders/fs_sky.sc
   shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/vs_foliage.sc shaders/fs_foliage.sc shaders/vs_shadow_inst.sc
@@ -98,7 +98,7 @@ target_compile_definitions(offroad PRIVATE OFFROAD_VEHICLE_DIR="${CMAKE_SOURCE_D
   OFFROAD_CLOUD_CACHE="${CMAKE_SOURCE_DIR}/.cache/clouds.bin")
 target_link_libraries(offroad PRIVATE bgfx bimg_decode bimg bx glfw Jolt imgui)
 
-add_executable(vehicle_test tests/vehicle_test.cpp src/proving.cpp src/sim.cpp src/sky.cpp src/title.cpp src/world.cpp)
+add_executable(vehicle_test tests/vehicle_test.cpp src/proving.cpp src/roaddriver.cpp src/sim.cpp src/sky.cpp src/title.cpp src/world.cpp)
 target_compile_definitions(vehicle_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
   OFFROAD_VEHICLE_DIR="${CMAKE_SOURCE_DIR}/vehicles/" OFFROAD_BUILD_DIR="${CMAKE_BINARY_DIR}/")
 target_link_libraries(vehicle_test PRIVATE Jolt bgfx) # bgfx: sky.cpp (the title's golden hour) uses render.h's types

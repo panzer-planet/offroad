@@ -1,5 +1,6 @@
 // Headless physics checks. Plain checks instead of assert(), which Release builds compile out.
 #include "../src/proving.h"
+#include "../src/roaddriver.h"
 #include "../src/sim.h"
 #include "../src/title.h"
 #include "../src/world.h"
@@ -1595,6 +1596,40 @@ int main()
 					std::printf("     %.0f m, worst %.2f m off the line, %.0f km/h\n", made, off, simStatus().speedKmh);
 					simShutdown();
 				}
+			}
+			// Roads stage 5, the road driver (roaddriver.cpp): a route planned from Spine Road south of the N2, over the
+			// bridge and on; the autopilot drives it to the end, on its lane all the way, and hands back only on arrival.
+			{
+				simInit();
+				simPlace(-3502.0f, 4416.0f, -21.0f);
+				run(1.0f, {});
+				simBodyTransform(m);
+				RoadDriver driver;
+				const char* failed = roadDriverPlan(driver, m[12], m[14], std::atan2(m[8], m[10]) * 57.2958f, -4219.0f, 6283.0f);
+				check(!failed, "road driver: a route over Spine Road's bridge (m)", float(driver.path.size()));
+				const char* handBack = nullptr;
+				float off = 0.0f, fastest = 0.0f;
+				int i = 0, stops = 0;
+				bool stopped = false;
+				for (; i < 600000 && !failed && !handBack; ++i) {
+					simStep(roadDriverStep(driver, handBack));
+					if (i % 50 != 0)
+						continue;
+					simBodyTransform(m);
+					float nearest = 1e9f;
+					for (int k = std::max(driver.index - 20, 0); k < std::min(driver.index + 20, int(driver.path.size())); ++k)
+						nearest = std::min(nearest, std::hypot(driver.path[size_t(k)].x - m[12], driver.path[size_t(k)].z - m[14]));
+					off = std::max(off, i > 3000 ? nearest : 0.0f); // past the start, where it pulls over into its lane
+					fastest = std::max(fastest, simStatus().speedKmh);
+					stops += !stopped && simStatus().speedKmh < 0.5f && i > 3000;
+					stopped = simStatus().speedKmh < 0.5f;
+				}
+				check(handBack && std::strcmp(handBack, "Arrived") == 0, "road driver: drives it to arrival (s)", float(i) * kSimStep);
+				if (handBack)
+					std::printf("     handed back: %s\n", handBack);
+				check(off < 1.0f, "road driver: worst off its lane's centre (m)", off);
+				std::printf("     %zu m, %zu stop signs, %d stops, %.0f km/h at most\n", driver.path.size(), driver.stops.size(), stops, fastest);
+				simShutdown();
 			}
 			// The title's cinematic (title.cpp): each vehicle 45 s along Chapman's Peak on the road driver, its director
 			// running at 60 fps, without the segment ending early (off its lane, stopped or rolled ends it).

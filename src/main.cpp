@@ -6,6 +6,7 @@
 #include "model.h"
 #include "proving.h"
 #include "render.h"
+#include "roaddriver.h"
 #include "buildings.h"
 #include "scenery.h"
 #include "settings.h"
@@ -199,7 +200,8 @@ int main(int argc, char** argv)
 	};
 	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 t:l ...": at wall time t respawn, pick preset
 	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, toggle the full map (t:m), zoom it in by f about the truck (t:kf), set the minimap range (t:n0-4, as in the menu), set the time of day (0 real, 1-24
-	// the hours 00:00-23:00, as in the pause menu), set the fuel in litres (t:f<litres>), run the elk test's driver at a speed (t:e<km/h>), or press L, C, X or Z.
+	// the hours 00:00-23:00, as in the pause menu), set the fuel in litres (t:f<litres>), run the elk test's driver at a speed (t:e<km/h>), drive to (x, z) on the road autopilot
+	// (t:dx,z: the map's right-click, then P), or press L, C, X or Z.
 	// Round trips: t:b goes back to the title (the pause menu's Main menu), t:g<map>[,<vehicle>] drives from it.
 	// The times run on across round trips, so one list scripts several maps.
 	const char* events = std::getenv("OFFROAD_EVENTS");
@@ -641,6 +643,7 @@ int main(int argc, char** argv)
 		bool handBrakeOn = false; // the lever stays where it's put
 		bool prevStation[9] = {};
 		bool autopilot = false;
+		bool roadPilot = false;  // the road autopilot (P on the real maps) drives roadAutopilot()'s route
 		float elkKmh = 0.0f;     // the elk test's scripted driver, 0 off
 		DriverInput elkInput;
 		float eye[3] = {0.0f, 5.0f, -10.0f};
@@ -854,6 +857,12 @@ int main(int argc, char** argv)
 				}
 				else if (what == 'm')
 					uiMapToggle();
+				else if (what == 'd' && std::sscanf(events + used, "%f,%f", &a, &b) == 2 && uiSetDestination(a, b)) {
+					roadPilot = true;
+					handBrakeOn = false;
+					if (simStatus().manual)
+						simToggleManual();
+				}
 				else if (what == 'f' && std::sscanf(events + used, "%f", &a) == 1)
 					simSetFuel(a);
 				else if (what == 'k' && std::sscanf(events + used, "%f", &a) == 1)
@@ -886,7 +895,7 @@ int main(int argc, char** argv)
 				else
 					respawn();
 			}
-			if (manualKey && !prevManual && !autopilot) // the autopilot only works the pedals, so it needs the auto box
+			if (manualKey && !prevManual && !autopilot && !roadPilot) // the autopilot only works the pedals, so it needs the auto box
 				simToggleManual();
 			if (upKey && !prevUp)
 				simShift(1);
@@ -899,6 +908,16 @@ int main(int argc, char** argv)
 			if (autoKey && !prevAuto && course) { // the autopilot follows the testground course
 				autopilot = !autopilot;
 				if (autopilot && simStatus().manual)
+					simToggleManual();
+			} else if (autoKey && !prevAuto && map.real) { // the road autopilot: re-planned from here to the map's destination
+				const RoadDriver& route = roadAutopilot();
+				if (roadPilot)
+					uiMessage("Autopilot off");
+				else if (route.path.empty())
+					uiMessage("Right-click the map (Tab) for a destination");
+				roadPilot = !roadPilot && !route.path.empty() && uiSetDestination(route.destX, route.destZ);
+				handBrakeOn = handBrakeOn && !roadPilot; // it lets the handbrake off as it pulls away
+				if (roadPilot && simStatus().manual)
 					simToggleManual();
 			} else if (autoKey && !prevAuto && provingElk()) { // the elk test's driver: P for 50, 60, 70, 80 km/h, off
 				elkKmh = elkKmh >= 80.0f ? 0.0f : elkKmh == 0.0f ? 50.0f : elkKmh + 10.0f;
@@ -942,12 +961,27 @@ int main(int argc, char** argv)
 			stats.droppedMs = float(1000.0 * std::max(0.0, now - 0.05 - simTime));
 			droppedTotalMs += stats.droppedMs;
 			simTime = std::max(simTime, now - 0.05);
+			// Any pedal, the wheel or the handbrake takes the road autopilot's place.
+			if (roadPilot && (input.forward != 0.0f || std::abs(input.steer) > 0.02f || handBrakeKey || handBrakeOn)) {
+				roadPilot = false;
+				uiMessage("You have the wheel");
+			}
 			const double physicsStart = glfwGetTime();
 			const float inputMs = float(1000.0 * (physicsStart - frameStart)); // events, keys, respawn
 			while (simTime + kSimStep <= now) {
 				if (elkKmh > 0.0f)
 					provingElkDriver(elkKmh, 1.7f, 0.6f, elkInput);
-				const DriverInput stepInput = cinematic ? titleDrive() : autopilot ? courseAutopilot() : elkKmh > 0.0f ? elkInput : input;
+				const char* handBack = nullptr;
+				const DriverInput stepInput = cinematic ? titleDrive() : autopilot ? courseAutopilot() : roadPilot ? roadDriverStep(roadAutopilot(), handBack)
+					: elkKmh > 0.0f ? elkInput : input;
+				if (handBack) {
+					roadPilot = false;
+					uiMessage(handBack);
+					if (std::strcmp(handBack, "Arrived") == 0) { // parked: the handbrake on, the route done
+						handBrakeOn = true;
+						roadAutopilot() = {};
+					}
+				}
 				simStep(stepInput);
 				simTime += kSimStep;
 				if (course)
@@ -1284,7 +1318,7 @@ int main(int argc, char** argv)
 				else if (action == UiAction::Quit)
 					glfwSetWindowShouldClose(window, GLFW_TRUE);
 			}
-			else switch (uiFrame(simTime, stats, autopilot || elkKmh > 0.0f, paused, headlights)) {
+			else switch (uiFrame(simTime, stats, autopilot || roadPilot || elkKmh > 0.0f, paused, headlights)) {
 			case UiAction::Pause: paused = true; break;
 			case UiAction::Resume: paused = false; break;
 			case UiAction::Restart: respawn(); paused = false; break;

@@ -5,6 +5,7 @@
 #include "json.h"
 #include "proving.h"
 #include "render.h"
+#include "roaddriver.h"
 #include "settings.h"
 #include "sim.h"
 #include "world.h"
@@ -146,6 +147,8 @@ static bgfx::TextureHandle s_mapTexture = BGFX_INVALID_HANDLE;
 static bool s_fullMap;
 static float s_viewX, s_viewZ, s_viewSpan; // the full map's view: its centre (world x, z) and metres across
 static std::vector<ImVec2> s_trail; // world x, z every 20 m
+static std::string s_message;       // uiMessage's, shown for a few seconds from s_messageTime (ImGui's clock)
+static double s_messageTime = -1e9;
 
 void uiShutdown()
 {
@@ -546,6 +549,8 @@ static void dashboard(float t, bool autopilot, int headlights)
 		if (course)
 			std::snprintf(strip, sizeof(strip), "LAP %d   %s     last %s     best %s%s", laps.completed + 1, current, last,
 				best, autopilot ? "     AUTOPILOT" : "");
+		else if (!roadAutopilot().path.empty())
+			std::snprintf(strip, sizeof(strip), "AUTOPILOT     %.1f km to go", roadDriverRemaining(roadAutopilot()) / 1000.0f);
 		else
 			std::snprintf(strip, sizeof(strip), "AUTOPILOT");
 		const ImVec2 textSize = ImGui::CalcTextSize(strip);
@@ -763,7 +768,7 @@ static UiAction pauseMenu()
 			{"L", "low range (part-time 4WD: stop first)"}, {"C", "centre diff lock; 2H / 4H on a part-time 4WD"},
 			{"X / Z", "rear / front diff lock, where fitted: in low range, rear first"}, {"M", "manual / auto box"}, {"Q / E", "shift down / up"},
 			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},
-			{"Shift-R", "right the truck where it is"}, {"P", "autopilot (test ground)"}, {"N", "sound on / off"}, {"H", "headlights: low beam, high beam, off"}, {"Tab", "map (pad: d-pad left)"},
+			{"Shift-R", "right the truck where it is"}, {"P", "autopilot: the test ground's course, or the road route (map: right-click)"}, {"N", "sound on / off"}, {"H", "headlights: low beam, high beam, off"}, {"Tab", "map (pad: d-pad left)"},
 			{"+ / -", "map zoom, minimap range (pad: triggers, d-pad right)"}, {"Map: drag, wheel", "pan, zoom (pad: right stick); F (R3) centres on the truck"},
 			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
 			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"Esc", "pause"},
@@ -1059,6 +1064,7 @@ void uiMapShutdown()
 	s_fullMap = false;
 	s_trail.clear();
 	s_roadChains.clear();
+	roadAutopilot() = {};
 }
 
 void uiMapToggle()
@@ -1080,6 +1086,30 @@ void uiMapZoom(float factor)
 bool uiMapOpen()
 {
 	return s_fullMap;
+}
+
+void uiMessage(const char* text)
+{
+	s_message = text;
+	s_messageTime = ImGui::GetTime();
+}
+
+bool uiSetDestination(float x, float z)
+{
+	float m[16];
+	simBodyTransform(m);
+	RoadDriver& d = roadAutopilot();
+	if (const char* failed = roadDriverPlan(d, m[12], m[14], std::atan2(m[8], m[10]) * 57.29578f, x, z)) {
+		uiMessage(failed);
+		return false;
+	}
+	float seconds = 0.0f;
+	for (const RoadDriver::Point& p : d.path)
+		seconds += 3.6f / std::max(p.kmh, 5.0f);
+	char text[64];
+	std::snprintf(text, sizeof(text), "Route: %.1f km, about %.0f min", float(d.path.size()) / 1000.0f, std::ceil(seconds / 60.0f));
+	uiMessage(text);
+	return true;
 }
 
 static void arrow(ImDrawList* dl, ImVec2 c, ImVec2 d, float size) // d: unit screen direction
@@ -1125,6 +1155,25 @@ static void mapOverlay(bool paused)
 				line.push_back(p);
 		}
 		flush();
+	};
+	// The road autopilot's route (roadAutopilot) through toScreen, what's left of it, blue and outlined (a point per 2 px,
+	// like the trail), with a ring at the destination.
+	auto route = [&](auto toScreen) {
+		const RoadDriver& d = roadAutopilot();
+		if (d.path.empty())
+			return;
+		static std::vector<ImVec2> line;
+		line.clear();
+		for (size_t i = size_t(d.index); i < d.path.size(); ++i) {
+			const ImVec2 p = toScreen(ImVec2(d.path[i].x, d.path[i].z));
+			if (line.empty() || std::abs(p.x - line.back().x) + std::abs(p.y - line.back().y) > 2.0f || i + 1 == d.path.size())
+				line.push_back(p);
+		}
+		const ImU32 blue = IM_COL32(70, 160, 255, 255);
+		dl->AddPolyline(line.data(), int(line.size()), dark, 0, 6.5f);
+		dl->AddPolyline(line.data(), int(line.size()), blue, 0, 3.5f);
+		dl->AddCircleFilled(line.back(), 7.0f, dark);
+		dl->AddCircle(line.back(), 4.5f, blue, 0, 3.0f);
 	};
 	static std::vector<ImVec4> taken; // drawn labels' boxes (and reserved), kept between frames for the capacity
 	auto isClear = [&](const ImVec4& box) {
@@ -1326,6 +1375,11 @@ static void mapOverlay(bool paused)
 			s_fullMap = false;
 			return;
 		}
+		// Right-click (not a drag): the road autopilot's destination, routed from the truck; P drives it.
+		if (over && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] < 25.0f) {
+			const ImVec2 w = toWorld(mouse);
+			uiSetDestination(w.x, w.y);
+		}
 		if (centre || (!typing && ImGui::IsKeyPressed(ImGuiKey_F, false))) {
 			s_viewX = px;
 			s_viewZ = pz;
@@ -1349,6 +1403,7 @@ static void mapOverlay(bool paused)
 		if (s_viewSpan <= 34000.0f)
 			shields(toScreen, lo, hi, ImVec2(p0.x, p0.y + 22.0f), p1);
 		trail(toScreen);
+		route(toScreen);
 		const ImVec2 start = toScreen(s_trail.front());
 		dl->AddCircleFilled(start, 6.0f, white);
 		dl->AddCircle(start, 6.0f, dark, 0, 2.0f);
@@ -1368,7 +1423,8 @@ static void mapOverlay(bool paused)
 		std::snprintf(label, sizeof(label), bar >= 1000.0f ? "%.0f km" : "%.0f m", bar >= 1000.0f ? bar / 1000.0f : bar);
 		dl->AddText(ImVec2(b0.x, b0.y - 23), white, label);
 		dl->AddText(ImVec2(middle.x - 4.0f, p0.y + 6.0f), white, "N");
-		const char* help = "wheel / + - zoom   drag pan   double-click drive there   F truck   Tab closes";
+		const char* help = worldRoads().edges.empty() ? "wheel / + - zoom   drag pan   double-click drive there   F truck   Tab closes"
+			: "wheel / + - zoom   drag pan   double-click drive there   right-click route (P drives)   F truck   Tab closes";
 		dl->AddText(ImVec2(p1.x - ImGui::CalcTextSize(help).x - 8.0f, p0.y + 6.0f), white, help);
 		if (!worldPlaces().empty() || !worldRoads().edges.empty()) { // the names and roads are OpenStreetMap's (ODbL)
 			const char* osm = "\xc2\xa9 OpenStreetMap contributors";
@@ -1411,6 +1467,7 @@ static void mapOverlay(bool paused)
 		ImVec4(p0.x, p0.y + side - 22.0f, p0.x + 54.0f, p0.y + side), across <= 8000.0f ? 3 : across <= 25000.0f ? 1 : 0, true,
 		across <= 8000.0f ? 1 : 0);
 	trail(toScreen);
+	route(toScreen);
 	dl->AddCircleFilled(toScreen(s_trail.front()), 4.0f, white);
 	dl->PopClipRect();
 	arrow(dl, c, ImVec2(0.0f, -1.0f), 9.0f);
@@ -1486,6 +1543,20 @@ static void edgeMessage()
 	dl->AddText(ImGui::GetFont(), size, ImVec2(p0.x + 18.0f, p0.y + 8.0f), IM_COL32(245, 165, 20, int(255.0f * alpha)), text);
 }
 
+// uiMessage's text for 4 s, fading over the last, in the edge message's panel, above it; light blue.
+static void message()
+{
+	const float age = float(ImGui::GetTime() - s_messageTime), alpha = std::clamp(4.0f - age, 0.0f, 1.0f);
+	if (alpha <= 0.0f)
+		return;
+	const float size = ImGui::GetFontSize() * 1.4f;
+	const ImVec2 extent = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, s_message.c_str()), display = ImGui::GetIO().DisplaySize;
+	const ImVec2 p0((display.x - extent.x) * 0.5f - 18.0f, display.y * 0.18f);
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	dl->AddRectFilled(p0, ImVec2(p0.x + extent.x + 36.0f, p0.y + extent.y + 16.0f), IM_COL32(10, 11, 14, int(225.0f * alpha)), 10.0f);
+	dl->AddText(ImGui::GetFont(), size, ImVec2(p0.x + 18.0f, p0.y + 8.0f), IM_COL32(120, 200, 255, int(255.0f * alpha)), s_message.c_str());
+}
+
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
@@ -1522,6 +1593,8 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 	if (!paused)
 		edgeMessage();
 	mapOverlay(paused);
+	if (!paused)
+		message();
 	if (paused) {
 		const UiAction chosen = pauseMenu();
 		if (chosen != UiAction::None)

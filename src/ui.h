@@ -36,6 +36,11 @@ void uiMapShutdown();
 void uiMapToggle();
 void uiMapZoom(float factor);
 bool uiMapOpen();
+// A message over the view for a few seconds (the road autopilot's hand-backs).
+void uiMessage(const char* text);
+// The road autopilot's destination (roaddriver.h roadAutopilot): routed from the truck, drawn on both maps; says how
+// far and how long, or why there's no route (false).
+bool uiSetDestination(float x, float z);
 // Call after every simStep: feeds the 30 s recorder that F2 writes to recordings/*.csv.
 void uiRecordStep(double simTime, const DriverInput& input);
 // This frame's raw stick (-1..1, as the pad reports it) and the steering sent to the sim, for the plots.
