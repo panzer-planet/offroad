@@ -928,14 +928,16 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// Auto clutch: bites as the engine comes off idle, so it launches without stalling and a
 	// stopped truck doesn't creep. It also stays in while the wheels turn the engine at idle or
 	// faster, for engine braking downhill; like a real manual left in gear, that idles along at
-	// idle speed once rolling. Out while shifting, in neutral, and near a stop.
+	// idle speed once rolling (not braking: then the governor, under idle, fuelled full against the
+	// brakes and held the clutch in through the wheels, crawling backwards in low through full brakes).
+	// Out while shifting, in neutral, and near a stop.
 	// Switched off it's left in gear with the clutch in, so a parked truck holds on the engine; cranking,
 	// the clutch is pressed.
 	s_clutch = ratio == 0.0f || shifting ? 0.0f
 		: !s_engineOn ? 1.0f
 		: !s_engineRunning ? 0.0f
 		: std::max(smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
-			smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm)));
+			brake > 0.0f ? 0.0f : smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm)));
 	if (s_clutch > 0.0f) {
 		// FWD: through the front diff alone, like 2H the other way round.
 		const float q = -0.25f * ratio, front = twoWheel ? 0.0f : p.fwd ? 2.0f * q : q, rear = twoWheel ? 2.0f * q : p.fwd ? 0.0f : q;
