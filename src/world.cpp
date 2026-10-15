@@ -1255,9 +1255,24 @@ static void loadBuildings(const std::string& path)
 				for (size_t i = 0; i < b.xz.size(); i += 2)
 					sum += worldHeight(b.xz[i], b.xz[i + 1], 4.0f);
 				b.base = sum / float(b.xz.size() / 2);
+				// A wall on a road (a footprint or the road's line a few m out, as on the R407 south of Prince Albert,
+				// where a house stood across a lane and launched the truck): dropped below.
+				for (size_t i = 0, j = b.xz.size() - 2; i < b.xz.size() && !std::isnan(b.base); j = i, i += 2) {
+					const float dx = b.xz[i] - b.xz[j], dz = b.xz[i + 1] - b.xz[j + 1];
+					const int steps = std::max(1, int(std::hypot(dx, dz)));
+					for (int t = 0; t < steps; ++t)
+						if (worldRoad(b.xz[j] + dx * float(t) / float(steps), b.xz[j + 1] + dz * float(t) / float(steps), 1.0f) >= 0.5f) {
+							b.base = NAN;
+							break;
+						}
+				}
 			}
 		});
 	worldPoolDrain();
+	const size_t loaded = s_buildings.size();
+	std::erase_if(s_buildings, [](const Building& b) { return std::isnan(b.base); });
+	if (loaded != s_buildings.size())
+		std::fprintf(stderr, "buildings: %zu of %zu dropped, standing on a road\n", loaded - s_buildings.size(), loaded);
 	// Per cell the buildings whose box, grown by the apron and batter, reaches it (CSR: count, then fill).
 	const float half = 0.5f * s_map.size, reach = kApron + kPadBatter;
 	auto cells = [&](const Building& b, auto&& visit) {

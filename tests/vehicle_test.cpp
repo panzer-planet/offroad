@@ -1695,6 +1695,29 @@ int main()
 			seconds += 3.6f / std::max(p.kmh, 5.0f), atLimit += 3.6f / 100.0f;
 		check(!failed && open.path.size() > 2000 && seconds < 1.2f * atLimit, "road driver: R407 south, planned time over the limit's",
 			seconds / std::max(atLimit, 1.0f));
+		// ...and driven, at 100 km/h through the bends: on its lane to arrival. A house (Microsoft's footprints) once stood
+		// across its lane here, launching the truck at 70 km/h; world.cpp now drops buildings on roads.
+		simInit();
+		simPlace(-10350.0f, 7406.0f, 190.0f);
+		run(1.0f, {});
+		simBodyTransform(m);
+		failed = roadDriverPlan(open, m[12], m[14], std::atan2(m[8], m[10]) * 57.2958f, -11300.0f, 5250.0f);
+		const char* handBack = nullptr;
+		float off = 0.0f;
+		int i = 0;
+		for (; i < 300000 && !failed && !handBack; ++i) {
+			simStep(roadDriverStep(open, handBack));
+			if (i % 50 == 0 && i > 5000) {
+				simBodyTransform(m);
+				const RoadDriver::Point p = open.path[size_t(open.index)];
+				off = std::max(off, std::hypot(m[12] - p.x, m[14] - p.z));
+			}
+		}
+		check(handBack && std::strcmp(handBack, "Arrived") == 0, "road driver: R407 south driven to arrival (s)", float(i) * kSimStep);
+		if (handBack)
+			std::printf("     handed back: %s\n", handBack);
+		check(off < 1.0f, "road driver: ...worst off its lane (m)", off);
+		simShutdown();
 	}
 	if (worldLoad("sani", OFFROAD_MAP_DIR)) {
 		const Roads& r = worldRoads();
