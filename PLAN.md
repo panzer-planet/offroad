@@ -1115,10 +1115,43 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      a road crossing a railway (not imported) gets no clearance; the deck's concrete is plain colour; bridges over
      water have no water drawn under them inland (rivers aren't drawn yet); the colliders and meshes are built for
      every bridge at load (streaming if a map has thousands).
-5. **Road driver**, shared by the player's road autopilot (un-parked, the user: "we need it either
-   way") and AI traffic: route search on the network (player picks a point on the Tab map), lane
-   following with the existing pure-pursuit follower at the road's speed, junction rules; hands back
-   to the driver on a puncture, low fuel, an unplanned junction or something in the way.
+5. **Road driver** (done 2026-10-15), shared by the player's road autopilot (un-parked, the user: "we need it either
+   way") and AI traffic (`roaddriver.cpp`, a `RoadDriver` each; the player's is `roadAutopilot()`).
+   - *Route:* Dijkstra by travel time (length / the way's maxspeed, capped at 120) over directed edges, so oneways hold
+     and a route never turns straight back along the edge it came in on (no U-turns: a destination behind on a road
+     with no way round gets "No route"). From where the truck is (within 6 m of a road's line), the way it faces, to the
+     road nearest the point picked (within 1 km).
+   - *Lane:* each leg's centreline moved to the kerb-side lane, (lanes / 2 - 0.5) lanes over (3.5 m, 3 in town, 2.75
+     gravel; a farm track's middle), on `driveOn`'s side; at each node the last few metres either side are cut and the gap
+     bridged by a quadratic Bezier through where the two lanes' lines meet, so a junction turn is one smooth curve (a
+     straight chord's kinks were cut by pure pursuit: 1.4 -> 1.1 m off). Then a point a metre.
+   - *Speed:* the way's limit; bends at 2.5 m/s^2 lateral on tarmac, scaled by the surface's grip (worldSurface: gravel
+     0.6 / 0.9) and by the grip a descent already uses (a 27 % gravel descent into a bend rolled the truck at 40 km/h);
+     crests at 3 m/s^2 of lift (8 m-spacing ground, no gravel bumps: at 56 km/h over a Swartberg crest it went light and
+     ran off); braking for all of it at 1.5 m/s^2. Stop signs (OSM `stop` on a leg's far end) and the end are live
+     targets: it stops, stands 2 s, goes on. Junction turns slow by their curvature (~15-25 km/h for a right angle).
+   - *Driving:* course.cpp's pure pursuit (lookahead 4 + 0.6 v m: 6 + 0.6 v cut the junction curves by ~1 m) and cruise
+     control, a firm full brake once the target is zero (the cliff section's 30 % let a proportional brake creep).
+   - *Hands back* (a message over the view): arrived (handbrake on, route cleared), any pedal, the wheel or the handbrake,
+     low fuel (< 10 %), off the route by 6 m, the engine stopped or flooded, water over 0.3 m, stuck 5 s, or something
+     unplanned (rolled, facing more than 60 deg off the route at speed).
+   - *Player:* right-click the Tab map (not a drag) routes there: "Route: 2.5 km, about 3 min", drawn blue on both maps
+     with a ring at the end; P (real maps) re-plans from where the truck is and drives it, P again or any control takes
+     over; the dashboard strip shows "AUTOPILOT  2.1 km to go". `OFFROAD_EVENTS` `t:dx,z` sets a destination and engages.
+   - *Numbers (scratch harness, Defender):* cape Spine Road over the N2 bridge and on through two junctions, 2.5 km in
+     162 s, worst 0.82 m off the lane's middle; the N2 east 10.9 km at 115 km/h, nothing past 0.7 m; Chapman's Peak 2.5 km
+     to its cliff section, arrives; two routes through stop signs (Kloof Road, New Eisleben Road), stop, wait, arrive; the
+     Swartberg Pass 8.9 km (gravel, switchbacks) in 15.5 min, worst 0.77 m.
+   - *Test (vehicle_test):* the Spine Road route driven to "Arrived", within 1 m of its lane's middle throughout.
+   - *Screenshots* (Medium, 10:30): `--map cape` `OFFROAD_EVENTS="20:-3502,4416,-21 22:d-4219,6283"`: the route on the Tab
+     map and minimap, left lane onto the N2 bridge, parked on "Arrived"; `--map swartberg` `20:-12230,566,-90
+     22:d-11020,-4390`: the pass in the left wheel track.
+   - *Gaps:* no punctures or faults are modelled, so none to hand back for; traffic signals and give-ways are driven
+     through (no other traffic, no signal state); stop signs without a node shared with the leg's end, or tagged on the
+     crossing road's edge, are missed; no U-turns, so no route back the way you face; the start must be on a road; no
+     lane changes (always the kerb lane, so a freeway's slow lane, and a two-lane oneway ramp's left lane); turn lanes,
+     roundabout yielding and junction priority aren't modelled; speeds come from OSM's maxspeed or the class default
+     (urban 60 not told from rural); the cruise control sits ~5 km/h under 120.
 6. **AI traffic** (own milestone): many road drivers spawned round the player, gaps, giving way.
 
 ## Graphics: breathtaking (plan, 2026-10-13)
