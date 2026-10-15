@@ -17,3 +17,5 @@ void terrainShutdown();
 // Streams and draws the ground for this frame's camera (renderBeginFrame sets it). focus is the
 // truck: only nodes near it cast into the sun's shadow map.
 TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::TextureHandle textures[kGroundTextures]);
+// The lakes and rivers (world.h worldWaterQuads): after everything solid, with the sea.
+void terrainDrawWater(const float eye[3]);

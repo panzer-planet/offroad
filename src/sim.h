@@ -438,7 +438,7 @@ void simToggleAbs();
 void simToggleTractionControl();
 void simToggleManual();
 // Ignition: a stopped engine cranks on the starter and fires; a running (or cranking) one is switched off.
-// Not while the air intake is under water (map.json seaLevel): it stalled when the water got in,
+// Not while the air intake is under water (world.h worldWaterLevel): it stalled when the water got in,
 // nor with the tank dry.
 void simToggleEngine();
 // Litres in the tank, clamped to VehicleParams::fuelTank. A truck comes full (simInit, simApplyParams).

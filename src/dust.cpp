@@ -74,7 +74,7 @@ void dustUpdate(float dt)
 		s_debt[i] += dt * std::min(rate, kMaxRate);
 		float m[16];
 		simWheelTransform(i, m);
-		if (worldMap().sea && m[13] - simParams().wheelRadius < worldMap().seaLevel + 0.5f) {
+		if (m[13] - simParams().wheelRadius < worldWaterLevel(m[12], m[14]) + 0.5f) {
 			s_debt[i] = 0.0f; // in the water or on the wet sand by it: nothing to throw up
 			continue;
 		}

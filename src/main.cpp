@@ -1074,8 +1074,7 @@ int main(int argc, char** argv)
 			float desired[3] = {pos[0] + horizontal * bx, pos[1] + 0.8f + camDistance * std::sin(camPitch),
 				pos[2] + horizontal * bz};
 			desired[1] = std::max(desired[1], simTerrainHeight(desired[0], desired[2]) + 1.5f);
-			if (map.sea)
-				desired[1] = std::max(desired[1], map.seaLevel + 1.0f); // never under the water plane
+			desired[1] = std::max(desired[1], worldWaterLevel(desired[0], desired[2]) + 1.0f); // never under the water
 			// Smooth chase, but the camera tracks a drag directly so orbiting doesn't feel laggy, and sits behind
 			// the truck from the first loading frame (easing in from the map's centre streamed the ground under a
 			// camera flying across it).
@@ -1243,6 +1242,7 @@ int main(int argc, char** argv)
 				audioUpdate(st.rpm, st.throttle * firing, firing, st.speedKmh / 3.6f, scrub, gravel);
 			}
 			renderSea();
+			terrainDrawWater(eye);
 			dustUpdate(frameDt);
 			dustDraw();
 			const float truckMs = float(1000.0 * (glfwGetTime() - tick)); // truck, audio, dust

@@ -1969,6 +1969,60 @@ int main()
 		check(off < 1.0f, "road driver: ...worst off its lane (m)", off);
 		simShutdown();
 	}
+	// Inland water (water.json, tools/import_water.py; PLAN.md, Inland water): Oukloof Dam north-west of Prince Albert is
+	// water at one level over a bed carved under it, a dry river's bed is sand and no water, and the Defender driven into the
+	// dam floods as it does in the sea; on the Cape, Zeekoevlei is a lake above the sea, not the sea.
+	if (worldLoad("swartberg", OFFROAD_MAP_DIR)) {
+		float deepest = 0.0f, dx = 0.0f, dz = 0.0f, lo = FLT_MAX, hi = -FLT_MAX;
+		for (float z = 5501.0f; z <= 6176.0f; z += 20.0f) // its OSM outline's box
+			for (float x = -17396.0f; x <= -15762.0f; x += 20.0f)
+				if (const float w = worldWaterLevel(x, z); w > worldHeight(x, z)) {
+					lo = std::min(lo, w), hi = std::max(hi, w);
+					if (w - worldHeight(x, z) > deepest)
+						deepest = w - worldHeight(x, z), dx = x, dz = z;
+				}
+		check(deepest > 3.0f && hi - lo < 0.01f, "water: Oukloof Dam deep (m), its surface flat", deepest);
+		std::ifstream file(OFFROAD_MAP_DIR "swartberg/water.json");
+		std::stringstream text;
+		text << file.rdbuf();
+		const Json water = Json::parse(text.str());
+		int dry = 0;
+		for (const Json& river : water["rivers"].items)
+			if (river.items.size() >= 8 && std::abs(river[4].num()) < 30000.0f && std::abs(river[5].num()) < 30000.0f) {
+				const float x = 0.5f * (river[4].num() + river[6].num()), z = 0.5f * (river[5].num() + river[7].num());
+				if (river[1].num() != 0.0f)
+					dry += worldWaterLevel(x, z) < worldHeight(x, z) && worldSurface(x, z) == kSand ? 1 : -1000;
+			}
+		check(dry > 10, "water: dry rivers' beds sand, not water (rivers)", float(dry));
+		// From the shore east of its deepest point, crawl in towards it in low range.
+		float sx = dx;
+		while (sx < dx + 2000.0f && worldWaterLevel(sx, dz) > worldHeight(sx, dz) - 0.5f)
+			sx += 2.0f;
+		check(worldHeight(sx + 10.0f, dz) - lo > 0.0f && worldHeight(sx + 10.0f, dz) - lo < 3.0f, "  ...level with the ground on its shore (m under it)",
+			worldHeight(sx + 10.0f, dz) - lo);
+		simInit();
+		simPlace(sx + 15.0f, dz, -90.0f);
+		run(1.0f, {});
+		simToggleLowRange();
+		if (simStatus().partTime && !simStatus().centreDiffLocked)
+			simToggleCentreDiffLock();
+		DriverInput in;
+		float stall = -1.0f, running = 0.0f;
+		for (int i = 0; i < 120000 && stall < 0.0f; ++i) {
+			in.forward = simStatus().speedKmh < 5.0f ? 0.6f : 0.0f;
+			simStep(in);
+			if (simStatus().flooded)
+				stall = simStatus().waterDepth;
+			else
+				running = std::max(running, simStatus().waterDepth);
+		}
+		check(stall > 0.6f && stall < 1.2f && !simStatus().engineOn && running > 0.4f, "water: Defender floods driving into Oukloof Dam (m deep)", stall);
+		simShutdown();
+	}
+	if (worldLoad("cape", OFFROAD_MAP_DIR)) {
+		const float w = worldWaterLevel(12772.0f, 954.0f);
+		check(w > worldMap().seaLevel + 0.5f && w > worldHeight(12772.0f, 954.0f) + 1.0f, "water: Zeekoevlei a lake above the sea (m up)", w - worldMap().seaLevel);
+	}
 	if (worldLoad("sani", OFFROAD_MAP_DIR)) {
 		const Roads& r = worldRoads();
 		int pass = -1;

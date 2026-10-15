@@ -119,6 +119,13 @@ int worldLanduse(float x, float z);
 // The direction an orchard's or vineyard's rows run at (x, z): radians from +x towards +z, 0..pi, along the
 // field's long axis; -1 outside them.
 float worldRowAngle(float x, float z);
+// Inland water from assets/maps/<name>/water.json (tools/import_water.py, OpenStreetMap): lakes, dams and vleis each at a
+// level from the ground round its shore, rivers along their course; worldHeight carves their beds (a dry river's, sand, too).
+// The water's surface at (x, z): a lake's or flowing river's where there is one (or the sea's, if higher), else the sea
+// level on a map with one, else -FLT_MAX. Under water where the ground is lower.
+float worldWaterLevel(float x, float z);
+// Their surface for drawing (terrain.cpp): quads, 4 corners each (x, y, z per corner), in map coordinates.
+void worldWaterQuads(std::vector<float>& xyz);
 // The whole map as an n x n ABGR image, north up and west left: hill-shaded surface colours, the
 // sea tinted by depth, faint contours. Built on the worker pool and drained: call it at load. dirt, if
 // given, colours the dirt (thread-safe; spacing is the texel size) in place of its kSurfaces colour.
