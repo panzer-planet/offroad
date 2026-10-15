@@ -1533,7 +1533,7 @@ int main()
 			worldRoad(5378.0f, 9077.0f, 1.0f, nullptr, &stem);
 			worldRoad(5402.0f, 9095.0f, 1.0f, nullptr, &through);
 			const bool klip = stem.edge >= 0 && r.ways[size_t(r.edges[size_t(stem.edge)].way)].name == "Klipfontein Road Ext";
-			check(klip && std::abs(stem.stop) == 1 && stem.mouth > 0.0f && stem.mouth < 30.0f && stem.urban && through.mouth == FLT_MAX && through.stop == 0,
+			check(klip && std::abs(stem.stop) == 1 && stem.mouth > 0.0f && stem.mouth < 30.0f && stem.urban && through.mouth > 0.0f && through.stop == 0,
 				"roads: a stop line on a T's stem, its lines from the mouth (m)", stem.mouth);
 			// Continuity round every junction node (3+ edges) and attribute-change node (2 edges) of the first 400
 			// on land: along lines 2 m apart through each, every 4 cm step steeper than 1:2 is bisected twice; a
@@ -1909,6 +1909,21 @@ int main()
 		worldRoad(-10720.2f, 6055.5f, 1.0f, nullptr, &south);
 		check(church.edge >= 0 && r.ways[size_t(r.edges[size_t(church.edge)].way)].name == "Church Street" && church.urban && south.edge >= 0 && !south.urban,
 			"roads: Prince Albert's Church Street built up, the R407 3 km south not", 0.0f);
+		// ...and its frame on through the node where a gravel street meets it (two edges, the through road): what terrain.cpp
+		// packs as along, 1 m apart on its verge across the seam (was from each edge's a end, a 70 m jump: fs_terrain
+		// dropped those triangles' frames, a blurred, stepped edge along the seam).
+		float jump = 0.0f, last = 0.0f;
+		int seam[2] = {-1, -1};
+		for (float z = 8418.0f; z <= 8432.0f; z += 1.0f) {
+			RoadPoint p;
+			worldRoad(-10246.0f, z, 1.0f, nullptr, &p);
+			const float along = p.mouth < FLT_MAX ? p.mouth : p.along;
+			if (z > 8418.0f)
+				jump = std::max(jump, std::abs(along - last));
+			last = along, seam[z > 8418.0f] = p.edge;
+		}
+		check(seam[0] >= 0 && seam[1] >= 0 && seam[0] != seam[1] && r.ways[size_t(r.edges[size_t(seam[1])].way)].name == "Church Street" && jump < 2.0f,
+			"roads: Church Street's frame on through a junction, its verge's along steps (m)", jump);
 		check(worst < 8.0f, "road driver: ...its farthest point from a road's line (m)", worst);
 		// The player driving it (ui.cpp uiFollowRoute): progress follows them along it, and a wrong turn shows as distance
 		// off it, which re-plans the route past 25 m.

@@ -1861,7 +1861,11 @@ void worldRoadMarks(RoadPoint& at)
 		return;
 	const RoadPaint& p = s_paint[size_t(at.edge)];
 	at.urban = p.urban;
-	const float fromA = p.mouth[0] >= 0.0f ? at.along - p.mouth[0] : FLT_MAX, fromB = p.mouth[1] >= 0.0f ? p.length - at.along - p.mouth[1] : FLT_MAX;
+	// An end without a mouth (the through road, two edges joined, a dead end) from 6 m before its node, the middle of
+	// a centre line's gap (fs_terrain's dashes are 3 m in 9 from 0), so the edges either side mirror into one pattern:
+	// from the a end, the through road's along jumped by the edge's length at every node it carries on through
+	// (fs_terrain drops a triangle's frame where it jumps: no lines and a blurred, stepped edge along the seam).
+	const float fromA = at.along - (p.mouth[0] >= 0.0f ? p.mouth[0] : -6.0f), fromB = p.length - at.along - (p.mouth[1] >= 0.0f ? p.mouth[1] : -6.0f);
 	at.mouth = std::min(fromA, fromB);
 	if (at.mouth < 50.0f)
 		at.stop = fromA < fromB ? -p.stop[0] : p.stop[1];
