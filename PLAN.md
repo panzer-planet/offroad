@@ -1167,7 +1167,8 @@ constant, uniform exponential fog. In order of payoff:
    exposure; RG11B10F where renderable. A "Bloom" setting (preset: on for Medium/High, off on Low).
    GPU (cape N2 12:30, 1080p): Low 4.7 -> 4.6 ms, Medium 9.8 -> 10.1, High 19.6 -> 20.1; no new hitches
    (40 s drive: the one spike is the old scenery cell stream).
-   **TAA** done 2026-10-15, an "Anti-aliasing" choice beside Off and MSAA 2x/4x/8x (no preset uses it yet):
+   **TAA** done 2026-10-15, an "Anti-aliasing" choice beside Off and MSAA 2x/4x/8x (Medium and High's since
+   the ambient occlusion, graphics 6, which needs its depth):
    the scene's projection jittered along Halton(2, 3) over 8 frames (the scene view only: shadows, clouds
    and UI unjittered); fs_taa, between the scene and the bloom, reprojects the history by depth (nearest
    of five) and last frame's view-projection (camera motion only, across origin jumps), clips it to the
@@ -1217,6 +1218,23 @@ constant, uniform exponential fog. In order of payoff:
    maps, sub-DEM detail or wet/dusty states yet. Strata thickness is the same on every map (only strength
    is keyed).
 6. **Density:** thicker fynbos, more species and colour, rock fields; SSAO, contact shadows, SSR.
+   **SSAO** done 2026-10-15 (render.cpp, ao.sh, fs_aodepth / fs_ao / fs_aofilter): darkens the ambient only, never
+   the sun. No depth prepass (the fynbos' overdraw would double): after the scene, this frame's depth is halved
+   into metres, McGuire's scalable AO takes 6 spiral taps per half-res pixel (1.2 m radius, the (r^2 - d^2)^3
+   falloff, so the truck against far ground or the sky casts no halo; faded out 150-300 m), then a 3x3 bilateral
+   blur and a 0.9 blend into its own history (camera-reprojected, depth-checked, so TAA's jitter and the spiral's
+   per-frame turn average out). The lit shaders (shade, shadeGlossy and its sky reflection, grass, impostors)
+   read that next frame through last frame's view, one bilinear tap kept only where its depth agrees, and
+   multiply the sky's light by it. Needs the scene's depth readable: TAA or anti-aliasing Off (bgfx's Metal
+   backend never resolves an MSAA depth), so Medium and High moved from MSAA 4x to TAA; Low has neither.
+   "Ambient occlusion" setting (greyed under MSAA), OFFROAD_AO for measuring runs. GPU (1080p, 12:30, AO off
+   -> on, medians of two 50 s runs each): Medium + TAA Prince Albert 12.87 -> 13.11, Cape N2 11.49 -> 11.53;
+   High + TAA Prince Albert 23.47 -> 23.64. The bushes, the truck's underside and wheel arches and building
+   bases in shade sit on the ground now; at noon the sunlit side barely changes (by design). Gaps: one frame
+   late and reprojected by the camera alone, so the AO round the moving truck trails ~0.5 m at 100 km/h (not
+   visible at 36 km/h) and disocclusions go without AO for a frame or so; silhouettes get none in a 1-2 px
+   rim (the depth check); the normal is the 2x2 quad's (cheaper, a touch blotchy at edges, the blur hides
+   it); no AO on water or dust; a cut (teleport, title shots) shows a frame without it.
 Not planned: ray tracing / full GI (bgfx has no RT; cheap tricks get ~90 %).
 
 **Windows port** (for the reference GPU): bgfx/GLFW/Jolt/miniaudio/ImGui are portable and shaders
