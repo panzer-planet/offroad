@@ -93,7 +93,19 @@ slope: rock 13 m, mud 0.1 m, sand 2.8 m at 2.4 bar vs 7.3 m at 1.2 bar.
 are velocity constraints with bounded impulses (projected Gauss-Seidel), so locks are rigid and
 slip is capped by torque capacity. Open diffs fall out of the clutch row spreading equally to all
 wheels. Auto clutch, auto box or manual (M, Q/E). Rolling resistance 0.03 x load on the wheels.
-Not yet: stall, the LT230 needing a stop to change range (lockers and part-time 4WD: see Drivetrain types).
+Not yet: the LT230 needing a stop to change range (lockers and part-time 4WD: see Drivetrain types).
+*Load stalls (2026-10-15):* dragged under `engine.stallRpm` (Puma and default 350, LC79 400, Corolla
+500) with the clutch in, the engine stops like a dry tank ("STALLED - I TO START", `SimStatus::stalled`;
+I clears it; under 100 rpm with the clutch out stays a stall too). The rule is in the auto clutch: in
+manual, on the throttle, the driver's foot lets the clutch up over 2 s (`kClutchLift`) once the engine is
+at idle, whatever the engine does; the old rpm/driveline engagement is the floor. So a gear the truck
+can't pull in 2 s stalls it: 3rd from rest (on the flat or up 30°), lugging uphill in top, driving into a
+wall, left-foot braking on the throttle. Off the throttle the foot is on the clutch as before (no clutch
+pedal, so braking to a stop, the crawl and engine braking can't stall it). The automatic is a torque
+converter: unchanged, it slips rather than stall (high 1st against the 30° flank sits at ~670 rpm).
+Tests: manual 3rd up the 30° flank stalls, I restarts it to idle; low 1st climbs it (lowest 742 rpm);
+2nd on the flat at 30 % pedal pulls off, lugging to ~390 rpm. Moved numbers: manual-under-throttle runs
+only, third decimal (the clutch now ramps in over the lift instead of at once), and LC79 runs after them.
 engine torque curve → clutch → MT82 gearbox → LT230 transfer box (High / Low, centre diff
 open or locked) → front/rear axle diffs (open; aftermarket lockers as an option) → wheels.
 Open diffs must actually split torque to the wheel with least resistance — lifting a wheel
@@ -927,7 +939,9 @@ an ECU); the limiter caps the demand. Crawl: pedal, brake and handbrake released
 and with `moving` the wheels turning the engine faster than idle - 200 rpm (where the auto clutch starts
 biting from their side, ~1 km/h in the Puma's low 1st); the governor then targets `crawl.rpm`. The brakes
 cancel it because through the auto clutch the governor's full torque in low out-pulls them. Mechanical
-engines use the same proportional idle governor (a mechanical diesel's governor holds idle too).
+engines use the same proportional idle governor (a mechanical diesel's governor holds idle too). The
+governor's full fuel under idle doesn't save it from a load past the curve: in manual the clutch can drag it
+under `engine.stallRpm` (see Drivetrain, load stalls); the crawl, pedal released, never lifts the clutch.
 HUD top line shows "crawl" after the rpm (`SimStatus::crawl`).
 - Puma pedal maps (guess, tune by feel): high `[[0,0],[0.25,0.15],[0.5,0.4],[0.75,0.7],[1,1]]`, low
   `[[0,0],[0.25,0.08],[0.5,0.2],[0.75,0.45],[1,1]]` (half the demand at mid pedal); idle 750, crawl

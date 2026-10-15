@@ -105,6 +105,7 @@ static float s_engineOmega = VehicleParams{}.idleRpm * 2.0f * JPH_PI / 60.0f; //
 static float s_boost = 0.0f; // turbo, 0..1 of full boost
 static float s_clutchTorque;  // through the clutch last step, Nm
 static bool s_engineOn = true, s_engineRunning = true;
+static bool s_stalled;        // stopped by the load, for the HUD; I clears it
 static float s_crankTime;     // s on the starter
 // Fuel, burnt from the work the cylinders do: (brake torque + the engine's own friction) x omega over
 // indicated efficiency x diesel's heating value. The friction is the curve's motoring drag (zero at idle)
@@ -795,6 +796,10 @@ static bool s_abs = true, s_tractionControl = true;
 static bool s_absActive, s_tcActive;
 static float s_shiftTimer;
 static float s_clutch; // engagement 0..1, for the HUD
+// Manual: a driver lets the clutch up over this on the throttle, however the engine takes it. ponytail:
+// one pace for every gear and slope; a driver who slips it longer in a tall gear isn't modelled.
+constexpr float kClutchLift = 2.0f; // s
+static float s_clutchLift;          // 0..1, how far the foot has let it up
 static bool s_manual;
 static float s_drivelineRpm;
 static float s_handBrake; // last applied, for the dashboard lamp
@@ -860,8 +865,10 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		s_crankTime += kSimStep;
 		if (s_crankTime > 0.7f && rpm > 150.0f)
 			s_engineRunning = true;
-	} else if (s_engineRunning && rpm < 100.0f) {
-		s_engineRunning = s_engineOn = false; // stalled
+	} else if (s_engineRunning && rpm < (s_clutch > 0.0f ? p.stallRpm : 100.0f)) {
+		// Stalled: dragged under stallRpm with the clutch in (last step's), the load more than full fuel holds.
+		s_engineRunning = s_engineOn = false;
+		s_stalled = true;
 	}
 	if (s_fuel <= 0.0f && s_engineRunning) { // the last of the fuel in the lines, then it dies
 		s_starve = std::max(0.0f, s_starve - kSimStep);
@@ -933,11 +940,17 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// Out while shifting, in neutral, and near a stop.
 	// Switched off it's left in gear with the clutch in, so a parked truck holds on the engine; cranking,
 	// the clutch is pressed.
+	// Manual: on the throttle, the driver's foot lets the pedal up over kClutchLift whatever the engine
+	// does, so pulling off in too tall a gear, lugging up a hill in top or driving into a wall drags it
+	// under stallRpm and stalls it. Off the throttle the foot is on the clutch: no clutch pedal, so braking
+	// to a stop never stalls it. The automatic is a torque converter: it never stalls.
+	const bool lifting = s_manual && throttle > 0.0f && ratio != 0.0f && !shifting && s_engineRunning;
+	s_clutchLift = lifting && (s_clutchLift > 0.0f || rpm > p.idleRpm) ? std::min(1.0f, s_clutchLift + kSimStep / kClutchLift) : 0.0f;
 	s_clutch = ratio == 0.0f || shifting ? 0.0f
 		: !s_engineOn ? 1.0f
 		: !s_engineRunning ? 0.0f
-		: std::max(smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
-			brake > 0.0f ? 0.0f : smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm)));
+		: std::max({s_clutchLift, smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
+			brake > 0.0f ? 0.0f : smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm))});
 	if (s_clutch > 0.0f) {
 		// FWD: through the front diff alone, like 2H the other way round.
 		const float q = -0.25f * ratio, front = twoWheel ? 0.0f : p.fwd ? 2.0f * q : q, rear = twoWheel ? 2.0f * q : p.fwd ? 0.0f : q;
@@ -1380,7 +1393,7 @@ void simToggleEngine()
 	if ((s_flooded || s_fuel <= 0.0f) && !s_engineOn)
 		return; // water in the intake, or a dry tank: it won't turn over
 	s_engineOn = !s_engineOn;
-	s_engineRunning = false;
+	s_engineRunning = s_stalled = false;
 	s_crankTime = 0.0f;
 }
 
@@ -1594,6 +1607,7 @@ static void place(float x, float z, float yawDeg, float below)
 	s_boost = 0.0f;
 	s_clutchTorque = 0.0f;
 	s_engineOn = s_engineRunning = true;
+	s_stalled = false;
 	s_gear = 0; // neutral, so it lands without driving off
 	s_shiftTimer = 0.0f;
 }
@@ -2159,7 +2173,7 @@ SimStatus simStatus()
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
 		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
-		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_waterDepth, float(s_fuel), s_fuelRate, s_crawl,
+		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_stalled, s_waterDepth, float(s_fuel), s_fuelRate, s_crawl,
 		s_rear ? RadiansToDegrees(frameTwist()) : 0.0f};
 }
 
