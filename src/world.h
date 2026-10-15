@@ -61,6 +61,7 @@ struct RoadWay
 	enum Surface { kPaved, kGravel, kDirt } surface;
 	bool oneway, bridge, tunnel, roundabout;
 	int lanes, maxspeed; // lanes 0 if unknown; km/h, OSM's or a per-class default
+	int layer;           // a bridge's OSM layer (0 untagged): of two crossing bridges the higher is on top
 };
 struct RoadEdge
 {
@@ -142,6 +143,25 @@ struct RoadPoint
 	float junction = FLT_MAX; // m to the nearer of its ends where 3+ edges meet
 };
 float worldRoad(float x, float z, float spacing, Surface* surface = nullptr, RoadPoint* at = nullptr);
+// Bridges (roads stage 4): a bridge edge isn't carved into the ground (worldHeight, worldRoad and worldSurface
+// are the ground under it) but spans it as a deck at its profile, clearing the roads below. Its geometry, built
+// at load, for drawing (terrain.cpp) and colliding (sim.cpp): quads, 4 corners each, counter-clockwise seen
+// from outside, in map coordinates; the first deckQuads are the road surface, the rest concrete (slab edges,
+// parapets, piers and abutments).
+struct BridgeMesh
+{
+	int edge;
+	std::vector<float> xyz;   // x, y, z per corner
+	std::vector<float> frame; // per corner: m across (+ left of travel) and m along the edge, as RoadPoint's
+	int deckQuads;
+	Surface surface; // the road's, for the tyres on the deck
+	float min[3], max[3];
+};
+const std::vector<BridgeMesh>& worldBridges();
+// True if (x, z) is within reach m of a bridge's deck edge (scenery keeps clear of what's overhead).
+bool worldUnderBridge(float x, float z, float reach);
+// What's on top at (x, z): a bridge's deck where one spans it (the highest), else the ground (worldHeight).
+float worldTopHeight(float x, float z);
 // Metres above sea level (the testground sits at 0) and 0..1 how much water drains past (x, z):
 // 0 on ridges, ~0.5 at a small stream, 1 at a river; from the DEM flow accumulation.
 float worldAltitude(float x, float z);

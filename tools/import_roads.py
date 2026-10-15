@@ -23,7 +23,8 @@
 #                                   edge and where the way's attributes change; an edge's a/b index this list
 #   "ways": [[...], ...]            the attribute sets edges share, in the order of "wayFields": ref, name,
 #                                   highway (OSM class), surface (paved|gravel|dirt), oneway, lanes (0 unknown),
-#                                   maxspeed (km/h), bridge, tunnel, roundabout (0|1)
+#                                   maxspeed (km/h), bridge, tunnel, roundabout (0|1), layer (a bridge's
+#                                   OSM layer, else 0: which of two crossing bridges is on top)
 #   "edges": [[a, b, way, x, z, x, z, ...], ...]   the polyline between nodes a and b, without them (they
 #                                   are the ends), Douglas-Peucker simplified to TOLERANCE; a oneway runs a -> b
 #   "controls": [[kind, x, z, edge], ...]   kind indexes CONTROLS (stop, give_way, traffic_signals,
@@ -132,11 +133,13 @@ def attributes(tags, street=False):
 	lanes = re.match(r"\s*(\d+)", tags.get("lanes", ""))
 	roundabout = tags.get("junction") in ("roundabout", "circular")
 	oneway = tags.get("oneway", "")
+	bridge = tags.get("bridge", "no") != "no"
+	layer = re.match(r"\s*(-?\d+)", tags.get("layer", "")) if bridge else None  # elsewhere it would only split edges
 	return {"ref": tags.get("ref", ""), "name": tags.get("name", ""), "highway": highway, "surface": surface,
 		"oneway": int(oneway in ("yes", "1", "true", "-1") or (highway == "motorway" and oneway != "no") or roundabout),
 		"lanes": int(lanes[1]) if lanes else 0, "maxspeed": maxspeed,
-		"bridge": int(tags.get("bridge", "no") != "no"), "tunnel": int(tags.get("tunnel", "no") != "no"),
-		"roundabout": int(roundabout)}
+		"bridge": int(bridge), "tunnel": int(tags.get("tunnel", "no") != "no"),
+		"roundabout": int(roundabout), "layer": int(layer[1]) if layer else 0}
 
 
 def simplify(points, tolerance):

@@ -297,7 +297,9 @@ namespace
 		float lo, hi;                           // its profile's range, for the node bounds
 		float half;                             // its road's (RoadShape::half), so most segments are ruled out here
 		int edge;
+		bool bridge;                            // neither carved nor drawn on the ground: it caps it (roadSample)
 	};
+	constexpr float kDeckDepth = 1.2f; // m from a bridge's road surface down to its slab's underside
 	struct RoadSample
 	{
 		float w = 0.0f;     // the strongest carving influence, 1 on a road
@@ -307,6 +309,7 @@ namespace
 		float edge = FLT_MAX; // m past the nearest road's edge, when carving (FLT_MAX past kBatterMax)
 		Surface surface = kDirt;
 		RoadPoint at;       // and the nearest road's frame
+		float cap = FLT_MAX; // under a bridge's deck, when carving: the ground stays below its slab
 	};
 }
 static std::vector<RoadShape> s_shapes;
@@ -327,6 +330,14 @@ static const uint32_t* roadCell(float x, float z, uint32_t& n)
 	return s_cellSegs.data() + s_cellFirst[c];
 }
 
+// The profile's height s m along an edge.
+static float profileAt(const RoadShape& e, float s)
+{
+	const float at = std::clamp(s / e.step, 0.0f, float(e.h.size() - 1));
+	const int i = std::min(int(at), int(e.h.size()) - 2);
+	return e.h[size_t(i)] + (e.h[size_t(i) + 1] - e.h[size_t(i)]) * (at - float(i));
+}
+
 // The roads at (x, z) for a caller sampling every `spacing` m; ground (the DEM height there) only when
 // carving, which sizes each batter from the cut or fill.
 static RoadSample roadSample(float x, float z, float spacing, const float* ground)
@@ -339,7 +350,27 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 	for (uint32_t k = 0; k < n; ++k) {
 		const RoadSeg& s = s_segs[ids[k]];
 		const float px = x - s.ax, pz = z - s.az;
-		const float t = std::clamp((px * s.dx + pz * s.dz) * s.invLen2, 0.0f, 1.0f);
+		const float along = (px * s.dx + pz * s.dz) * s.invLen2, t = std::clamp(along, 0.0f, 1.0f);
+		if (s.bridge) {
+			// Under the deck the ground stays below the slab: whatever the DEM has there (a surface model shows the
+			// bridge itself) and the approaches' fill, whose nose (a spill-through abutment) meets the deck's surface
+			// at its end and drops to its underside within 4 m. Past the parapets' outer faces the cap rises 1:2 and
+			// past the bridge's ends 3:10 (steeper than any approach), so the ground has no step or cliff there.
+			const RoadShape& e = s_shapes[size_t(s.edge)];
+			const float length = e.step * float(e.h.size() - 1);
+			if (ground) {
+				const bool before = along < 0.0f && s.s0 < 1e-3f, after = along > 1.0f && s.s0 + s.len > length - 1e-3f;
+				const float ex = px - t * s.dx, ez = pz - t * s.dz;
+				const float side = before || after ? std::abs(px * s.dz - pz * s.dx) * std::sqrt(s.invLen2) : std::sqrt(ex * ex + ez * ez);
+				const float past = side - s.half - 0.4f, beyond = before ? -along * s.len : after ? (along - 1.0f) * s.len : 0.0f;
+				if (past < 20.0f && beyond < 20.0f) { // within the cell index's reach
+					const float at = s.s0 + t * s.len;
+					r.cap = std::min(r.cap, profileAt(e, at) - kDeckDepth * smoothstep(0.0f, 4.0f, std::min(at, length - at)) + 0.5f * std::max(past, 0.0f)
+						+ 0.3f * beyond);
+				}
+			}
+			continue;
+		}
 		const float ex = px - t * s.dx, ez = pz - t * s.dz, d2 = ex * ex + ez * ez;
 		if (d2 >= (s.half + kBatterMax) * (s.half + kBatterMax))
 			continue;
@@ -373,8 +404,10 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 		const float w = 1.0f - smoothstep(e.half, e.half + batter, d);
 		if (w <= 0.0f)
 			continue;
-		// Nearness falls off fast (1 / d^4), so a road's surface is its own profile unless another one is about as close.
-		const float weight = w / (0.01f + d2 * d2);
+		// Nearness falls off fast (1 / d^4), so a road's surface is its own profile unless another one is about as close;
+		// and with the influence squared, so one whose batter only just reaches here fades in (with it alone, a road
+		// 6 m off at 1 % took a third from an embankment 13 m off: the ground fell 1.4 m in 10 cm).
+		const float weight = w * w / (0.01f + d2 * d2);
 		r.w = std::max(r.w, w);
 		r.h += weight * p;
 		r.noise += weight * e.noise;
@@ -545,12 +578,20 @@ static void smoothRoads()
 	}
 }
 
+// Steepest grade: freeways ~8 %, other sealed roads ~12 %, passes and gravel 25 % (Sani's hairpins), tracks 40 %.
+static float roadGrade(const RoadWay& way)
+{
+	const bool paved = way.surface == RoadWay::kPaved;
+	const bool major = way.highway.starts_with("motorway") || way.highway.starts_with("trunk");
+	const bool pass = way.name.find("Pass") != std::string::npos;
+	return way.highway == "track" ? 0.4f : !paved || pass ? 0.25f : major ? 0.08f : 0.12f;
+}
+
 // One edge's shape: width and surface from its way, and its profile. pins: the junction heights at a and
 // b, or null for a first, free profile (whose ends then set the junction heights).
 static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pins, RoadShape& out)
 {
 	const bool paved = way.surface == RoadWay::kPaved;
-	const bool major = way.highway.starts_with("motorway") || way.highway.starts_with("trunk");
 	out.half = roadHalf(way);
 	// A farm track was never built: it follows the ground (a short low-pass, steep, within 1.5 m of the DEM)
 	// and keeps most of its bumps.
@@ -560,8 +601,7 @@ static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pi
 	// A pass's road is a ledge held up by drystone walls (the Swartberg's), not a cut with wide batters: on the
 	// 32 m DEM, steep and narrow keeps its switchbacks apart.
 	out.batter = pass ? 1.0f : 2.25f;
-	// Steepest grade: freeways ~8 %, other sealed roads ~12 %, passes and gravel 25 % (Sani's hairpins), tracks 40 %.
-	const float grade = track ? 0.4f : !paved || pass ? 0.25f : major ? 0.08f : 0.12f;
+	const float grade = roadGrade(way);
 	const size_t points = edge.xz.size() / 2;
 	std::vector<float> along(points, 0.0f);
 	for (size_t i = 1; i < points; ++i)
@@ -569,6 +609,14 @@ static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pi
 	const float length = std::max(along.back(), 1e-3f);
 	const int n = std::max(1, int(std::ceil(length / kProfileStep)));
 	out.step = length / float(n);
+	// A bridge's deck runs straight between its ends whatever the ground below does (separateGrades lifts it
+	// clear of the roads it crosses).
+	if (way.bridge && pins) {
+		out.h.resize(size_t(n) + 1);
+		for (int i = 0; i <= n; ++i)
+			out.h[size_t(i)] = pins[0] + (pins[1] - pins[0]) * float(i) / float(n);
+		return;
+	}
 	// The DEM under the centreline, and its range across the road to 16 m either side.
 	std::vector<float> h(size_t(n) + 1), lo(size_t(n) + 1, FLT_MAX), hi(size_t(n) + 1, -FLT_MAX), sum;
 	size_t j = 0;
@@ -633,6 +681,355 @@ static void buildShape(const RoadEdge& edge, const RoadWay& way, const float* pi
 	out.h = std::move(h);
 }
 
+// A box filter, radius r samples, twice (a vertical curve over ~2r samples either side of a kink), over w: a
+// run with 2r samples of what lies past its ends either side. Returns the run, its ends put back exactly by a
+// linear correction (a little, if the surroundings carry on as it does).
+static std::vector<float> smoothRun(std::vector<float> w, int r)
+{
+	const int pad = 2 * r, n = int(w.size()) - 1 - 2 * pad;
+	const float a = w[size_t(pad)], b = w[size_t(n + pad)];
+	std::vector<float> sum(w.size() + 1, 0.0f), v(size_t(n) + 1);
+	for (int pass = 0; pass < 2; ++pass) {
+		for (size_t i = 0; i < w.size(); ++i)
+			sum[i + 1] = sum[i] + w[i];
+		for (int i = 0; i < int(w.size()); ++i) {
+			const int lo = std::max(i - r, 0), hi = std::min(i + r, int(w.size()) - 1);
+			w[size_t(i)] = (sum[size_t(hi) + 1] - sum[size_t(lo)]) / float(hi - lo + 1);
+		}
+	}
+	const float da = a - w[size_t(pad)], db = b - w[size_t(n + pad)];
+	for (int i = 0; i <= n; ++i)
+		v[size_t(i)] = w[size_t(i + pad)] + da + (db - da) * float(i) / float(std::max(n, 1));
+	return v;
+}
+
+// Grade separation (roads stage 4). A bridge spans every road it crosses without a shared node (one on the
+// ground, or a bridge of a lower layer): its deck runs straight between its ends, and over each road under it
+// rises to clear it (5.5 m over a freeway, 5 m over other roads, plus the slab) across that road's width,
+// falling away at half the bridge's grade either side. Where that is higher than the deck's ends (the DEM's approaches
+// too low), the ends rise, and the roads from them ramp down at half their grade until they meet their profile:
+// the approach embankments, and the next node rising too if a ramp reaches it. The roads under keep their own
+// profiles (the bridge isn't carved, so nothing blends them into a ramp any more). A few rounds, as a lifted road
+// may itself pass under a bridge. nodeH: the junction heights the edges were pinned to, lifted here.
+static void separateGrades(std::vector<float>& nodeH)
+{
+	const std::vector<RoadEdge>& edges = s_roads.edges;
+	auto way = [&](size_t k) -> const RoadWay& { return s_roads.ways[size_t(edges[k].way)]; };
+	// OSM's layer: a bridge's (1 untagged), 0 on the ground. Tunnels are under everything and not carved.
+	auto layer = [&](const RoadWay& w) { return w.bridge ? (w.layer != 0 ? w.layer : 1) : 0; };
+	struct Under
+	{
+		int bridge, lower;
+		float s, reach;  // m along the bridge, and either side of that the lower road's width spans
+		float ls, clear; // m along the lower road; the height the deck's surface must have over it
+	};
+	std::vector<Under> under;
+	for (size_t k = 0; k < edges.size(); ++k) {
+		if (!way(k).bridge)
+			continue;
+		const RoadEdge& b = edges[k];
+		for (size_t j = 0; j < edges.size(); ++j) {
+			const RoadEdge& o = edges[j];
+			const RoadWay& ow = way(j);
+			if (j == k || ow.tunnel || layer(ow) >= layer(way(k)) || o.minX > b.maxX || o.maxX < b.minX || o.minZ > b.maxZ
+				|| o.maxZ < b.minZ || o.a == b.a || o.a == b.b || o.b == b.a || o.b == b.b)
+				continue;
+			const bool freeway = ow.highway.starts_with("motorway") || ow.highway.starts_with("trunk");
+			float sb = 0.0f;
+			for (size_t i = 0; i + 3 < b.xz.size(); i += 2) {
+				const float bdx = b.xz[i + 2] - b.xz[i], bdz = b.xz[i + 3] - b.xz[i + 1], bl = std::hypot(bdx, bdz);
+				float so = 0.0f;
+				for (size_t m = 0; m + 3 < o.xz.size(); m += 2) {
+					const float odx = o.xz[m + 2] - o.xz[m], odz = o.xz[m + 3] - o.xz[m + 1], ol = std::hypot(odx, odz);
+					const float den = bdx * odz - bdz * odx, rx = o.xz[m] - b.xz[i], rz = o.xz[m + 1] - b.xz[i + 1];
+					const float t = den != 0.0f ? (rx * odz - rz * odx) / den : -1.0f, u = den != 0.0f ? (rx * bdz - rz * bdx) / den : -1.0f;
+					if (t >= 0.0f && t < 1.0f && u >= 0.0f && u < 1.0f) {
+						const float sine = std::abs(den) / std::max(bl * ol, 1e-6f); // a skew crossing spans more of the bridge
+						under.push_back({int(k), int(j), sb + t * bl, (s_shapes[j].half + 2.0f) / std::max(sine, 0.25f), so + u * ol,
+							(freeway ? 5.5f : 5.0f) + kDeckDepth});
+					}
+					so += ol;
+				}
+				sb += bl;
+			}
+		}
+	}
+	if (under.empty())
+		return;
+	// Lifts ramp at half a road's steepest grade (4 % on a freeway, 6 % other sealed roads): an interchange's ramp
+	// terminal rises with its bridge rather than kinking at the junction where the lifted roads blend.
+	std::vector<float> grade(edges.size()), length(edges.size());
+	for (size_t k = 0; k < edges.size(); ++k) {
+		grade[k] = 0.5f * roadGrade(way(k));
+		length[k] = s_shapes[k].step * float(s_shapes[k].h.size() - 1);
+	}
+	struct Crest
+	{
+		float s, reach, need;
+	};
+	// m: the vertical curves' radius along the road (smoothRun's box), and how much wider than the road under it a
+	// crest's top is, so the curve rounds its shoulders, not its top.
+	constexpr float kCurve = 12.0f;
+	std::vector<std::vector<Crest>> crests(edges.size());
+	std::vector<float> H = nodeH; // lifted
+	// An edge's height with the lifts so far: a bridge's line between its ends and its crests, any other road its
+	// profile or the ramps down from its ends, whichever is higher.
+	auto heightAt = [&](size_t k, float s) {
+		const RoadEdge& e = edges[k];
+		const float ha = H[size_t(e.a)], hb = H[size_t(e.b)], g = grade[k], l = length[k];
+		if (!way(k).bridge)
+			return std::max({profileAt(s_shapes[k], s), ha - g * s, hb - g * (l - s)});
+		float h = ha + (hb - ha) * s / std::max(l, 1e-3f);
+		for (const Crest& c : crests[k])
+			h = std::max(h, c.need - g * std::max(0.0f, std::abs(s - c.s) - c.reach - kCurve));
+		return h;
+	};
+	for (int round = 0; round < 6; ++round) {
+		bool lifted = false;
+		for (std::vector<Crest>& c : crests)
+			c.clear();
+		for (const Under& u : under) {
+			const float need = heightAt(size_t(u.lower), u.ls) + u.clear;
+			crests[size_t(u.bridge)].push_back({u.s, u.reach, need});
+			const RoadEdge& e = edges[size_t(u.bridge)];
+			const float g = grade[size_t(u.bridge)], l = length[size_t(u.bridge)];
+			for (const auto& [node, from] : {std::pair{e.a, u.s}, std::pair{e.b, l - u.s}})
+				if (const float h = need - g * std::max(0.0f, from - u.reach - kCurve); h > H[size_t(node)] + 0.01f) {
+					H[size_t(node)] = h;
+					lifted = true;
+				}
+		}
+		if (!lifted)
+			break;
+		// The lifts run on down every road from a lifted node at its grade (passes until nothing rises).
+		for (bool more = true; more;) {
+			more = false;
+			for (size_t k = 0; k < edges.size(); ++k) {
+				const size_t a = size_t(edges[k].a), b = size_t(edges[k].b);
+				const float drop = grade[k] * length[k];
+				if (H[a] - drop > H[b] + 0.01f)
+					H[b] = H[a] - drop, more = true;
+				if (H[b] - drop > H[a] + 0.01f)
+					H[a] = H[b] - drop, more = true;
+			}
+		}
+	}
+	// The profiles with their lifts, the kinks where a ramp or a crest meets the rest rounded into ~50 m vertical
+	// curves. Smoothed on past the ends into the edge that carries straight on (within 30 degrees: the other side of
+	// a bridge's end, the through road at a ramp's junction), so both round the same curve through the node; where
+	// none does (a T, a dead end), by odd reflection (the end keeps its slope).
+	std::vector<std::vector<int>> at(nodeH.size()); // the edges at each node
+	for (size_t k = 0; k < edges.size(); ++k)
+		for (const int node : {edges[k].a, edges[k].b})
+			at[size_t(node)].push_back(int(k));
+	auto leaving = [&](size_t k, int node) { // unit direction edge k leaves node in
+		const std::vector<float>& xz = edges[k].xz;
+		const size_t i = node == edges[k].a ? 0 : xz.size() - 2, j = node == edges[k].a ? 2 : xz.size() - 4;
+		const float dx = xz[j] - xz[i], dz = xz[j + 1] - xz[i + 1], l = std::max(std::hypot(dx, dz), 1e-4f);
+		return std::array<float, 2>{dx / l, dz / l};
+	};
+	auto past = [&](size_t k, int node, float d, float mirror) { // d m past edge k's end at node
+		const std::array<float, 2> out = leaving(k, node);
+		int m = -1;
+		float straightest = -0.866f;
+		for (const int o : at[size_t(node)])
+			if (o != int(k)) {
+				const std::array<float, 2> on = leaving(size_t(o), node);
+				if (const float dot = out[0] * on[0] + out[1] * on[1]; dot < straightest)
+					straightest = dot, m = o;
+			}
+		if (m < 0)
+			return 2.0f * heightAt(k, mirror) - heightAt(k, mirror + (node == edges[k].a ? d : -d));
+		return heightAt(size_t(m), edges[size_t(m)].a == node ? std::min(d, length[size_t(m)]) : std::max(length[size_t(m)] - d, 0.0f));
+	};
+	std::vector<std::vector<float>> lifted(edges.size());
+	int crossing = 0, ramped = 0;
+	for (size_t k = 0; k < edges.size(); ++k) {
+		const RoadEdge& e = edges[k];
+		const bool bridge = way(k).bridge;
+		if (!bridge && H[size_t(e.a)] == nodeH[size_t(e.a)] && H[size_t(e.b)] == nodeH[size_t(e.b)])
+			continue;
+		const float step = s_shapes[k].step;
+		const int n = int(s_shapes[k].h.size()) - 1, r = int(std::lround(kCurve / step));
+		std::vector<float> w(size_t(n + 1 + 4 * r));
+		for (int i = -2 * r; i <= n + 2 * r; ++i)
+			w[size_t(i + 2 * r)] = i < 0 ? past(k, e.a, -float(i) * step, 0.0f) : i > n ? past(k, e.b, float(i - n) * step, length[k])
+				: heightAt(k, float(i) * step);
+		lifted[k] = smoothRun(std::move(w), r);
+		crossing += bridge && !crests[k].empty();
+		ramped += !bridge;
+	}
+	for (size_t k = 0; k < edges.size(); ++k) // after all of them: each edge's padding read its neighbours' heights before
+		if (!lifted[k].empty())
+			s_shapes[k].h = std::move(lifted[k]);
+	nodeH = H;
+	std::fprintf(stderr, "roads: %zu grade-separated crossings, %d bridges over roads, %d roads ramped up to them\n", under.size(), crossing, ramped);
+}
+
+// Every bridge's deck as quads (world.h BridgeMesh), from its profile: in section a slab kDeckDepth deep, the
+// road on top, a parapet each side (a concrete wall 0.4 m wide, 0.9 m high, as SA's freeway bridges have),
+// closed at the ends. It runs on 1.5 m past each end as a lip, on along its end's slope and dipping 25 cm under it
+// (so under the approach's surface): the tyres (one deepest contact each) would take a slab's end or edge flush
+// with the road for a wall; under it a wall pier every 30 m or less (moved up to 12 m to stand clear of the roads
+// below, left out if none is), and an abutment wall at each end where the ground falls away from the deck.
+// After the index (the ground and the roads below come from worldHeight and worldRoad).
+static std::vector<BridgeMesh> s_bridges;
+static void buildBridges()
+{
+	constexpr float kParapet = 0.4f, kRail = 0.9f, kSpan = 30.0f, kLip = 1.5f, kSink = 0.25f;
+	for (size_t k = 0; k < s_roads.edges.size(); ++k) {
+		const RoadEdge& edge = s_roads.edges[k];
+		if (!s_roads.ways[size_t(edge.way)].bridge)
+			continue;
+		const RoadShape& shape = s_shapes[k];
+		BridgeMesh m{int(k), {}, {}, 0, shape.surface, {FLT_MAX, FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX, -FLT_MAX}};
+		const float length = shape.step * float(shape.h.size() - 1), half = shape.half, outer = half + kParapet;
+		// The centreline s m along (straight on past the ends: the lips), its left (unit, +across) and the deck's height.
+		struct At
+		{
+			float x, z, lx, lz, h;
+		};
+		auto at = [&](float s) {
+			const float out = std::max({-s, s - length, 0.0f}), end = s < 0.0f ? 0.0f : length;
+			const float slope = (profileAt(shape, end) - profileAt(shape, end + (s < 0.0f ? 1.0f : -1.0f))) * (out > 0.0f ? 1.0f : 0.0f);
+			const float h = profileAt(shape, s) + out * slope - kSink * out / kLip;
+			float s0 = 0.0f;
+			for (size_t i = 0; i + 3 < edge.xz.size(); i += 2) {
+				const float dx = edge.xz[i + 2] - edge.xz[i], dz = edge.xz[i + 3] - edge.xz[i + 1], l = std::max(std::hypot(dx, dz), 1e-4f);
+				if (s <= s0 + l || i + 4 >= edge.xz.size()) {
+					const float f = std::clamp((s - s0) / l, i == 0 ? -FLT_MAX : 0.0f, i + 4 >= edge.xz.size() ? FLT_MAX : 1.0f);
+					return At{edge.xz[i] + f * dx, edge.xz[i + 1] + f * dz, dz / l, -dx / l, h};
+				}
+				s0 += l;
+			}
+			return At{edge.xz[0], edge.xz[1], 1.0f, 0.0f, h};
+		};
+		// One quad, wound counter-clockwise seen from out (a direction it faces), with its corners' frames.
+		auto quad = [&](const std::array<std::array<float, 3>, 4>& p, const std::array<float, 3>& out, const float* frame = nullptr) {
+			const float d0[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]}, d1[3] = {p[3][0] - p[1][0], p[3][1] - p[1][1], p[3][2] - p[1][2]};
+			const float n[3] = {d0[1] * d1[2] - d0[2] * d1[1], d0[2] * d1[0] - d0[0] * d1[2], d0[0] * d1[1] - d0[1] * d1[0]};
+			const bool flip = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0.0f;
+			for (int c = 0; c < 4; ++c) {
+				const int q = flip ? 3 - c : c;
+				m.xyz.insert(m.xyz.end(), p[size_t(q)].begin(), p[size_t(q)].end());
+				m.frame.insert(m.frame.end(), {frame ? frame[2 * q] : 0.0f, frame ? frame[2 * q + 1] : 0.0f});
+				for (int a = 0; a < 3; ++a)
+					m.min[a] = std::min(m.min[a], p[size_t(q)][size_t(a)]), m.max[a] = std::max(m.max[a], p[size_t(q)][size_t(a)]);
+			}
+		};
+		// The section, round from the left parapet's foot to the right one's: per corner whether it's at the outer
+		// face (else the road's edge) and its height (1 the parapet's top, -1 the slab's underside, 0 the road), and
+		// the outward normal of the side from it to the next (across, up; the right half's across mirrored).
+		static constexpr float kSection[8][2] = {{1, -1}, {1, 1}, {0, 1}, {0, 0}, {0, 0}, {0, 1}, {1, 1}, {1, -1}};
+		static constexpr float kNormal[8][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, 1}, {-1, 0}, {0, 1}, {1, 0}, {0, -1}};
+		auto corner = [&](const At& a, int c) {
+			const float u = (c < 4 ? 1.0f : -1.0f) * (kSection[c][0] > 0.5f ? outer : half);
+			const float y = kSection[c][1] > 0.5f ? kRail : kSection[c][1] < -0.5f ? -kDeckDepth : 0.0f;
+			return std::array<float, 3>{a.x + u * a.lx, a.h + y, a.z + u * a.lz};
+		};
+		const int n = int(shape.h.size()) - 1;
+		std::vector<float> along{-kLip};
+		for (int i = 0; i <= n; ++i)
+			along.push_back(float(i) * shape.step);
+		along.push_back(length + kLip);
+		std::vector<At> slices;
+		for (const float s : along)
+			slices.push_back(at(s));
+		for (int pass = 0; pass < 2; ++pass) // the road surface first (deckQuads), then the concrete
+			for (size_t i = 0; i + 1 < slices.size(); ++i) {
+				const At &a = slices[i], &b = slices[i + 1];
+				for (int c = 0; c < 8; ++c) {
+					if ((c == 3) != (pass == 0))
+						continue;
+					const int d = (c + 1) % 8;
+					const float s0 = along[i], s1 = along[i + 1];
+					const float frame[8] = {half, s0, -half, s0, -half, s1, half, s1};
+					const float nu = (c < 4 ? 1.0f : -1.0f) * kNormal[c][0];
+					quad({corner(a, c), corner(a, d), corner(b, d), corner(b, c)},
+						{nu * 0.5f * (a.lx + b.lx), kNormal[c][1], nu * 0.5f * (a.lz + b.lz)}, c == 3 ? frame : nullptr);
+					m.deckQuads += c == 3;
+				}
+			}
+		// The ends: the slab and the parapets' ends, facing back along the road.
+		for (const size_t i : {size_t(0), slices.size() - 1}) {
+			const At& a = slices[i];
+			const std::array<float, 3> out{(i == 0 ? 1.0f : -1.0f) * a.lz, 0.0f, (i == 0 ? -1.0f : 1.0f) * a.lx}; // -/+ along
+			auto p = [&](float u, float y) { return std::array<float, 3>{a.x + u * a.lx, a.h + y, a.z + u * a.lz}; };
+			quad({p(outer, -kDeckDepth), p(outer, kRail), p(half, kRail), p(half, -kDeckDepth)}, out);
+			quad({p(half, -kDeckDepth), p(half, 0.0f), p(-half, 0.0f), p(-half, -kDeckDepth)}, out);
+			quad({p(-half, -kDeckDepth), p(-half, kRail), p(-outer, kRail), p(-outer, -kDeckDepth)}, out);
+		}
+		// A wall from the ground (a metre in) up under the slab, across +-w, along +-t, at s; none if the ground is
+		// nearly up to the slab or clear is set and a road is under it.
+		auto pier = [&](float s, float w, float t, bool clear) {
+			const At a = at(s);
+			const float fx = -a.lz, fz = a.lx; // along
+			auto p = [&](float u, float v, float y) { return std::array<float, 3>{a.x + u * a.lx + v * fx, y, a.z + u * a.lz + v * fz}; };
+			float ground = FLT_MAX;
+			for (float u = -w; u <= w + 0.01f; u += std::max(0.5f * w, 0.1f))
+				for (const float v : {-t, t}) {
+					const auto q = p(u, v, 0.0f);
+					if (clear && worldRoad(q[0], q[2], 1.0f) > 0.0f)
+						return false;
+					ground = std::min(ground, worldHeight(q[0], q[2]));
+				}
+			const float top = a.h - kDeckDepth, bottom = ground - 1.0f;
+			if (top - ground < 0.5f)
+				return false;
+			quad({p(w, -t, bottom), p(w, t, bottom), p(w, t, top), p(w, -t, top)}, {a.lx, 0.0f, a.lz});
+			quad({p(-w, -t, bottom), p(-w, t, bottom), p(-w, t, top), p(-w, -t, top)}, {-a.lx, 0.0f, -a.lz});
+			quad({p(-w, t, bottom), p(w, t, bottom), p(w, t, top), p(-w, t, top)}, {fx, 0.0f, fz});
+			quad({p(-w, -t, bottom), p(w, -t, bottom), p(w, -t, top), p(-w, -t, top)}, {-fx, 0.0f, -fz});
+			return true;
+		};
+		pier(0.5f, outer, 0.5f, false);
+		pier(length - 0.5f, outer, 0.5f, false);
+		const int spans = int(std::ceil(length / kSpan));
+		for (int i = 1; i < spans; ++i)
+			for (int shift = 0; shift <= 12; shift += 2)
+				if (pier(float(i) * length / float(spans) + float(shift), 0.6f * half, 0.6f, true)
+					|| (shift > 0 && pier(float(i) * length / float(spans) - float(shift), 0.6f * half, 0.6f, true)))
+					break;
+		s_bridges.push_back(std::move(m));
+	}
+}
+
+const std::vector<BridgeMesh>& worldBridges()
+{
+	return s_bridges;
+}
+
+bool worldUnderBridge(float x, float z, float reach)
+{
+	uint32_t n;
+	const uint32_t* ids = roadCell(x, z, n);
+	for (uint32_t k = 0; k < n; ++k) {
+		const RoadSeg& s = s_segs[ids[k]];
+		if (!s.bridge)
+			continue;
+		const float px = x - s.ax, pz = z - s.az, t = std::clamp((px * s.dx + pz * s.dz) * s.invLen2, 0.0f, 1.0f);
+		const float r = s.half + 0.4f + reach;
+		if ((px - t * s.dx) * (px - t * s.dx) + (pz - t * s.dz) * (pz - t * s.dz) < r * r)
+			return true;
+	}
+	return false;
+}
+
+float worldTopHeight(float x, float z)
+{
+	float top = worldHeight(x, z);
+	uint32_t n;
+	const uint32_t* ids = roadCell(x, z, n);
+	for (uint32_t k = 0; k < n; ++k) {
+		const RoadSeg& s = s_segs[ids[k]];
+		const float px = x - s.ax, pz = z - s.az, along = (px * s.dx + pz * s.dz) * s.invLen2;
+		if (!s.bridge || along < 0.0f || along > 1.0f || std::abs(px * s.dz - pz * s.dx) * std::sqrt(s.invLen2) > s.half + 0.4f)
+			continue;
+		top = std::max(top, profileAt(s_shapes[size_t(s.edge)], s.s0 + along * s.len));
+	}
+	return top;
+}
+
 // Profiles every edge (on the pool) and indexes the segments by cell. After the DEM, before the bounds.
 static void buildRoads()
 {
@@ -654,20 +1051,41 @@ static void buildRoads()
 	// Free profiles first; a junction's height is then the mean of its edges' ends, and every edge is
 	// profiled again pinned to those.
 	profiles(nullptr);
-	std::vector<float> nodeH(s_roads.nodes.size() / 2, 0.0f), count(nodeH.size(), 0.0f);
+	// A bridge's own ends don't count where a road on the ground meets it (they're the valley's low-passed DEM).
+	std::vector<float> nodeH(s_roads.nodes.size() / 2, 0.0f), count(nodeH.size(), 0.0f), deckH(nodeH.size(), 0.0f), decks(nodeH.size(), 0.0f);
 	for (size_t k = 0; k < s_roads.edges.size(); ++k) {
 		const RoadEdge& edge = s_roads.edges[k];
-		nodeH[size_t(edge.a)] += s_shapes[k].h.front();
-		nodeH[size_t(edge.b)] += s_shapes[k].h.back();
-		count[size_t(edge.a)] += 1.0f;
-		count[size_t(edge.b)] += 1.0f;
+		const bool bridge = s_roads.ways[size_t(edge.way)].bridge;
+		(bridge ? deckH : nodeH)[size_t(edge.a)] += s_shapes[k].h.front();
+		(bridge ? deckH : nodeH)[size_t(edge.b)] += s_shapes[k].h.back();
+		(bridge ? decks : count)[size_t(edge.a)] += 1.0f;
+		(bridge ? decks : count)[size_t(edge.b)] += 1.0f;
 	}
 	s_junction.assign(nodeH.size(), false);
 	for (size_t i = 0; i < nodeH.size(); ++i) {
-		nodeH[i] /= std::max(count[i], 1.0f);
-		s_junction[i] = count[i] > 2.5f;
+		nodeH[i] = count[i] > 0.0f ? nodeH[i] / count[i] : deckH[i] / std::max(decks[i], 1.0f);
+		s_junction[i] = count[i] + decks[i] > 2.5f;
+	}
+	// A node between two spans of one bridge has no ground of its own: it sits on the line between the bridge's
+	// ends (Jacobi on the spans weighted by 1 / length, which converges to that).
+	std::vector<float> acc(nodeH.size()), weight(nodeH.size());
+	for (int round = 0; round < 200; ++round) {
+		std::fill(acc.begin(), acc.end(), 0.0f);
+		std::fill(weight.begin(), weight.end(), 0.0f);
+		for (size_t k = 0; k < s_roads.edges.size(); ++k) {
+			const RoadEdge& edge = s_roads.edges[k];
+			if (!s_roads.ways[size_t(edge.way)].bridge)
+				continue;
+			const float w = 1.0f / std::max(s_shapes[k].step * float(s_shapes[k].h.size() - 1), 1.0f);
+			acc[size_t(edge.a)] += w * nodeH[size_t(edge.b)], weight[size_t(edge.a)] += w;
+			acc[size_t(edge.b)] += w * nodeH[size_t(edge.a)], weight[size_t(edge.b)] += w;
+		}
+		for (size_t i = 0; i < nodeH.size(); ++i)
+			if (count[i] == 0.0f && decks[i] > 1.5f)
+				nodeH[i] = acc[i] / weight[i];
 	}
 	profiles(&nodeH);
+	separateGrades(nodeH);
 
 	// Segments, and per kRoadCell cell the ones within reach (CSR: count, then fill).
 	s_roadCells = int(s_map.size / kRoadCell);
@@ -677,12 +1095,13 @@ static void buildRoads()
 	for (size_t k = 0; k < s_roads.edges.size(); ++k) {
 		const RoadEdge& edge = s_roads.edges[k];
 		const RoadShape& shape = s_shapes[k];
-		if (s_roads.ways[size_t(edge.way)].tunnel)
-			continue; // through the hill: nothing to carve. ponytail: bridges carve embankments until stage 4.
+		const RoadWay& way = s_roads.ways[size_t(edge.way)];
+		if (way.tunnel)
+			continue; // through the hill: nothing to carve
 		float s0 = 0.0f;
 		for (size_t i = 0; i + 3 < edge.xz.size(); i += 2) {
 			RoadSeg seg{edge.xz[i], edge.xz[i + 1], edge.xz[i + 2] - edge.xz[i], edge.xz[i + 3] - edge.xz[i + 1], 0.0f, s0, 0.0f, 0.0f, 0.0f,
-				shape.half, int(k)};
+				shape.half, int(k), way.bridge};
 			seg.len = std::hypot(seg.dx, seg.dz);
 			seg.invLen2 = seg.len > 0.0f ? 1.0f / (seg.len * seg.len) : 0.0f;
 			const int a = std::clamp(int(s0 / shape.step), 0, int(shape.h.size()) - 1);
@@ -722,6 +1141,7 @@ static void buildRoads()
 			for (int cx = span[k][0]; cx <= span[k][2]; ++cx)
 				if (reaches(k, cx, cz))
 					s_cellSegs[fill[size_t(cz) * size_t(s_roadCells) + size_t(cx)]++] = uint32_t(k);
+	buildBridges();
 }
 
 // ---- buildings' ground: each footprint levelled to its base, plus an apron, blended back over a batter ----
@@ -994,6 +1414,8 @@ float worldHeight(float x, float z, float spacing)
 	float h = ground + noise;
 	if (r.w > 0.0f)
 		h += r.w * (1.0f - smoothstep(16.0f, 64.0f, spacing)) * (r.h + r.noise * noise - ground - noise);
+	if (r.cap < h)
+		h += (1.0f - smoothstep(16.0f, 64.0f, spacing)) * (r.cap - h);
 	// Buildings: their pads flat, faded out on the coarse LODs like the roads.
 	if (spacing < 64.0f && !s_buildFirst.empty()) {
 		float pad;
@@ -1372,7 +1794,8 @@ bool worldLoad(const char* name, const char* mapDir)
 		for (const Json& w : roads["ways"].items) // in wayFields' order
 			s_roads.ways.push_back({w[0].str(), w[1].str(), w[2].str(),
 				w[3].is("paved") ? RoadWay::kPaved : w[3].is("gravel") ? RoadWay::kGravel : RoadWay::kDirt,
-				w[4].num() != 0.0f, w[7].num() != 0.0f, w[8].num() != 0.0f, w[9].num() != 0.0f, int(w[5].num()), int(w[6].num(60.0f))});
+				w[4].num() != 0.0f, w[7].num() != 0.0f, w[8].num() != 0.0f, w[9].num() != 0.0f, int(w[5].num()), int(w[6].num(60.0f)),
+				int(w[10].num())});
 		const size_t nodes = s_roads.nodes.size() / 2;
 		for (const Json& e : roads["edges"].items) { // [a, b, way, the points between]: the ends are the nodes
 			RoadEdge edge{int(e[0].num()), int(e[1].num()), int(e[2].num()), {}, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
@@ -1577,6 +2000,7 @@ void worldUnload()
 	s_places.clear();
 	s_roads = {};
 	s_shapes.clear();
+	s_bridges.clear();
 	s_junction.clear();
 	s_segs.clear();
 	s_cellFirst.clear();
