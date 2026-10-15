@@ -942,8 +942,8 @@ int main()
 	// first, can't climb it but slips its clutch rather than stall.
 	auto pullOff = [&](bool manual, int gear, bool low) {
 		simPlace(bestX, 45.0f, 90.0f);
-		if (low)
-			simToggleLowRange();
+		if (low) // and the centre locked, as a driver would: open, the unloaded fronts spin and it slides back
+			simToggleLowRange(), simToggleCentreDiffLock();
 		run(2.0f, hold);
 		if (manual) {
 			simToggleManual();
@@ -962,7 +962,7 @@ int main()
 		if (manual)
 			simToggleManual();
 		if (low)
-			simToggleLowRange();
+			simToggleLowRange(), simToggleCentreDiffLock();
 		return std::pair(climbed, lowest);
 	};
 	pullOff(true, 3, false);
