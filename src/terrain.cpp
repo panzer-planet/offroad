@@ -34,8 +34,8 @@ namespace
 static std::unordered_map<uint64_t, std::unique_ptr<Node>> s_nodes;
 // Bridges (world.h worldBridges), merged per kBridgeTile: the road surface in the terrain's vertex and shader (its
 // asphalt and markings run on from the approach's), the concrete vertex-coloured (fs_lit). Built once at init:
-// ~2 MB of decks and ~10 MB of concrete on the cape. ponytail: all resident; stream them like the nodes if a map
-// has many more.
+// on the cape 634 bridges, 2.3 MB of decks and ~15 MB of concrete. ponytail: all resident; stream them like the
+// nodes if a map has many more.
 struct BridgeTile
 {
 	float x0, z0, min[3], max[3];
