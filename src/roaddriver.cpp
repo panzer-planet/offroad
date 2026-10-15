@@ -408,8 +408,13 @@ DriverInput roadDriverStep(RoadDriver& d, const char*& handBack)
 	}
 	DriverInput input;
 	input.steer = d.steer;
+	// Cruise control: proportional, plus a held throttle that integrates the error near the target (a proportional term
+	// alone settled where its error paid for the drag: ~5 km/h under 120), not while far off it (accelerating, braking
+	// for a bend), so it doesn't wind up and overshoot.
 	const float error = target - v;
-	input.forward = std::clamp(0.15f + 0.35f * error, 0.0f, 1.0f);
+	if (std::abs(error) < 2.0f)
+		d.hold = std::clamp(d.hold + 0.1f * error * kSimStep, 0.0f, 1.0f);
+	input.forward = std::clamp(d.hold + 0.35f * error, 0.0f, 1.0f);
 	if (error < -0.5f || target < 0.3f) {
 		input.forward = 0.0f;
 		input.brake = target < 0.3f ? 1.0f : std::clamp(-0.4f * error, 0.0f, 1.0f); // stopping: firmly, a grade may be steep
