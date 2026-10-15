@@ -1346,6 +1346,39 @@ same carving as roads; rural first, towns after roads. A recognisable Cape Town 
 First pass done on the Swartberg map (2026-10-15, procedural from footprints; see that section). The
 hand-made icons are still to come.
 
+**Cape experiment (2026-10-15): all 1.2 M of Microsoft's footprints on the cape. It works.** Medium 1080p
+on the dev Mac: 57-60 fps in the suburbs, the city bowl (Kloof Nek, Signal Hill) and driving the N2 past
+Gugulethu; 47-48 at the worst spot, the N2 by Khayelitsha (24,000 buildings drawn whole + 25,000 far boxes);
+Low 60 there. Baseline cape without them: 60 fps, GPU 12 ms.
+- Import: `python3 -I tools/import_buildings.py cape` (needs .cache/buildings/cape_ms.geojsonl; no streets box,
+  so no OSM, never fetches: --fetch for that) -> 1,212,111 buildings (1,156,004 houses, 44,138 shops, 11,969
+  sheds), 105 MB of JSON, ~2 min, 1.6 GB. Not committed (gitignored): generate it. The town test stops at the
+  7th neighbour (counting all of a city's took 12 min); Swartberg's output byte-identical.
+- Load: 4.5 s to the loading screen's 80 % (1.8 without); reading 2.6 s (a line at a time: the file as one Json
+  tree was ~2 GB), levelling + the road drop 0.3 s (270 dropped on a road), indexing 44 ms. RSS ~3 GB (1 GB
+  without), mostly the far tiles' buffers (Metal keeps a CPU copy). A binary file would save ~2.5 s.
+- What broke and the fixes: (1) everything within 7 km whole: map.json `"buildingRange": 2000` (chunks whole
+  within 2 km on a city map). (2) The far boxes, all built at load (~800 MB): far tiles built on the pool within
+  the far plane like the chunks. (3) Far boxes cost ~0.15 ms a thousand on the Vega 20 (vertex-bound, ~6 ns a
+  vertex, not fill: AA, discard and VRAM made no difference): on a city map a tile draws its biggest first and
+  only those ~4.5 px across or more (kSpeck; a town map still draws all, Prince Albert from 14 km), vs_lit clips
+  far boxes inside the near range (the 2 km tiles round the eye drew theirs whole, all discarded), boxes on 12
+  shared-normal vertices instead of 20, and the plain chunk mesh (past 450 m) without the dusty wall band. (4)
+  The minimap tested every building a frame (ui ~15 ms): an index by minZ, binary-searched (sorted once, an
+  80 ms hitch on the first frame). (5) The pads: levelled to the nearest building, they stepped the ground
+  where two batters met, everywhere in a city (vehicle_test's junction seams failed): batters now blend by
+  inverse distance, exact on footprint and apron.
+- Spikes driving the N2: 38 in 92 s, most at load; the minimap's sort, screenshots, one 70 ms OS input stall.
+  Colliders fine (the 120 m ring, 15-90 boxes).
+- The look: from Kloof Nek the bowl reads as a city down to Table Bay; the CBD is low (no heights in the data,
+  everything 1 storey; towers flat), the plaster and iron Karoo palette. No suburban streets in roads.json, so
+  suburbs are unbroken fields of houses; the streets show only as the bare gaps the footprints leave (straight
+  rows in the planned townships, nothing in the informal settlements).
+- A fuller solution: streets (OSM residential, the gap the footprints imply); heights (Overture/OSM levels, a
+  CBD that stands up); a far suburb merged into blocks or impostor tiles instead of boxes (the speck cull
+  thins it past ~2-3 km); per-chunk range by density (Khayelitsha's ~10,000 a km2); a binary buildings file;
+  far tiles keeping only the prefix they draw; a Cape palette (face brick, tile roofs) instead of the Karoo's.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
