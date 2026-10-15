@@ -1018,7 +1018,7 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      gallery (tunnel, 185 m) isn't carved, so it is cliff. (Grade-separated crossings without a shared
      node blended into a ramp between the two profiles, which launched both cars ~9 m on the N2 at ~(-3670, 4870):
      fixed by stage 4's bridges.) The Copernicus DEM is a surface model: in the city the roads cut
-     ~10 m through building bumps. No camber, no per-way width tags, tarmac has no texture of its own,
+     ~10 m through building bumps. No camber, no per-way width tags, (tarmac has no texture of its own: stage 3's paint, below),
      worldSlope is still the DEM's (the road's own surface wins on it, the batters keep the DEM's rules).
 3. **Visible** (done 2026-10-13): drawn by the terrain shader, not ribbons (`fs_terrain.sc`, `terrain.cpp`).
    - *Method:* every terrain vertex carries its nearest road's frame (`worldRoad`'s `RoadPoint`: cm across,
@@ -1035,7 +1035,7 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
    - *Look:* asphalt from the gravel texture's grain, grey, in noise blotches, oil down each lane's middle.
      SA markings: yellow edge line on the kerb side (both edges of a two-way road), white on a oneway's median
      side, white lane lines 3 m in 12, a two-way road's centre 3 m in 9 (solid on 4+ lanes); none within
-     2.5 half widths + 5 m of a junction (3+ edges). Paint is retroreflective: it adds the headlights' light
+     2.5 half widths + 5 m of a junction (3+ edges; the paint, below, replaced this). Paint is retroreflective: it adds the headlights' light
      back at night. Gravel roads: compacted tan wheel tracks down the crown, loose stones between and along
      the edges (the twin-rut look; OSM tracks aren't imported, so no separate track style).
    - *Numbers:* the vertex stays 40 bytes (normal as int16 x4, frame int16 x2): at 52 bytes it cost 0.6-0.9 ms
@@ -1046,9 +1046,41 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      hypot per vertex.
    - Tests: the N2's frame 3 m either side of the line (across +/-3 m, along, half width, no junction).
    - Gaps: (the kinks at OSM's vertices on bends: smooth curves, below); (grade-separated crossings blending into one surface,
-     their lines bent across it: stage 4's bridges); parallel one-lane ramps that overlap (the N1's Waterfront bridges) lose some dashes;
-     junctions are unpainted (no stop lines, gore chevrons, arrows); no wet sheen, no kerbs; urban roads get
-     rural yellow edge lines; right-hand traffic would want the yellow on the median side.
+     their lines bent across it: stage 4's bridges); (parallel one-lane ramps that overlap, the N1's Waterfront bridges, lost some
+     dashes: gone since stage 4, their decks have their own frames; on the ground beside them both median lines show);
+     (junctions unpainted, urban roads with rural yellow edges, tarmac without a texture of its own: the paint, below); no gore
+     chevrons or arrows; no wet sheen, no kerbs; right-hand traffic would want the yellow on the median side.
+   - *Paint* (done 2026-10-15; `world.cpp` paintRoads / worldRoadMarks, `terrain.cpp` roadStyle, `fs_terrain.sc`).
+     *Junction mouths:* at each junction a road meeting another at 30-150 deg stops its lines where the other's surface begins
+     (its half / sin + this one's half / tan of the angle, + 0.3 m; at most 2.5 half widths + 5 m, which merges and diverges
+     get); the through road (one carrying straight on, of the junction's highest class) has no mouth: its lines run on, and
+     the minor road's frame (the most inside one) takes its edge line across the mouth, so that breaks there by itself. The
+     frame's along is now m from the nearer mouth (min of the two ends: mirrored halfway on an edge with two; from a with
+     none), so lines end crisply square to the road at it and dashes are laid out from it, as painters do.
+     *Stop and give-way lines:* a solid white bar 0.5 m deep across the approaching lanes (kerb side; a oneway's all) at the
+     mouth, the lines ending in it: on a minor road (lower class, or a T's stem), a give-way (0.6 m dashes in 0.9) into a
+     roundabout; OSM's stop / give_way / traffic_signals within 40 m of the end win, signals at the node itself give every
+     approach a stop line, a stop or give_way at the node goes to the minor roads. None at merges (another road within 30
+     deg), on a oneway leaving, on gravel. Cape 1845 stop and 151 give-way lines, Swartberg 735 and 1.
+     *Built up:* an edge is urban with 4+ buildings and 30 a km (centres within 50 m of its line; houses on both sides run
+     ~100 a km): no edge lines, lane and centre lines kept (SA's yellow edges mark rural roads and freeways). Never motorways
+     or trunk roads. Cape 805 of 2320 km, Swartberg 42 of 824 (Prince Albert's Church Street and the R407's entry to town).
+     *Tarmac:* the wheel paths either side of each lane's oil line 13 % darker (their mean once a pixel spans the lane), and in
+     14 % of 6 m lane cells a box-filtered rectangle of patching, newer (darker) or older (paler), square to the road.
+     *Encoding:* the vertex stays 40 bytes: lanes 0 now means no lines (town streets and yards), the style byte's top 3 bits
+     carry the line at the mouth ahead (0 none, stop / give way x kerb side; passed apart from the code, as it flips halfway
+     along a road), the half-width byte's top bit urban (half x 8 fits 7 bits, widest 118).
+     *Numbers:* paintRoads at load ~20 ms on the cape (one pass, the urban count most of it), 2 ms Swartberg. GPU, interleaved A/B of the old and new fs_terrain (same C++), Medium,
+     the machine under outside GPU load (other builds; ~27 fps from the CPU side): N2 13.50 / 13.36 vs 13.59 ms (min), the
+     N1 Waterfront ramps 14.08 / 15.08 vs 14.29 / 14.31, a Cape Flats T junction 19.12 / 19.26 vs 19.64 / 19.05: within the noise.
+     *Tests:* the N2's frame has no mouth and isn't urban; Klipfontein Road Ext's T into New Eisleben Road has a stop line,
+     its mouth 19 m on, the through road none; Prince Albert's Church Street urban, the R407 3 km south not.
+     *Screenshots* (Medium, 10:30): Prince Albert's Church Street `--map swartberg` `-10243,8395,12`, a gravel street into it
+     `-10207,8417,-77`; the T `--map cape` `5374,9073,71`; the N2 `-5583,3964,65`; the ramps `17831,16539,90`, `17829,16640,180`.
+     *Gaps:* urban is per edge (a farmstead on a short edge counts as town; OSM's place polygons if that shows); the stop
+     line sits square to the approach (a skewed junction's mouth isn't); no "STOP" lettering, yield triangles, gore chevrons,
+     turn arrows or a solid centre line before the stop line; the through road's centre dashes run across the mouth (as in
+     SA) but at a crossroads of equals both have mouths; a stop or give_way at a junction node goes to the minor roads.
    - *Smooth curves* (done 2026-10-14; the user: "I think we need to do something about the angular roads").
      Every bend was a chain of straight segments: corners in the edges, the lines and the carving. Fixed once in
      the shared geometry: at load (`world.cpp` `smoothRoads`, before the profiles) every corner of every edge

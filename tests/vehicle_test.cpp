@@ -1500,8 +1500,16 @@ int main()
 			worldRoad(mid.x + 3.0f * mid.dz, mid.z - 3.0f * mid.dx, 1.0f, nullptr, &left);
 			worldRoad(mid.x - 3.0f * mid.dz, mid.z + 3.0f * mid.dx, 1.0f, nullptr, &right);
 			check(left.edge == n2 && right.edge == n2 && std::abs(left.across - 3.0f) < 0.01f && std::abs(right.across + 3.0f) < 0.01f
-				&& std::abs(left.along - 1200.0f) < 0.5f && left.half == 6.0f && left.junction > 1000.0f,
+				&& std::abs(left.along - 1200.0f) < 0.5f && left.half == 6.0f && left.mouth > 1000.0f && !left.urban,
 				"roads: N2 frame 3 m left of the line (across, m)", left.across);
+			// Paint: New Eisleben Road's T, where Klipfontein Road Ext (tertiary) meets it: a stop line on the stem's lanes
+			// coming in (the a end: -1), its lines from the mouth; the through road's run on. Both built up (the Cape Flats), the N2 not.
+			RoadPoint stem, through;
+			worldRoad(5378.0f, 9077.0f, 1.0f, nullptr, &stem);
+			worldRoad(5402.0f, 9095.0f, 1.0f, nullptr, &through);
+			const bool klip = stem.edge >= 0 && r.ways[size_t(r.edges[size_t(stem.edge)].way)].name == "Klipfontein Road Ext";
+			check(klip && std::abs(stem.stop) == 1 && stem.mouth > 0.0f && stem.mouth < 30.0f && stem.urban && through.mouth == FLT_MAX && through.stop == 0,
+				"roads: a stop line on a T's stem, its lines from the mouth (m)", stem.mouth);
 			// Continuity round every junction node (3+ edges) and attribute-change node (2 edges) of the first 400
 			// on land: along lines 2 m apart through each, every 4 cm step steeper than 1:2 is bisected twice; a
 			// slope's quarters to ~1 cm, a step stays (floats hold ~2 mm 20 km out, so no finer).
@@ -1798,6 +1806,12 @@ int main()
 			worst = std::max(worst, nearest);
 		}
 		check(!failed && driver.path.size() > 1000, "road driver: a route through Prince Albert (m)", float(driver.path.size()));
+		// Paint: Church Street (the R407 through town) built up, no yellow edges; the R407 3 km south not.
+		RoadPoint church, south;
+		worldRoad(-10243.0f, 8395.0f, 1.0f, nullptr, &church);
+		worldRoad(-10720.2f, 6055.5f, 1.0f, nullptr, &south);
+		check(church.edge >= 0 && r.ways[size_t(r.edges[size_t(church.edge)].way)].name == "Church Street" && church.urban && south.edge >= 0 && !south.urban,
+			"roads: Prince Albert's Church Street built up, the R407 3 km south not", 0.0f);
 		check(worst < 8.0f, "road driver: ...its farthest point from a road's line (m)", worst);
 		// The player driving it (ui.cpp uiFollowRoute): progress follows them along it, and a wrong turn shows as distance
 		// off it, which re-plans the route past 25 m.

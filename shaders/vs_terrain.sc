@@ -19,9 +19,10 @@ void main()
 	v_color0 = a_color0; // blend weights: grass, earth, rock, sand
 	v_color1 = a_color1; // mud, gravel, grass field density, grass colour bias
 	v_texcoord0 = vec2(a_color2.w, a_color2.x); // road blend weights: tarmac, unpaved
-	// The nearest road's frame (m across, + kerb side; m along, wrapped at 3240 m), its code (style + 256 x
-	// half width x 8) and how much of its markings show (the style byte's top 3 bits, terrain.cpp).
+	// The nearest road's frame (m across, + kerb side; m along from its junction mouths, wrapped at 3240 m), its code
+	// (style + 256 x (half width x 8 + urban x 128)) and the line at the mouth ahead (the style byte's top 3 bits,
+	// terrain.cpp roadStyle): apart, as that one changes halfway along a road (the code mustn't).
 	float style = floor(a_color2.y * 255.0 + 0.5);
 	v_road = vec4(a_texcoord2.x * 327.67, a_texcoord2.y * 3276.7, mod(style, 32.0) + 256.0 * floor(a_color2.z * 255.0 + 0.5),
-		floor(style / 32.0) / 7.0);
+		floor(style / 32.0));
 }
