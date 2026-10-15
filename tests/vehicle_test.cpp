@@ -223,10 +223,30 @@ static RoadAt roadAt(const RoadEdge& e, float s)
 	return {e.xz[0], e.xz[1], 0.0f, 1.0f};
 }
 
+// Edges joined end to end into one polyline, in the given order, each turned round as it joins (roads stage 4:
+// a drive through a crossing that spans several edges).
+static RoadEdge roadChain(const Roads& r, const std::vector<int>& edges)
+{
+	RoadEdge out{-1, -1, 0, {}, 0.0f, 0.0f, 0.0f, 0.0f};
+	for (size_t i = 0; i < edges.size(); ++i) {
+		const RoadEdge& e = r.edges[size_t(edges[i])];
+		std::vector<float> xz = e.xz;
+		const int join = i == 0 ? (i + 1 < edges.size() && (e.a == r.edges[size_t(edges[1])].a || e.a == r.edges[size_t(edges[1])].b) ? e.a : e.b)
+			: -1;
+		if ((i == 0 && join == e.a) || (i > 0 && std::hypot(xz[0] - out.xz[out.xz.size() - 2], xz[1] - out.xz.back()) > 0.01f))
+			for (size_t a = 0, b = xz.size() - 2; a < b; a += 2, b -= 2)
+				std::swap(xz[a], xz[b]), std::swap(xz[a + 1], xz[b + 1]);
+		out.xz.insert(out.xz.end(), xz.begin() + (i > 0 ? 2 : 0), xz.end());
+	}
+	return out;
+}
+
 // Drives along an edge from s0 with pure pursuit (aiming lookahead m ahead on the centreline) and a cruise
 // control at kmh. Returns the distance made good along the road; worst lateral offset from the
-// centreline and worst vertical body acceleration (over 20 ms) go in offLine and accelY.
-static float roadDrive(const RoadEdge& e, float s0, float kmh, float seconds, float& offLine, float& accelY, bool lowRange = false)
+// centreline and worst vertical body acceleration (over 20 ms) go in offLine and accelY; highest, if given,
+// gets the body's greatest height over the ground (a launch, or riding a bridge's deck over it).
+static float roadDrive(const RoadEdge& e, float s0, float kmh, float seconds, float& offLine, float& accelY, bool lowRange = false,
+	float* highest = nullptr)
 {
 	const RoadAt start = roadAt(e, s0);
 	simPlace(start.x, start.z, std::atan2(start.dx, start.dz) * 57.2958f);
@@ -265,6 +285,8 @@ static float roadDrive(const RoadEdge& e, float s0, float kmh, float seconds, fl
 		in.forward = std::clamp(hold + 0.1f * (kmh - simStatus().speedKmh), 0.0f, 1.0f);
 		in.brake = simStatus().speedKmh > kmh + 8.0f ? 0.3f : 0.0f;
 		simStep(in);
+		if (highest)
+			*highest = std::max(i > 0 ? *highest : -1e9f, m[13] - simTerrainHeight(m[12], m[14]));
 		if (i % 20 == 0) {
 			simBodyTransform(m);
 			const float vy = (m[13] - prevY) / (20.0f * kSimStep);
@@ -1429,14 +1451,17 @@ int main()
 				seams += degree[n] == 2;
 				for (float a = -8.0f; a <= 8.0f; a += 0.04f)
 					for (float b = -8.0f; b <= 8.0f; b += 2.0f) { // lines along z, and along x
-						const float sz = std::abs(worldHeight(nx + b, nz + a + 0.04f) - worldHeight(nx + b, nz + a));
-						const float sx = std::abs(worldHeight(nx + a + 0.04f, nz + b) - worldHeight(nx + a, nz + b));
+						// Not under a bridge's deck or within 3 m of it (stage 4): there the ground is its abutments' fill
+						// meeting the road below, steep by design (an abutment's own wall is steeper), not driven on.
+						const bool underZ = worldUnderBridge(nx + b, nz + a, 3.0f), underX = worldUnderBridge(nx + a, nz + b, 3.0f);
+						const float sz = underZ ? 0.0f : std::abs(worldHeight(nx + b, nz + a + 0.04f) - worldHeight(nx + b, nz + a));
+						const float sx = underX ? 0.0f : std::abs(worldHeight(nx + a + 0.04f, nz + b) - worldHeight(nx + a, nz + b));
 						steepest = std::max({steepest, sz / 0.04f, sx / 0.04f});
 						steps += sz > 0.02f && stepAt(nx + b, nz + a, 0.0f, 0.04f) > 0.6f * sz;
 						steps += sx > 0.02f && stepAt(nx + a, nz + b, 0.04f, 0.0f) > 0.6f * sx;
 					}
 			}
-			std::printf("     %d junctions, %d seams sampled; steepest slope %.1f (grade-separated ramps blend: no bridges yet)\n", junctions, seams, steepest);
+			std::printf("     %d junctions, %d seams sampled; steepest slope %.1f (none under or by a bridge's deck)\n", junctions, seams, steepest);
 			check(steps == 0, "roads: continuous round junctions and seams (steps)", float(steps));
 			// Grade over 20 m along the centreline, freeway and pass (limits 8 and 12 %, a little over at junction pins).
 			auto worstGrade = [&](const RoadEdge& edge) {
@@ -1496,6 +1521,81 @@ int main()
 			check(accel < 2.0f, "  ...vertical body acceleration at 180, worst (m/s^2)", accel);
 			std::printf("     %.0f m, worst %.2f m off the line\n", fast, off);
 			simShutdown();
+
+			// Roads stage 4, grade separation: past the end of the straight the N2 runs under Spine Road (M32), a
+			// bridge with no node shared with it. The two blended into a ramp, which launched both cars ~9 m and rolled
+			// them. Now the N2 keeps its own profile under the deck, and the bridge spans it at its own height.
+			int next = -1, spine = -1;
+			for (size_t i = 0; i < r.edges.size(); ++i) {
+				const RoadWay& w = r.ways[size_t(r.edges[i].way)];
+				next = r.edges[i].a == e.b && w.ref == "N2" ? int(i) : next;
+				spine = w.bridge && w.name == "Spine Road" && std::hypot(r.edges[i].xz[0] + 3670.0f, r.edges[i].xz[1] - 4870.0f) < 100.0f ? int(i) : spine;
+			}
+			check(next >= 0 && spine >= 0, "bridges: the N2 on past the straight, and Spine Road's bridge over it (edge)", float(spine));
+			if (next >= 0 && spine >= 0) {
+				const RoadEdge n2on = roadChain(r, {n2, next});
+				const float start = roadLength(e) - 600.0f; // 600 m before the straight's end, the bridge ~400 m after it
+				// The N2's grade through the crossing, and the deck's clearance over it.
+				float steepest = 0.0f, clearance = 1e9f;
+				for (float s = start; s + 20.0f < start + 1600.0f; s += 5.0f) {
+					const RoadAt a = roadAt(n2on, s), b = roadAt(n2on, s + 20.0f);
+					steepest = std::max(steepest, std::abs(worldHeight(b.x, b.z) - worldHeight(a.x, a.z)) / 20.0f);
+				}
+				for (const BridgeMesh& b : worldBridges())
+					if (b.edge == spine)
+						for (size_t q = 0; q < size_t(b.deckQuads) * 12; q += 3) { // the road surface's corners over the N2's lanes
+							for (float s = start; s < start + 1600.0f; s += 1.0f) {
+								const RoadAt p = roadAt(n2on, s);
+								if (std::hypot(b.xyz[q] - p.x, b.xyz[q + 2] - p.z) < 6.0f)
+									clearance = std::min(clearance, b.xyz[q + 1] - 1.2f - worldHeight(p.x, p.z));
+							}
+						}
+				check(steepest < 0.09f, "bridges: N2 under Spine Road, steepest grade over 20 m", steepest);
+				check(clearance > 5.0f && clearance < 9.0f, "bridges: Spine Road's deck over the N2, least clearance (m)", clearance);
+				for (const char* car : {"defender", "corolla"}) {
+					simInit();
+					if (std::strcmp(car, "corolla") == 0) {
+						simLoadParams(OFFROAD_VEHICLE_DIR "corolla/vehicle.json");
+						simApplyParams();
+					}
+					const int touching = simStatus().chassisContacts;
+					float highest = 0.0f;
+					const float made = roadDrive(n2on, start, 110.0f, 40.0f, off, accel, false, &highest);
+					simBodyTransform(m);
+					check(made > 1000.0f && off < 3.0f && m[5] > 0.99f && simStatus().chassisContacts == touching && highest < 1.5f,
+						(std::string("bridges: ") + car + " on the N2 under Spine Road at 110 km/h, highest over the ground (m)").c_str(), highest);
+					check(accel < 2.0f, "  ...vertical body acceleration, worst (m/s^2)", accel);
+					std::printf("     %.0f m, worst %.2f m off the line, %.0f km/h\n", made, off, simStatus().speedKmh);
+					simShutdown();
+				}
+				// Over the deck: Spine Road through the bridge, 300 m of approach either side, at 80.
+				auto along = [&](int edge, int node) { // Spine Road's other edge at node
+					for (size_t i = 0; i < r.edges.size(); ++i)
+						if (int(i) != edge && (r.edges[i].a == node || r.edges[i].b == node) && r.ways[size_t(r.edges[i].way)].name == "Spine Road")
+							return int(i);
+					return -1;
+				};
+				const RoadEdge& br = r.edges[size_t(spine)];
+				const int a1 = along(spine, br.a), b1 = along(spine, br.b);
+				const int a2 = a1 >= 0 ? along(a1, r.edges[size_t(a1)].a == br.a ? r.edges[size_t(a1)].b : r.edges[size_t(a1)].a) : -1;
+				const int b2 = b1 >= 0 ? along(b1, r.edges[size_t(b1)].a == br.b ? r.edges[size_t(b1)].b : r.edges[size_t(b1)].a) : -1;
+				check(a2 >= 0 && b2 >= 0, "bridges: Spine Road's approaches (edges)", float(a2));
+				if (a2 >= 0 && b2 >= 0) {
+					const RoadEdge over = roadChain(r, {a2, a1, spine, b1, b2});
+					const float s0 = roadLength(r.edges[size_t(a2)]) - 300.0f;
+					simInit();
+					float highest = 0.0f;
+					const float made = roadDrive(over, s0, 80.0f, 40.0f, off, accel, false, &highest);
+					simBodyTransform(m);
+					check(made > 450.0f && off < 3.0f && m[5] > 0.99f && highest > 5.0f,
+						"bridges: Defender over Spine Road's deck at 80 km/h, highest over the ground (m)", highest);
+					// The worst (~4 m/s^2) are at the two ramp terminals before and after the bridge, lifted with it: their
+					// ramps leave the junction at their own slopes and blend into Spine Road there (no fillets yet).
+					check(accel < 5.0f, "  ...vertical body acceleration, worst (m/s^2)", accel);
+					std::printf("     %.0f m, worst %.2f m off the line, %.0f km/h\n", made, off, simStatus().speedKmh);
+					simShutdown();
+				}
+			}
 			// The title's cinematic (title.cpp): each vehicle 45 s along Chapman's Peak on the road driver, its director
 			// running at 60 fps, without the segment ending early (off its lane, stopped or rolled ends it).
 			check(titleInit(), "title: Chapman's Peak's stretch found", 0.0f);

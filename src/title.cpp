@@ -75,8 +75,8 @@ namespace
 		if (t <= 0.0f)
 			return s_car;
 		const PathPoint& q = s_path[size_t(std::min(s_index + int(std::max(s_speed, 12.0f) * t), int(s_path.size()) - 1))];
-		const float ride = s_car.p[1] - worldHeight(s_car.p[0], s_car.p[2]);
-		return {{q.x, worldHeight(q.x, q.z) + ride, q.z}, q.dx, q.dz};
+		const float ride = s_car.p[1] - worldTopHeight(s_car.p[0], s_car.p[2]);
+		return {{q.x, worldTopHeight(q.x, q.z) + ride, q.z}, q.dx, q.dz};
 	}
 
 	// Nothing between the eye and the car: the eye above the ground and the sea, the line of sight above the ground
@@ -331,7 +331,7 @@ bool titleInit()
 	const int n = int(metres.size() / 2);
 	std::vector<float> h(size_t(std::max(n, 0)));
 	for (int i = 0; i < n; ++i)
-		h[size_t(i)] = worldHeight(metres[size_t(2 * i)], metres[size_t(2 * i + 1)]);
+		h[size_t(i)] = worldTopHeight(metres[size_t(2 * i)], metres[size_t(2 * i + 1)]); // on its bridges, their decks
 	int start = 0, best = 0, bestStart = 0;
 	for (int i = 0; i + 20 < n; ++i) {
 		if (std::abs(h[size_t(i + 20)] - h[size_t(i)]) > 3.0f)

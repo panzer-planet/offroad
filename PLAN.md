@@ -938,7 +938,8 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
    (format in the tool's header: graph nodes at junctions / dead ends / attribute changes / map-edge cuts,
    edges with their polyline simplified to 1 m (3 m before smooth curves), positions to 0.1 m, shared way attributes: ref, name, class, surface
    paved|gravel|dirt, oneway (a -> b), lanes, maxspeed (OSM's, else an SA per-class default), bridge,
-   tunnel, roundabout; stop / give_way / signals / mini-roundabout controls with their edge).
+   tunnel, roundabout, layer (a bridge's, else 0; added for stage 4); stop / give_way / signals / mini-roundabout
+   controls with their edge).
    Which roads, per map in `map.json` `"roads"`: `"classes"` (default motorway, trunk, primary, secondary
    + their links: works anywhere on earth), `"refs"` (a regex on ref tokens, any road class:
    `^[NMRP][0-9]` on the SA maps, because the class rule alone misses 141 km of the cape's M routes tagged
@@ -958,7 +959,7 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      (mean of the highest one under it and the lowest over it), then kept within 4 m of the ground 16 m
      either side at up to twice the grade (30 % at most), else midway. Edges are profiled twice: free,
      then pinned (a ramp over the edge) to junction heights = the mean of the free profiles' ends, so
-     connected edges meet. Tunnels don't carve; bridges carve as embankments.
+     connected edges meet. Tunnels don't carve; bridges span (stage 4: not carved, their approaches are).
    - *Carving* (`roadSample`): segments indexed per 64 m cell (those within half width + 25 m, by true
      distance); inside the half width (lanes x 3.5 m / 2 + shoulder 2.5 m freeways, 1 m other sealed;
      gravel 2.75 m a lane + 0.5 m; lanes from OSM, else 1 oneway / 2) flat at the profile, then a smoothstep
@@ -989,10 +990,9 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      section `27064,-1470,171`; Sani (`--map sani`) switchbacks `-447,-204,136`, `-1210,-856,63`.
    - Gaps: OSM's line and the 32 m DEM disagree by tens of metres on Chapman's Peak's cliff section (the
      centreline "drops" 100 m in 180 m): the road there sits on 20-40 m fills and steepens to 24-35 %; its
-     gallery (tunnel, 185 m) isn't carved, so it is cliff. Grade-separated crossings without a shared
-     node (interchange ramps over a freeway) blend into a ramp between the two profiles (slopes to ~1:0.3
-     there) until bridges (stage 4). Repro (2026-10-14): on the N2 past the end of the 2.5 km straight, ~(-3670, 4870), both the
-     Defender and the Corolla are launched ~9 m and roll at speed. The Copernicus DEM is a surface model: in the city the roads cut
+     gallery (tunnel, 185 m) isn't carved, so it is cliff. (Grade-separated crossings without a shared
+     node blended into a ramp between the two profiles, which launched both cars ~9 m on the N2 at ~(-3670, 4870):
+     fixed by stage 4's bridges.) The Copernicus DEM is a surface model: in the city the roads cut
      ~10 m through building bumps. No camber, no per-way width tags, tarmac has no texture of its own,
      worldSlope is still the DEM's (the road's own surface wins on it, the batters keep the DEM's rules).
 3. **Visible** (done 2026-10-13): drawn by the terrain shader, not ribbons (`fs_terrain.sc`, `terrain.cpp`).
@@ -1020,8 +1020,8 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      both builds; one run showed 4 bgfx stalls of 60 ms, not reproduced in two more). Node builds: one more
      hypot per vertex.
    - Tests: the N2's frame 3 m either side of the line (across +/-3 m, along, half width, no junction).
-   - Gaps: (the kinks at OSM's vertices on bends: smooth curves, below); grade-separated crossings (ramps over the N1) blend into one surface and their lines bend across it
-     until bridges; parallel one-lane ramps that overlap (the N1's Waterfront bridges) lose some dashes;
+   - Gaps: (the kinks at OSM's vertices on bends: smooth curves, below); (grade-separated crossings blending into one surface,
+     their lines bent across it: stage 4's bridges); parallel one-lane ramps that overlap (the N1's Waterfront bridges) lose some dashes;
      junctions are unpainted (no stop lines, gore chevrons, arrows); no wet sheen, no kerbs; urban roads get
      rural yellow edge lines; right-hand traffic would want the yellow on the median side.
    - *Smooth curves* (done 2026-10-14; the user: "I think we need to do something about the angular roads").
@@ -1060,7 +1060,61 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      back if it matters); junction approaches keep OSM's own last segment (no fillet into the crossing road);
      OSM's own noise (a 1 m wobble mapped as points) is followed, not faired; a vertex turning back on itself
      (> 177 deg) stays a point, and a sharp V where two ramps join only gets the half-width-capped arc.
-4. **Details:** bridges (embankments first), kerbs, junctions, signs. No tunnels.
+4. **Details:** bridges (done 2026-10-15, below), kerbs, junctions, signs. No tunnels.
+   *Bridges and grade separation* (`world.cpp` separateGrades / buildBridges, `terrain.cpp`, `sim.cpp` updateBridges; the
+   user: "The overpass/intersections are indeed quite broken").
+   - *Data:* every crossing of two edges without a shared node on the cape (444) and Swartberg has a bridge or tunnel
+     flag on one of them, so the flag decides; OSM `layer` (imported for bridges only: elsewhere it would just split
+     edges) orders the cape's 3 bridge-over-bridge crossings. roads.json regenerated from the cached Overpass data
+     (cape +4 nodes where a bridge's layer changes; Sani's has no layer and needs none).
+   - *Profiles:* a bridge isn't carved: its deck runs straight between its ends (a node between two spans sits on the
+     line between the bridge's ends; a bridge's own DEM ends don't vote in a junction's height where a road on the
+     ground meets it). Over each road it crosses it crests to clear it (5.5 m over freeways, 5 m over others, plus a
+     1.2 m slab) across that road's width / sin(crossing angle) + 12 m, falling away at half its grade. Where that is
+     higher than the deck's ends, they rise, and the roads from them ramp down at half their grade until they meet
+     their profile (the approach embankments; a ramp terminal rises with its bridge, the next node too if a ramp
+     reaches it), relaxed over the graph; a few rounds, as a lifted road may itself pass under a bridge. The roads
+     under keep their own profiles. The lifted profiles are rounded into ~50 m vertical curves (two 24 m boxes),
+     continued through each node into the edge that carries straight on (within 30 deg), so both sides of a bridge's
+     end, and the through road at a ramp terminal, round the same curve. Ground under a deck is capped below its slab
+     (the DEM is a surface model: it has the bridge in it; the approach's fill nose, a spill-through abutment, meets
+     the deck's surface at its end and drops to the underside within 4 m), the cap rising 1:2 past the parapets and
+     3:10 past the ends so the ground has no step. Roads blend by influence^2 / d^4 now (was influence / d^4): a
+     batter that barely reaches fades in (a road 6 m off at 1 % took a third from an embankment 13 m off).
+   - *Geometry:* per bridge, quads at every profile sample: the road surface (drawn by fs_terrain with the road's frame
+     and style, so the approach's asphalt and markings run on), a 1.2 m slab, a 0.4 x 0.9 m concrete parapet each side,
+     the ends closed; wall piers every <= 30 m (moved up to 12 m to stand clear of the roads below, else left out: the
+     N2's go in its median and verge), an abutment wall at each end where the ground falls away. A 1.5 m lip past each
+     end on along the end's slope, 25 cm under it: a tyre (one deepest contact each) took the slab's edge flush with
+     the road for a wall (the title's Corolla stopped dead on Chapman's Peak's bridge). Concrete is vertex-coloured
+     (fs_lit), merged per 1 km tile, drawn within 6 km, casting shadows on the roads below.
+   - *Physics:* one static MeshShape per bridge (deck, parapets, piers; tarmac or the road's surface), local to its
+     corner, added within 2 tiles of the look-ahead and dropped past 3 of the truck, like the ground tiles; the ground
+     under it stays the heightfield. simPlace sits on a deck where one spans (world.h worldTopHeight), simRecover and
+     simApplyParams on whatever the truck was on; the title's path reads the decks; no scenery under or within 3 m.
+   - *Numbers (cape):* 634 bridges, 191 over roads, 2239 roads ramped up to them; 125k quads (GPU 2.3 MB of decks,
+     ~15 MB of concrete; ~10 MB of meshes kept for the colliders). Roads at load ~90 -> 110-120 ms (the crossing
+     search and the geometry on the pool; 200 single-threaded). Spine Road over the N2 (the repro): its ends were 2 m
+     over the N2 by the DEM, now 5.7 m clear, the junctions either side raised with it. Medium at the overpasses and
+     the N1 Waterfront interchange: 60 fps, GPU 9.7-10.6 ms (the N2 drive measured 9.4-12 ms before). Swartberg: 38
+     bridges, all over rivers and gullies (none over a road): decks at their approaches' heights on short piers.
+   - *Tests (vehicle_test):* the N2 through the repro at 110 km/h, Defender and Corolla: on their lane, upright, body at
+     most 1.26 / 0.72 m over the road (a launch would show), 0.9 / 1.3 m/s^2 vertical; the N2's grade under the bridge
+     2.9 %; the deck's least clearance over it 5.7 m; the Defender over the deck at 80 km/h, 8.7 m over the N2's ground,
+     worst 4.3 m/s^2 (at the ramp terminals, below). The stage 2-3 tests unchanged, but the continuity round junctions
+     skips the ground under or within 3 m of a deck (abutment fill meeting the road below, steep by design) and
+     Chapman's Peak got gentler (worst 34 -> 12 % over 20 m: its 31 m bridge on the cliff section followed the cliff
+     face; now its deck runs straight).
+   - *Screenshots* (`--map cape`, Medium, 10:30): the N2 under Spine Road `-3829.5,4797.8,64.9` (and `-3757.2,4832.0,64.1`),
+     the deck `-3681.4,4883.5,-21`, the Waterfront ramps `17831,16539,90`; Swartberg's R353 over the river north of
+     Prince Albert `-10312,13791,-15`.
+   - *Gaps:* ramp terminals lifted with a bridge blend their ramps' slopes into the through road (a firm ~4 m/s^2 bump at
+     80 km/h; junction fillets would fix it); a lower road isn't checked against a lifted one's batter beyond the
+     crossing itself; the deck is straight between its ends and its crests (no camber, no curve in a long viaduct's
+     profile beyond the vertical curves); piers are walls, no bearings, abutments only where the ground falls away;
+     a road crossing a railway (not imported) gets no clearance; the deck's concrete is plain colour; bridges over
+     water have no water drawn under them inland (rivers aren't drawn yet); the colliders and meshes are built for
+     every bridge at load (streaming if a map has thousands).
 5. **Road driver**, shared by the player's road autopilot (un-parked, the user: "we need it either
    way") and AI traffic: route search on the network (player picks a point on the Tab map), lane
    following with the existing pure-pursuit follower at the road's speed, junction rules; hands back

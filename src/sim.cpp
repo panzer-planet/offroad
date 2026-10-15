@@ -201,6 +201,9 @@ static Tile& tileRequest(int tx, int tz)
 	return *slot;
 }
 
+static std::unordered_map<size_t, uint32_t> s_bridgeBodies; // worldBridges() index -> body (updateBridges)
+static void updateBridges(int tx, int tz, int lx, int lz);
+
 // Keeps a 5 x 5 ring of tiles around where the truck will be in 1.5 s, and makes sure the 3 x 3 under
 // it exist right now. Called every step; cheap unless the truck crossed into another tile.
 static void updateTiles()
@@ -230,6 +233,7 @@ static void updateTiles()
 				++it;
 			}
 		}
+		updateBridges(tx, tz, lx, lz);
 	}
 	// Under and around the truck: build it here if the pool hasn't got to it (correctness beats a hitch).
 	for (int j = -1; j <= 1; ++j)
@@ -1107,6 +1111,7 @@ void simShutdown()
 	destroyVehicle();
 	worldPoolDrain(); // tiles still being built would be freed under the pool's feet
 	s_tiles.clear();
+	s_bridgeBodies.clear(); // with the physics system
 	s_lookTx = INT_MIN;
 	s_tileStalls = 0;
 	s_hulls.clear();
@@ -1486,7 +1491,40 @@ void simRemoveStatic(uint32_t handle)
 	bodies.DestroyBody(id);
 }
 
-void simPlace(float x, float z, float yawDeg)
+// Bridges' decks (world.h worldBridges): a static mesh body each (the ground under them stays the tiles'), over the
+// same rings as the tiles: added once within 2 tiles of the look-ahead's, dropped past 3 of the truck's. Local to
+// the deck's corner like the tiles, so float vertices stay exact far out. ponytail: built on the main thread (a
+// 60 m bridge ~300 triangles, the longest viaducts a few thousand); on the pool if they ever show as hitches.
+
+static void updateBridges(int tx, int tz, int lx, int lz)
+{
+	const std::vector<BridgeMesh>& bridges = worldBridges();
+	for (size_t k = 0; k < bridges.size(); ++k) {
+		const BridgeMesh& b = bridges[k];
+		auto within = [&](int cx, int cz, int ring) {
+			return b.max[0] >= float(cx - ring) * kLeafSize && b.min[0] < float(cx + ring + 1) * kLeafSize
+				&& b.max[2] >= float(cz - ring) * kLeafSize && b.min[2] < float(cz + ring + 1) * kLeafSize;
+		};
+		const auto it = s_bridgeBodies.find(k);
+		if (it == s_bridgeBodies.end() && (within(lx, lz, 2) || within(tx, tz, 1))) {
+			VertexList verts;
+			IndexedTriangleList tris;
+			for (size_t i = 0; i < b.xyz.size(); i += 3)
+				verts.push_back(Float3(b.xyz[i] - b.min[0], b.xyz[i + 1], b.xyz[i + 2] - b.min[2]));
+			for (uint32 q = 0; q < uint32(verts.size()); q += 4) {
+				tris.push_back(IndexedTriangle(q, q + 1, q + 2));
+				tris.push_back(IndexedTriangle(q, q + 2, q + 3));
+			}
+			s_bridgeBodies[k] = addStatic(MeshShapeSettings(verts, tris), RVec3(b.min[0], 0.0, b.min[2]), Quat::sIdentity(), b.surface);
+		} else if (it != s_bridgeBodies.end() && !within(tx, tz, 3)) {
+			simRemoveStatic(it->second);
+			s_bridgeBodies.erase(it);
+		}
+	}
+}
+
+// simPlace, on the highest surface under below: a bridge's deck (worldTopHeight) or the ground.
+static void place(float x, float z, float yawDeg, float below)
 {
 	const VehicleParams& p = s_params;
 	// Sit the chassis on the slope under the four wheels, so the tyres land together.
@@ -1494,7 +1532,9 @@ void simPlace(float x, float z, float yawDeg)
 	const float fx = std::sin(yaw), fz = std::cos(yaw); // forward on the ground plane
 	const float lx = fz, lz = -fx;                        // left
 	auto ground = [&](float along, float across) {
-		return simTerrainHeight(x + fx * along + lx * across, z + fz * along + lz * across);
+		const float px = x + fx * along + lx * across, pz = z + fz * along + lz * across;
+		const float terrain = simTerrainHeight(px, pz), top = worldTopHeight(px, pz);
+		return top > terrain + 0.5f && top < below ? top : terrain;
 	};
 	const float rearAxleZ = p.frontAxleOffset - p.wheelbase, half = 0.5f * p.track;
 	const float fl = ground(p.frontAxleOffset, half), fr = ground(p.frontAxleOffset, -half);
@@ -1542,12 +1582,18 @@ void simPlace(float x, float z, float yawDeg)
 	s_shiftTimer = 0.0f;
 }
 
+void simPlace(float x, float z, float yawDeg)
+{
+	place(x, z, yawDeg, FLT_MAX);
+}
+
 void simRecover()
 {
 	const RMat44 chassis = s_chassis->GetWorldTransform();
 	const Vec3 fwd = chassis.GetAxisZ();
 	const RVec3 pos = chassis.GetTranslation();
-	simPlace(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())));
+	// On whatever it was on: a bridge's deck, or the road under it.
+	place(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())), float(pos.GetY()));
 }
 
 VehicleParams& simParams()
@@ -1568,7 +1614,8 @@ void simApplyParams()
 	for (auto& [key, t] : s_tiles)
 		if (!t->body.IsInvalid())
 			s_physics->GetBodyInterfaceNoLock().SetFriction(t->body, s_params.surfaceMu);
-	simPlace(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())));
+	// On whatever it was on: a bridge's deck, or the road under it.
+	place(float(pos.GetX()), float(pos.GetZ()), RadiansToDegrees(std::atan2(fwd.GetX(), fwd.GetZ())), float(pos.GetY()));
 }
 
 // The vehicle file: kParams' scalars at their dotted paths, plus the arrays and words below. sound.json

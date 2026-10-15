@@ -467,9 +467,10 @@ uint32_t simAddCone(float x, float z, float height, float base, float mass);
 void simConeTransform(uint32_t cone, float out[16]);
 // Removes a static or a cone.
 void simRemoveStatic(uint32_t handle);
-// Puts the truck back on its wheels where it is.
+// Puts the truck back on its wheels where it is (on a bridge's deck, or the ground under it).
 void simRecover();
-// Drops the truck on its wheels at (x, z), heading yawDeg from +Z towards +X, settled to the slope.
+// Drops the truck on its wheels at (x, z), heading yawDeg from +Z towards +X, settled to the slope: on a bridge's
+// deck where one spans it (world.h worldTopHeight).
 void simPlace(float x, float z, float yawDeg);
 
 // The ECU's torque demand for a pedal position, 0..1 (the pedal itself without an ECU).

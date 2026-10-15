@@ -137,8 +137,8 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 			return;
 		if (worldSlope(x, z) > kind.slopeMax)
 			return;
-		if (worldRoad(x, z, 6.0f) > 0.0f)
-			return; // off the road and its first 3 m (a 6 m footprint reaches 3 m past its edge)
+		if (worldRoad(x, z, 6.0f) > 0.0f || worldUnderBridge(x, z, 3.0f))
+			return; // off the road and its first 3 m (a 6 m footprint reaches 3 m past its edge), nor up through a bridge
 		// Nor in or against a building: a tree's trunk a third of its height out, so the crown mostly clears the roof.
 		const float clear = 2.0f + 0.3f * kind.height * kind.scaleMax;
 		if (worldBuildingDistance(x, z, std::max(clear + 1.0f, kind.nearBuildings)) < clear)
