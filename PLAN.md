@@ -568,6 +568,11 @@ it, both pulling and on the overrun (ponytail: one number, not per gear or speed
 runs moved to the flat 5 km strip (the testground's terrain waves were flattering the LC79). Headline:
 Defender 0-100 16.1 s vs 15.8 (Land Rover), LC79 14.7 s vs 13.4-14.5, LC79 top speed 156.5 vs 160 km/h;
 the 80-0 ABS bound is now mu + 0.06 because drivetrain friction adds to engine braking.
+Bearing drag (2026-10-15): a wheel off the ground has a Coulomb drag of 0.01 x its static load x radius (LC79
+~24 Nm) as a feeble brake row, for the hub bearings, seals and pad drag. Before it the drivetrain was lossless off
+the ground: the LC79's fronts in 2H (and the counter-rotating side of any open diff) kept their spin forever once
+lifted, engine off and handbrake or not. A lifted wheel now stops in a few seconds from first's limiter. On the
+ground the tuned rolling resistance already holds this drag, so it isn't applied there and driving is unchanged.
 
 ## Chassis flex ✅ (2026-10-15)
 

@@ -1005,6 +1005,32 @@ int main()
 	simToggleLowRange(); // 4L -> 4H
 	simToggleCentreDiffLock(); // 4H -> 2H
 	check(!simStatus().lowRange && !simStatus().centreDiffLocked, "LC79: back to 2H", 0.0f);
+	// Wheels in the air (beached on a beam under the belly), spun to first's limiter in 4H, then 2H,
+	// engine off and handbrake on: the stopped engine and the handbrake hold the rears at once; the
+	// fronts, which nothing in 2H reaches, spin down on their bearings in ~20 s (they turned forever).
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, {});
+	const uint32_t beam = simAddBox(0.0f, -240.0f, 0.0f, 0.3f, 1.0f, simTerrainHeight(0.0f, -240.0f) - 0.2f, 0.9f);
+	run(3.0f, {});
+	simToggleCentreDiffLock(); // 4H
+	simToggleManual();
+	simShift(1);
+	run(3.0f, floor);
+	simToggleCentreDiffLock(); // 2H
+	simToggleEngine();
+	DriverInput parked;
+	parked.handBrake = 1.0f;
+	run(3.0f, parked);
+	auto spin = [](int w) { return std::abs(simWheelTelemetry(w).wheelSpeed) / simParams().wheelRadius; };
+	const bool lifted = !simWheelTelemetry(0).contact && !simWheelTelemetry(3).contact;
+	check(lifted && spin(2) < 0.1f && spin(3) < 0.1f, "LC79 lifted, engine off, handbrake: rear wheels stopped in 3 s (rad/s)", spin(2));
+	const float front3 = spin(0);
+	run(3.0f, parked);
+	check(front3 < 23.0f && spin(0) < 0.1f && spin(1) < 0.1f, "  ...free front wheels slowing, stopped by 6 s (rad/s at 3 s)", front3);
+	simRemoveStatic(beam);
+	simToggleManual();
+	simPlace(0.0f, 0.0f, 0.0f);
+	run(1.0f, {});
 	// Its ECU has no crawl: manual 4L first, rolling with the pedal released, it idles along at 650 rpm.
 	simToggleLowRange(); // 2H -> 4L
 	simToggleManual();

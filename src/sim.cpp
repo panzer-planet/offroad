@@ -784,6 +784,12 @@ static float engineTorque(float rpm, float throttle)
 // spreads it over the rear wheels only; in 4H/4L the centre lock row ties the front prop to the
 // rear, which is the same thing as no centre diff. Axle diff locks tie left to right the same way.
 constexpr int kSolverIterations = 30;
+// Hub bearings, seals and the pads' residual drag on a wheel off the ground, as a share of its static
+// load. Without it a wheel nothing else reaches (the LC79's fronts in 2H, the free side of any open
+// diff) spins forever once it's off the ground. ponytail: on the ground the tuned rolling resistance
+// already holds this drag, so it acts on lifted wheels only (driving is unchanged); one Coulomb number,
+// stopping a lifted wheel in a few seconds from first's limiter.
+constexpr float kBearingDrag = 0.01f;
 
 static bool s_abs = true, s_tractionControl = true;
 static bool s_absActive, s_tcActive;
@@ -916,7 +922,7 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 		float target;  // velocity the row drives J v towards
 		float lambda;
 	};
-	Row rows[5 + kNumWheels];
+	Row rows[5 + 2 * kNumWheels];
 	int count = 0;
 
 	// Auto clutch: bites as the engine comes off idle, so it launches without stalling and a
@@ -997,6 +1003,14 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	{
 		const float cap = handBrake * 4.0f * p.handBrakeTorque * kSimStep;
 		rows[count++] = {{0.0f, 0.0f, 0.0f, 0.5f, 0.5f}, -cap, cap, 0.0f, 0.0f};
+	}
+	// Bearing drag: a feeble brake on each lifted wheel, so it spins down.
+	const float dragCap = kBearingDrag * 0.25f * p.mass * kGravity * p.wheelRadius * kSimStep;
+	for (int i = 0; i < kNumWheels; ++i) {
+		if (s_wheels[i].contact)
+			continue;
+		rows[count] = {{}, -dragCap, dragCap, 0.0f, 0.0f};
+		rows[count++].j[i + 1] = 1.0f;
 	}
 
 	for (int iter = 0; iter < kSolverIterations; ++iter) {
