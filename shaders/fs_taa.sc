@@ -83,7 +83,7 @@ void main()
 				centre = c;
 			m1 += c;
 			m2 += c * c;
-			if (x != 0 && y != 0 || x == y)
+			if ((x != 0 && y != 0) || x == y)
 				depth = max(depth, texture2DLod(s_depth, at, 0.0).r); // the centre and corners: an X catches any edge
 		}
 	}

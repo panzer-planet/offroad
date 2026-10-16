@@ -24,7 +24,7 @@ jobs:
       # the build fails, so a fix-and-push doesn't rebuild bgfx's shaderc, Jolt and the rest.
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ${{ matrix.os }}-${{ hashFiles('CMakeLists.txt') }}
+          key: ${{ matrix.os }} # ccache itself knows what's stale
           variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
           max-size: 1G
 
