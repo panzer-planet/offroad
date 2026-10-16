@@ -236,6 +236,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <utility>
 
 static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(vs_lit),
@@ -708,8 +709,18 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	init.reset = s_reset;
 	init.swapChain.flags = 0; // MSAA lives on the scene's float target (createTargets), not the screen
 	init.callback = &s_callback;
+	// OFFROAD_RENDERER=d3d11|d3d12|vulkan|metal|opengl: another backend than bgfx's pick, for comparing them.
+	if (const char* forced = std::getenv("OFFROAD_RENDERER")) {
+		static const std::pair<const char*, bgfx::RendererType::Enum> kNames[] = {{"d3d11", bgfx::RendererType::Direct3D11},
+			{"d3d12", bgfx::RendererType::Direct3D12}, {"vulkan", bgfx::RendererType::Vulkan}, {"metal", bgfx::RendererType::Metal},
+			{"opengl", bgfx::RendererType::OpenGL}};
+		for (const auto& [name, type] : kNames)
+			if (std::strcmp(forced, name) == 0)
+				init.type = type;
+	}
 	if (!bgfx::init(init))
 		return false;
+	std::fprintf(stderr, "renderer: %s\n", bgfx::getRendererName(bgfx::getRendererType()));
 	s_swapChain = init.swapChain;
 
 	bgfx::setDebug(BGFX_DEBUG_TEXT);
