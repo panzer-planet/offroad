@@ -1380,7 +1380,8 @@ int main()
 			simBodyTransform(m);
 			furthest = std::max(furthest, m[14]);
 		}
-		check(furthest > 32600.0f && furthest < 32768.0f - 32.0f && m[5] > 0.8f, "cape: flat out at the north edge, furthest (z)",
+		const float north = worldMap().playArea[3]; // map.json playArea (32.1 km)
+		check(furthest > north - 50.0f && furthest < north + 10.0f && m[5] > 0.8f, "cape: flat out at the north edge, furthest (z)",
 			furthest);
 		simShutdown();
 

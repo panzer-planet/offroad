@@ -18,6 +18,7 @@
 #include <generated/shaders/spirv/fs_shadow.sc.bin.h>
 #include <generated/shaders/spirv/vs_dust.sc.bin.h>
 #include <generated/shaders/spirv/fs_dust.sc.bin.h>
+#include <generated/shaders/spirv/fs_barrier.sc.bin.h>
 #include <generated/shaders/spirv/vs_sky.sc.bin.h>
 #include <generated/shaders/spirv/fs_sky.sc.bin.h>
 #include <generated/shaders/spirv/vs_terrain.sc.bin.h>
@@ -52,6 +53,7 @@
 #include <generated/shaders/glsl/fs_shadow.sc.bin.h>
 #include <generated/shaders/glsl/vs_dust.sc.bin.h>
 #include <generated/shaders/glsl/fs_dust.sc.bin.h>
+#include <generated/shaders/glsl/fs_barrier.sc.bin.h>
 #include <generated/shaders/glsl/vs_sky.sc.bin.h>
 #include <generated/shaders/glsl/fs_sky.sc.bin.h>
 #include <generated/shaders/glsl/vs_terrain.sc.bin.h>
@@ -86,6 +88,7 @@
 #include <generated/shaders/essl/fs_shadow.sc.bin.h>
 #include <generated/shaders/essl/vs_dust.sc.bin.h>
 #include <generated/shaders/essl/fs_dust.sc.bin.h>
+#include <generated/shaders/essl/fs_barrier.sc.bin.h>
 #include <generated/shaders/essl/vs_sky.sc.bin.h>
 #include <generated/shaders/essl/fs_sky.sc.bin.h>
 #include <generated/shaders/essl/vs_terrain.sc.bin.h>
@@ -121,6 +124,7 @@
 #	include <generated/shaders/metal/fs_shadow.sc.bin.h>
 #	include <generated/shaders/metal/vs_dust.sc.bin.h>
 #	include <generated/shaders/metal/fs_dust.sc.bin.h>
+#	include <generated/shaders/metal/fs_barrier.sc.bin.h>
 #	include <generated/shaders/metal/vs_sky.sc.bin.h>
 #	include <generated/shaders/metal/fs_sky.sc.bin.h>
 #	include <generated/shaders/metal/vs_terrain.sc.bin.h>
@@ -156,6 +160,7 @@
 #	include <generated/shaders/dxbc/fs_shadow.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_dust.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_dust.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_barrier.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_sky.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_sky.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_terrain.sc.bin.h>
@@ -190,6 +195,7 @@
 #	include <generated/shaders/dxil/fs_shadow.sc.bin.h>
 #	include <generated/shaders/dxil/vs_dust.sc.bin.h>
 #	include <generated/shaders/dxil/fs_dust.sc.bin.h>
+#	include <generated/shaders/dxil/fs_barrier.sc.bin.h>
 #	include <generated/shaders/dxil/vs_sky.sc.bin.h>
 #	include <generated/shaders/dxil/fs_sky.sc.bin.h>
 #	include <generated/shaders/dxil/vs_terrain.sc.bin.h>
@@ -240,6 +246,7 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_shadow),
 	BGFX_EMBEDDED_SHADER(vs_dust),
 	BGFX_EMBEDDED_SHADER(fs_dust),
+	BGFX_EMBEDDED_SHADER(fs_barrier),
 	BGFX_EMBEDDED_SHADER(vs_sky),
 	BGFX_EMBEDDED_SHADER(fs_sky),
 	BGFX_EMBEDDED_SHADER(vs_terrain),
@@ -456,6 +463,8 @@ static float s_cloudPrev[3][4]; // last frame's forward, right / tan, up / tan; 
 static bgfx::ProgramHandle s_cloudProgram;
 static bgfx::VertexLayout s_billboardLayout;
 static bgfx::ProgramHandle s_billboardProgram;
+static bgfx::ProgramHandle s_barrierProgram; // vs_dust + fs_barrier, on the billboards' layout
+static bgfx::UniformHandle s_barrierUniform;
 static float s_view[16]; // this frame's camera, for facing billboards at it
 static bgfx::ProgramHandle s_skyProgram;
 static Mesh s_skyDome;
@@ -875,6 +884,11 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_dust"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_dust"),
 		true);
+	s_barrierProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_dust"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_barrier"),
+		true);
+	s_barrierUniform = bgfx::createUniform("u_barrier", bgfx::UniformType::Vec4, 2);
 	s_skyProgram = bgfx::createProgram(
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_sky"),
@@ -1115,6 +1129,8 @@ void renderShutdown()
 	bgfx::destroy(s_bloomSampler);
 	bgfx::destroy(s_skyProgram);
 	bgfx::destroy(s_billboardProgram);
+	bgfx::destroy(s_barrierProgram);
+	bgfx::destroy(s_barrierUniform);
 	bgfx::destroy(s_lightMtxUniform);
 	bgfx::destroy(s_lightUniform);
 	for (int i = 0; i < kMaxCascades; ++i) {
@@ -2285,6 +2301,41 @@ void renderBillboards(const Billboard* billboards, int count, BillboardShape sha
 	bgfx::setUniform(s_material, look);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
 	bgfx::submit(kWaterView, s_billboardProgram); // after the water
+}
+
+void renderBarrier(const float* columns, int count, float height, const float centre[3], float radius, float fade, float push)
+{
+	struct BarrierVertex
+	{
+		float x, y, z, u, v;
+		uint32_t abgr;
+	};
+	if (count < 2 || bgfx::getAvailTransientVertexBuffer(uint32_t(count) * 2, s_billboardLayout) < uint32_t(count) * 2)
+		return;
+	bgfx::TransientVertexBuffer tvb;
+	bgfx::TransientIndexBuffer tib;
+	bgfx::allocTransientVertexBuffer(&tvb, uint32_t(count) * 2, s_billboardLayout);
+	bgfx::allocTransientIndexBuffer(&tib, uint32_t(count - 1) * 6, true);
+	auto* verts = reinterpret_cast<BarrierVertex*>(tvb.data);
+	auto* indices = reinterpret_cast<uint32_t*>(tib.data);
+	const float sink = 1.5f; // the foot below the ground, over its dips between columns
+	for (int i = 0; i < count; ++i) {
+		const float* c = columns + i * 4;
+		verts[i * 2] = {c[0] - s_origin[0], c[1] - sink, c[2] - s_origin[2], c[3], -sink / height, 0xffffffff};
+		verts[i * 2 + 1] = {c[0] - s_origin[0], c[1] + height, c[2] - s_origin[2], c[3], 1.0f, 0xffffffff};
+		if (i + 1 < count) {
+			const uint32_t b = uint32_t(i) * 2, quad[6] = {b, b + 1, b + 3, b, b + 3, b + 2};
+			std::copy(std::begin(quad), std::end(quad), indices + i * 6);
+		}
+	}
+	bgfx::setVertexBuffer(0, &tvb);
+	bgfx::setIndexBuffer(&tib);
+	// Its own light, set against the exposure so it reads the same on the screen at noon and at night.
+	const float barrier[2][4] = {{centre[0] - s_origin[0], centre[1], centre[2] - s_origin[2], radius},
+		{s_time, fade, push, 1.0f / std::max(s_light.exposure, 1e-6f)}};
+	bgfx::setUniform(s_barrierUniform, barrier, 2);
+	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
+	bgfx::submit(kWaterView, s_barrierProgram);
 }
 
 const bgfx::VertexLayout& terrainVertexLayout()

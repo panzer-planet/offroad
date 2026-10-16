@@ -45,6 +45,45 @@
 #include <unistd.h>
 #include <vector>
 
+// The play area's edge (the edge wall, world.h worldPlayEdge) as a faint curtain fading in over the last 150 m before
+// it, as the "turn back" message does: only the stretches of the line round its point nearest the truck, standing on
+// the ground (or the water), the falloff round that point widening with the distance (renderBarrier, fs_barrier).
+static void drawBarrier()
+{
+	if (!worldMap().real)
+		return;
+	float m[16];
+	simBodyTransform(m);
+	float cx, cz;
+	const float d = worldPlayEdge(m[12], m[14], &cx, &cz);
+	const float f = std::clamp(1.0f - d / 150.0f, 0.0f, 1.0f);
+	if (f <= 0.0f)
+		return;
+	const float fade = f * f, push = std::clamp(-d / 3.0f, 0.0f, 1.0f);
+	const float radius = 40.0f + 0.5f * std::max(d, 0.0f), reach = 2.2f * radius, step = 2.0f, period = 700.0f; // m
+	auto ground = [](float x, float z) { return std::max(worldHeight(x, z), waterLevelAt(x, z)); };
+	const float centre[3] = {cx, ground(cx, cz), cz};
+	const std::vector<float>& edges = worldMap().playEdges;
+	static std::vector<float> columns;
+	for (size_t e = 0; e + 3 < edges.size(); e += 4) {
+		const float x0 = edges[e], z0 = edges[e + 1], x1 = edges[e + 2], z1 = edges[e + 3];
+		const bool alongX = z0 == z1;
+		const float px = std::clamp(cx, x0, x1), pz = std::clamp(cz, z0, z1), off = std::hypot(px - cx, pz - cz);
+		if (off >= reach)
+			continue;
+		const float half = std::sqrt(reach * reach - off * off), mid = alongX ? px : pz;
+		const float lo = std::max(mid - half, alongX ? x0 : z0), hi = std::min(mid + half, alongX ? x1 : z1);
+		const int n = std::max(int(std::ceil((hi - lo) / step)), 1) + 1;
+		const float base = std::floor(lo / period) * period; // the pattern's place along the line: whole periods off
+		columns.clear();
+		for (int i = 0; i < n; ++i) {
+			const float s = lo + (hi - lo) * float(i) / float(n - 1), x = alongX ? s : x0, z = alongX ? z0 : s;
+			columns.insert(columns.end(), {x, ground(x, z), z, s - base});
+		}
+		renderBarrier(columns.data(), n, 5.0f, centre, radius, fade, push);
+	}
+}
+
 static void* nativeWindow(GLFWwindow* w)
 {
 #if BX_PLATFORM_OSX
@@ -1294,6 +1333,7 @@ int main(int argc, char** argv)
 			}
 			terrainDrawWater(eye); // before the sea, which is hidden under the lakes below its level
 			renderSea();
+			drawBarrier();
 			dustUpdate(frameDt);
 			dustDraw();
 			const float truckMs = float(1000.0 * (glfwGetTime() - tick)); // truck, audio, dust

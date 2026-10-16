@@ -197,6 +197,11 @@ void renderWater(const Mesh& mesh, const float corner[3]);
 // (dust); kFoam a broken ring lying level (foam on the water); kDrops a tight bright core (water spray).
 enum BillboardShape { kPuff, kFoam, kDrops };
 void renderBillboards(const Billboard* billboards, int count, BillboardShape shape = kPuff);
+// The play area's edge as a faint curtain (main.cpp drawBarrier, fs_barrier), blended like the billboards: one strip of
+// count columns along the line, each [x, ground y, z, m along it] (map metres), standing height m; centre the point on
+// the line nearest the truck, radius the falloff's width (m) round it, fade 0..1 with the truck's distance, push 0..1
+// the edge wall pushing.
+void renderBarrier(const float* columns, int count, float height, const float centre[3], float radius, float fade, float push);
 // The truck's wet paint and tyres for the textured draws until it's cleared (nullptr): up is its up axis
 // (unit), line the map point on its water line, amount 0 dry .. 1 just out of the water.
 void renderSetWet(const float up[3], const float line[3], float amount);

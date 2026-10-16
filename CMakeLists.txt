@@ -67,7 +67,7 @@ set(SHADER_OUT ${CMAKE_BINARY_DIR}/include/generated/shaders)
 bgfx_compile_shaders(TYPE VERTEX SHADERS shaders/vs_lit.sc shaders/vs_tex.sc shaders/vs_shadow.sc shaders/vs_dust.sc shaders/vs_sky.sc shaders/vs_terrain.sc shaders/vs_foliage.sc shaders/vs_shadow_inst.sc shaders/vs_impostor.sc shaders/vs_grass.sc shaders/vs_water.sc
   VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src ${CMAKE_SOURCE_DIR}/shaders)
-bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc shaders/fs_shadow.sc shaders/fs_dust.sc shaders/fs_sky.sc shaders/fs_terrain.sc shaders/fs_foliage.sc shaders/fs_impostor.sc shaders/fs_grass.sc shaders/fs_tonemap.sc shaders/fs_bloom.sc shaders/fs_water.sc shaders/fs_skyview.sc shaders/fs_aerial.sc shaders/fs_clouds.sc shaders/fs_taa.sc shaders/fs_aodepth.sc shaders/fs_ao.sc shaders/fs_aofilter.sc shaders/fs_velocity.sc shaders/fs_motion.sc shaders/fs_dof.sc shaders/fs_flare.sc
+bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc shaders/fs_shadow.sc shaders/fs_dust.sc shaders/fs_barrier.sc shaders/fs_sky.sc shaders/fs_terrain.sc shaders/fs_foliage.sc shaders/fs_impostor.sc shaders/fs_grass.sc shaders/fs_tonemap.sc shaders/fs_bloom.sc shaders/fs_water.sc shaders/fs_skyview.sc shaders/fs_aerial.sc shaders/fs_clouds.sc shaders/fs_taa.sc shaders/fs_aodepth.sc shaders/fs_ao.sc shaders/fs_aofilter.sc shaders/fs_velocity.sc shaders/fs_motion.sc shaders/fs_dof.sc shaders/fs_flare.sc
   VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src ${CMAKE_SOURCE_DIR}/shaders)
 # bgfx only tracks the .sc file itself; rebuild the shaders when a shared include changes.
@@ -80,7 +80,7 @@ endforeach()
 add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp
   src/roaddriver.cpp src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/title.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
-  shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/vs_sky.sc shaders/fs_sky.sc
+  shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/fs_barrier.sc shaders/vs_sky.sc shaders/fs_sky.sc
   shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/vs_foliage.sc shaders/fs_foliage.sc shaders/vs_shadow_inst.sc
   shaders/vs_impostor.sc shaders/fs_impostor.sc shaders/vs_grass.sc shaders/fs_grass.sc shaders/fs_tonemap.sc shaders/fs_bloom.sc shaders/vs_water.sc shaders/fs_water.sc shaders/fs_skyview.sc shaders/fs_aerial.sc shaders/fs_clouds.sc shaders/fs_taa.sc shaders/fs_aodepth.sc shaders/fs_ao.sc shaders/fs_aofilter.sc shaders/fs_velocity.sc shaders/fs_motion.sc shaders/fs_dof.sc shaders/fs_flare.sc shaders/lighting.sh
   shaders/ao.sh shaders/grass.sh shaders/wind.sh shaders/atmosphere.sh shaders/clouds.sh shaders/sea.sh)

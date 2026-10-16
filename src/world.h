@@ -35,8 +35,10 @@ struct MapInfo
 	float clouds = 0.35f;       // map.json "clouds": the share of the sky the cumulus cover (0..1)
 	float cloudBase = 1500.0f;  // map.json "cloudBase": their base, m above sea level
 	// The drivable part (map.json "playArea": [[x0, z0, x1, z1], ...], boxes in the map's metres, x0 < x1): the edge
-	// wall (sim.cpp) holds the truck inside their union; the rest is scenery. Empty: the whole map.
-	std::vector<float> playArea;
+	// wall (sim.cpp) holds the truck inside their union; the rest is scenery. Without it, the square 100 m inside the
+	// map's edge; empty on a procedural map. playEdges: the union's outline, the stretches of the boxes' sides no other
+	// box covers, as [x0, z0, x1, z1] (worldPlayEdge: the edge wall, the "turn back" message, the barrier curtain).
+	std::vector<float> playArea, playEdges;
 	float roughness = 1.0f;     // map.json "roughness": the off-road ditches and hummocks, 0 none .. 2 (world.cpp microRelief)
 	// map.json "buildingRange": m from the eye the buildings are drawn whole (buildings.cpp), plain boxes past it; a
 	// city's thousands a km2 want it short (the cape's 1.2 M).
@@ -104,6 +106,9 @@ struct Building
 bool worldLoad(const char* name, const char* mapDir);
 void worldUnload(); // also stops the worker pool
 const MapInfo& worldMap();
+// The signed distance from (x, z) to the play area's outline (MapInfo playEdges): + inside, - outside; the nearest
+// point on it in *nx, *nz. FLT_MAX on a map without one.
+float worldPlayEdge(float x, float z, float* nx = nullptr, float* nz = nullptr);
 // The water's surface at (x, z) (worldHeight's scale): a lake's or flowing river's where there is one (or the sea's, if
 // higher; inland water below), else the sea level on a map with one, else -FLT_MAX. Under water where the ground is lower;
 // wading, flooding, the effects (dust.cpp), scenery and the camera all ask here.

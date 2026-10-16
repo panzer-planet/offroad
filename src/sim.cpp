@@ -1229,26 +1229,18 @@ static void flexFrame()
 // The map's edge (M7 stage 6): an invisible soft wall 100 m inside it on a real map, so the land cut at
 // the edge isn't a cliff to fall off, or round its play area (map.json "playArea": the Swartberg's town, pass
 // and Gamkaskloof road; past it is scenery). A spring that stops 140 km/h in ~10 m, critically damped, towards
-// the nearest point inside, its damping on the speed that way. Invisible: ui.cpp says "turn back" over the last 150 m.
+// the nearest point inside, its damping on the speed that way. Over the last 150 m ui.cpp says "turn back" and a
+// faint curtain fades in on the line (render.cpp renderBarrier).
 static void edgeWall()
 {
 	const MapInfo& map = worldMap();
 	if (!map.real)
 		return;
-	const float k = 20000.0f, c = 2.0f * std::sqrt(k * s_params.mass), edge = 0.5f * map.size - 100.0f;
+	const float k = 20000.0f, c = 2.0f * std::sqrt(k * s_params.mass);
 	const RVec3 pos = s_chassis->GetCenterOfMassPosition();
 	const float px = float(pos.GetX()), pz = float(pos.GetZ());
-	std::vector<float> boxes = map.playArea;
-	if (boxes.empty())
-		boxes = {-edge, -edge, edge, edge};
-	float nx = px, nz = pz, best = FLT_MAX; // the nearest point inside
-	for (size_t b = 0; b + 3 < boxes.size(); b += 4) {
-		const float x = std::clamp(px, boxes[b], boxes[b + 2]), z = std::clamp(pz, boxes[b + 1], boxes[b + 3]);
-		const float d = (x - px) * (x - px) + (z - pz) * (z - pz);
-		if (d < best)
-			best = d, nx = x, nz = z;
-	}
-	const float over = std::sqrt(best);
+	float nx, nz; // outside, the nearest point on the outline is the nearest inside
+	const float over = -worldPlayEdge(px, pz, &nx, &nz);
 	if (over <= 0.0f)
 		return;
 	const Vec3 in((nx - px) / over, 0.0f, (nz - pz) / over), vel = s_chassis->GetLinearVelocity();

@@ -2684,6 +2684,60 @@ static void buildBounds()
 	}
 }
 
+// MapInfo playEdges from playArea: each box's sides, less the stretches another box covers on the side's outward face
+// (a side two boxes share goes; of two collinear sides facing the same way, the earlier box's stays).
+static void playEdges()
+{
+	const std::vector<float>& boxes = s_map.playArea;
+	std::vector<std::pair<float, float>> open, left;
+	for (size_t b = 0; b + 3 < boxes.size(); b += 4)
+		for (int axis = 0; axis < 2; ++axis) // the side's fixed coordinate: 0 a west or east side, 1 south or north
+			for (int end = 0; end < 2; ++end) {
+				const float c = boxes[b + size_t(axis + 2 * end)];
+				open.assign(1, {boxes[b + size_t(1 - axis)], boxes[b + size_t(3 - axis)]});
+				for (size_t o = 0; o + 3 < boxes.size(); o += 4) {
+					const float olo = boxes[o + size_t(axis)], ohi = boxes[o + size_t(axis + 2)];
+					const bool covers = o != b && (end == 0 ? (olo < c || (olo == c && o < b)) && c <= ohi
+					                                         : olo <= c && (c < ohi || (c == ohi && o < b)));
+					if (!covers)
+						continue;
+					const float lo = boxes[o + size_t(1 - axis)], hi = boxes[o + size_t(3 - axis)];
+					left.clear();
+					for (const auto& [a, e] : open) {
+						if (a < lo)
+							left.emplace_back(a, std::min(e, lo));
+						if (e > hi)
+							left.emplace_back(std::max(a, hi), e);
+					}
+					open.swap(left);
+				}
+				for (const auto& [a, e] : open)
+					if (axis == 0)
+						s_map.playEdges.insert(s_map.playEdges.end(), {c, a, c, e});
+					else
+						s_map.playEdges.insert(s_map.playEdges.end(), {a, c, e, c});
+			}
+}
+
+float worldPlayEdge(float x, float z, float* nx, float* nz)
+{
+	const std::vector<float>& boxes = s_map.playArea;
+	const std::vector<float>& edges = s_map.playEdges;
+	bool inside = false;
+	for (size_t b = 0; b + 3 < boxes.size(); b += 4)
+		inside |= x >= boxes[b] && x <= boxes[b + 2] && z >= boxes[b + 1] && z <= boxes[b + 3];
+	float best = FLT_MAX, px = x, pz = z;
+	for (size_t e = 0; e + 3 < edges.size(); e += 4) { // axis-aligned, so clamping onto one is its nearest point
+		const float ex = std::clamp(x, edges[e], edges[e + 2]), ez = std::clamp(z, edges[e + 1], edges[e + 3]);
+		const float d = (ex - x) * (ex - x) + (ez - z) * (ez - z);
+		if (d < best)
+			best = d, px = ex, pz = ez;
+	}
+	if (nx)
+		*nx = px, *nz = pz;
+	return best == FLT_MAX ? FLT_MAX : inside ? std::sqrt(best) : -std::sqrt(best);
+}
+
 bool worldLoad(const char* name, const char* mapDir)
 {
 	worldUnload();
@@ -2792,6 +2846,11 @@ bool worldLoad(const char* name, const char* mapDir)
 	for (const Json& box : meta["playArea"].items)
 		for (int k = 0; k < 4; ++k)
 			s_map.playArea.push_back(box[k].num());
+	if (s_map.playArea.empty()) {
+		const float edge = 0.5f * s_map.size - 100.0f;
+		s_map.playArea = {-edge, -edge, edge, edge};
+	}
+	playEdges();
 	if (std::ifstream file{dir + "roads.json"}) { // tools/import_roads.py: the format is described there
 		std::stringstream text;
 		text << file.rdbuf();
