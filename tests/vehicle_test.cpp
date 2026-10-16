@@ -1875,7 +1875,8 @@ int main()
 	// point near a road. Its streets are long straights (two vertices), and a turn's curve once spanned a whole one,
 	// cutting through the houses.
 	// buildings.bin: Swartberg's buildings read from the JSON (the cache removed, then written) and again from the cache
-	// are the same; a torn cache is refused (the JSON again).
+	// are the same; a torn cache is refused (the JSON again). The base (levelled after the load, not cached) to 1 mm: on
+	// Windows a reload's levelling has come out an ulp off now and then.
 	std::remove(OFFROAD_MAP_DIR "swartberg/buildings.bin");
 	if (worldLoad("swartberg", OFFROAD_MAP_DIR)) {
 		const std::vector<Building> fromJson = worldBuildings();
@@ -1884,10 +1885,10 @@ int main()
 			bool ok = b.size() == fromJson.size() && !b.empty();
 			for (size_t k = 0; ok && k < b.size(); ++k)
 				ok = b[k].kind == fromJson[k].kind && b[k].levels == fromJson[k].levels && b[k].name == fromJson[k].name && b[k].xz == fromJson[k].xz
-					&& b[k].minZ == fromJson[k].minZ && b[k].maxX == fromJson[k].maxX && b[k].base == fromJson[k].base;
+					&& b[k].minZ == fromJson[k].minZ && b[k].maxX == fromJson[k].maxX && std::abs(b[k].base - fromJson[k].base) < 1e-3f;
 			if (!ok && !b.empty() && b.size() == fromJson.size())
 				for (size_t k = 0; k < b.size(); ++k)
-					if (b[k].name != fromJson[k].name || b[k].xz != fromJson[k].xz || b[k].base != fromJson[k].base || b[k].kind != fromJson[k].kind
+					if (b[k].name != fromJson[k].name || b[k].xz != fromJson[k].xz || !(std::abs(b[k].base - fromJson[k].base) < 1e-3f) || b[k].kind != fromJson[k].kind
 						|| b[k].levels != fromJson[k].levels) {
 						std::printf("     building %zu differs: '%s' / '%s', %zu / %zu floats, base %.6f / %.6f, kind %d / %d, levels %d / %d\n", k,
 							b[k].name.c_str(), fromJson[k].name.c_str(), b[k].xz.size(), fromJson[k].xz.size(), b[k].base, fromJson[k].base,
