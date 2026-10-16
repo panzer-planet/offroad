@@ -255,7 +255,7 @@ vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float meta
 	vec3 h = normalize(u_sun.xyz + v);
 	float highlight = pow(max(dot(n, h), 0.0), shininess) * (shininess + 8.0) / 25.0;
 	vec3 sunLight = u_sunColor * ndotl * visible;
-	float ao = ambientOcclusion(worldPos); // the sky's light only, in the sky's reflection too
+	float ao = ambientOcclusionAt(worldPos, aoMoved(worldPos).xyz); // the sky's light only, in the sky's reflection too
 	// The sky alone was dimmed with roughness (it's bright and unblurred); the probe's mips are blurred to the lobe already,
 	// so with it only a rough lobe's lost share (half at roughness 1): the metals' darker world (the road under silver rims)
 	// would otherwise go near-black.

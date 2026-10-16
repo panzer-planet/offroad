@@ -366,7 +366,7 @@ static bgfx::TextureHandle s_hdrColor, s_hdrDepth; // kept: bgfx::getTexture(s_h
 static bgfx::FrameBufferHandle s_taaFb[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 static bgfx::TextureHandle s_taaTex[2];
 static bgfx::ProgramHandle s_taaProgram;
-static bgfx::UniformHandle s_taaUniform, s_taaMtxUniform, s_depthSampler, s_historySampler;
+static bgfx::UniformHandle s_taaUniform, s_taaMtxUniform, s_taaThenUniform, s_depthSampler, s_historySampler;
 static uint32_t s_taaFrame;
 static bool s_taaFresh = true; // no history to blend: new targets, or a camera cut
 static float s_taaPrev[16], s_taaPrevOrigin[3], s_taaPrevFov, s_taaPrevEye[3], s_taaPrevForward[3];
@@ -384,6 +384,9 @@ static uint32_t s_aoFrame;
 static float s_aoPrevViewProj[16], s_aoPrev[16], s_aoProj[16], s_aoInvProj[16], s_aoInvViewProj[16];
 static bgfx::ProgramHandle s_aoDepthProgram, s_aoProgram, s_aoFilterProgram;
 static bgfx::UniformHandle s_aoUniform, s_aoPassUniform, s_aoMtxUniform, s_aoPrevUniform, s_aoSampler, s_aoRawSampler;
+// The truck's own motion for the AO, as TAA's (motionMatrices): ao.sh aoMoved finds where a point on it was last frame,
+// so its AO (a frame late, read through the camera's motion alone) doesn't come from the parts that were there before.
+static bgfx::UniformHandle s_aoMotionUniform, s_aoMotionInfoUniform;
 static bool aoRuns()
 {
 	return s_ao && (s_msaa == 0 || s_msaa == kTaa);
@@ -808,6 +811,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		true);
 	s_taaUniform = bgfx::createUniform("u_taa", bgfx::UniformType::Vec4, 3);
 	s_taaMtxUniform = bgfx::createUniform("u_taaMtx", bgfx::UniformType::Mat4, 2 + 2 * 5);
+	s_taaThenUniform = bgfx::createUniform("u_taaThen", bgfx::UniformType::Mat4, kMotionObjects);
 	s_depthSampler = bgfx::createUniform("s_depth", bgfx::UniformType::Sampler);
 	s_historySampler = bgfx::createUniform("s_history", bgfx::UniformType::Sampler);
 	s_aoDepthProgram = bgfx::createProgram(
@@ -826,6 +830,8 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_aoPassUniform = bgfx::createUniform("u_aoPass", bgfx::UniformType::Vec4, 4);
 	s_aoMtxUniform = bgfx::createUniform("u_aoMtx", bgfx::UniformType::Mat4);
 	s_aoPrevUniform = bgfx::createUniform("u_aoPrev", bgfx::UniformType::Mat4);
+	s_aoMotionUniform = bgfx::createUniform("u_aoMotion", bgfx::UniformType::Mat4, 2 * kMotionObjects);
+	s_aoMotionInfoUniform = bgfx::createUniform("u_aoMotionInfo", bgfx::UniformType::Vec4, 2);
 	s_aoSampler = bgfx::createUniform("s_ao", bgfx::UniformType::Sampler);
 	s_aoRawSampler = bgfx::createUniform("s_aoRaw", bgfx::UniformType::Sampler);
 	s_cloudsUniform = bgfx::createUniform("u_clouds", bgfx::UniformType::Vec4, 4);
@@ -1080,7 +1086,7 @@ void renderShutdown()
 		if (bgfx::isValid(fb))
 			bgfx::destroy(fb);
 	bgfx::destroy(s_taaProgram);
-	for (bgfx::UniformHandle u : {s_taaUniform, s_taaMtxUniform, s_depthSampler, s_historySampler})
+	for (bgfx::UniformHandle u : {s_taaUniform, s_taaMtxUniform, s_taaThenUniform, s_depthSampler, s_historySampler})
 		bgfx::destroy(u);
 	for (bgfx::FrameBufferHandle fb : s_aoFb)
 		if (bgfx::isValid(fb))
@@ -1088,7 +1094,8 @@ void renderShutdown()
 	bgfx::destroy(s_aoDepthProgram);
 	bgfx::destroy(s_aoProgram);
 	bgfx::destroy(s_aoFilterProgram);
-	for (bgfx::UniformHandle u : {s_aoUniform, s_aoPassUniform, s_aoMtxUniform, s_aoPrevUniform, s_aoSampler, s_aoRawSampler})
+	for (bgfx::UniformHandle u : {s_aoUniform, s_aoPassUniform, s_aoMtxUniform, s_aoPrevUniform, s_aoSampler, s_aoRawSampler, s_aoMotionUniform,
+			 s_aoMotionInfoUniform})
 		bgfx::destroy(u);
 	for (bgfx::FrameBufferHandle fb : {s_velocityFb, s_postFb, s_sceneFb, s_tileFb[0], s_tileFb[1], s_dofFb[0], s_dofFb[1], s_flareFb})
 		if (bgfx::isValid(fb))
@@ -1218,7 +1225,7 @@ void renderSetFocus(float distance, float blur)
 // motionMatrices: for each object set this frame, the world (relative to the origin) to its box (-1..1, w 2 if
 // it's round) and its box to where it was last frame; bound, a sphere round them all. face: a wheel's turn only as
 // far as the eye sees its face (the motion blur), else its whole turn (TAA's history). Returns how many.
-static int motionMatrices(float (*out)[16], float bound[4], bool face)
+static int motionMatrices(float (*out)[16], float bound[4], bool face, float (*then)[16] = nullptr)
 {
 	float sphere[4] = {}, set = 0.0f; // round them all, to spare the rest of the screen the tests
 	for (const MotionObject& o : s_motionObjects)
@@ -1261,10 +1268,25 @@ static int motionMatrices(float (*out)[16], float bound[4], bool face)
 			bx::mtxInverse(out[2 * count], now);
 			out[2 * count][15] = o.round ? 2.0f : 1.0f;
 			bx::mtxMul(out[2 * count + 1], box, before);
+			if (then) { // the world to its box last frame
+				float was[16];
+				bx::mtxMul(was, box, before);
+				bx::mtxInverse(then[count], was);
+				then[count][15] = out[2 * count][15];
+			}
 			++count;
 		}
 	}
 	return count;
+}
+
+// ao.sh's u_aoMotion and u_aoMotionInfo (x: objects, then the sphere round them) from this frame's motion objects so far.
+static void bindAoMotion()
+{
+	float mtx[2 * kMotionObjects][16], info[2][4] = {};
+	info[0][0] = float(motionMatrices(mtx, info[1], false));
+	bgfx::setUniform(s_aoMotionUniform, mtx, 2 * kMotionObjects);
+	bgfx::setUniform(s_aoMotionInfoUniform, info, 2);
 }
 
 void renderMotionObject(int slot, const float model[16], const float min[3], const float max[3], bool round)
@@ -1625,6 +1647,7 @@ void renderEndFrame()
 		bgfx::setUniform(s_aoPrevUniform, s_aoPrev);
 		bgfx::setTexture(0, s_aoRawSampler, s_aoTex[1]);
 		bgfx::setTexture(13, s_aoSampler, s_aoTex[s_aoLast < 0 ? 1 : s_aoLast]); // unread without a history
+		bindAoMotion();
 		submit(kAoFilterView, s_aoFilterProgram, s_aoInvViewProj, s_hdrDepth);
 		s_aoLast = target;
 	}
@@ -1636,7 +1659,9 @@ void renderEndFrame()
 		float taa[3][4] = {{s_taaFresh ? 0.0f : 0.9f, caps->originBottomLeft ? 1.0f : -1.0f,
 			caps->homogeneousDepth ? 2.0f : 1.0f, caps->homogeneousDepth ? -1.0f : 0.0f}, {s_light.exposure, 0.0f, 0.0f, 0.0f}, {}};
 		// The truck moves with a chase camera: its pixels' history is where it was, not where the road was.
-		taa[1][1] = float(motionMatrices(s_taaMtx + 2, taa[2], false));
+		float then[kMotionObjects][16];
+		taa[1][1] = float(motionMatrices(s_taaMtx + 2, taa[2], false, then));
+		bgfx::setUniform(s_taaThenUniform, then, kMotionObjects);
 		s_taaFresh = false;
 		bgfx::setViewFrameBuffer(kTaaView, s_taaFb[target]);
 		bgfx::setViewRect(kTaaView, 0, 0, uint16_t(s_swapChain.width), uint16_t(s_swapChain.height));
@@ -2133,6 +2158,7 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	bgfx::setUniform(s_pbr, pbrFade);
 	bgfx::setUniform(s_wetUniform, s_wet, 2);
 	bgfx::setTexture(14, s_probeSampler, s_probeTex);
+	bindAoMotion(); // the truck: its motion objects are set before it's drawn (main)
 	const float probe[4] = {s_probeRate > 0 && s_probeDrawn >= 6 ? 1.0f : 0.0f, std::log2(float(kProbeSize)), 0.0f, 0.0f};
 	bgfx::setUniform(s_probeUniform, probe);
 	// No culling: the glTF materials are two-sided.

@@ -1567,6 +1567,15 @@ constant, uniform exponential fog. In order of payoff:
    repeated). Gaps: no parallax (it's the truck's middle, so a bumper sees the road a metre off), up to 6 frames stale
    (~2.8 m at 100 km/h), box-filtered mips not GGX-prefiltered, no clouds in it (the sky fallback has none either), lakes
    and sea show their beds in it, the truck never reflects itself.
+   **Ghosts round the moving truck at dusk** fixed 2026-10-16 (on main too since the AO): at speed, side on or chasing, the
+   Defender's sides carried a row of wheel-arch copies and the road behind it trails of its wheels, worst at dusk (the sky's
+   light, which the AO dims, is then most of the light). Two causes: (1) the AO, a frame late and reprojected by the
+   camera alone (lit lookup and fs_aofilter's 0.9 history), so the truck read the AO of the parts that were at that spot
+   last frame, and the ground's shade it left accumulated behind it; now the truck's points find theirs through its own
+   motion (ao.sh aoMoved, u_aoMotion from motionMatrices, set before each truck draw: main sets the body's motion object
+   before drawing it) and the ground within reach of it keeps 0.3 of its history instead of 0.9; (2) TAA: ground the truck
+   uncovered this frame (inside one of its boxes last frame, u_taaThen) took the truck as history, which the clip let
+   through on dark tarmac; it takes none now. The rims' orange at dusk is the sky in them (main shows it too).
 Not planned: ray tracing / full GI (bgfx has no RT; cheap tricks get ~90 %).
 
 **Windows port** (for the reference GPU): bgfx/GLFW/Jolt/miniaudio/ImGui are portable and shaders

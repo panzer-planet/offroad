@@ -20,6 +20,13 @@ uniform vec4 u_taa[3];   // [0] x: the history's weight (0: none, after a cut), 
 uniform mat4 u_taaMtx[12]; // [0] this frame's clip space (jittered) to the world, [1] the world to last frame's clip
                            // space, [2 + 2i] the world to object i's box (-1..1; w out 2 if it's round about x, a
                            // wheel), [3 + 2i] its box to the world last frame
+uniform mat4 u_taaThen[5]; // the world to object i's box last frame (w out as above)
+
+// Inside a box (-1..1), or a wheel's cylinder round x.
+bool inBox(vec4 q)
+{
+	return q.w > 1.5 ? abs(q.x) <= 1.0 && dot(q.yz, q.yz) <= 1.0 : max(max(abs(q.x), abs(q.y)), abs(q.z)) <= 1.0;
+}
 
 vec3 toYCoCg(vec3 c)
 {
@@ -84,14 +91,23 @@ void main()
 	if (u_taa[0].x > 0.0) {
 		vec4 p = mul(u_taaMtx[0], vec4(uv.x * 2.0 - 1.0, (uv.y * 2.0 - 1.0) * u_taa[0].y, depth * u_taa[0].z + u_taa[0].w, 1.0));
 		vec3 world = p.xyz / p.w, off = world - u_taa[2].xyz;
+		bool moving = false, uncovered = false;
 		for (int i = 0; i < 5; ++i) {
 			if (float(i) >= u_taa[1].y || dot(off, off) > u_taa[2].w * u_taa[2].w)
 				break;
 			vec4 q = mul(u_taaMtx[2 + 2 * i], vec4(world, 1.0));
-			if (q.w > 1.5 ? abs(q.x) <= 1.0 && dot(q.yz, q.yz) <= 1.0 : max(max(abs(q.x), abs(q.y)), abs(q.z)) <= 1.0) {
+			if (inBox(q)) {
 				world = mul(u_taaMtx[3 + 2 * i], vec4(q.xyz, 1.0)).xyz;
+				moving = true;
 				break;
 			}
+		}
+		// Ground the truck just uncovered (a point that was inside it last frame): its history there is the truck, which
+		// on dark tarmac the clip lets through, so the wheels and sills left a row of ghost copies behind them.
+		for (int i = 0; i < 5; ++i) {
+			if (moving || float(i) >= u_taa[1].y || dot(off, off) > u_taa[2].w * u_taa[2].w)
+				break;
+			uncovered = uncovered || inBox(mul(u_taaThen[i], vec4(world, 1.0)));
 		}
 		vec4 prev = mul(u_taaMtx[1], vec4(world, 1.0));
 		vec2 prevUv = vec2(prev.x, prev.y * u_taa[0].y) / prev.w * 0.5 + 0.5;
@@ -105,7 +121,7 @@ void main()
 			float outside = max(max(abs(off.x), abs(off.y)), abs(off.z));
 			if (outside > 1.0)
 				h = mean + (h - mean) / outside;
-			float feedback = u_taa[0].x * mix(1.0, 0.6, clamp(outside - 1.0, 0.0, 1.0));
+			float feedback = uncovered ? 0.0 : u_taa[0].x * mix(1.0, 0.6, clamp(outside - 1.0, 0.0, 1.0));
 			result = mix(centre, h, feedback);
 		}
 	}

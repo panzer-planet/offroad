@@ -51,11 +51,18 @@ void main()
 		vec2 at = (floor(gl_FragCoord.xy) * 2.0 + 0.5) * u_aoPass[2].xy; // fs_ao's screen pixel
 		float d = texture2DLod(s_depth, at, 0.0).r;
 		vec4 world = mul(u_aoMtx, vec4(at.x * 2.0 - 1.0, (at.y * 2.0 - 1.0) * u_aoPass[0].x, d * u_aoPass[0].y + u_aoPass[0].z, 1.0));
-		vec4 prev = mul(u_aoPrev, vec4(world.xyz / world.w, 1.0));
+		// On the truck, its history is where that part was (its own motion); round it, the ground's AO changes as the
+		// truck passes (its shade moves on with it), so the history counts for less there: at 0.9 the shade it left
+		// trailed a row of wheel-arch ghosts behind it, along the road and onto its own sides.
+		vec4 moved = aoMoved(world.xyz / world.w);
+		vec3 off = world.xyz / world.w - u_aoMotionInfo[1].xyz;
+		float reach = u_aoMotionInfo[1].w + 2.0 * u_aoPass[1].x;
+		float keep = moved.w > 0.5 || u_aoMotionInfo[0].x < 0.5 || dot(off, off) > reach * reach ? 1.0 : 0.3;
+		vec4 prev = mul(u_aoPrev, vec4(moved.xyz, 1.0));
 		vec2 prevUv = vec2(prev.x, prev.y * u_aoPass[0].x) / prev.w * 0.5 + 0.5;
 		if (prevUv.x > 0.0 && prevUv.x < 1.0 && prevUv.y > 0.0 && prevUv.y < 1.0) {
 			vec2 h = aoAt(prevUv, prev.w, 1.0 / u_viewTexel.xy);
-			ao = mix(ao, h.x, u_aoPass[1].z * clamp(h.y * 2.0, 0.0, 1.0));
+			ao = mix(ao, h.x, keep * u_aoPass[1].z * clamp(h.y * 2.0, 0.0, 1.0));
 		}
 	}
 	gl_FragColor = vec4(ao, depth, 0.0, 1.0);

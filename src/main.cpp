@@ -1237,6 +1237,22 @@ int main(int argc, char** argv)
 			// For the motion blur, the wheels (turning) and the body move with the truck, not with the world.
 			const float tyre[3] = {0.5f * simParams().wheelWidth + 0.03f, simParams().wheelRadius + 0.03f, simParams().wheelRadius + 0.03f};
 			const float tyreMin[3] = {-tyre[0], -tyre[1], -tyre[2]};
+			{
+				// The body's bounds in its frame (the model's, else the inertia box), a few cm over; set before it's drawn, as the
+				// wheels are, since its AO is looked up by its own motion (render.cpp bindAoMotion).
+				float lo[3] = {-simParams().halfExtents[0], -simParams().halfExtents[1], -simParams().halfExtents[2]};
+				float hi[3] = {simParams().halfExtents[0], simParams().halfExtents[1], simParams().halfExtents[2]};
+				if (const int node = modelNode(truck, "Body"); node >= 0 && !physicsView && !truck.nodes[size_t(node)].empty()) {
+					std::fill(lo, lo + 3, 1e9f);
+					std::fill(hi, hi + 3, -1e9f);
+					for (const ModelPart& part : truck.nodes[size_t(node)])
+						for (int k = 0; k < 3; ++k) {
+							lo[k] = std::min(lo[k], part.min[k] - 0.05f);
+							hi[k] = std::max(hi[k], part.max[k] + 0.05f);
+						}
+				}
+				renderMotionObject(kNumWheels, bodyMtx, lo, hi, false);
+			}
 			dustWetTruck();
 			for (int i = 0; i < kNumWheels; ++i) {
 				float wheelMtx[16];
@@ -1257,21 +1273,6 @@ int main(int argc, char** argv)
 			}
 			else
 				modelDraw(truck, "Body", bodyMtx, truckShadow);
-			{
-				// The body's bounds in its frame (the model's, else the inertia box), a few cm over.
-				float lo[3] = {-simParams().halfExtents[0], -simParams().halfExtents[1], -simParams().halfExtents[2]};
-				float hi[3] = {simParams().halfExtents[0], simParams().halfExtents[1], simParams().halfExtents[2]};
-				if (const int node = modelNode(truck, "Body"); node >= 0 && !physicsView && !truck.nodes[size_t(node)].empty()) {
-					std::fill(lo, lo + 3, 1e9f);
-					std::fill(hi, hi + 3, -1e9f);
-					for (const ModelPart& part : truck.nodes[size_t(node)])
-						for (int k = 0; k < 3; ++k) {
-							lo[k] = std::min(lo[k], part.min[k] - 0.05f);
-							hi[k] = std::max(hi[k], part.max[k] + 0.05f);
-						}
-				}
-				renderMotionObject(kNumWheels, bodyMtx, lo, hi, false);
-			}
 			renderSetWet(nullptr, nullptr, 0.0f);
 
 			{
