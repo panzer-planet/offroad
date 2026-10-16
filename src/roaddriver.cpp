@@ -383,9 +383,24 @@ DriverInput roadDriverStep(RoadDriver& d, const char*& handBack)
 	if (handBack)
 		return {0.0f, 0.0f, 1.0f, 0.0f};
 
+	// Progress to a fraction of a point: the index's point plus the truck's projection on to the metre after it (-1..1),
+	// so what it aims at and the speed it reads ahead slide along the path. Read at whole points they stepped a metre at
+	// a time, ~25 Hz at speed: the steering a staircase, and the cruise control's target too, flicking it between
+	// throttle and brake.
+	const float sx = on.x - here.x, sz = on.z - here.z, step = sx * sx + sz * sz;
+	const float u = float(d.index) + (step > 1e-4f ? std::clamp(((x - here.x) * sx + (z - here.z) * sz) / step, -1.0f, 1.0f) : 0.0f);
+	auto pathAt = [&](float s) { // the path at fractional point s
+		s = std::clamp(s, 0.0f, float(n - 1));
+		const int i = std::min(int(s), n - 2);
+		const float f = s - float(i);
+		const RoadDriver::Point& a = d.path[size_t(i)];
+		const RoadDriver::Point& b = d.path[size_t(i + 1)];
+		return RoadDriver::Point{a.x + f * (b.x - a.x), a.z + f * (b.z - a.z), a.kmh + f * (b.kmh - a.kmh)};
+	};
+
 	// Pure pursuit (course.cpp's): aim further ahead the faster it goes, steer the arc that reaches it.
 	const float lookahead = 4.0f + 0.6f * std::max(v, 0.0f);
-	const RoadDriver::Point& aim = d.path[size_t(std::min(d.index + int(lookahead), n - 1))];
+	const RoadDriver::Point aim = pathAt(u + lookahead);
 	const float dx = aim.x - x, dz = aim.z - z;
 	const float alpha = std::atan2(fz * dx - fx * dz, fx * dx + fz * dz);
 	const float wheelAngle = std::atan(2.0f * simParams().wheelbase * std::sin(alpha) / lookahead);
@@ -393,8 +408,8 @@ DriverInput roadDriverStep(RoadDriver& d, const char*& handBack)
 	d.steer += std::clamp(steer - d.steer, -4.0f * kSimStep, 4.0f * kSimStep);
 
 	// The speed a little ahead, under what still stops at the next stop sign and at the end at kBrakeAccel.
-	float target = d.path[size_t(std::min(d.index + int(0.3f * std::max(v, 0.0f)), n - 1))].kmh / 3.6f;
-	auto stopIn = [&](int at) { return std::sqrt(2.0f * kBrakeAccel * std::max(float(at - d.index) - 1.0f, 0.0f)); };
+	float target = pathAt(u + 0.3f * std::max(v, 0.0f)).kmh / 3.6f;
+	auto stopIn = [&](int at) { return std::sqrt(2.0f * kBrakeAccel * std::max(float(at) - u - 1.0f, 0.0f)); };
 	target = std::min(target, stopIn(n - 1));
 	if (d.nextStop < int(d.stops.size())) {
 		const int stop = d.stops[size_t(d.nextStop)];
@@ -414,10 +429,14 @@ DriverInput roadDriverStep(RoadDriver& d, const char*& handBack)
 	const float error = target - v;
 	if (std::abs(error) < 2.0f)
 		d.hold = std::clamp(d.hold + 0.1f * error * kSimStep, 0.0f, 1.0f);
-	input.forward = std::clamp(d.hold + 0.35f * error, 0.0f, 1.0f);
-	if (error < -0.5f || target < 0.3f) {
+	// Over 0.5 m/s too fast it brakes, the throttle eased off as the brake comes on (by 1 m/s over: none, 0.2 brake), not
+	// cut from ~0.4 to nothing with 0.2 of brake at once: holding a braking curve it sat on that edge and flicked across
+	// it every step or two, a 20-30 Hz shudder.
+	input.forward = std::clamp(d.hold + 0.35f * error, 0.0f, 1.0f) * std::clamp(2.0f * (error + 1.0f), 0.0f, 1.0f);
+	input.brake = std::clamp(-0.4f * error - 0.2f, 0.0f, 1.0f);
+	if (target < 0.3f) { // stopping: firmly, a grade may be steep
 		input.forward = 0.0f;
-		input.brake = target < 0.3f ? 1.0f : std::clamp(-0.4f * error, 0.0f, 1.0f); // stopping: firmly, a grade may be steep
+		input.brake = 1.0f;
 	}
 	return input;
 }

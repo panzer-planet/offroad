@@ -9,6 +9,10 @@ Scenarios (cape unless noted):
   tele  the N2 drive, teleported to the city at 25 s and to Chapman's Peak at 40 s
   load  the N2 spawn standing still for 14 s (load time)
   sani  Sani's spawn, standing still for 14 s
+  pilot   swartberg: the road autopilot down the R407 south of Prince Albert (100 km/h, braking for bends), 120 s
+  manual  swartberg: the same R407 start at half throttle, no autopilot (general driving's cost), 60 s
+  cpilot  cape: the road autopilot from Spine Road over its bridge (town, junctions), at 70 s re-routed 45 km
+          to Chapman's Peak (the long plan's hitch), 90 s
 
 The window opens unfocused at 1920x1080 (OFFROAD_WINDOW) so it never takes the keyboard. Only the
 process started here is killed. Prints: when the first live frame landed (process start, glfwInit, to
@@ -30,6 +34,9 @@ SCENARIOS = {
     'tele': (57, ['--map', 'cape', '--spawn', '-5583', '3964'], '0:-5583,3964,65 25:22100,14700,0 40:25977,-45,123', '1 0', [25, 40]),
     'load': (14, ['--map', 'cape', '--spawn', '-5583', '3964'], '0:-5583,3964,65', '', []),
     'sani': (14, ['--map', 'sani'], '', '', []),
+    'pilot': (120, ['--map', 'swartberg', '--spawn', '-10350', '7406'], '0:-10350,7406,190 8:d-11300,5250', '', []),
+    'manual': (60, ['--map', 'swartberg', '--spawn', '-10350', '7406'], '0:-10350,7406,190', '0.5 0', []),
+    'cpilot': (90, ['--map', 'cape', '--spawn', '-3502', '4416'], '0:-3502,4416,-21 8:d-4219,6283 70:d25977,-45', '', []),
 }
 
 
