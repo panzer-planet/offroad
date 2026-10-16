@@ -56,9 +56,10 @@ bool modelLoad(const char* path, Model& model)
 		return false;
 	}
 
-	// Parts without textures sample these, so one shader covers everything: plain white albedo,
-	// and fully rough, non-metallic (green 255, blue 0).
-	const uint32_t white = 0xffffffff, rough = 0xff00ff00;
+	// Parts without textures sample these, so one shader covers everything: plain white albedo, and roughness
+	// and metalness both 1 (green, blue), so the material's own factors decide (blue 0 made every untextured
+	// chrome non-metal).
+	const uint32_t white = 0xffffffff, rough = 0xffffff00;
 	model.textures.push_back(textureCreateRgba8(1, 1, &white));
 	model.textures.push_back(textureCreateRgba8(1, 1, &rough, false));
 	// Every material's images, decoded (and mipped) on a few threads at once: the Defender's 46 took
