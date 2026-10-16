@@ -56,6 +56,11 @@ FetchContent_Declare(miniaudio
 
 FetchContent_MakeAvailable(bgfx glfw jolt imgui implot miniaudio)
 
+if(MSVC) # our targets only (the deps above set their own); render.cpp's embedded shaders want /bigobj
+  add_compile_options(/bigobj /utf-8)
+  add_compile_definitions(NOMINMAX _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+endif()
+
 add_library(imgui STATIC
   ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
   ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
@@ -71,7 +76,8 @@ bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc s
   VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src ${CMAKE_SOURCE_DIR}/shaders)
 # bgfx only tracks the .sc file itself; rebuild the shaders when a shared include changes.
-# ponytail: assumes spirv is the first profile bgfx_compile_shaders emits (true on macOS).
+# APPEND goes to a command's first output: spirv, first of bgfx_compile_shaders' default profiles on every platform
+# (the rest, metal or dxbc/dxil, come from the same command, so they rebuild with it).
 foreach(SHADER fs_lit fs_tex fs_sky fs_terrain fs_foliage fs_impostor fs_dust fs_grass vs_grass vs_foliage fs_water fs_skyview fs_aerial fs_clouds fs_aofilter)
   add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/lighting.sh
     ${CMAKE_SOURCE_DIR}/shaders/grass.sh ${CMAKE_SOURCE_DIR}/shaders/wind.sh ${CMAKE_SOURCE_DIR}/shaders/atmosphere.sh ${CMAKE_SOURCE_DIR}/shaders/clouds.sh ${CMAKE_SOURCE_DIR}/shaders/ao.sh ${CMAKE_SOURCE_DIR}/shaders/sea.sh)

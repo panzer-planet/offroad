@@ -13,7 +13,17 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#ifdef _WIN32
+#define timegm _mkgmtime
+#define gmtime_r(t, tm) gmtime_s(tm, t)
+#define localtime_r(t, tm) localtime_s(tm, t)
+#endif
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
 #include <unistd.h>
+#endif
 #ifdef __APPLE__
 #include <pthread/qos.h>
 #endif
@@ -726,7 +736,8 @@ bool cloudCacheWrite(const char* path, const std::vector<unsigned char>& weather
 	bool ok = std::fwrite(&header, sizeof(header), 1, f) == 1 && std::fwrite(weather.data(), 1, weather.size(), f) == weather.size()
 		&& std::fwrite(noise.data(), 1, noise.size(), f) == noise.size();
 	ok = std::fclose(f) == 0 && ok;
-	ok = ok && std::rename(temp.c_str(), path) == 0;
+	std::error_code renamed;
+	ok = ok && (std::filesystem::rename(temp, path, renamed), !renamed); // replaces, on Windows too
 	if (!ok)
 		std::remove(temp.c_str());
 	return ok;

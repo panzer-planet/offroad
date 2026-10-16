@@ -37,12 +37,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <sstream>
 #include <string>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 // The play area's edge (the edge wall, world.h worldPlayEdge) as a faint curtain fading in over the last 150 m before
@@ -309,7 +309,7 @@ int main(int argc, char** argv)
 	// The title is a cinematic on the cape (title.h): it loads like a map behind the splash's name and bar, and
 	// runs in the drive loop below with the director's camera and the menu instead of the dashboard. Without the
 	// cape or Chapman's Peak in its roads, the sky-only title.
-	bool skyTitle = access(OFFROAD_MAP_DIR "cape/roads.json", R_OK) != 0 || access(OFFROAD_MAP_DIR "cape/height.r16", R_OK) != 0;
+	bool skyTitle = !std::filesystem::exists(OFFROAD_MAP_DIR "cape/roads.json") || !std::filesystem::exists(OFFROAD_MAP_DIR "cape/height.r16");
 	std::string menuMap, menuVehicle; // the menu's picks over the cinematic, whose own vehicle changes every segment
 	int titleSegment = 0;
 	auto vehicleFile = [](const std::string& id) { return OFFROAD_VEHICLE_DIR + id + "/vehicle.json"; };
@@ -461,7 +461,7 @@ int main(int argc, char** argv)
 		// A map's own biome.json (the Cape's fynbos) replaces the shared table.
 		const std::string mapBiome = OFFROAD_MAP_DIR + mapName + "/biome.json";
 		std::future<void> sceneryLoading = std::async(std::launch::async, [&mapBiome] {
-			sceneryInit(OFFROAD_SCENERY_DIR, access(mapBiome.c_str(), R_OK) == 0 ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
+			sceneryInit(OFFROAD_SCENERY_DIR, std::filesystem::exists(mapBiome) ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
 		});
 		loadingStep(0.35f);
 		MapInfo map = worldMap();

@@ -1,0 +1,52 @@
+name: build
+
+on: [push, pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1 # cl.exe on the PATH for Ninja
+        if: runner.os == 'Windows'
+
+      # The whole build dir: bgfx's shaderc, Jolt and the rest are most of the build. Only our own sources rebuild
+      # on a hit (the checkout makes them newer than the cached objects).
+      # Saved even when the build fails, so a fix-and-push doesn't rebuild the deps.
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: build
+          key: build-${{ matrix.os }}-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: build-${{ matrix.os }}-
+
+      - name: Configure
+        run: cmake -S . -B build ${{ runner.os == 'Windows' && '-G Ninja' || '' }} -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - uses: actions/cache/save@v4
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # No GPU here, and the Cape's buildings.json and .cache aren't in git; the tests need neither.
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --timeout 900
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: offroad-windows
+          path: build/offroad.exe

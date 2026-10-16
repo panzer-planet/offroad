@@ -20,7 +20,12 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
 #include <unistd.h>
+#endif
 
 namespace
 {
@@ -1602,7 +1607,8 @@ static void writeBuildingsCache(const std::string& path, const BuildingsHeader& 
 		return;
 	bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
 	ok = std::fclose(f) == 0 && ok;
-	ok = ok && std::rename(temp.c_str(), path.c_str()) == 0;
+	std::error_code renamed;
+	ok = ok && (std::filesystem::rename(temp, path, renamed), !renamed); // replaces, on Windows too
 	if (!ok)
 		std::remove(temp.c_str());
 }
