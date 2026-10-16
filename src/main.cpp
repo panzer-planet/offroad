@@ -213,7 +213,7 @@ int main(int argc, char** argv)
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
 	// pitch distance" sets the orbit (radians, m), OFFROAD_AA=0-4 the anti-aliasing, OFFROAD_AO=0/1 the
-	// ambient occlusion, OFFROAD_REFLECTIONS=0-2 the reflections and OFFROAD_POST=1,0,1 the motion blur, depth of field and lens flare (with a preset, so unsaved).
+	// ambient occlusion, OFFROAD_REFLECTIONS=0-2 the reflections, OFFROAD_VSYNC=0 neither vsync nor a frame cap and OFFROAD_POST=1,0,1 the motion blur, depth of field and lens flare (with a preset, so unsaved).
 	if (const char* preset = std::getenv("OFFROAD_PRESET")) {
 		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
 		if (const char* aa = std::getenv("OFFROAD_AA"))
@@ -222,6 +222,10 @@ int main(int argc, char** argv)
 			settings().ambientOcclusion = std::atoi(ao) != 0;
 		if (const char* reflections = std::getenv("OFFROAD_REFLECTIONS"))
 			settings().reflections = std::clamp(std::atoi(reflections), 0, 2);
+		if (const char* vsync = std::getenv("OFFROAD_VSYNC"); vsync && std::atoi(vsync) == 0) { // uncapped, for measuring
+			settings().vsync = false;
+			settings().frameCap = 2;
+		}
 		if (int blur, focus, flare; std::getenv("OFFROAD_POST") && std::sscanf(std::getenv("OFFROAD_POST"), "%d,%d,%d", &blur, &focus, &flare) == 3) {
 			settings().motionBlur = blur != 0;
 			settings().depthOfField = focus != 0;
