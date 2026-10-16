@@ -189,8 +189,8 @@ int main(int argc, char** argv)
 			settings().lensFlare = flare != 0;
 		}
 	}
-	// OFFROAD_SHOTS="prefix t1 t2 ...": a screenshot at each wall time (s), as <prefix><t>.tga (<t> in whole seconds,
-	// or tenths when it has them: 12.5).
+	// OFFROAD_SHOTS="prefix t1 t2 ...": a screenshot at each wall time (s), as <prefix><t>.tga (<t> as given: 12, 12.5,
+	// 12.05).
 	char shotPrefix[256] = "";
 	std::vector<float> shotTimes;
 	if (const char* shots = std::getenv("OFFROAD_SHOTS")) {
@@ -202,7 +202,7 @@ int main(int argc, char** argv)
 	auto takeShots = [&](double wall) { // before renderEndFrame: the shot is of the frame it ends
 		if (!shotTimes.empty() && wall >= shotTimes.front()) {
 			char t[32];
-			std::snprintf(t, sizeof t, shotTimes.front() == float(int(shotTimes.front())) ? "%.0f" : "%.1f", shotTimes.front());
+			std::snprintf(t, sizeof t, "%g", shotTimes.front());
 			const std::string path = std::string(shotPrefix) + t + ".tga";
 			renderScreenshot(path.c_str());
 			shotTimes.erase(shotTimes.begin());
