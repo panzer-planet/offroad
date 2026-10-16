@@ -1371,6 +1371,12 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
 The user: "This GPU is weak by today's standards. We shouldn't design around that." High / a future
 Ultra target modern GPUs (reference: the user's RX 6700 XT, Windows 11 — needs the Windows port, see
 below); this Mac is the floor: Low/Medium stay playable here (Medium ~60 fps), no new hitches.
+Ultra's target (2026-10-17): 1080p at 30 fps or better on the Windows box's Radeon 8060S at the worst of the N2
+bench (spike_bench.py n2, noon, OFFROAD_VSYNC=0; Khayelitsha's buildings). Ultra is meant for cards like an
+RTX 5080 (~2.5-3x the 8060S: 60+ at 1440p), but nobody here has one, so the 8060S floor and the RX 6700 XT
+in between are what get measured. The 8060S shares its memory bandwidth with the CPU: an effect that only
+blows the budget there (TAA, AO, reflections, big shadow maps) may be bandwidth-bound, not dear on a
+discrete card; check before cutting it. Starting point: High runs 93 fps there.
 Today: HDR + eye adaptation, a soft-knee tonemap, cascaded shadows, sun x cosine + one ambient
 constant, uniform exponential fog. In order of payoff:
 1. **Atmosphere** — done 2026-10-13. Hillaire 2020: transmittance (as optical depth, so half floats
