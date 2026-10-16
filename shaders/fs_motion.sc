@@ -69,8 +69,9 @@ void main()
 	float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * u_motionBlur.y, vec2(0.06711056, 0.00583715)))) - 0.5;
 	const int kTaps = 14;
 	for (int i = 0; i < kTaps; ++i) {
-		float t = (float(i / 2) + 0.5 + jitter * 0.5) / float(kTaps / 2) * (i - (i / 2) * 2 == 0 ? 1.0 : -1.0);
-		vec2 dir = i - (i / 4) * 4 < 2 ? vn : vx * (ln / max(length(vx), 1e-3)); // reach as far either way
+		float pair = floor(float(i) * 0.5); // float maths: fxc refuses integer divides
+		float t = (pair + 0.5 + jitter * 0.5) / (float(kTaps) * 0.5) * (float(i) - 2.0 * pair == 0.0 ? 1.0 : -1.0);
+		vec2 dir = float(i) - 4.0 * floor(float(i) * 0.25) < 2.0 ? vn : vx * (ln / max(length(vx), 1e-3)); // reach as far either way
 		vec2 at = uv + dir * t * u_viewTexel.xy;
 		float d = abs(t) * ln;
 		vec4 y0 = texture2DLod(s_velocity, at, 0.0);

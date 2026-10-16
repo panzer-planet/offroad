@@ -104,10 +104,10 @@ void main()
 		}
 		// Ground the truck just uncovered (a point that was inside it last frame): its history there is the truck, which
 		// on dark tarmac the clip lets through, so the wheels and sills left a row of ghost copies behind them.
-		for (int i = 0; i < 5; ++i) {
-			if (moving || float(i) >= u_taa[1].y || dot(off, off) > u_taa[2].w * u_taa[2].w)
+		for (int j = 0; j < 5; ++j) { // j: fxc takes a second i for the loop above's
+			if (moving || float(j) >= u_taa[1].y || dot(off, off) > u_taa[2].w * u_taa[2].w)
 				break;
-			uncovered = uncovered || inBox(mul(u_taaThen[i], vec4(world, 1.0)));
+			uncovered = uncovered || inBox(mul(u_taaThen[j], vec4(world, 1.0)));
 		}
 		vec4 prev = mul(u_taaMtx[1], vec4(world, 1.0));
 		vec2 prevUv = vec2(prev.x, prev.y * u_taa[0].y) / prev.w * 0.5 + 0.5;

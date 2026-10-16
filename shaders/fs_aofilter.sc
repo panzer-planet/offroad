@@ -22,7 +22,8 @@ vec2 aoAt(vec2 uv, float depth, vec2 size)
 	float tolerance = 0.05 * depth + 0.1;
 	float sum = 0.0, found = 0.0;
 	for (int i = 0; i < 4; ++i) {
-		vec2 o = vec2(float(i - (i / 2) * 2), float(i / 2));
+		float row = floor(float(i) * 0.5); // float maths: fxc refuses integer divides
+		vec2 o = vec2(float(i) - 2.0 * row, row);
 		vec2 t = texture2DLod(s_ao, base + o / size, 0.0).rg;
 		vec2 w2 = mix(1.0 - f, f, o);
 		float w = w2.x * w2.y * max(1.0 - abs(t.y - depth) / tolerance, 0.0);
