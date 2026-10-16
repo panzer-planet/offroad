@@ -378,7 +378,7 @@ static bgfx::UniformHandle s_taaUniform, s_taaMtxUniform, s_taaThenUniform, s_de
 static uint32_t s_taaFrame;
 static bool s_taaFresh = true; // no history to blend: new targets, or a camera cut
 static float s_taaPrev[16], s_taaPrevOrigin[3], s_taaPrevFov, s_taaPrevEye[3], s_taaPrevForward[3];
-static float s_taaMtx[2 + 2 * 5][16]; // fs_taa's u_taaMtx: [0] clip (jittered) to the world, [1] the world to last frame's
+static float s_taaMtx[2 + 2 * 5][16]; // fs_taa's u_taaMtx: [0] clip (unjittered) to the world, [1] the world to last frame's
                                     // clip, then the truck's boxes (motionMatrices: its own motion, not the camera's)
 static float s_taaDither; // u_far.z: the screen-door dithers' offset this frame, 0 without TAA
 // Ambient occlusion: asked for in the settings; it runs only where the scene's depth can be read (TAA, or no
@@ -1441,8 +1441,11 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		sceneProj[8] += (2.0f * halton(k, 2) - 1.0f) / float(width) * sceneProj[11]; // clip x / w moves by the offset
 		sceneProj[9] += (2.0f * halton(k, 3) - 1.0f) / float(height) * sceneProj[11];
 		bgfx::setViewTransform(0, view, sceneProj);
+		// A pixel back to the world through the unjittered projection, so each one keeps the same point from frame
+		// to frame. Through the jittered one the history followed the jitter and the whole picture shook by up to
+		// half a pixel (easiest seen parked); the jitter now only reaches this frame's share of the blend.
 		float viewProj[16];
-		bx::mtxMul(viewProj, view, sceneProj);
+		bx::mtxMul(viewProj, view, depthProj);
 		bx::mtxInverse(s_taaMtx[0], viewProj);
 		bx::mtxMul(s_taaMtx[1], shift, s_taaPrev);
 		bx::mtxMul(s_taaPrev, view, depthProj); // the history is unjittered: the jitter averages out

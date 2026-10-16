@@ -17,7 +17,7 @@ SAMPLER2D(s_history, 2); // the last frame's result, bilinear
 uniform vec4 u_taa[3];   // [0] x: the history's weight (0: none, after a cut), y: +1 or -1, uv's y to clip space's,
                          // z, w: depth to clip space's z (scale, offset); [1] x: the exposure, y: objects;
                          // [2] a sphere round them (centre, radius)
-uniform mat4 u_taaMtx[12]; // [0] this frame's clip space (jittered) to the world, [1] the world to last frame's clip
+uniform mat4 u_taaMtx[12]; // [0] this frame's clip space (unjittered) to the world, [1] the world to last frame's clip
                            // space, [2 + 2i] the world to object i's box (-1..1; w out 2 if it's round about x, a
                            // wheel), [3 + 2i] its box to the world last frame
 uniform mat4 u_taaThen[5]; // the world to object i's box last frame (w out as above)
