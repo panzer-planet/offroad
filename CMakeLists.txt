@@ -112,7 +112,7 @@ target_link_libraries(vehicle_test PRIVATE Jolt bgfx) # bgfx: sky.cpp (the title
 
 # Scenery checks need the models' loader and the renderer's types but never touch the GPU.
 add_executable(scenery_test tests/scenery_test.cpp src/scenery.cpp src/course.cpp src/grass.cpp src/model.cpp src/render.cpp
-  src/sim.cpp src/world.cpp)
+  src/sim.cpp src/sky.cpp src/world.cpp) # sky.cpp: render.cpp's clouds (MSVC's linker wants them; Apple's got by)
 target_include_directories(scenery_test PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
   ${bgfx_SOURCE_DIR}/bgfx/3rdparty)
 target_compile_definitions(scenery_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
