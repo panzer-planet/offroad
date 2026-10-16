@@ -20,6 +20,7 @@ void settingsPreset(int level)
 	preset.timeOfDay = s_settings.timeOfDay;
 	preset.sound = s_settings.sound;
 	preset.minimap = s_settings.minimap;
+	preset.fullscreen = s_settings.fullscreen;
 	preset.resolution = level == 0 ? 0 : 2;
 	// TAA on Medium and High (no dearer than MSAA 4x, calmer grass), which the ambient occlusion needs: its depth.
 	// Medium's AO costs ~0.25 ms at Prince Albert. 8x is menu-only: ~+9 ms GPU on High in the valley.
@@ -45,6 +46,7 @@ bool settingsLoad(const char* path)
 	GraphicsSettings& s = s_settings;
 	auto level = [&](const char* key, int value, int max) { return std::clamp(int(j[key].num(float(value))), 0, max); };
 	s.resolution = level("resolution", s.resolution, 2);
+	s.fullscreen = j["fullscreen"].num(s.fullscreen) != 0.0f;
 	s.antiAliasing = level("antiAliasing", s.antiAliasing, 4);
 	s.vsync = j["vsync"].num(s.vsync) != 0.0f;
 	s.frameCap = level("frameCap", s.frameCap, 2);
@@ -73,9 +75,9 @@ bool settingsSave(const char* path)
 		return false;
 	const GraphicsSettings& s = s_settings;
 	std::fprintf(f,
-		"{\n  \"resolution\": %d,\n  \"antiAliasing\": %d,\n  \"vsync\": %s,\n  \"frameCap\": %d,\n  \"shadows\": %s,\n  \"bloom\": %s,\n  \"ambientOcclusion\": %s,\n  \"motionBlur\": %s,\n  \"depthOfField\": %s,\n  \"lensFlare\": %s,\n  \"clouds\": %d,\n  \"reflections\": %d,\n"
+		"{\n  \"resolution\": %d,\n  \"fullscreen\": %s,\n  \"antiAliasing\": %d,\n  \"vsync\": %s,\n  \"frameCap\": %d,\n  \"shadows\": %s,\n  \"bloom\": %s,\n  \"ambientOcclusion\": %s,\n  \"motionBlur\": %s,\n  \"depthOfField\": %s,\n  \"lensFlare\": %s,\n  \"clouds\": %d,\n  \"reflections\": %d,\n"
 		"  \"terrainDetail\": %d,\n  \"foliageDetail\": %d,\n  \"viewDistance\": %d,\n  \"showStats\": %s,\n  \"timeOfDay\": %d,\n  \"sound\": %s,\n  \"minimap\": %d\n}\n",
-		s.resolution, s.antiAliasing, s.vsync ? "true" : "false", s.frameCap, s.shadows ? "true" : "false", s.bloom ? "true" : "false", s.ambientOcclusion ? "true" : "false", s.motionBlur ? "true" : "false",
+		s.resolution, s.fullscreen ? "true" : "false", s.antiAliasing, s.vsync ? "true" : "false", s.frameCap, s.shadows ? "true" : "false", s.bloom ? "true" : "false", s.ambientOcclusion ? "true" : "false", s.motionBlur ? "true" : "false",
 		s.depthOfField ? "true" : "false", s.lensFlare ? "true" : "false", s.clouds, s.reflections, s.terrainDetail,
 		s.foliageDetail, s.viewDistance, s.showStats ? "true" : "false", s.timeOfDay, s.sound ? "true" : "false", s.minimap);
 	return std::fclose(f) == 0;

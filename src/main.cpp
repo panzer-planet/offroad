@@ -84,6 +84,25 @@ static void drawBarrier()
 	}
 }
 
+// The monitor holding the window's centre (the primary if none does).
+static GLFWmonitor* monitorOf(GLFWwindow* w)
+{
+	int x, y, width, height, count;
+	glfwGetWindowPos(w, &x, &y);
+	glfwGetWindowSize(w, &width, &height);
+	x += width / 2;
+	y += height / 2;
+	GLFWmonitor** monitors = glfwGetMonitors(&count);
+	for (int i = 0; i < count; ++i) {
+		int mx, my;
+		const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
+		glfwGetMonitorPos(monitors[i], &mx, &my);
+		if (mode && x >= mx && x < mx + mode->width && y >= my && y < my + mode->height)
+			return monitors[i];
+	}
+	return glfwGetPrimaryMonitor();
+}
+
 static void* nativeWindow(GLFWwindow* w)
 {
 #if BX_PLATFORM_OSX
@@ -189,7 +208,33 @@ int main(int argc, char** argv)
 	// points (the window is capped at 1080p above) and Metal scales it onto the Retina layer.
 	// The graphics setting lowers the cap further (720p/900p), scaled to keep the window's shape.
 	settingsLoad(OFFROAD_SETTINGS_FILE); // missing file: defaults
+	// Full screen (the setting, or F11 anywhere): borderless on the window's monitor at its desktop mode, so no
+	// mode switch, and Alt-Tab doesn't minimise it; leaving puts the window back where it was. Measuring windows
+	// (OFFROAD_WINDOW) stay windowed.
+	glfwSetWindowAttrib(window, GLFW_AUTO_ICONIFY, GLFW_FALSE);
+	const bool placed = std::getenv("OFFROAD_WINDOW") != nullptr;
+	int windowed[4] = {windowX, windowY, windowSize[0], windowSize[1]};
+	bool fullscreenKey = false;
+	auto syncFullscreen = [&] {
+		const bool key = glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
+		if (key && !fullscreenKey)
+			settings().fullscreen = !settings().fullscreen;
+		fullscreenKey = key;
+		const bool want = settings().fullscreen && !placed;
+		if (want == (glfwGetWindowMonitor(window) != nullptr))
+			return;
+		if (want) {
+			glfwGetWindowPos(window, &windowed[0], &windowed[1]);
+			glfwGetWindowSize(window, &windowed[2], &windowed[3]);
+			GLFWmonitor* monitor = monitorOf(window);
+			const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+			glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+		} else {
+			glfwSetWindowMonitor(window, nullptr, windowed[0], windowed[1], windowed[2], windowed[3], 0);
+		}
+	};
 	auto renderSize = [&](int& w, int& h) {
+		syncFullscreen(); // first: going full screen changes the size
 		glfwGetWindowSize(window, &w, &h);
 		int maxW, maxH;
 		settingsRenderSize(maxW, maxH);

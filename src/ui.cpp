@@ -724,6 +724,7 @@ static UiAction pauseMenu()
 			if (ImGui::Button(kLevels[level]))
 				settingsPreset(level);
 		}
+		ImGui::Checkbox("Full screen (F11)", &s.fullscreen);
 		ImGui::PushItemWidth(200.0f);
 		ImGui::Combo("Resolution", &s.resolution, kResolutions, 3);
 		ImGui::Combo("Anti-aliasing", &s.antiAliasing, kAa, 5);
@@ -786,7 +787,7 @@ static UiAction pauseMenu()
 			{"Shift-R", "right the truck where it is"}, {"P", "autopilot: the test ground's course, or the road route (map: right-click)"}, {"N", "sound on / off"}, {"H", "headlights: low beam, high beam, off"}, {"Tab", "map (pad: d-pad left)"},
 			{"+ / -", "map zoom, minimap range (pad: triggers, d-pad right)"}, {"Map: drag, wheel", "pan, zoom (pad: right stick); F (R3) centres on the truck"},
 			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
-			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"Esc", "pause"},
+			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"F11", "full screen"}, {"Esc", "pause"},
 		};
 		ImGui::TextUnformatted("CONTROLS");
 		ImGui::Separator();

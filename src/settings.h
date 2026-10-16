@@ -4,6 +4,7 @@
 struct GraphicsSettings
 {
 	int resolution = 2;    // render size cap: 0 1280x720, 1 1600x900, 2 1920x1080
+	bool fullscreen = false; // borderless on the window's monitor at its desktop mode (main.cpp; F11)
 	int antiAliasing = 4;  // 0 off, 1 MSAA 2x, 2 MSAA 4x, 3 MSAA 8x, 4 TAA (no MSAA)
 	bool vsync = true;
 	int frameCap = 1;      // 0 30 fps, 1 60 fps, 2 none
@@ -28,7 +29,7 @@ struct GraphicsSettings
 
 GraphicsSettings& settings();
 // 0 low, 1 medium (both 60 fps at 1080p on this Mac), 2 high (30 fps, capped there); keeps showStats,
-// the time of day, sound and the minimap.
+// the time of day, sound, the minimap and full screen.
 void settingsPreset(int level);
 bool settingsLoad(const char* path);
 bool settingsSave(const char* path);
