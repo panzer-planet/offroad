@@ -1588,7 +1588,9 @@ Not planned: ray tracing / full GI (bgfx has no RT; cheap tricks get ~90 %).
 **Windows port** (for the reference GPU): bgfx/GLFW/Jolt/miniaudio/ImGui are portable and shaders
 already compile per backend; expect MSVC fixes, the spirv-first shader-dep assumption in
 CMakeLists.txt, an `access()` from unistd.h in main.cpp, and D3D depth/texture-origin quirks
-round reversed-Z. The user builds there and pastes errors (no Windows box here).
+round reversed-Z. Done (2026-10-16): CI builds and tests on Windows, and the RX 6700 XT box builds it
+locally (VS 2026 + Ninja, as CI) and runs it: tests pass, renders right, 60 fps vsync with the GPU at
+~4 ms on the cape. The cape's buildings there: tools/fetch_ms_buildings.py, then import_buildings.py.
 
 ## Buildings (long-term goal, 2026-10-13)
 
@@ -1604,7 +1606,8 @@ hand-made icons are still to come.
 on the dev Mac: 57-60 fps in the suburbs, the city bowl (Kloof Nek, Signal Hill) and driving the N2 past
 Gugulethu; 47-48 at the worst spot, the N2 by Khayelitsha (24,000 buildings drawn whole + 25,000 far boxes);
 Low 60 there. Baseline cape without them: 60 fps, GPU 12 ms.
-- Import: `python3 -I tools/import_buildings.py cape` (needs .cache/buildings/cape_ms.geojsonl; no streets box,
+- Import: `python3 -I tools/import_buildings.py cape` (needs .cache/buildings/cape_ms.geojsonl, which
+  `python3 -I tools/fetch_ms_buildings.py cape` writes: 4 tiles, ~120 MB down, 455 MB out; no streets box,
   so no OSM, never fetches: --fetch for that) -> 1,212,111 buildings (1,156,004 houses, 44,138 shops, 11,969
   sheds), 105 MB of JSON, ~2 min, 1.6 GB. Not committed (gitignored): generate it. The town test stops at the
   7th neighbour (counting all of a city's took 12 min); Swartberg's output byte-identical.
