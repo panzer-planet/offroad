@@ -42,17 +42,32 @@ namespace
 	Frame s_car;
 	float s_speed;
 
-	// The director's shots. Fixed ones (roadside, long lens, wide) keep their eye and pan; the rest ride with the car.
-	enum Kind { kRoadside, kOrbit, kLongLens, kWheel, kWide, kChase, kKinds };
+	// The director's shots, as an editor would cut a car advert: mostly a camera on sticks down the road that the car
+	// drives into, through and out of, held 3-6 s; now and then (into a bend, mostly) a burst of quick close details,
+	// 0.5-1.2 s each; the car small on the cliffs once a run, to open it. Cuts only, on the car's way out of frame.
+	//   holds: verge (by the road a few seconds up it, medium, locked off or a slow pan), low (on the tarmac's edge at
+	//     ankle height, the car rushing past), long lens (out over the sea, the car on the cliffs), away (on the verge
+	//     just behind it, the car pulling off up the road), wide (the opener: the car small against the cliffs)
+	//   burst: grille (head-on into a telephoto), wheel (on the car, the front tyre on the road), flank (the side
+	//     sweeping past close), quarter (low behind, the rear quarter going)
+	//   chase: high behind the car, only when nothing else has a clear view
+	enum Kind { kVerge, kLow, kLongLens, kAway, kWide, kGrille, kWheel, kFlank, kQuarter, kChase, kKinds };
+	const char* const kNames[kKinds] = {"verge", "low", "long lens", "away", "wide", "grille", "wheel", "flank", "quarter", "chase"};
 	struct Shot
 	{
 		int kind = -1;
-		float eye[3];     // fixed shots
-		float a, b, c, d; // per kind, see pose()
+		float eye[3], aim[3]; // fixed shots: where the camera stands and what it looks at, before the pan
+		float pan = 0.0f;     // 0 locked off, 1 following the car; in between, a slow pan after it
+		float a = 0.0f, b = 0.0f; // wheel: the wheel's place on the car, m ahead of its middle and to its right
 		float fov, length;
+		float from, to;       // s into the shot the car must be in frame for it to work
 	};
-	Shot s_shot, s_prev;
-	float s_shotTime, s_prevTime, s_blend, s_blendLength, s_bad;
+	Shot s_shot;
+	float s_shotTime, s_bad;
+	bool s_seen;           // the car has been well inside this shot's frame
+	int s_burst[4], s_bursts; // the burst's shots still to come, last first
+	float s_sinceBurst;
+	bool s_opened;         // this run's wide shot is done
 
 	float rnd(float a, float b)
 	{
@@ -69,72 +84,119 @@ namespace
 		return out;
 	}
 
-	// The vehicle t s from now, carried on along its lane at its speed (at least 12 m/s: from a standstill too).
+	// The path point the vehicle reaches t s from now, its speed going for the driver's targets at ~1.5 m/s^2 up and
+	// 2 down (so a standing start isn't taken for 12 m/s, and the shots placed ahead aren't waiting on empty road).
+	int ahead(float t)
+	{
+		const int n = int(s_path.size());
+		float v = s_speed, along = 0.0f;
+		for (float u = 0.0f; u < t; u += 0.1f) {
+			v += std::clamp(s_path[size_t(std::min(s_index + int(along), n - 1))].kmh / 3.6f - v, -0.2f, 0.15f);
+			along += v * std::min(0.1f, t - u);
+		}
+		return std::min(s_index + int(along), n - 1);
+	}
+
+	// The vehicle t s from now, carried on along its lane.
 	Frame predict(float t)
 	{
 		if (t <= 0.0f)
 			return s_car;
-		const PathPoint& q = s_path[size_t(std::min(s_index + int(std::max(s_speed, 12.0f) * t), int(s_path.size()) - 1))];
+		const PathPoint& q = s_path[size_t(ahead(t))];
 		const float ride = s_car.p[1] - worldTopHeight(s_car.p[0], s_car.p[2]);
 		return {{q.x, worldTopHeight(q.x, q.z) + ride, q.z}, q.dx, q.dz};
 	}
 
-	// Nothing between the eye and the car: the eye above the ground and the sea, the line of sight above the ground
-	// (to 2 m short of the car, whose own wheels sit on it). ponytail: the ground only; the roadside cameras stand in
-	// the 3 m kept clear of scenery and the far ones look over fynbos, trees could still block a long shot.
+	// A place across m right of the lane at path point i (+ towards the oncoming lane when driving on the left), up m
+	// over the ground.
+	void beside(int i, float across, float up, float out[3])
+	{
+		const PathPoint& q = s_path[size_t(std::clamp(i, 0, int(s_path.size()) - 1))];
+		out[0] = q.x - across * q.dz;
+		out[2] = q.z + across * q.dx;
+		out[1] = worldHeight(out[0], out[2]) + up;
+	}
+
+	// Nothing between the eye and the car, nor round the eye: the ground (0.3 m under the line of sight, to 2 m short
+	// of the car, whose own wheels sit on it), the sea, buildings, and shrubs: within 1.5 m of the ground anywhere but
+	// the road and the 3 m kept clear beside it (scenery.cpp) or water. ponytail: trees taller than that only count
+	// near the road; a long shot over the land could still look through a milkwood.
 	bool clearView(const float eye[3], const float car[3])
 	{
-		if (eye[1] < worldHeight(eye[0], eye[2]) + 0.35f || (worldMap().sea && eye[1] < worldMap().seaLevel + 1.0f))
+		if (worldMap().sea && eye[1] < worldMap().seaLevel + 1.0f)
 			return false;
 		const float d[3] = {car[0] - eye[0], car[1] - eye[1], car[2] - eye[2]};
 		const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 		const int steps = std::clamp(int(length / 3.0f), 2, 40);
-		for (int i = 1; i < steps; ++i) {
+		for (int i = 0; i < steps; ++i) {
 			const float t = float(i) / float(steps) * std::max(1.0f - 2.0f / length, 0.0f);
-			if (eye[1] + t * d[1] < worldHeight(eye[0] + t * d[0], eye[2] + t * d[2]) + 0.3f)
+			const float x = eye[0] + t * d[0], y = eye[1] + t * d[1], z = eye[2] + t * d[2], ground = worldHeight(x, z);
+			if (y < ground + (i == 0 ? 0.35f : 0.3f) || worldBuildingDistance(x, z, 1.0f) < 0.5f)
+				return false;
+			if (y < ground + 1.5f && worldRoad(x, z, 6.0f) <= 0.0f && waterLevelAt(x, z) < ground)
 				return false;
 		}
 		return true;
 	}
 
-	// Where shot s looks from and at t s into it, with the car at f.
-	void pose(const Shot& s, const Frame& f, float t, float eye[3], float at[3], float& fov)
+	// Where shot s looks from and at, with the car at f.
+	void pose(const Shot& s, const Frame& f, float eye[3], float at[3])
 	{
 		const float rx = -f.fz, rz = f.fx; // the car's right
-		const float ground = worldHeight(f.p[0], f.p[2]);
-		fov = s.fov;
 		at[0] = f.p[0];
 		at[1] = f.p[1] + 0.3f;
 		at[2] = f.p[2];
 		switch (s.kind) {
-		case kOrbit: { // a drone circling: a angle, b rad/s, c radius, d height; looking over the car to the horizon
-			const float angle = s.a + s.b * t;
-			at[1] = f.p[1] + 0.3f * s.d;
-			eye[0] = f.p[0] + s.c * std::cos(angle);
-			eye[1] = f.p[1] + s.d;
-			eye[2] = f.p[2] + s.c * std::sin(angle);
+		case kWheel: { // on the car, ahead of the front wheel and out from it, low, looking back at the tyre
+			const float side = s.b < 0.0f ? -1.0f : 1.0f;
+			at[0] = f.p[0] + s.a * f.fx + s.b * rx;
+			at[2] = f.p[2] + s.a * f.fz + s.b * rz;
+			at[1] = worldHeight(at[0], at[2]) + 0.4f;
+			eye[0] = at[0] + 1.4f * f.fx + 1.0f * side * rx;
+			eye[2] = at[2] + 1.4f * f.fz + 1.0f * side * rz;
+			eye[1] = worldHeight(eye[0], eye[2]) + 0.45f;
 			break;
 		}
-		case kWheel: // low, ahead of the front wheel and out to the side, looking back along the flank: a side (+1 right), b ahead
-			eye[0] = f.p[0] + 2.7f * s.a * rx + s.b * f.fx;
-			eye[1] = ground + 0.5f;
-			eye[2] = f.p[2] + 2.7f * s.a * rz + s.b * f.fz;
-			at[0] = f.p[0] + 0.3f * s.a * rx - 0.8f * f.fx;
-			at[1] = ground + 0.8f;
-			at[2] = f.p[2] + 0.3f * s.a * rz - 0.8f * f.fz;
-			break;
-		case kChase: // a behind, b up, c to the side
-			eye[0] = f.p[0] - s.a * f.fx + s.c * rx;
-			eye[1] = std::max(f.p[1] + s.b, ground + 1.0f);
-			eye[2] = f.p[2] - s.a * f.fz + s.c * rz;
+		case kChase: // high behind
+			eye[0] = f.p[0] - 9.5f * f.fx;
+			eye[1] = std::max(f.p[1] + 2.6f, worldHeight(f.p[0], f.p[2]) + 1.0f);
+			eye[2] = f.p[2] - 9.5f * f.fz;
 			at[0] = f.p[0] + 5.0f * f.fx;
 			at[1] = f.p[1] + 0.6f;
 			at[2] = f.p[2] + 5.0f * f.fz;
 			break;
-		default: // fixed: roadside, long lens, wide
+		default: // on sticks: the aim, panned that much of the way after the car
 			std::copy(s.eye, s.eye + 3, eye);
+			for (int k = 0; k < 3; ++k)
+				at[k] = s.aim[k] + s.pan * (at[k] - s.aim[k]);
 			break;
 		}
+	}
+
+	// Where p falls in the frame from eye looking at at: x and y -1..1 across and up a 16:9 picture; false if behind.
+	bool project(const float eye[3], const float at[3], float fov, const float p[3], float& x, float& y)
+	{
+		float f[3] = {at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+		const float fl = std::max(std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]), 1e-3f);
+		for (float& c : f)
+			c /= fl;
+		const float rl = std::max(std::hypot(f[0], f[2]), 1e-3f), r[3] = {-f[2] / rl, 0.0f, f[0] / rl};
+		const float u[3] = {r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]};
+		const float d[3] = {p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]};
+		const float depth = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
+		if (depth < 0.3f)
+			return false;
+		const float tan = std::tan(0.5f * fov * kPi / 180.0f) * depth;
+		x = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / (tan * 16.0f / 9.0f);
+		y = (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / tan;
+		return true;
+	}
+
+	bool inFrame(const Shot& s, const Frame& f, float margin)
+	{
+		float eye[3], at[3], x, y;
+		pose(s, f, eye, at);
+		return project(eye, at, s.fov, f.p, x, y) && std::abs(x) < margin && std::abs(y) < margin;
 	}
 
 	// A shot of this kind with its own random framing.
@@ -142,129 +204,200 @@ namespace
 	{
 		Shot s;
 		s.kind = kind;
-		s.length = rnd(6.0f, 9.5f);
+		const float kerb = worldMap().driveLeft ? -1.0f : 1.0f; // the lane's kerb side, as across
+		// Across from the lane to stand: off the kerb or over the road, on the side that looks out to sea past the
+		// car if either does.
+		auto verge = [&](int i, float nearSide, float farSide) {
+			float across = rnd(0.0f, 1.0f) < 0.5f ? nearSide * kerb : -farSide * kerb, beyond[3];
+			beside(i, across < 0.0f ? 250.0f : -250.0f, 0.0f, beyond);
+			if (worldMap().sea && beyond[1] >= worldMap().seaLevel)
+				across = across * kerb > 0.0f ? -farSide * kerb : nearSide * kerb;
+			return across;
+		};
 		switch (kind) {
-		case kRoadside: { // a camera on the verge a few seconds up the road, the car coming past it
-			const PathPoint& q = s_path[size_t(std::min(s_index + int(std::max(s_speed, 12.0f) * rnd(3.0f, 4.5f)) + 10, int(s_path.size()) - 1))];
-			// The lane is 1.75 m left of the line and the road 4.5 m either side of it: just off the kerb, or across.
-			// The side that looks out to sea past the car, if either does.
-			float side = rnd(0.0f, 1.0f) < 0.5f ? -3.8f : 7.3f; // + right of the lane
-			const float beyond = side < 0.0f ? 250.0f : -250.0f;
-			if (worldMap().sea && worldHeight(q.x - beyond * q.dz, q.z + beyond * q.dx) >= worldMap().seaLevel)
-				side = side < 0.0f ? 7.3f : -3.8f;
-			s.eye[0] = q.x - side * q.dz;
-			s.eye[2] = q.z + side * q.dx;
-			s.eye[1] = worldHeight(s.eye[0], s.eye[2]) + rnd(0.6f, 1.4f);
-			s.fov = rnd(30.0f, 38.0f);
-			s.length = rnd(6.0f, 8.0f);
+		case kVerge: { // a few seconds up the road, looking up it at the car coming; out of frame as it draws level
+			const float pass = rnd(2.2f, 3.2f);
+			const int i = ahead(pass);
+			beside(i, verge(i, 4.0f, 5.5f), rnd(0.9f, 1.7f), s.eye);
+			const Frame mid = predict(pass * rnd(0.35f, 0.55f));
+			std::copy(mid.p, mid.p + 3, s.aim);
+			s.pan = rnd(0.0f, 1.0f) < 0.5f ? 0.0f : rnd(0.15f, 0.3f);
+			s.fov = rnd(22.0f, 32.0f);
+			s.length = std::min(pass + 0.6f, 6.0f), s.from = 0.3f, s.to = pass - 1.0f;
 			break;
 		}
-		case kOrbit:
-			s.a = rnd(0.0f, 2.0f * kPi);
-			s.b = (rnd(0.0f, 1.0f) < 0.5f ? -1.0f : 1.0f) * rnd(0.10f, 0.17f);
-			s.c = rnd(14.0f, 24.0f);
-			s.d = rnd(3.5f, 8.0f);
-			s.fov = 45.0f;
+		case kLow: { // at the tarmac's edge, 0.6 m from the car's flank, the car coming at the lens and past it
+			const float pass = rnd(2.2f, 3.4f);
+			beside(ahead(pass), 1.6f * kerb, 0.4f, s.eye);
+			const Frame mid = predict(pass * 0.3f);
+			std::copy(mid.p, mid.p + 3, s.aim);
+			s.pan = 0.15f;
+			s.fov = rnd(24.0f, 30.0f);
+			s.length = pass + 0.4f, s.from = 0.3f, s.to = pass - 0.7f;
 			break;
+		}
+		case kAway: { // the car comes past just in front, then pulls away up the road, a slow pan after it
+			const float pass = rnd(0.3f, 0.6f);
+			const int i = ahead(pass);
+			beside(i, verge(i, 3.5f, 5.0f), rnd(1.0f, 1.5f), s.eye);
+			const Frame go = predict(pass + 3.0f);
+			std::copy(go.p, go.p + 3, s.aim);
+			s.pan = 0.5f;
+			s.fov = rnd(26.0f, 34.0f);
+			s.length = rnd(3.5f, 5.0f), s.from = pass + 0.5f, s.to = s.length;
+			break;
+		}
 		case kLongLens:
-		case kWide: { // far off, across the bay or from below the cliff, framing where the car will be mid-shot
-			// The long lens out over the sea, looking up at the road on the cliffs; the wide shot up on the land with
-			// the sea beyond the car. A dozen bearings tried for that, else the last.
+		case kWide: { // out over the sea, looking up at the road on the cliffs; the car's size by the lens, panned after
+			s.length = kind == kWide ? rnd(5.0f, 6.0f) : rnd(4.0f, 5.5f);
 			const Frame mid = predict(0.5f * s.length);
-			const float far = kind == kWide ? rnd(150.0f, 300.0f) : rnd(160.0f, 320.0f);
-			for (int k = 0; k < 12; ++k) {
-				const float angle = rnd(0.0f, 2.0f * kPi), c = std::cos(angle), sn = std::sin(angle);
-				s.eye[0] = mid.p[0] + far * c;
-				s.eye[2] = mid.p[2] + far * sn;
-				const float seaX = kind == kWide ? mid.p[0] - 300.0f * c : s.eye[0], seaZ = kind == kWide ? mid.p[2] - 300.0f * sn : s.eye[2];
-				if (worldMap().sea && worldHeight(seaX, seaZ) < worldMap().seaLevel)
+			const float far = rnd(160.0f, 320.0f);
+			for (int k = 0; k < 12; ++k) { // a dozen bearings tried for the sea, else the last
+				const float angle = rnd(0.0f, 2.0f * kPi);
+				s.eye[0] = mid.p[0] + far * std::cos(angle);
+				s.eye[2] = mid.p[2] + far * std::sin(angle);
+				if (worldMap().sea && worldHeight(s.eye[0], s.eye[2]) < worldMap().seaLevel)
 					break;
 			}
-			const float floor = std::max(worldHeight(s.eye[0], s.eye[2]), worldMap().sea ? worldMap().seaLevel : -1e9f);
-			s.eye[1] = kind == kWide ? std::max(mid.p[1] + rnd(25.0f, 70.0f), floor + 20.0f) : floor + rnd(8.0f, 35.0f);
-			s.fov = kind == kWide ? rnd(28.0f, 34.0f) : std::clamp(2.0f * std::atan(25.0f / far) * 180.0f / kPi, 10.0f, 16.0f);
+			s.eye[1] = std::max(worldHeight(s.eye[0], s.eye[2]), worldMap().sea ? worldMap().seaLevel : -1e9f) + rnd(8.0f, 35.0f);
+			std::copy(mid.p, mid.p + 3, s.aim);
+			s.pan = 1.0f;
+			// The frame's height at the car: the wide shot 45-70 m of cliff, the long lens 14-22 m (the car a fifth of it).
+			s.fov = 2.0f * std::atan((kind == kWide ? rnd(22.0f, 35.0f) : rnd(7.0f, 11.0f)) / far) * 180.0f / kPi;
+			s.from = 0.0f, s.to = s.length;
 			break;
 		}
-		case kWheel:
-			s.a = rnd(0.0f, 1.0f) < 0.5f ? -1.0f : 1.0f;
-			s.b = rnd(3.0f, 4.0f);
-			s.fov = 50.0f;
-			s.length = rnd(5.0f, 7.0f);
+		case kGrille: { // in the lane up ahead, the grille coming into a telephoto
+			s.length = rnd(0.8f, 1.2f);
+			beside(ahead(rnd(2.2f, 3.0f) + s.length), 0.5f * kerb, rnd(0.8f, 1.1f), s.eye);
+			const Frame mid = predict(0.5f * s.length);
+			std::copy(mid.p, mid.p + 3, s.aim);
+			s.pan = 1.0f;
+			s.fov = std::clamp(2.0f * std::atan(1.4f / std::hypot(mid.p[0] - s.eye[0], mid.p[2] - s.eye[2])) * 180.0f / kPi, 3.0f, 14.0f);
+			s.from = 0.0f, s.to = s.length;
 			break;
-		case kChase:
-			if (rnd(0.0f, 1.0f) < 0.5f) { // low and close
-				s.a = 6.0f, s.b = 0.7f, s.fov = 48.0f;
-			} else {
-				s.a = 9.5f, s.b = 2.6f, s.fov = 55.0f;
-			}
-			s.c = rnd(-1.5f, 1.5f);
+		}
+		case kWheel: { // the kerb side's front wheel, where it sits on the car now
+			float m[16], w[16];
+			simBodyTransform(m);
+			simWheelTransform(worldMap().driveLeft ? 0 : 1, w);
+			const float dx = w[12] - m[12], dz = w[14] - m[14];
+			s.a = dx * s_car.fx + dz * s_car.fz;
+			s.b = -dx * s_car.fz + dz * s_car.fx;
+			s.fov = 38.0f;
+			s.length = rnd(0.6f, 0.9f), s.from = 0.0f, s.to = s.length;
+			break;
+		}
+		case kFlank: { // 1.6 m off the car's side as it draws level, looking a little up the road: the panels sweep by
+			const float pass = rnd(0.35f, 0.5f);
+			beside(ahead(pass), 2.6f * kerb, rnd(0.8f, 1.1f), s.eye);
+			const Frame before = predict(pass - 0.3f);
+			std::copy(before.p, before.p + 3, s.aim);
+			s.fov = 50.0f;
+			s.length = rnd(0.55f, 0.8f), s.from = 0.1f, s.to = 0.3f;
+			break;
+		}
+		case kQuarter: { // low on the verge it's about to pass, looking after it: the rear quarter going
+			const float pass = rnd(0.15f, 0.3f);
+			beside(ahead(pass), 2.4f * kerb, 0.5f, s.eye);
+			const Frame go = predict(pass + 1.2f);
+			std::copy(go.p, go.p + 3, s.aim);
+			s.pan = 0.3f;
+			s.fov = 40.0f;
+			s.length = rnd(0.9f, 1.3f), s.from = pass + 0.35f, s.to = s.length;
+			break;
+		}
+		default:
+			s.kind = kChase;
+			s.fov = 55.0f;
+			s.length = 5.0f, s.from = 0.0f, s.to = s.length;
 			break;
 		}
 		return s;
 	}
 
-	// The whole shot sees the car: tried on where the car will be every second of it.
+	// The shot works: a clear view of the car from start to end, and the car in frame through its from..to.
 	bool works(const Shot& s)
 	{
-		for (float t = 0.0f; t <= s.length; t += 1.0f) {
+		// The far ones look up at the cliffs or level, never down on the road from a hill (a drone's view).
+		if ((s.kind == kLongLens || s.kind == kWide) && s.eye[1] > s.aim[1] + 0.1f * std::hypot(s.eye[0] - s.aim[0], s.eye[2] - s.aim[2]))
+			return false;
+		const float step = s.length < 1.5f ? 0.2f : 0.5f;
+		for (float t = 0.0f; t <= s.length + 1e-3f; t += step) {
 			const Frame f = predict(t);
-			float eye[3], at[3], fov;
-			pose(s, f, t, eye, at, fov);
-			if (!clearView(eye, f.p))
+			float eye[3], at[3];
+			pose(s, f, eye, at);
+			if (!clearView(eye, f.p) || (t >= s.from && t <= s.to && !inFrame(s, f, 0.9f)))
 				return false;
 		}
 		return true;
 	}
 
-	// The next shot: any kind but the last, its framing tried a few ways; the chase if nothing else fits.
-	Shot pick()
+	// The same subject from much the same side: a cut between them would jump.
+	bool alike(int a, int b)
 	{
-		int kinds[kKinds];
-		for (int k = 0; k < kKinds; ++k)
-			kinds[k] = k;
-		std::shuffle(kinds, kinds + kKinds, s_rng);
-		// OFFROAD_STATS=1: each cut, and how many framings were blocked on the way to it.
-		static const bool log = std::getenv("OFFROAD_STATS") != nullptr;
-		static const char* const kNames[kKinds] = {"roadside", "orbit", "long lens", "wheel", "wide", "chase"};
-		int blocked = 0;
-		for (int k : kinds)
-			if (k != s_shot.kind)
-				for (int tries = 0; tries < 6; ++tries, ++blocked)
-					if (const Shot s = make(k); works(s)) {
-						if (log)
-							std::fprintf(stderr, "title: %s shot, fov %.0f, %d blocked\n", kNames[k], s.fov, blocked);
-						return s;
-					}
-		Shot s = make(kChase);
-		s.a = 9.5f, s.b = 2.6f, s.c = 0.0f, s.fov = 55.0f;
-		if (log)
-			std::fprintf(stderr, "title: chase shot, nothing else clear\n");
-		return s;
+		auto family = [](int k) { return k == kLow || k == kGrille ? 1 : k == kAway || k == kQuarter ? 2 : k == kLongLens || k == kWide ? 3 : 10 + k; };
+		return family(a) == family(b);
 	}
 
-	// Cut to the next shot, or now and then ease across to it over a few seconds when the move is short and clear.
-	void next(bool mayBlend)
+	// A bend coming up 1-3 s ahead (the driver's target under 3/4 of the cruise): the burst's moment.
+	bool bendAhead()
 	{
-		const Shot s = pick();
-		s_blend = 0.0f;
-		if (mayBlend && s_shot.kind >= 0 && rnd(0.0f, 1.0f) < 0.35f) {
-			float a[3], b[3], at[3], fov;
-			pose(s_shot, s_car, s_shotTime, a, at, fov);
-			pose(s, s_car, 0.0f, b, at, fov);
-			bool clear = std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 80.0f;
-			for (float w = 0.25f; w < 1.0f && clear; w += 0.25f) {
-				const float mid[3] = {a[0] + w * (b[0] - a[0]), a[1] + w * (b[1] - a[1]), a[2] + w * (b[2] - a[2])};
-				clear = clearView(mid, s_car.p);
-			}
-			if (clear) {
-				s_prev = s_shot;
-				s_prevTime = s_shotTime;
-				s_blend = s_blendLength = rnd(2.0f, 3.0f);
-			}
+		for (int i = ahead(1.0f), last = ahead(3.0f); i <= last; ++i)
+			if (s_path[size_t(i)].kmh < 0.75f * kCruiseKmh)
+				return true;
+		return false;
+	}
+
+	bool burstDue()
+	{
+		return s_sinceBurst > 20.0f || (s_sinceBurst > 10.0f && bendAhead());
+	}
+
+	// The next shot: the burst's next if one's running, the opener, a burst when one's due, else a hold of a kind unlike
+	// the last; each framing tried a few ways, the chase if nothing has a clear view.
+	void next()
+	{
+		static const bool log = std::getenv("OFFROAD_STATS") != nullptr; // OFFROAD_STATS=1: each cut
+		const int last = s_shot.kind;
+		if (s_bursts == 0 && s_opened && burstDue()) { // grille or wheel, the other or the flank, then the quarter
+			int details[3] = {kGrille, kWheel, kFlank};
+			std::shuffle(details, details + 2, s_rng);
+			if (alike(details[0], last))
+				std::swap(details[0], details[1]);
+			s_bursts = rnd(0.0f, 1.0f) < 0.5f ? 3 : 4;
+			s_burst[0] = kQuarter;
+			for (int k = 1; k < s_bursts; ++k)
+				s_burst[s_bursts - k] = details[k - 1];
+			s_sinceBurst = 0.0f;
 		}
-		s_shot = s;
-		s_shotTime = 0.0f;
-		s_bad = 0.0f;
+		int kinds[4] = {kVerge, kLow, kLongLens, kAway}, count = 4;
+		if (s_bursts > 0)
+			kinds[0] = s_burst[--s_bursts], count = 1;
+		else if (!s_opened)
+			kinds[0] = kWide, count = 1;
+		else
+			std::shuffle(kinds, kinds + count, s_rng);
+		s_opened = true;
+		int blocked = 0;
+		for (int k = 0; k < count; ++k)
+			if (!alike(kinds[k], last) || count == 1)
+				for (int tries = 0; tries < (kinds[k] == kWide ? 12 : 6); ++tries, ++blocked)
+					if (const Shot s = make(kinds[k]); works(s)) {
+						if (log)
+							std::fprintf(stderr, "title t=%.1f: %s shot %.1f s, fov %.0f, %d blocked\n", s_segmentTime, kNames[s.kind], s.length, s.fov, blocked);
+						s_shot = s;
+						s_shotTime = s_bad = 0.0f;
+						s_seen = false;
+						return;
+					}
+		if (s_bursts > 0 || count == 1) // a burst's detail or the opener blocked: on to the next, or a hold
+			return next();
+		s_shot = make(kChase);
+		s_shotTime = s_bad = 0.0f;
+		s_seen = false;
+		if (log)
+			std::fprintf(stderr, "title t=%.1f: chase shot, nothing else clear\n", s_segmentTime);
 	}
 }
 
@@ -405,7 +538,10 @@ void titleStart(int segment)
 	s_car = {{m[12], m[13], m[14]}, p.dx, p.dz};
 	s_speed = 0.0f;
 	s_shot.kind = -1;
-	next(false);
+	s_bursts = 0;
+	s_sinceBurst = 6.0f; // a bend 4 s after the opener may have the first burst
+	s_opened = false;
+	next();
 }
 
 DriverInput titleDrive()
@@ -481,43 +617,35 @@ TitleView titleFrame(float dt)
 	view.black = s_phase == kHold ? 1.0f : s_phase == kIn ? 1.0f - s_phaseTime / kFadeIn : s_phase == kOut ? std::min(s_phaseTime / kFadeOut, 1.0f) : 0.0f;
 	view.next = s_phase == kOut && s_phaseTime >= kFadeOut;
 
-	// The director: the next shot when this one's had its time, or at once if the view gets blocked.
+	// The director: cut when the shot's had its time, the car's on its way out of frame (a hold's cut on the action, not
+	// on empty road after it), it's pulled far away, the view's blocked, or a burst is due into the bend coming.
 	s_shotTime += dt;
-	if (s_blend > 0.0f) {
-		s_prevTime += dt;
-		s_blend = std::max(s_blend - dt, 0.0f);
-	}
-	// The depth of field's blur by the shot: a telephoto's background melts, a roadside camera's a little, the drone and
-	// the chase barely, the wide shot none. Stronger than a real lens at these distances (a 100 mm lens focused 200 m
-	// out is sharp to the horizon), for the look.
-	static constexpr float kBlur[kKinds] = {0.005f, 0.002f, 0.006f, 0.005f, 0.0f, 0.002f}; // roadside, orbit, long lens, wheel, wide, chase
-	const auto lens = [](const Shot& shot) { return shot.kind >= 0 ? kBlur[shot.kind] : 0.0f; };
-	float eye[3], at[3], fov, blur = lens(s_shot);
-	pose(s_shot, s_car, s_shotTime, eye, at, fov);
-	if (s_blend > 0.0f) {
-		float e0[3], a0[3], f0;
-		pose(s_prev, s_car, s_prevTime, e0, a0, f0);
-		float w = 1.0f - s_blend / s_blendLength;
-		w = w * w * (3.0f - 2.0f * w);
-		for (int k = 0; k < 3; ++k) {
-			eye[k] = e0[k] + w * (eye[k] - e0[k]);
-			at[k] = a0[k] + w * (at[k] - a0[k]);
-		}
-		fov = f0 + w * (fov - f0);
-		blur = lens(s_prev) + w * (blur - lens(s_prev));
-	}
+	if (s_bursts == 0)
+		s_sinceBurst += dt;
+	// The depth of field's blur by the shot: a telephoto's background melts, a roadside camera's a little, the wide shot
+	// none. Stronger than a real lens at these distances (a 100 mm lens focused 200 m out is sharp to the horizon), for
+	// the look.
+	static constexpr float kBlur[kKinds] = {0.004f, 0.005f, 0.006f, 0.003f, 0.0f, 0.007f, 0.004f, 0.003f, 0.004f, 0.002f};
+	float eye[3], at[3], x = 0.0f, y = 0.0f;
+	pose(s_shot, s_car, eye, at);
+	const bool hold = s_shot.kind < kGrille;
+	const bool in = project(eye, at, s_shot.fov, s_car.p, x, y) && std::abs(x) < 0.85f && std::abs(y) < 0.9f;
+	s_seen = s_seen || in;
 	s_bad = clearView(eye, s_car.p) ? 0.0f : s_bad + dt;
 	const float away = std::hypot(eye[0] - s_car.p[0], eye[1] - s_car.p[1], eye[2] - s_car.p[2]);
-	const bool passed = s_shot.kind == kRoadside && s_shotTime > 2.0f && away > 70.0f;
-	if (s_bad > 0.2f || passed || (s_shotTime > s_shot.length && s_blend <= 0.0f)) {
-		next(s_bad <= 0.2f && !passed);
+	const bool gone = hold && s_shot.kind != kWide && s_shot.kind != kLongLens && (s_seen ? !in : s_shotTime > 1.0f);
+	const bool far = s_shot.kind == kAway && away > 70.0f;
+	const bool burst = hold && s_shot.kind != kWide && s_shotTime > 2.5f && burstDue();
+	if (s_bad > 0.2f || gone || far || s_shotTime > s_shot.length || burst) {
+		next();
 		return titleFrame(0.0f); // this frame from the new shot
 	}
 	std::copy(eye, eye + 3, view.eye);
 	std::copy(at, at + 3, view.at);
-	view.fov = fov;
-	view.focus = away;
-	view.blur = blur;
+	view.fov = s_shot.fov;
+	// Focused on the car; on the wheel for the wheel.
+	view.focus = s_shot.kind == kWheel ? std::hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]) : away;
+	view.blur = kBlur[s_shot.kind];
 	view.level = 0.5f * std::clamp(10.0f / std::max(away, 1.0f), 0.04f, 1.0f);
 	return view;
 }

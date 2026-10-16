@@ -359,13 +359,20 @@ so on High (30 capped) only frames over 50 ms count.
     50 s or to 80 m from the end, and fade out (0.6 s) early if the car is under 1.5 m/s for 3 s, 4 m off its
     lane or past 53 degrees of roll; black 0.8 s while the next one settles. Vehicles take turns (Defender,
     LC79, Corolla); their models load with the map (spares, swapped by pointer), uiLoadVehicle ~0.5 ms.
-  - The director: roadside (a few seconds up the road, the sea side, 0.6-1.4 m up, 30-38 deg), drone orbit
-    (14-24 m, 3.5-8 m up, 0.10-0.17 rad/s, 45 deg), long lens (160-320 m out over the sea, 10-16 deg), wheel
-    level (beside the front wheel looking back, 50 deg), wide (150-300 m up on the land with the sea beyond the
-    car, 28-34 deg), chase (low 6 m or high 9.5 m, 48/55 deg). Any kind but the last, each framing tried on the
-    car's path a second at a time for the ground in the way (eye 0.35 m above it and over the sea, the line of
-    sight 0.3 m), 6 tries a kind, the high chase if nothing fits; 6-10 s, a cut, or a 2-3 s ease across a third
-    of the time when the move is under 80 m and clear. The view checked every frame: blocked 0.2 s, cut.
+  - The director (reworked 2026-10-16, the user: "more static shots, less wide shots, less tracking shots. Use
+    short fast cuts strategically"): cameras on sticks down the road that the car drives into, through and out
+    of, held 3-6 s, cut as the car's centre reaches 85 % of the way to the frame's edge (on the action, not after
+    it's gone). Holds: verge (2.8-4.2 s up the road, 0.9-1.7 m, off the kerb or across, the sea side, 22-32 deg,
+    locked or a 15-30 % pan), low (0.4 m up on the tarmac 0.6 m from the flank, 24-30 deg), long lens (160-320 m
+    out over the sea, a 10-16 m frame, panning), away (on the verge it's just passing, the car pulling off, cut at
+    70 m). One wide a run, the opener (over the sea, a 45-70 m frame: the car small on the cliffs, 5-6 s). Bursts
+    of 3-4 shots, 0.5-1.2 s each: grille or wheel (on the car, the kerb-side tyre from ahead), the other or the
+    flank (1.6 m off the side as it draws level), then the quarter (low behind it, going); due 10 s after the last
+    with a bend 1-3 s ahead (target under 3/4 cruise), or 20 s after it anyway, cutting a hold short from 2.5 s.
+    No two alike in a row (low/grille, away/quarter, long lens/wide are alike). The car's path ahead is predicted
+    at 1.5 m/s^2 up and 2 down from its speed, each framing tried every 0.2-0.5 s of it: a clear view (the ground,
+    the sea, buildings, anything under 1.5 m off the road's clear 3 m and water: shrubs), the car within 90 % of
+    the frame through the shot's window; 6 tries a kind, the high chase only if nothing fits. Blocked 0.2 s, cut.
     The car's height and heading smoothed (0.15 / 0.3 s). OFFROAD_STATS logs each cut.
   - Menu: Drive with the cape picked starts at once from the loaded world (the vehicle swapped, the spawn,
     a full tank, the clock and camera back); another map tears down and loads. Main menu from a cape drive
@@ -373,9 +380,11 @@ so on High (30 capped) only frames over 50 ms count.
   - Sound: the engine at half level x 10 m / the camera's distance (no positional audio here: mono synth).
   - Measured in passing (one run each, with screenshots): Medium 60 fps, GPU 11-12 ms; High 30 capped,
     GPU 15-21 ms; no SPIKE lines but the screenshots' own (~75 ms), none on cuts, swaps or the round trips.
-  - Gaps: the view check is the ground only (trees could block a long shot; the roadside cameras stand in
-    the 3 m kept clear of scenery). Scenery and terrain LOD still assume 60 degrees, so the long lens shows
-    the far LODs magnified (soft slopes). The wide shot's car is a few pixels. The cliff section (OSM vs DEM)
+  - Gaps: the view check counts trees as shrubs (under 1.5 m) away from the road: a long shot over the land
+    could look through a milkwood. Scenery and terrain LOD still assume 60 degrees, so the long lens and the
+    grille's telephoto (4-7 deg) show the far LODs magnified (soft slopes, the road faint). The wide opener's
+    car is ~40 px at 720p. The long lens rarely finds the sea from Chappies' inland stretches, so it mostly
+    looks across a hillside, level or up. The frame check assumes 16:9. The cliff section (OSM vs DEM)
     and the gallery aren't driven. No 5-minute soak or Medium/High frame-time study yet (the user's call:
     later), no positional sound or ambience, one location (the N1 and Sani later, as sketched).
 
