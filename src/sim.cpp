@@ -1602,6 +1602,15 @@ static void place(float x, float z, float yawDeg, float below)
 
 void simPlace(float x, float z, float yawDeg)
 {
+	// Every drop (the map's double-click, OFFROAD_EVENTS, a respawn) lands inside the play area: from outside, 20 m in
+	// past the nearest point of its edge.
+	if (float nx, nz, d = worldPlayEdge(x, z, &nx, &nz); d < 0.0f) {
+		const float dx = (nx - x) / -d, dz = (nz - z) / -d;
+		std::fprintf(stderr, "sim: (%.0f, %.0f) is %.0f m outside the play area, placed at (%.0f, %.0f)\n", x, z, -d,
+			nx + 20.0f * dx, nz + 20.0f * dz);
+		x = nx + 20.0f * dx;
+		z = nz + 20.0f * dz;
+	}
 	place(x, z, yawDeg, FLT_MAX);
 }
 

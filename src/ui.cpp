@@ -1313,6 +1313,39 @@ static void mapOverlay(bool paused)
 			bgfx::updateTexture2D(layer.tex, 0, 0, 0, 0, uint16_t(w), uint16_t(h), mem);
 		}
 	};
+	// Outside the play area (MapInfo playArea, worldPlayEdge) within the world box lo..hi: a dark wash and its edge in
+	// amber. The boxes' sides cut the view into a grid (a few cells: a handful of boxes), each cell out of every box
+	// one quad, so it stays a few dozen vertices however the map is zoomed.
+	auto noGo = [&](auto toScreen, ImVec2 lo, ImVec2 hi) {
+		const std::vector<float>& boxes = map.playArea;
+		if (boxes.empty())
+			return;
+		std::vector<float> xs{lo.x, hi.x}, zs{lo.y, hi.y};
+		for (size_t b = 0; b + 3 < boxes.size(); b += 4) {
+			for (float x : {boxes[b], boxes[b + 2]})
+				if (x > lo.x && x < hi.x)
+					xs.push_back(x);
+			for (float z : {boxes[b + 1], boxes[b + 3]})
+				if (z > lo.y && z < hi.y)
+					zs.push_back(z);
+		}
+		std::sort(xs.begin(), xs.end());
+		std::sort(zs.begin(), zs.end());
+		const ImU32 wash = IM_COL32(0, 0, 0, 150);
+		for (size_t i = 0; i + 1 < xs.size(); ++i)
+			for (size_t j = 0; j + 1 < zs.size(); ++j)
+				if (xs[i + 1] > xs[i] && zs[j + 1] > zs[j] && worldPlayEdge(0.5f * (xs[i] + xs[i + 1]), 0.5f * (zs[j] + zs[j + 1])) < 0.0f)
+					dl->AddQuadFilled(toScreen(ImVec2(xs[i], zs[j])), toScreen(ImVec2(xs[i + 1], zs[j])), toScreen(ImVec2(xs[i + 1], zs[j + 1])),
+						toScreen(ImVec2(xs[i], zs[j + 1])), wash);
+		const std::vector<float>& edges = map.playEdges;
+		for (size_t e = 0; e + 3 < edges.size(); e += 4) {
+			const ImVec2 a(std::clamp(edges[e], lo.x, hi.x), std::clamp(edges[e + 1], lo.y, hi.y));
+			const ImVec2 b(std::clamp(edges[e + 2], lo.x, hi.x), std::clamp(edges[e + 3], lo.y, hi.y));
+			const bool inView = edges[e] == edges[e + 2] ? a.x == edges[e] : a.y == edges[e + 1]; // in view, not clamped onto its side
+			if (inView && (a.x != b.x || a.y != b.y))
+				dl->AddLine(toScreen(a), toScreen(b), IM_COL32(255, 170, 40, 220), 1.5f);
+		}
+	};
 	// Route shields ("N2", "M6") every 400 px along the chains, among the place names (after them, so names
 	// win), the same route no closer than 250 px to itself.
 	auto shields = [&](auto toScreen, ImVec2 lo, ImVec2 hi, ImVec2 clip0, ImVec2 clip1) {
@@ -1455,7 +1488,7 @@ static void mapOverlay(bool paused)
 				zoom(std::exp(1.5f * in * io.DeltaTime), middle);
 		}
 		// Double-click: drop the truck there, facing the way it faces now, and close the map to drive.
-		// ponytail: anywhere, sea and cliffs included; the sea floods it as wading in would.
+		// ponytail: anywhere in the play area (simPlace keeps it inside), sea and cliffs included; the sea floods it as wading in would.
 		if (over && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
 			const ImVec2 w = toWorld(mouse);
 			simPlace(w.x, w.y, std::atan2(fx, fz) * 57.29578f);
@@ -1484,6 +1517,7 @@ static void mapOverlay(bool paused)
 		const ImVec2 lo(s_viewX - 0.5f * s_viewSpan, s_viewZ - 0.5f * s_viewSpan), hi(s_viewX + 0.5f * s_viewSpan, s_viewZ + 0.5f * s_viewSpan);
 		buildings(s_built[0], toScreen, lo, hi, k, p0, p1, {s_viewX, s_viewZ, s_viewSpan, 0.0f, 0.0f});
 		roads(toScreen, lo, hi, std::clamp(1.5f + 0.5f * std::log2(map.size / s_viewSpan), 2.0f, 4.0f));
+		noGo(toScreen, lo, hi);
 		// Clear of the help line and the scale bar.
 		places(toScreen, ImVec2(p0.x, p0.y + 22.0f), p1, ImVec4(p0.x, p1.y - 52.0f, p0.x + 130.0f, p1.y), s_viewSpan > 40000.0f ? 1 : s_viewSpan > 20000.0f ? 2 : 3, false,
 			s_viewSpan <= 4500.0f ? 2 : s_viewSpan <= 17000.0f ? 1 : 0);
@@ -1551,6 +1585,7 @@ static void mapOverlay(bool paused)
 	buildings(s_built[1], toScreen, ImVec2(px - 0.71f * across, pz - 0.71f * across), ImVec2(px + 0.71f * across, pz + 0.71f * across), k,
 		p0, ImVec2(p0.x + side, p0.y + side), {px, pz, across, fx, fz});
 	roads(toScreen, ImVec2(px - 0.71f * across, pz - 0.71f * across), ImVec2(px + 0.71f * across, pz + 0.71f * across), 2.0f);
+	noGo(toScreen, ImVec2(px - 0.71f * across, pz - 0.71f * across), ImVec2(px + 0.71f * across, pz + 0.71f * across));
 	places(toScreen, ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p0.x + side - 2.0f, p0.y + side - 2.0f),
 		ImVec4(p0.x, p0.y + side - 22.0f, p0.x + 54.0f, p0.y + side), across <= 8000.0f ? 3 : across <= 25000.0f ? 1 : 0, true,
 		across <= 8000.0f ? 1 : 0);

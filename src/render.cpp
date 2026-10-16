@@ -2054,6 +2054,34 @@ static void updateTexture(ImTextureData* tex)
 	}
 }
 
+// bgfx's getAvail* align the buffer's offset up to the stride first, and with the buffer full to within one stride (a
+// user of another stride left it there: 64-byte instances fill it to exactly 6 MB, not a multiple of the UI's 20-byte
+// vertices) the room left underflows to ~214 M; every caller then wrote that much (the UI's memcpy crashed). So never
+// more than asked: past it, none.
+static uint32_t availVerts(uint32_t n, const bgfx::VertexLayout& layout)
+{
+	const uint32_t avail = bgfx::getAvailTransientVertexBuffer(n, layout);
+	if (avail > n) {
+		static bool warned;
+		if (!std::exchange(warned, true))
+			std::fprintf(stderr, "render: the transient vertex buffer is full (bgfx reported room for %u of %u)\n", avail, n);
+		return 0;
+	}
+	return avail;
+}
+
+static uint32_t availIndices(uint32_t n, bool index32)
+{
+	const uint32_t avail = bgfx::getAvailTransientIndexBuffer(n, index32);
+	return avail > n ? 0 : avail;
+}
+
+static uint32_t availInstances(uint32_t n, uint16_t stride)
+{
+	const uint32_t avail = bgfx::getAvailInstanceDataBuffer(n, stride);
+	return avail > n ? 0 : avail;
+}
+
 void renderImgui(ImDrawData* data)
 {
 	if (data->Textures)
@@ -2075,8 +2103,8 @@ void renderImgui(ImDrawData* data)
 	for (const ImDrawList* list : data->CmdLists) {
 		// What fits in the transient memory left this frame: past that the list's tail is dropped (the commands whose
 		// vertices or indices lie beyond), not the whole list; the dashboard comes before the map in the foreground list.
-		const uint32_t numVerts = bgfx::getAvailTransientVertexBuffer(uint32_t(list->VtxBuffer.size()), s_imguiLayout);
-		const uint32_t numIndices = bgfx::getAvailTransientIndexBuffer(uint32_t(list->IdxBuffer.size()));
+		const uint32_t numVerts = availVerts(uint32_t(list->VtxBuffer.size()), s_imguiLayout);
+		const uint32_t numIndices = availIndices(uint32_t(list->IdxBuffer.size()), sizeof(ImDrawIdx) == 4);
 		if (numVerts == 0 || numIndices == 0)
 			continue;
 		static bool warned;
@@ -2087,6 +2115,9 @@ void renderImgui(ImDrawData* data)
 		bgfx::TransientIndexBuffer tib;
 		bgfx::allocTransientVertexBuffer(&tvb, numVerts, s_imguiLayout);
 		bgfx::allocTransientIndexBuffer(&tib, numIndices, sizeof(ImDrawIdx) == 4);
+		// What was actually handed over, not what was asked for: the copies and draws never run past it.
+		if (tvb.data == nullptr || tib.data == nullptr || tvb.size < numVerts * sizeof(ImDrawVert) || tib.size < numIndices * sizeof(ImDrawIdx))
+			continue;
 		std::memcpy(tvb.data, list->VtxBuffer.Data, numVerts * sizeof(ImDrawVert));
 		std::memcpy(tib.data, list->IdxBuffer.Data, numIndices * sizeof(ImDrawIdx));
 
@@ -2186,7 +2217,7 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
 	int count, int shadowMask)
 {
-	count = std::min(count, int(bgfx::getAvailInstanceDataBuffer(uint32_t(count), sizeof(Instance))));
+	count = std::min(count, int(availInstances(uint32_t(count), sizeof(Instance))));
 	if (count <= 0)
 		return;
 	bgfx::InstanceDataBuffer idb;
@@ -2222,7 +2253,7 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 
 void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Instance* instances, int count, const float eye[3])
 {
-	count = std::min(count, int(bgfx::getAvailInstanceDataBuffer(uint32_t(count), sizeof(Instance))));
+	count = std::min(count, int(availInstances(uint32_t(count), sizeof(Instance))));
 	if (count <= 0)
 		return;
 	bgfx::InstanceDataBuffer idb;
@@ -2264,7 +2295,7 @@ void renderBillboards(const Billboard* billboards, int count, BillboardShape sha
 		float x, y, z, u, v;
 		uint32_t abgr;
 	};
-	count = int(bgfx::getAvailTransientVertexBuffer(uint32_t(count) * 4, s_billboardLayout) / 4);
+	count = int(std::min(availVerts(uint32_t(count) * 4, s_billboardLayout) / 4, availIndices(uint32_t(count) * 6, true) / 6));
 	if (count == 0)
 		return;
 	bgfx::TransientVertexBuffer tvb;
@@ -2310,7 +2341,8 @@ void renderBarrier(const float* columns, int count, float height, const float ce
 		float x, y, z, u, v;
 		uint32_t abgr;
 	};
-	if (count < 2 || bgfx::getAvailTransientVertexBuffer(uint32_t(count) * 2, s_billboardLayout) < uint32_t(count) * 2)
+	if (count < 2 || availVerts(uint32_t(count) * 2, s_billboardLayout) < uint32_t(count) * 2
+		|| availIndices(uint32_t(count - 1) * 6, true) < uint32_t(count - 1) * 6)
 		return;
 	bgfx::TransientVertexBuffer tvb;
 	bgfx::TransientIndexBuffer tib;
