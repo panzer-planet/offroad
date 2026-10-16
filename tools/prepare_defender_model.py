@@ -78,6 +78,8 @@ M = {
 	"amber": material("Lamp_Amber", "f08a14", roughness=0.1),
 	"red": material("Lamp_Red", "a8100c", roughness=0.1),
 	"glass": material("Glass", "000000", roughness=0.05, cutout=True),
+	"alpine": material("Alpine_Glass", "18241f", roughness=0.05),  # the alpine lights: tinted, not cut out (through
+	# them the eye went straight out of the other side, the ground shining through the roof)
 	"badge_green": material("Badge_Green", "0e4a2a", roughness=0.2),  # the Land Rover oval
 	"badge": material("Badge", "c8c8c8", metallic=1.0, roughness=0.2),
 	"plate": material("Plate", "f2f2f2", roughness=0.4),
@@ -163,6 +165,17 @@ for o in [o for o in meshes if o.data.materials[0] == M["paint"]]:
 		rubber = min(abs(v.x) for v in vs) > 0.66 and min(v.y for v in vs) > 0.07 and max(v.y for v in vs) < 1.01
 		for f in piece:
 			f.material_index = 2 if rubber else 1
+	bm.to_mesh(o.data)
+	bm.free()
+# The alpine lights' glass: the glass's pieces wholly above the side windows' tops.
+for o in [o for o in meshes if o.data.materials[0] == M["glass"]]:
+	o.data.materials.append(M["alpine"])
+	bm = bmesh.new()
+	bm.from_mesh(o.data)
+	for piece in islands(bm):
+		if min(v.co.z for f in piece for v in f.verts) >= 1.75:
+			for f in piece:
+				f.material_index = 1
 	bm.to_mesh(o.data)
 	bm.free()
 
