@@ -35,7 +35,7 @@ void main()
 	float band = 0.75 + 0.25 * sin(h * 9.0 - t * 1.3 + v_texcoord0.x * 0.1436);
 	float ripple = push * (0.5 + 0.5 * sin(r * 1.2 - t * 7.0)) * exp(-r * 0.08);
 
-	float glow = (0.09 * band + 0.32 * grid + 0.5 * ripple) * fall + 0.45 * foot;
+	float glow = (0.09 * band + 0.2 * grid + 0.5 * ripple) * fall + 0.45 * foot;
 	float alpha = clamp(glow * near * u_barrier[1].y, 0.0, 0.85);
 	vec3 tint = vec3(0.62, 0.82, 1.0);
 	gl_FragColor = vec4(tint * (0.9 * u_barrier[1].w), alpha);
