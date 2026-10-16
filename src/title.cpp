@@ -249,9 +249,9 @@ namespace
 		}
 		case kLongLens:
 		case kWide: { // out over the sea, looking up at the road on the cliffs; the car's size by the lens, panned after
-			s.length = kind == kWide ? rnd(5.0f, 6.0f) : rnd(4.0f, 5.5f);
+			s.length = kind == kWide ? rnd(4.5f, 5.5f) : rnd(2.8f, 3.4f);
 			const Frame mid = predict(0.5f * s.length);
-			const float far = rnd(160.0f, 320.0f);
+			const float far = kind == kWide ? rnd(120.0f, 220.0f) : rnd(100.0f, 180.0f); // nearer, less haze
 			for (int k = 0; k < 12; ++k) { // a dozen bearings tried for the sea, else the last
 				const float angle = rnd(0.0f, 2.0f * kPi);
 				s.eye[0] = mid.p[0] + far * std::cos(angle);
@@ -262,8 +262,9 @@ namespace
 			s.eye[1] = std::max(worldHeight(s.eye[0], s.eye[2]), worldMap().sea ? worldMap().seaLevel : -1e9f) + rnd(8.0f, 35.0f);
 			std::copy(mid.p, mid.p + 3, s.aim);
 			s.pan = 1.0f;
-			// The frame's height at the car: the wide shot 45-70 m of cliff, the long lens 14-22 m (the car a fifth of it).
-			s.fov = 2.0f * std::atan((kind == kWide ? rnd(22.0f, 35.0f) : rnd(7.0f, 11.0f)) / far) * 180.0f / kPi;
+			// The frame's height at the car: the wide shot 25-35 m of cliff (the car reads, ~1/14 of it), the long lens
+			// 6-8 m (the car a quarter to a third of it).
+			s.fov = 2.0f * std::atan((kind == kWide ? rnd(12.5f, 17.5f) : rnd(3.0f, 4.0f)) / far) * 180.0f / kPi;
 			s.from = 0.0f, s.to = s.length;
 			break;
 		}
@@ -633,7 +634,7 @@ TitleView titleFrame(float dt)
 	s_seen = s_seen || in;
 	s_bad = clearView(eye, s_car.p) ? 0.0f : s_bad + dt;
 	const float away = std::hypot(eye[0] - s_car.p[0], eye[1] - s_car.p[1], eye[2] - s_car.p[2]);
-	const bool gone = hold && s_shot.kind != kWide && s_shot.kind != kLongLens && (s_seen ? !in : s_shotTime > 1.0f);
+	const bool gone = hold && (s_seen ? !in && s_shot.kind != kWide && s_shot.kind != kLongLens : s_shotTime > 1.0f);
 	const bool far = s_shot.kind == kAway && away > 70.0f;
 	const bool burst = hold && s_shot.kind != kWide && s_shotTime > 2.5f && burstDue();
 	if (s_bad > 0.2f || gone || far || s_shotTime > s_shot.length || burst) {
