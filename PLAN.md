@@ -862,9 +862,8 @@ Built:
 - **Places:** Prince Albert, Swartberg Pass (label on its northern switchbacks), Die Top (the summit saddle),
   Gamkaskloof (by hand: not in the cached query), Oudtshoorn, Calitzdorp, hamlets, the ten highest peaks;
   9 fuel stations (Techron and BP in Prince Albert). Klaarstroom and Prince Albert Road are off the square.
-- **Play area:** map.json `"playArea"` boxes: the town and pass (x -22..2 km, z -14..15.5 km) and a corridor
-  along the Gamkaskloof road (x 2..28.5 km, z -9..-2.5 km); the edge wall (sim.cpp) holds the truck in their
-  union, the rest is scenery.
+- **Play area:** map.json `"playArea"`: the whole map but its outer 5 % (x, z -29.5..29.5 km; 2026-10-16, was the
+  town and pass plus the Gamkaskloof corridor); the edge wall (sim.cpp) holds the truck in it.
 - Found on the way: Jolt was set up for 1024 bodies; an orchard's trunk colliders took them all and the
   ground's tiles failed to add (the truck fell through). Now 16384.
 - Numbers (Medium, 1080p): Kerkstraat 60 fps, GPU ~11.5 ms standing, ~12 ms driving through town; no new
