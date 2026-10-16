@@ -66,7 +66,6 @@ def material(name, colour, metallic=0.0, roughness=0.5, cutout=False):
 M = {
 	"paint": material("Paint", "434a53", metallic=0.6, roughness=0.3),  # Stornoway Grey metallic (LRC 1AE)
 	"roof": material("Roof", "ecece6", roughness=0.65),  # a matte white contrast roof
-	"rubber": material("Rubber", "141414", roughness=0.85),  # the alpine lights' surrounds
 	"trim": material("Trim_Black", "1c1c1c", roughness=0.75),
 	"gloss_black": material("Black", "141414", roughness=0.4),
 	"chrome": material("Chrome", "e6e6e6", metallic=1.0, roughness=0.12),
@@ -160,7 +159,7 @@ for o in [o for o in meshes if o.data.materials[0] == M["glass"]]:
 	bm.from_mesh(o.data)
 	for piece in islands(bm):
 		vs = [v.co for f in piece for v in f.verts]
-		if min(v.z for v in vs) >= 1.75:
+		if min(v.z for v in vs) >= 1.75 and min(abs(v.x) for v in vs) > 0.5:  # along the roof's sides
 			alpine.append((mathutils.Vector([min(v[k] for v in vs) - 0.03 for k in range(3)]),
 				mathutils.Vector([max(v[k] for v in vs) + 0.03 for k in range(3)])))
 			for f in piece:
@@ -169,27 +168,22 @@ for o in [o for o in meshes if o.data.materials[0] == M["glass"]]:
 	bm.free()
 
 
-def framing(vs):
-	return any(all(lo[k] <= v[k] <= hi[k] for v in vs for k in range(3)) for lo, hi in alpine)
-
-
 # The contrast roof: the roof skin, its gutters and seams are the paint's pieces wholly above the side windows'
-# tops (the windscreen frame and rear door reach higher but start lower); of those, the ones within an alpine
-# light's box are its rubber surround (by the roof's sides alone, strips lying on the roof skin went black and
-# fought it in specks).
+# tops (the windscreen frame and rear door reach higher but start lower). The alpine lights' black is their own
+# gasket in the trim (kept whole below); paint pieces round them stay white (black, trimmed with the body, they
+# shredded into slivers).
 for o in [o for o in meshes if o.data.materials[0] == M["paint"]]:
 	o.data.materials.append(M["roof"])
-	o.data.materials.append(M["rubber"])
 	bm = bmesh.new()
 	bm.from_mesh(o.data)
 	for piece in islands(bm):
-		vs = [v.co for f in piece for v in f.verts]
-		if min(v.z for v in vs) < 1.75:
-			continue
-		for f in piece:
-			f.material_index = 2 if framing(vs) else 1
+		if min(v.co.z for f in piece for v in f.verts) >= 1.75:
+			for f in piece:
+				f.material_index = 1
 	bm.to_mesh(o.data)
 	bm.free()
+
+
 def is_tyre(o):
 	"""One whole tyre: as tall as it is long (or wide, the spare), and narrow the other way."""
 	lo, hi = bounds([o])
@@ -236,6 +230,25 @@ for o in [o for o in meshes if o.data.materials[0] in WHEEL_MATERIALS]:
 		bpy.data.objects.remove(o, do_unlink=True)
 wheels = {c: join(parts[c], "Wheel_" + c) for c in ("FL", "FR", "RL", "RR")}
 body_parts = list(meshes)
+# The alpine lights' black gaskets (the trim's faces within their glass's box, grown) as parts of their own, left whole:
+# trimmed with the rest of the black trim, the thin rings broke into shards floating over the roof.
+for o in [o for o in body_parts if o.data.materials[0] == M["trim"]]:
+	near = [p.index for p in o.data.polygons if any(all(lo[k] - 0.05 <= o.data.vertices[v].co[k] <= hi[k] + 0.05
+		for v in p.vertices for k in range(3)) for lo, hi in alpine)]
+	if not near:
+		continue
+	gasket = o.copy()
+	gasket.data = o.data.copy()
+	gasket.name = "Gasket"
+	scene.collection.objects.link(gasket)
+	for obj, drop in ((gasket, set(range(len(o.data.polygons))) - set(near)), (o, set(near))):
+		bm = bmesh.new()
+		bm.from_mesh(obj.data)
+		bm.faces.ensure_lookup_table()
+		bmesh.ops.delete(bm, geom=[bm.faces[i] for i in drop], context='FACES')
+		bm.to_mesh(obj.data)
+		bm.free()
+	body_parts.append(gasket)
 
 # Scale to the Puma's wheelbase (the source was normalised to a 4.6 m longest side).
 scale = mathutils.Matrix.Scale(WHEELBASE / ((hubs["RL"].y + hubs["RR"].y - hubs["FL"].y - hubs["FR"].y) / 2), 4)
@@ -254,11 +267,12 @@ def decimate(o, ratio):
 
 
 # Trim: each wheel to WHEEL_TRIANGLES, then the body's parts by one collapse ratio that fits the rest of the budget,
-# a third of it for the cabin and chassis; parts under 1500 triangles (badges, lamps, plates) are left alone.
+# a third of it for the cabin and chassis; parts under 1500 triangles (badges, lamps, plates) and the gaskets are left
+# alone.
 for o in wheels.values():
 	decimate(o, WHEEL_TRIANGLES / triangles(o))
 left = TARGET_TRIANGLES - sum(triangles(o) for o in wheels.values())
-weight = {o: 0 if triangles(o) < 1500 else 1 / 3 if o.data.materials[0] in (M["interior"], M["under"]) else 1 for o in body_parts}
+weight = {o: 0 if triangles(o) < 1500 or o.name.startswith("Gasket") else 1 / 3 if o.data.materials[0] in (M["interior"], M["under"]) else 1 for o in body_parts}
 fixed = sum(triangles(o) for o in body_parts if not weight[o])
 k = (left - fixed) / sum(triangles(o) * weight[o] for o in body_parts)
 for o in body_parts:
