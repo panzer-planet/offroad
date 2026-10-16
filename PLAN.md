@@ -1588,10 +1588,10 @@ Not planned: ray tracing / full GI (bgfx has no RT; cheap tricks get ~90 %).
 **Windows port** (for the reference GPU): bgfx/GLFW/Jolt/miniaudio/ImGui are portable and shaders
 already compile per backend; expect MSVC fixes, the spirv-first shader-dep assumption in
 CMakeLists.txt, an `access()` from unistd.h in main.cpp, and D3D depth/texture-origin quirks
-round reversed-Z. Done (2026-10-16): CI builds and tests on Windows, and the RX 6700 XT box builds it
+round reversed-Z. Done (2026-10-16): CI builds and tests on Windows, and the Windows box (Radeon 8060S, integrated, on an EVO-X2) builds it
 locally (VS 2026 + Ninja, as CI) and runs it: tests pass, renders right, 60 fps vsync with the GPU at
 ~4 ms on the cape. The cape's buildings there: tools/fetch_ms_buildings.py, then import_buildings.py.
-D3D11 vs D3D12 (2026-10-17, `OFFROAD_TIME="2026-10-17 12:00" OFFROAD_VSYNC=0 OFFROAD_RENDERER=d3d11|d3d12
+D3D11 vs D3D12 on the 8060S (2026-10-17, `OFFROAD_TIME="2026-10-17 12:00" OFFROAD_VSYNC=0 OFFROAD_RENDERER=d3d11|d3d12
 python -I tools/spike_bench.py build/offroad.exe n2 2`, two runs each, they agreed): D3D11 93 fps (frame 10.7 ms,
 gpu 10.5), first live frame 4.4 s; D3D12 62 fps (frame 15.5 ms though gpu reads 5.4: the time goes outside the
 GPU's, bgfx's D3D12 backend), 8.2 s. bgfx's default, D3D11, stays. Vulkan still dies at the first scenery.
