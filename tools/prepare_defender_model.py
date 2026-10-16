@@ -150,9 +150,33 @@ def islands(bm):
 	return out
 
 
+# The alpine lights: the glass's pieces wholly above the side windows' tops (1.75 m up), tinted, not cut out
+# (through them the eye went straight out of the other side, the ground shining through the roof); their boxes,
+# a little grown, say what frames them.
+alpine = []
+for o in [o for o in meshes if o.data.materials[0] == M["glass"]]:
+	o.data.materials.append(M["alpine"])
+	bm = bmesh.new()
+	bm.from_mesh(o.data)
+	for piece in islands(bm):
+		vs = [v.co for f in piece for v in f.verts]
+		if min(v.z for v in vs) >= 1.75:
+			alpine.append((mathutils.Vector([min(v[k] for v in vs) - 0.03 for k in range(3)]),
+				mathutils.Vector([max(v[k] for v in vs) + 0.03 for k in range(3)])))
+			for f in piece:
+				f.material_index = 1
+	bm.to_mesh(o.data)
+	bm.free()
+
+
+def framing(vs):
+	return any(all(lo[k] <= v[k] <= hi[k] for v in vs for k in range(3)) for lo, hi in alpine)
+
+
 # The contrast roof: the roof skin, its gutters and seams are the paint's pieces wholly above the side windows'
-# tops, 1.75 m up (the windscreen frame and rear door reach higher but start lower); of those, the ones framing
-# the alpine lights along the roof's sides are their rubber surrounds.
+# tops (the windscreen frame and rear door reach higher but start lower); of those, the ones within an alpine
+# light's box are its rubber surround (by the roof's sides alone, strips lying on the roof skin went black and
+# fought it in specks).
 for o in [o for o in meshes if o.data.materials[0] == M["paint"]]:
 	o.data.materials.append(M["roof"])
 	o.data.materials.append(M["rubber"])
@@ -162,24 +186,10 @@ for o in [o for o in meshes if o.data.materials[0] == M["paint"]]:
 		vs = [v.co for f in piece for v in f.verts]
 		if min(v.z for v in vs) < 1.75:
 			continue
-		rubber = min(abs(v.x) for v in vs) > 0.66 and min(v.y for v in vs) > 0.07 and max(v.y for v in vs) < 1.01
 		for f in piece:
-			f.material_index = 2 if rubber else 1
+			f.material_index = 2 if framing(vs) else 1
 	bm.to_mesh(o.data)
 	bm.free()
-# The alpine lights' glass: the glass's pieces wholly above the side windows' tops.
-for o in [o for o in meshes if o.data.materials[0] == M["glass"]]:
-	o.data.materials.append(M["alpine"])
-	bm = bmesh.new()
-	bm.from_mesh(o.data)
-	for piece in islands(bm):
-		if min(v.co.z for f in piece for v in f.verts) >= 1.75:
-			for f in piece:
-				f.material_index = 1
-	bm.to_mesh(o.data)
-	bm.free()
-
-
 def is_tyre(o):
 	"""One whole tyre: as tall as it is long (or wide, the spare), and narrow the other way."""
 	lo, hi = bounds([o])
