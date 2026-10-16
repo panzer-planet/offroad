@@ -22,5 +22,6 @@
  "rainfall": "winter",
  "attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
  "driveOn": "left",
+ "playArea": [[-32100, -32100, 32100, 32100]],
  "roads": {"refs": "^[NMRP][0-9]", "include": ["Cape of Good Hope Drive"]}
 }
