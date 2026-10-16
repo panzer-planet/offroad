@@ -1885,6 +1885,15 @@ int main()
 			for (size_t k = 0; ok && k < b.size(); ++k)
 				ok = b[k].kind == fromJson[k].kind && b[k].levels == fromJson[k].levels && b[k].name == fromJson[k].name && b[k].xz == fromJson[k].xz
 					&& b[k].minZ == fromJson[k].minZ && b[k].maxX == fromJson[k].maxX && b[k].base == fromJson[k].base;
+			if (!ok && !b.empty() && b.size() == fromJson.size())
+				for (size_t k = 0; k < b.size(); ++k)
+					if (b[k].name != fromJson[k].name || b[k].xz != fromJson[k].xz || b[k].base != fromJson[k].base || b[k].kind != fromJson[k].kind
+						|| b[k].levels != fromJson[k].levels) {
+						std::printf("     building %zu differs: '%s' / '%s', %zu / %zu floats, base %.6f / %.6f, kind %d / %d, levels %d / %d\n", k,
+							b[k].name.c_str(), fromJson[k].name.c_str(), b[k].xz.size(), fromJson[k].xz.size(), b[k].base, fromJson[k].base,
+							int(b[k].kind), int(fromJson[k].kind), b[k].levels, fromJson[k].levels);
+						break;
+					}
 			return ok;
 		};
 		worldUnload();
