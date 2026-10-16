@@ -19,3 +19,6 @@ void terrainShutdown();
 TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::TextureHandle textures[kGroundTextures]);
 // The lakes and rivers (world.h worldWaterQuads): after everything solid, with the sea.
 void terrainDrawWater(const float eye[3]);
+// The reflection probe's face (render.h renderProbeFace) from eye: the nodes already there, a coarser cut than the
+// scene's, no uploads, requests or shadows; no bridges, lakes or the ring past the map's edge.
+void terrainDrawProbe(const float eye[3], const bgfx::TextureHandle textures[kGroundTextures]);

@@ -174,13 +174,15 @@ int main(int argc, char** argv)
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
 	// pitch distance" sets the orbit (radians, m), OFFROAD_AA=0-4 the anti-aliasing, OFFROAD_AO=0/1 the
-	// ambient occlusion and OFFROAD_POST=1,0,1 the motion blur, depth of field and lens flare (with a preset, so unsaved).
+	// ambient occlusion, OFFROAD_REFLECTIONS=0-2 the reflections and OFFROAD_POST=1,0,1 the motion blur, depth of field and lens flare (with a preset, so unsaved).
 	if (const char* preset = std::getenv("OFFROAD_PRESET")) {
 		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
 		if (const char* aa = std::getenv("OFFROAD_AA"))
 			settings().antiAliasing = std::clamp(std::atoi(aa), 0, 4);
 		if (const char* ao = std::getenv("OFFROAD_AO"))
 			settings().ambientOcclusion = std::atoi(ao) != 0;
+		if (const char* reflections = std::getenv("OFFROAD_REFLECTIONS"))
+			settings().reflections = std::clamp(std::atoi(reflections), 0, 2);
 		if (int blur, focus, flare; std::getenv("OFFROAD_POST") && std::sscanf(std::getenv("OFFROAD_POST"), "%d,%d,%d", &blur, &focus, &flare) == 3) {
 			settings().motionBlur = blur != 0;
 			settings().depthOfField = focus != 0;
@@ -217,7 +219,7 @@ int main(int argc, char** argv)
 	// The title's backdrop, set up and begun for one frame: the sky over Sani right now, looking east.
 	auto titleSky = [&] {
 		renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom, settings().clouds,
-			settings().ambientOcclusion);
+			settings().ambientOcclusion, 0);
 		Lighting lighting;
 		skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), 2000.0f,
 			lighting);
@@ -680,7 +682,7 @@ int main(int argc, char** argv)
 			int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
 			if (const char* forced = std::getenv("OFFROAD_CASCADES")) // for measuring
 				cascades = std::clamp(std::atoi(forced), 0, kMaxCascades);
-			renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom, gs.clouds, gs.ambientOcclusion);
+			renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom, gs.clouds, gs.ambientOcclusion, gs.reflections);
 			worldSetRangeFactor(settingsTerrainRange());
 			scenerySetDetail(settingsFoliageScale());
 			float grassRange, grassDensity;
@@ -1190,6 +1192,12 @@ int main(int argc, char** argv)
 			sceneryDraw(eye, pos, now);
 			buildingsSetLoading(loading);
 			buildingsDraw(eye, pos, windowGlow);
+			// The reflection probe round the truck: this frame's face or two of the world it reflects.
+			for (int k = 0; renderProbeFace(k, pos); ++k) {
+				terrainDrawProbe(pos, ground);
+				sceneryDrawProbe(pos);
+				buildingsDrawProbe(pos, windowGlow);
+			}
 			const float sceneryMs = float(1000.0 * (glfwGetTime() - tick));
 			int pending = 0;
 			if (loading) {

@@ -531,6 +531,21 @@ static float boxDistance2d(const float p[3], const float min[3], const float max
 	return std::sqrt(dx * dx + dz * dz);
 }
 
+void buildingsDrawProbe(const float eye[3], float glow)
+{
+	float viewProj[16], planes[6][4];
+	renderViewProj(viewProj);
+	worldFrustumPlanes(viewProj, planes);
+	for (auto& [key, slot] : s_chunks) {
+		const Chunk& c = *slot;
+		if (c.state.load(std::memory_order_acquire) != 3 || !bgfx::isValid(c.mesh[1].vb) || boxDistance2d(eye, c.min, c.max) > std::min(s_range, 1000.0f)
+			|| !worldBoxInFrustum(planes, c.min, c.max))
+			continue;
+		const float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.min[0], 0, c.min[2], 1};
+		meshDraw(c.mesh[1], model, 1.0f, glow, 0, 1, s_range);
+	}
+}
+
 void buildingsDraw(const float eye[3], const float focus[3], float glow)
 {
 	if (s_chunks.empty())

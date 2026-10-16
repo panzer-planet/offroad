@@ -412,6 +412,44 @@ static void impostorInstance(const Inst& inst, const Kind& kind, float fade, Ins
 	out = m;
 }
 
+void sceneryDrawProbe(const float eye[3])
+{
+	constexpr float kReach = 300.0f;
+	float viewProj[16];
+	renderViewProj(viewProj);
+	for (int p = 0; p < 6; ++p) // boxVisible's planes, the face's now (sceneryDraw sets them again each frame)
+		for (int c = 0; c < 4; ++c) {
+			const float r3 = viewProj[4 * c + 3], ri = viewProj[4 * c + (p / 2 == 0 ? 0 : p / 2 == 1 ? 1 : 2)];
+			frustumPlanes[p][c] = p % 2 == 0 ? r3 + ri : r3 - ri;
+		}
+	static std::vector<std::vector<Instance>> lists;
+	lists.resize(s_kinds.size());
+	for (auto& l : lists)
+		l.clear();
+	for (auto& [key, slot] : s_cells) {
+		const Cell& c = *slot;
+		if (c.state.load(std::memory_order_acquire) != 2)
+			continue;
+		float min[3], max[3];
+		worldNodeBox({0, c.cx + (1 << worldLevels()) / 2, c.cz + (1 << worldLevels()) / 2}, min, max);
+		max[1] += 8.0f;
+		if (worldBoxDistance(eye, min, max) > kReach || !boxVisible(min, max))
+			continue;
+		for (const Inst& inst : c.insts) {
+			const Kind& kind = s_kinds[inst.kind];
+			const float dx = inst.x - eye[0], dz = inst.z - eye[2];
+			if (!bgfx::isValid(kind.atlas) || kind.height * inst.scale < 2.0f || dx * dx + dz * dz > kReach * kReach
+				|| lists[inst.kind].size() >= size_t(kMaxInstances))
+				continue;
+			lists[inst.kind].emplace_back();
+			impostorInstance(inst, kind, 1.0f, lists[inst.kind].back());
+		}
+	}
+	for (size_t k = 0; k < s_kinds.size(); ++k)
+		if (!lists[k].empty())
+			meshDrawImpostors(s_kinds[k].atlas, s_kinds[k].tint, lists[k].data(), int(lists[k].size()), eye);
+}
+
 void sceneryDraw(const float eye[3], const float focus[3], double now)
 {
 	s_frame = {};

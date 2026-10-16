@@ -434,6 +434,32 @@ void terrainShutdown()
 	bgfx::destroy(s_ib);
 }
 
+void terrainDrawProbe(const float eye[3], const bgfx::TextureHandle textures[kGroundTextures])
+{
+	float viewProj[16];
+	renderViewProj(viewProj);
+	static std::vector<WorldNode> draw;
+	draw.clear();
+	// A 128 px face needs no finer ground than Low's (1.5): range 1, set for the selection and the morph, then put back.
+	const float range = worldSetRangeFactor(1.0f);
+	worldSelect(eye, viewProj, [](const WorldNode& id, float) {
+		const auto it = s_nodes.find(nodeKey(id));
+		return it != s_nodes.end() && it->second->state.load(std::memory_order_acquire) == 3;
+	}, draw);
+	for (const WorldNode& id : draw) {
+		const auto it = s_nodes.find(nodeKey(id));
+		if (it == s_nodes.end() || it->second->state.load(std::memory_order_relaxed) != 3)
+			continue; // the root only, before it's up
+		float min[3], max[3];
+		worldNodeBox(id, min, max);
+		const float reach = worldNodeRange(id.level), start = worldMorphStart() * reach;
+		const float corner[3] = {min[0], 0.0f, min[2]};
+		const float lod[8] = {eye[0] - corner[0], eye[1], eye[2] - corner[2], 0.0f, start, 1.0f / (reach - start), 0.0f, 0.0f};
+		meshDrawTerrainNode(it->second->vb, s_ib, corner, textures, lod, 0);
+	}
+	worldSetRangeFactor(range);
+}
+
 TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::TextureHandle textures[kGroundTextures])
 {
 	(void)focus;

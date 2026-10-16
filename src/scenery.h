@@ -10,6 +10,9 @@ void sceneryInit(const char* modelDir, const char* biomeFile);
 void sceneryShutdown();
 // Streams cells around focus (the truck) and draws what the camera at eye sees; now is wall time.
 void sceneryDraw(const float eye[3], const float focus[3], double now);
+// The reflection probe's face (render.h renderProbeFace) from eye: the big kinds' impostors (2 m and up: trees, the
+// tall shrubs) within 300 m, in the cells already built; no LOD state touched.
+void sceneryDrawProbe(const float eye[3]);
 // Instances and triangles drawn per kind this frame, for the HUD.
 const char* sceneryStats();
 // Main-thread work this frame, for spike logging: cells added/removed, colliders added/removed.

@@ -18,6 +18,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <unistd.h>
 
@@ -2514,9 +2515,9 @@ void worldNodeBounds(int level, int ix, int iz, float& lo, float& hi)
 
 static float s_rangeFactor = 2.0f;
 
-void worldSetRangeFactor(float factor)
+float worldSetRangeFactor(float factor)
 {
-	s_rangeFactor = factor;
+	return std::exchange(s_rangeFactor, factor);
 }
 
 float worldMorphStart()

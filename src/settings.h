@@ -14,6 +14,7 @@ struct GraphicsSettings
 	bool depthOfField = false; // a little blur beyond the truck (fs_dof); with TAA or no anti-aliasing only
 	bool lensFlare = true;    // the sun's ghosts and star in the glass (fs_tonemap)
 	int clouds = 1;        // 0 off, 1 a flat layer, 2 volumetric (render.cpp, fs_clouds)
+	int reflections = 1;   // 0 the sky only, 1 the world round the truck (a probe, a face a frame), 2 two faces a frame
 	int terrainDetail = 1; // 0 low, 1 medium, 2 high (high is for the 30 fps target)
 	int foliageDetail = 1; // 0 low, 1 medium, 2 high
 	int viewDistance = 1;  // 0 near, 1 normal, 2 far

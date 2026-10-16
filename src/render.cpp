@@ -294,6 +294,22 @@ constexpr int kPostViews = 8;
 // The scene's second half, into the same target after view 0: the water, the sea's and the lakes' (over copies of
 // the scene so far, blitted at its start), then the dust over it.
 constexpr bgfx::ViewId kWaterView = kFlareView + 1;
+// The reflection probe (renderProbeFace): a cube round the truck's centre the glossy draws (shadeGlossy) reflect, one face
+// a frame (two on High) redrawn in turn into views kProbeView + k, before the scene, from a cheap share of the world:
+// the terrain and its roads, the buildings, the big scenery's impostors, no shadows cast. No truck, grass, water, dust,
+// sky dome or post: where nothing was drawn the alpha stays 0 and the sky model shows through (shadeGlossy). The GPU
+// box-filters the mips after each face (bgfx's auto mips), which the roughness picks from.
+constexpr bgfx::ViewId kProbeView = kWaterView + 1;
+constexpr int kProbeViews = 2;
+constexpr uint16_t kProbeSize = 128;
+static int s_probeRate;          // faces a frame, 0 off
+static int s_probeNext, s_probeDrawn; // the next face due; faces drawn since the last reset (all six: valid)
+static float s_probeCentre[3];   // map coordinates
+static float s_probeViewProj[16]; // the face being drawn's, in map coordinates, for culling
+static bgfx::TextureHandle s_probeTex = BGFX_INVALID_HANDLE, s_probeDepth = BGFX_INVALID_HANDLE;
+static bgfx::FrameBufferHandle s_probeFb[6];
+static bgfx::UniformHandle s_probeSampler, s_probeUniform;
+static bgfx::ViewId s_drawView = 0; // where the lit draws go: the scene (0) or a probe face
 constexpr float kBloomShare = 0.05f; // of the scene's light spread into the glow (camera lens and eye scatter)
 constexpr uint16_t kSkyViewW = 192, kSkyViewH = 108, kAerialW = 1024, kAerialH = 32; // atmosphere.sh's sizes
 constexpr uint16_t kShadowSize = 2048;  // texels per cascade
@@ -738,6 +754,22 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::setViewRect(bgfx::ViewId(kShadowView + i), 0, 0, kShadowSize, kShadowSize);
 		bgfx::setViewClear(bgfx::ViewId(kShadowView + i), BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
 	}
+	// The probe's cube (made whether it's used or not, so fs_tex always has one bound), a depth shared by its faces.
+	s_probeTex = bgfx::createTextureCube(kProbeSize, true, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | BGFX_SAMPLER_UVW_CLAMP);
+	s_probeDepth = bgfx::createTexture2D(kProbeSize, kProbeSize, false, 1, bgfx::TextureFormat::D32F, BGFX_TEXTURE_RT_WRITE_ONLY);
+	for (uint16_t face = 0; face < 6; ++face) {
+		bgfx::Attachment at[2];
+		at[0].init(s_probeTex, bgfx::Access::Write, face); // auto mips: the whole chain after each face
+		at[1].init(s_probeDepth, bgfx::Access::Write, 0, 1, 0, BGFX_ATTACHMENT_NONE); // no auto mips on depth
+		s_probeFb[face] = bgfx::createFrameBuffer(2, at, false);
+	}
+	s_probeSampler = bgfx::createUniform("s_probe", bgfx::UniformType::Sampler);
+	s_probeUniform = bgfx::createUniform("u_probe", bgfx::UniformType::Vec4);
+	for (int k = 0; k < kProbeViews; ++k) {
+		bgfx::setViewRect(bgfx::ViewId(kProbeView + k), 0, 0, kProbeSize, kProbeSize);
+		bgfx::setViewClear(bgfx::ViewId(kProbeView + k), BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0, 0.0f, 0); // reversed depth
+		bgfx::setViewMode(bgfx::ViewId(kProbeView + k), bgfx::ViewMode::Sequential);
+	}
 	s_tonemapProgram = bgfx::createProgram(
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_sky"), // passes clip-space positions through
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_tonemap"),
@@ -966,8 +998,9 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 			{0.5f, 1.0f, 0.0f, 0, 1, 0, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f, 0, 1, 0, 0.0f, 0.0f}};
 		s_card = meshCreateTextured(card, {0, 1, 2, 0, 2, 3});
 	}
-	constexpr int kPre = 12 + kPostViews; // the views before the bloom
-	bgfx::ViewId order[kPre + 2 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kCloudView, kShadowView, kShadowView + 1, kShadowView + 2, 0,
+	constexpr int kPre = 12 + kProbeViews + kPostViews; // the views before the bloom
+	bgfx::ViewId order[kPre + 2 + 2 * kMaxBloom] = {kSkyViewView, kAerialView, kCloudView, kShadowView, kShadowView + 1, kShadowView + 2,
+		kProbeView, kProbeView + 1, 0,
 		kWaterView, kAoDepthView, kAoView, kAoFilterView, kTaaView, kVelocityView, kDofDownView, kDofBlurView, kDofView, kTileView, kNeighbourView,
 		kMotionView, kFlareView};
 	for (int i = 0; i < kMaxBloom; ++i) {
@@ -982,6 +1015,12 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 
 void renderShutdown()
 {
+	for (bgfx::FrameBufferHandle fb : s_probeFb)
+		bgfx::destroy(fb);
+	bgfx::destroy(s_probeTex);
+	bgfx::destroy(s_probeDepth);
+	bgfx::destroy(s_probeSampler);
+	bgfx::destroy(s_probeUniform);
 	bgfx::destroy(s_imguiTexture);
 	bgfx::destroy(s_imguiProgram);
 	for (bgfx::UniformHandle u : s_groundSamplers)
@@ -1133,8 +1172,12 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 	std::copy(&spot[0][0], &spot[0][0] + 24, &s_spot[0][0]);
 }
 
-void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds, bool ao)
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds, bool ao, int reflections)
 {
+	reflections = std::clamp(reflections, 0, kProbeViews);
+	if (reflections != s_probeRate)
+		s_probeDrawn = 0;
+	s_probeRate = reflections;
 	s_farPlane = farPlane;
 	s_cloudMode = clouds;
 	s_bloom = bloom ? kMaxBloom : 0;
@@ -1518,6 +1561,42 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 	bgfx::dbgTextClear();
 }
 
+bool renderProbeFace(int k, const float centre[3])
+{
+	s_drawView = 0;
+	if (k >= s_probeRate)
+		return false;
+	if (k == 0) {
+		// A jump (respawn, teleport, a new map): sky only again until all six faces are of the new place.
+		if (std::hypot(centre[0] - s_probeCentre[0], centre[1] - s_probeCentre[1], centre[2] - s_probeCentre[2]) > 20.0f)
+			s_probeDrawn = 0;
+		std::copy(centre, centre + 3, s_probeCentre);
+	}
+	// Faces in the cube's order (+x, -x, +y, -y, +z, -z), looked up z-mirrored (shadeGlossy), so each is seen by a
+	// right-handed camera (Metal's and D3D's top-left origin): +z's face looks down -z, -z's up +z.
+	static constexpr float kForward[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, -1}, {0, 0, 1}};
+	static constexpr float kUp[6][3] = {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -1}, {0, 1, 0}, {0, 1, 0}};
+	const int face = s_probeNext;
+	s_probeNext = (s_probeNext + 1) % 6;
+	s_probeDrawn = std::min(s_probeDrawn + 1, 6);
+	const bgfx::ViewId view = bgfx::ViewId(kProbeView + k);
+	const bx::Vec3 eye = {centre[0] - s_origin[0], centre[1], centre[2] - s_origin[2]};
+	const bx::Vec3 fwd = {kForward[face][0], kForward[face][1], kForward[face][2]}, up = {kUp[face][0], kUp[face][1], kUp[face][2]};
+	const bool ndc = bgfx::getCaps()->homogeneousDepth;
+	float mtxView[16], proj[16], cull[16], mapView[16];
+	bx::mtxLookAt(mtxView, eye, bx::add(eye, fwd), up, bx::Handedness::Right);
+	bx::mtxProj(proj, 90.0f, 1.0f, s_farPlane, 0.1f, ndc, bx::Handedness::Right); // reversed, as the scene's
+	bgfx::setViewFrameBuffer(view, s_probeFb[face]);
+	bgfx::setViewTransform(view, mtxView, proj);
+	bgfx::touch(view);
+	const bx::Vec3 mapEye = {centre[0], centre[1], centre[2]};
+	bx::mtxLookAt(mapView, mapEye, bx::add(mapEye, fwd), up, bx::Handedness::Right);
+	bx::mtxProj(cull, 90.0f, 1.0f, 0.1f, s_farPlane, ndc, bx::Handedness::Right);
+	bx::mtxMul(s_probeViewProj, mapView, cull);
+	s_drawView = view;
+	return true;
+}
+
 void renderEndFrame()
 {
 	// Ambient occlusion from this frame's depth: at half size in metres (fs_aodepth), the AO (fs_ao), filtered into
@@ -1818,7 +1897,7 @@ static void castShadow(const Mesh& mesh, const float mapModel[16], int mask)
 {
 	float model[16];
 	fromOrigin(mapModel, model);
-	for (int i = 0; i < s_cascades; ++i) {
+	for (int i = 0; i < s_cascades && s_drawView == 0; ++i) { // the probe's faces cast none
 		if (!(mask >> i & 1))
 			continue;
 		bgfx::setTransform(model);
@@ -1838,7 +1917,9 @@ static void bindLighting()
 	const Lighting& l = s_light;
 	const float len = std::sqrt(l.sunDir[0] * l.sunDir[0] + l.sunDir[1] * l.sunDir[1] + l.sunDir[2] * l.sunDir[2]);
 	const float light[10][4] = {
-		{l.sunDir[0] / len, l.sunDir[1] / len, l.sunDir[2] / len, s_cascades > 0 ? 1.0f : 0.0f},
+		// No shadow maps in the probe's faces: seen from the truck's middle, the ground below is the truck's own shadow,
+		// and the rims and sills, which see the sunlit road beside it, went black.
+		{l.sunDir[0] / len, l.sunDir[1] / len, l.sunDir[2] / len, s_cascades > 0 && s_drawView == 0 ? 1.0f : 0.0f},
 		{l.sunColor[0], l.sunColor[1], l.sunColor[2], 0.0f},
 		{l.glow[0], l.glow[1], l.glow[2], l.glowPower},
 		{l.ambient[0][0], l.ambient[0][1], l.ambient[0][2], l.ambient[0][3]},
@@ -1860,7 +1941,7 @@ static void bindLighting()
 	bgfx::setUniform(s_spotUniform, spot, 6);
 	bgfx::setUniform(s_originUniform, s_origin);
 	// y: 2 where the water shades what's under it from the scene's copies (fs_terrain leaves the seabed untinted)
-	const float sea[4] = {s_sea[0], s_sea[1] * (bgfx::isValid(s_sceneCopy[0]) ? 2.0f : 1.0f), s_sea[2], s_time};
+	const float sea[4] = {s_sea[0], s_sea[1] * (bgfx::isValid(s_sceneCopy[0]) && s_drawView == 0 ? 2.0f : 1.0f), s_sea[2], s_time};
 	bgfx::setUniform(s_seaUniform, sea);
 	for (int i = 0; i < kMaxCascades; ++i)
 		bgfx::setTexture(uint8_t(7 + i), s_shadowSamplers[i], bgfx::getTexture(s_shadowMaps[i]));
@@ -1868,7 +1949,8 @@ static void bindLighting()
 	bgfx::setTexture(11, s_tableSamplers[3], s_aerial);
 	bgfx::setUniform(s_cloudsUniform, s_clouds, 4);
 	bgfx::setTexture(12, s_cloudSamplers[0], s_weather);
-	const float ao[4] = {s_aoLast < 0 ? 0.0f : 1.0f, bgfx::getCaps()->originBottomLeft ? 1.0f : -1.0f, 0.0f, 0.0f};
+	// The probe's faces take none: the AO is the screen's.
+	const float ao[4] = {s_aoLast < 0 || s_drawView != 0 ? 0.0f : 1.0f, bgfx::getCaps()->originBottomLeft ? 1.0f : -1.0f, 0.0f, 0.0f};
 	bgfx::setUniform(s_aoUniform, ao);
 	bgfx::setUniform(s_aoPrevUniform, s_aoPrev);
 	bgfx::setTexture(13, s_aoSampler, s_aoLast < 0 ? s_skyView : s_aoTex[s_aoLast]); // without AO, any texture: unread
@@ -1886,7 +1968,7 @@ void meshDraw(const Mesh& mesh, const float model[16], float opacity, float glow
 		| BGFX_STATE_MSAA;
 	// Translucent: blend, and don't write depth so what's behind still draws through it.
 	bgfx::setState(opacity < 1.0f ? state | BGFX_STATE_BLEND_ALPHA : state | BGFX_STATE_WRITE_Z);
-	bgfx::submit(0, s_program);
+	bgfx::submit(s_drawView, s_program);
 }
 
 void renderImguiInit()
@@ -2050,10 +2132,13 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	const float pbrFade[4] = {pbr[0], pbr[1], s_msaa > 0 && s_msaa != kTaa ? 0.15f : 0.0f, pbr[3]};
 	bgfx::setUniform(s_pbr, pbrFade);
 	bgfx::setUniform(s_wetUniform, s_wet, 2);
+	bgfx::setTexture(14, s_probeSampler, s_probeTex);
+	const float probe[4] = {s_probeRate > 0 && s_probeDrawn >= 6 ? 1.0f : 0.0f, std::log2(float(kProbeSize)), 0.0f, 0.0f};
+	bgfx::setUniform(s_probeUniform, probe);
 	// No culling: the glTF materials are two-sided.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
-	bgfx::submit(0, s_texProgram);
+	bgfx::submit(s_drawView, s_texProgram);
 }
 
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
@@ -2070,7 +2155,7 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 		out[i].col3[0] -= s_origin[0];
 		out[i].col3[2] -= s_origin[2];
 	}
-	for (int i = 0; i < s_cascades; ++i) {
+	for (int i = 0; i < s_cascades && s_drawView == 0; ++i) {
 		if (!(shadowMask >> i & 1))
 			continue;
 		bgfx::setVertexBuffer(0, mesh.vb);
@@ -2090,7 +2175,7 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 	// No culling: leaf cards are two-sided. Alpha to coverage softens the cut-out edges with MSAA.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
-	bgfx::submit(0, s_foliageProgram);
+	bgfx::submit(s_drawView, s_foliageProgram);
 }
 
 void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Instance* instances, int count, const float eye[3])
@@ -2117,7 +2202,7 @@ void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Ins
 	bgfx::setUniform(s_material, material);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA);
-	bgfx::submit(0, s_impostorProgram);
+	bgfx::submit(s_drawView, s_impostorProgram);
 }
 
 void renderSetWet(const float up[3], const float line[3], float amount)
@@ -2183,7 +2268,8 @@ const bgfx::VertexLayout& terrainVertexLayout()
 
 void renderViewProj(float out[16])
 {
-	std::copy(std::begin(s_viewProj), std::end(s_viewProj), out);
+	const float* viewProj = s_drawView != 0 ? s_probeViewProj : s_viewProj;
+	std::copy(viewProj, viewProj + 16, out);
 }
 
 bgfx::TextureHandle textureLoadFile(const char* path)
@@ -2229,7 +2315,7 @@ void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib
 		bgfx::setTexture(uint8_t(i), s_groundSamplers[i], textures[i]);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_CULL_CW | BGFX_STATE_MSAA);
-	bgfx::submit(0, s_terrainProgram);
+	bgfx::submit(s_drawView, s_terrainProgram);
 }
 
 const bgfx::VertexLayout& grassInstanceLayout()
@@ -2265,7 +2351,7 @@ void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32
 	// Solid blades, no alpha test, so early depth still culls what's behind them; two-sided.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA);
-	bgfx::submit(0, s_grassProgram);
+	bgfx::submit(s_drawView, s_grassProgram);
 }
 
 void renderSetSea(bool sea, float level, float halfSize)

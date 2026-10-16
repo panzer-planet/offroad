@@ -28,6 +28,10 @@ SAMPLER2DSHADOW(s_shadowMap2, 9);
 // (0..1, render.cpp: over 1.5 s when the maps are generated at start).
 uniform vec4 u_clouds[4];
 SAMPLER2D(s_weather, 12);
+// The reflection probe round the truck (render.cpp renderProbeFace), HDR, alpha 0 where it saw only sky; looked up
+// z-mirrored (its faces are drawn by right-handed cameras). u_probe x: 1 when all six faces are there, y: its last mip.
+SAMPLERCUBE(s_probe, 14);
+uniform vec4 u_probe;
 #include "ao.sh"
 
 // Light is linear throughout (the tonemap encodes for the screen); colours picked by eye on sRGB (vertex
@@ -220,9 +224,20 @@ vec3 aerialPerspective(vec3 color, vec3 worldPos)
 	return color;
 }
 
+// What a glossy surface at roughness reflects along dir: the probe's world (blurrier mips the rougher, sqrt so a
+// box-filtered mip's width tracks the lobe's) over the sky model where the probe saw only sky, or isn't there.
+vec3 reflection(vec3 dir, float roughness)
+{
+	vec3 sky = skyColor(dir);
+	if (u_probe.x < 0.5)
+		return sky;
+	vec4 world = textureCubeLod(s_probe, vec3(dir.x, dir.y, -dir.z), sqrt(roughness) * u_probe.y);
+	return world.rgb + sky * (1.0 - world.a);
+}
+
 // Glossy version for the truck: roughness and metalness from its textures. Blinn-Phong sun
-// highlight plus a blurred sky reflection, both fading with roughness; metals tint their
-// reflections and lose their diffuse.
+// highlight plus a blurred reflection of the world round it (the probe) and the sky, both fading with roughness;
+// metals tint their reflections and lose their diffuse.
 vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float metallic)
 {
 	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -241,7 +256,11 @@ vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float meta
 	float highlight = pow(max(dot(n, h), 0.0), shininess) * (shininess + 8.0) / 25.0;
 	vec3 sunLight = u_sunColor * ndotl * visible;
 	float ao = ambientOcclusion(worldPos); // the sky's light only, in the sky's reflection too
-	vec3 specular = reflectance * (highlight * sunLight + skyColor(reflect(-v, n)) * (1.0 - roughness) * 0.6 * ao);
+	// The sky alone was dimmed with roughness (it's bright and unblurred); the probe's mips are blurred to the lobe already,
+	// so with it only a rough lobe's lost share (half at roughness 1): the metals' darker world (the road under silver rims)
+	// would otherwise go near-black.
+	float gain = u_probe.x > 0.5 ? 1.0 - 0.5 * roughness : (1.0 - roughness) * 0.6;
+	vec3 specular = reflectance * (highlight * sunLight + reflection(reflect(-v, n), roughness) * gain * ao);
 	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambientLight(n) * ao + headlights(n, worldPos, 0.0)) + specular;
 	return aerialPerspective(color, worldPos);
 }

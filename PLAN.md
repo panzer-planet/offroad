@@ -1549,6 +1549,24 @@ constant, uniform exponential fog. In order of payoff:
    visible at 36 km/h) and disocclusions go without AO for a frame or so; silhouettes get none in a 1-2 px
    rim (the depth check); the normal is the 2x2 quad's (cheaper, a touch blotchy at edges, the blur hides
    it); no AO on water or dust; a cut (teleport, title shots) shows a frame without it.
+   **Reflection probe** done 2026-10-16 (render.cpp renderProbeFace, lighting.sh reflection): an RGBA16F cube, 128^2 a face
+   with mips, round the truck's centre (the floating origin's frame like the scene), one face a frame in turn (two on High;
+   "Reflections" setting Sky / World / World, faster; presets Low / Medium / High, OFFROAD_REFLECTIONS for measuring runs),
+   views kProbeView + k before the scene. Drawn into it: the terrain and its roads from the nodes already resident at Low's
+   LOD (terrainDrawProbe, no requests), the built building chunks within 1 km (plain mesh), the impostors of the 2 m and
+   taller scenery within 300 m; no truck, grass, small fynbos, water, dust, clouds or post, no shadow maps (from the truck's
+   middle the ground below is its own shadow: the rims went black) and no AO. Cleared to alpha 0, so shadeGlossy shows the
+   sky model where the probe saw only sky (and until all six faces of a new place are in, after a jump of 20 m); bgfx's
+   auto mips box-filter after each face, the lookup at mip sqrt(roughness) x 7, z-mirrored (faces drawn by right-handed
+   cameras, Metal/D3D top-left origin: GL would need the faces flipped). With the probe the reflection is dimmed by
+   1 - roughness / 2 (the sky-only path keeps its (1 - roughness) x 0.6, Low unchanged). Water keeps its own sky path (SSR
+   is a separate task). Look: paint, chrome, rims and glass reflect the road, scrub and buildings; the Puma's sides at
+   golden hour go from sunset-orange (the sky, wrongly, below the horizon) to the dark road, silver rims read darker grey.
+   Cost (cape N2 drive, 1080p, spike_bench n2): GPU Medium 18.8 -> 20.1 ms, High 29.7 -> 32.2; CPU ~0.3 ms a frame (worst
+   2 ms); no new hitch source (Medium's extra spikes are 25-34 ms GPU-bound frames, one 106 ms bgfx stall in one run, not
+   repeated). Gaps: no parallax (it's the truck's middle, so a bumper sees the road a metre off), up to 6 frames stale
+   (~2.8 m at 100 km/h), box-filtered mips not GGX-prefiltered, no clouds in it (the sky fallback has none either), lakes
+   and sea show their beds in it, the truck never reflects itself.
 Not planned: ray tracing / full GI (bgfx has no RT; cheap tricks get ~90 %).
 
 **Windows port** (for the reference GPU): bgfx/GLFW/Jolt/miniaudio/ImGui are portable and shaders
