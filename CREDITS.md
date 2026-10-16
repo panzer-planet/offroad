@@ -2,10 +2,10 @@
 
 ## 3D models
 
-- **1996 Land Rover Defender 110** by [jaygodfrey06](https://sketchfab.com/jaygodfrey06), from
-  [Sketchfab](https://sketchfab.com/3d-models/1996-land-rover-defender-110-c763c9117e344e709f6c0352113ffd5e),
-  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-  File: `assets/models/1996_land_rover_defender_110.glb` (Sketchfab's GLB conversion, 1k textures).
+- **Land-Rover Defender 110 Station Wagon 2011** by [niev](https://sketchfab.com/niev), from
+  [Sketchfab](https://sketchfab.com/3d-models/33405304ad6848259f18dd2a9b504cad),
+  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The 2.4 TDCi Puma; decimated,
+  recoloured and refitted by `tools/prepare_defender_model.py` into `assets/models/defender110.glb`.
 - **Toyota Land Cruiser 2016 (76)** by [DR1KING100K](https://sketchfab.com/DR1KING100K), from
   [Sketchfab](https://sketchfab.com/3d-models/194b33a136f947b8aec574936aa8681e), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). A single-cab 79 series; rescaled, merged and

@@ -2,8 +2,10 @@ build/
 .DS_Store
 .cache/
 recordings/
-# Original Sketchfab download (see CREDITS.md); tools/prepare_defender_model.py turns it into defender110.glb
+# Original Sketchfab downloads (see CREDITS.md): the 1996 Defender (no longer used) and the Puma
+# that tools/prepare_defender_model.py turns into defender110.glb
 assets/models/1996_land_rover_defender_110.glb
+assets/models/defender110_puma_source.glb
 tools/.venv/
 # Graphics settings from the pause menu: per machine
 params/settings.json
