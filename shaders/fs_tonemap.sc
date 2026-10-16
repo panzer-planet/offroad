@@ -75,9 +75,9 @@ void main()
 		c += lensFlare(uv);
 	c *= u_tonemap.x;
 	float peak = max(max(c.r, c.g), c.b);
-	float shown = pow(agxCurve(peak), 2.2);
+	float shown = pow(abs(agxCurve(peak)), 2.2);
 	c *= shown / max(peak, 1e-10);
 	c = mix(c, vec3_splat(shown), 1.0 - 1.0 / (0.15 * max(peak - shown, 0.0) + 1.0));
 	float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-	gl_FragColor = vec4(pow(c, vec3_splat(1.0 / 2.2)) + dither / 255.0, 1.0);
+	gl_FragColor = vec4(pow(abs(c), vec3_splat(1.0 / 2.2)) + dither / 255.0, 1.0);
 }

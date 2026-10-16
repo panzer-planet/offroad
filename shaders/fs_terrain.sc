@@ -157,7 +157,7 @@ void main()
 		// only where the weights fade out (a narrow road on a coarse level).
 		float unpavedShare = v_texcoord0.y / max(roadW, 1e-3);
 		unpavedShare = valid ? mix(unpaved, unpavedShare, smoothstep(0.0, 0.1, roadW)) : unpavedShare;
-		float lum1 = pow(dot(gravel, vec3(0.3, 0.59, 0.11)), 1.0 / 2.2); // as picked, on sRGB
+		float lum1 = pow(abs(dot(gravel, vec3(0.3, 0.59, 0.11))), 1.0 / 2.2); // as picked, on sRGB
 		// Asphalt (SA's are mostly chip seal): the gravel's stone grain, grey, in blotches of wear; in the lanes,
 		// patches and the wheel paths (below).
 		float blotch = valueNoise(xz * 0.45) * 0.6 + valueNoise(xz * 1.7) * 0.4;
@@ -266,7 +266,7 @@ void main()
 	if (sheet > 0.0) {
 		// The swash's sheet mirrors the sky. ponytail: no air in front of it (it's only seen near).
 		vec3 v = normalize(mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz - v_worldPos);
-		color += sheet * (0.02 + 0.98 * pow(1.0 - max(v.y, 0.0), 5.0)) * skyColor(reflect(-v, vec3(0.0, 1.0, 0.0)));
+		color += sheet * (0.02 + 0.98 * pow(abs(1.0 - max(v.y, 0.0)), 5.0)) * skyColor(reflect(-v, vec3(0.0, 1.0, 0.0)));
 	}
 	if (marks.x + marks.y > 0.0)
 		color += (kWhitePaint * marks.x + kYellowPaint * marks.y) * headlights(vec3(0.0, 1.0, 0.0), v_worldPos, kGroundRetro) * 2.0;

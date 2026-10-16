@@ -53,7 +53,7 @@ vec4 integrate(vec3 dir, float t, float steps)
 	float c = dot(dir, sun);
 	float phaseR = 3.0 / (16.0 * kPi) * (1.0 + c * c);
 	float g = 0.8;
-	float phaseM = 3.0 / (8.0 * kPi) * (1.0 - g * g) * (1.0 + c * c) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * c, 1.5));
+	float phaseM = 3.0 / (8.0 * kPi) * (1.0 - g * g) * (1.0 + c * c) / ((2.0 + g * g) * pow(abs(1.0 + g * g - 2.0 * g * c), 1.5));
 	vec3 light = vec3_splat(0.0), transmittance = vec3_splat(1.0);
 	float prev = 0.0;
 	for (int i = 0; i < 32; ++i) {

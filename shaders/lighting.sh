@@ -38,7 +38,7 @@ uniform vec4 u_probe;
 // colours, the paint, foam) go through this. ponytail: the 2.2 power, not sRGB's exact curve.
 vec3 toLinear(vec3 c)
 {
-	return pow(c, vec3_splat(2.2));
+	return pow(abs(c), vec3_splat(2.2)); // abs: fxc refuses a pow() of a base it can't prove >= 0 (and so below)
 }
 
 // Four hardware-filtered taps, half a texel apart, in one cascade's map.
@@ -155,7 +155,7 @@ vec3 skyColor(vec3 dir)
 // ponytail: no shadow map for them; whatever is in the beam is lit, even behind a rock.
 float beamCone(vec3 l, float above, vec4 aim, float cosOuter, float focus)
 {
-	return smoothstep(cosOuter, aim.w, dot(-l, aim.xyz)) * min(pow(focus / max(abs(above), 0.001), 2.5), 1.0);
+	return smoothstep(cosOuter, aim.w, dot(-l, aim.xyz)) * min(pow(abs(focus) / max(abs(above), 0.001), 2.5), 1.0);
 }
 vec3 headlightAt(vec3 worldPos, vec3 lamp, out vec3 l)
 {
@@ -247,7 +247,7 @@ vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float meta
 	float ndotl = max(dot(n, u_sun.xyz), 0.0);
 	float visible = ndotl > 0.0 ? sunVisibility(worldPos, n) : 1.0;
 	vec3 f0 = mix(vec3_splat(0.04), albedo, metallic);
-	float fresnel = pow(1.0 - max(dot(n, v), 0.0), 5.0);
+	float fresnel = pow(abs(1.0 - max(dot(n, v), 0.0)), 5.0);
 	vec3 reflectance = f0 + (vec3_splat(1.0) - f0) * fresnel * (1.0 - roughness);
 
 	float r2 = max(roughness * roughness, 0.002);

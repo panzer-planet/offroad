@@ -74,7 +74,7 @@ void main()
 	vec3 wave = waves(mapPos.xz, u_sea.w, dist, u_water.w); // lakes: no swell, a short chop
 	vec3 n = normalize(vec3(-wave.x, 1.0, -wave.y));
 	// Fresnel (water's f0 ~0.02): the sky in the glancing distance, into the water close below.
-	float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+	float fresnel = 0.02 + 0.98 * pow(abs(1.0 - max(dot(n, v), 0.0)), 5.0);
 	vec3 r = reflect(-v, n);
 	r.y = abs(r.y); // a wave can't reflect the ground under the horizon; mirror it up
 	vec3 sky = skyColor(r);

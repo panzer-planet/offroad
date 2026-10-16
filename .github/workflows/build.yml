@@ -13,33 +13,37 @@ jobs:
       matrix:
         os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: ilammy/msvc-dev-cmd@v1 # cl.exe on the PATH for Ninja
         if: runner.os == 'Windows'
 
-      # The whole build dir: bgfx's shaderc, Jolt and the rest are most of the build. Only our own sources rebuild
-      # on a hit (the checkout makes them newer than the cached objects).
-      # Saved even when the build fails, so a fix-and-push doesn't rebuild the deps.
-      - uses: actions/cache/restore@v4
-        id: cache
+      # Compiler cache (sccache for MSVC; Release has no /Zi, which would defeat it), saved at the end even when
+      # the build fails, so a fix-and-push doesn't rebuild bgfx's shaderc, Jolt and the rest.
+      - uses: hendrikmuhs/ccache-action@v1.2
         with:
-          path: build
-          key: build-${{ matrix.os }}-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: build-${{ matrix.os }}-
+          key: ${{ matrix.os }}-${{ hashFiles('CMakeLists.txt') }}
+          variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          max-size: 1G
+
+      # The FetchContent clones (bgfx's is big), with their sub-builds' stamps so configure doesn't clone again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/_deps/*-src
+            build/_deps/*-subbuild
+          key: deps-${{ matrix.os }}-${{ hashFiles('CMakeLists.txt') }}
 
       - name: Configure
-        run: cmake -S . -B build ${{ runner.os == 'Windows' && '-G Ninja' || '' }} -DCMAKE_BUILD_TYPE=Release
+        run: >-
+          cmake -S . -B build ${{ runner.os == 'Windows' && '-G Ninja' || '' }} -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          -DCMAKE_CXX_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
 
       - name: Build
-        run: cmake --build build --parallel 4
-
-      - uses: actions/cache/save@v4
-        if: always() && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: build
-          key: ${{ steps.cache.outputs.cache-primary-key }}
+        run: cmake --build build ${{ runner.os == 'Windows' && '-- -k 0' || '--parallel 4' }} # Ninja: every core, and every error at once
 
       # No GPU here, and the Cape's buildings.json and .cache aren't in git; the tests need neither.
       - name: Test

@@ -1534,8 +1534,12 @@ int main()
 			worldRoad(5378.0f, 9077.0f, 1.0f, nullptr, &stem);
 			worldRoad(5402.0f, 9095.0f, 1.0f, nullptr, &through);
 			const bool klip = stem.edge >= 0 && r.ways[size_t(r.edges[size_t(stem.edge)].way)].name == "Klipfontein Road Ext";
-			check(klip && std::abs(stem.stop) == 1 && stem.mouth > 0.0f && stem.mouth < 30.0f && stem.urban && through.mouth > 0.0f && through.stop == 0,
-				"roads: a stop line on a T's stem, its lines from the mouth (m)", stem.mouth);
+			// Built up comes from the buildings, and the Cape's buildings.json is gitignored (CI hasn't got it).
+			const bool buildings = !worldBuildings().empty();
+			if (!buildings)
+				std::printf("SKIP roads: the T's stem built up (skipped: no cape/buildings.json)\n");
+			check(klip && std::abs(stem.stop) == 1 && stem.mouth > 0.0f && stem.mouth < 30.0f && (stem.urban || !buildings) && through.mouth > 0.0f
+				&& through.stop == 0, "roads: a stop line on a T's stem, its lines from the mouth (m)", stem.mouth);
 			// Continuity round every junction node (3+ edges) and attribute-change node (2 edges) of the first 400
 			// on land: along lines 2 m apart through each, every 4 cm step steeper than 1:2 is bisected twice; a
 			// slope's quarters to ~1 cm, a step stays (floats hold ~2 mm 20 km out, so no finer).
