@@ -6,8 +6,11 @@
 #include <bimg/decode.h>
 #include <bx/allocator.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -43,6 +46,87 @@ static bgfx::TextureHandle loadTexture(const cgltf_image* image, bool srgb)
 	const bgfx::TextureHandle texture = textureCreateRgba8(int(decoded->m_width), int(decoded->m_height), decoded->m_data, srgb);
 	bimg::imageFree(decoded);
 	return texture;
+}
+
+// The game spins a wheel about its node's X through the node's origin, but a modelled wheel can sit a little off
+// that: the LC79's rears are cambered 1.3 deg in the source, so they wobbled as they turned. This turns the mesh
+// so its axis of symmetry is X and centres it on that axis (the centre across the tread's bounds, which lettering
+// doesn't move). The axis is the surface's least second moment of area: a wheel is a disc, flatter along its
+// axle than across it, and its tread blocks and spokes come round evenly enough not to tip it.
+static void straightenWheel(std::vector<std::vector<TexturedVertex>>& prims, const std::vector<std::vector<uint32_t>>& indices,
+	const char* name)
+{
+	double area = 0.0, mean[3] = {}, moment[3][3] = {};
+	for (size_t p = 0; p < prims.size(); ++p)
+		for (size_t i = 0; i + 2 < indices[p].size(); i += 3) {
+			const TexturedVertex &a = prims[p][indices[p][i]], &b = prims[p][indices[p][i + 1]], &c = prims[p][indices[p][i + 2]];
+			const double u[3] = {b.x - a.x, b.y - a.y, b.z - a.z}, v[3] = {c.x - a.x, c.y - a.y, c.z - a.z};
+			const double cross[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+			const double w = 0.5 * std::sqrt(cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]);
+			const double centroid[3] = {(a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0, (a.z + b.z + c.z) / 3.0};
+			area += w;
+			for (int r = 0; r < 3; ++r) {
+				mean[r] += w * centroid[r];
+				for (int k = 0; k < 3; ++k)
+					moment[r][k] += w * centroid[r] * centroid[k];
+			}
+		}
+	if (area <= 0.0)
+		return;
+	double trace = 0.0;
+	for (int r = 0; r < 3; ++r)
+		mean[r] /= area;
+	for (int r = 0; r < 3; ++r) {
+		for (int k = 0; k < 3; ++k)
+			moment[r][k] = moment[r][k] / area - mean[r] * mean[k];
+		trace += moment[r][r];
+	}
+	// The least eigenvector, by power iteration on trace - moment (whose greatest it is), from X.
+	double axis[3] = {1.0, 0.0, 0.0};
+	for (int it = 0; it < 100; ++it) {
+		double next[3], length = 0.0;
+		for (int r = 0; r < 3; ++r) {
+			next[r] = trace * axis[r];
+			for (int k = 0; k < 3; ++k)
+				next[r] -= moment[r][k] * axis[k];
+			length += next[r] * next[r];
+		}
+		for (int r = 0; r < 3; ++r)
+			axis[r] = next[r] / std::sqrt(length);
+	}
+	if (axis[0] < 0.0)
+		for (double& a : axis)
+			a = -a;
+	const double tilt = std::acos(std::min(axis[0], 1.0));
+	if (tilt > 10.0 * 3.14159265 / 180.0) {
+		std::fprintf(stderr, "model: %s's axis is %.1f deg off X, not a wheel's; left as it is\n", name, tilt * 180.0 / 3.14159265);
+		return;
+	}
+	// Rodrigues: the rotation about axis x X taking the axis onto X.
+	const double s = std::hypot(axis[1], axis[2]), c = axis[0];
+	const double k[3] = {0.0, s > 0.0 ? axis[2] / s : 0.0, s > 0.0 ? -axis[1] / s : 0.0};
+	auto turn = [&](float& x, float& y, float& z) {
+		const double p[3] = {x, y, z}, dot = k[1] * p[1] + k[2] * p[2];
+		const double kp[3] = {k[1] * p[2] - k[2] * p[1], k[2] * p[0], -k[1] * p[0]};
+		x = float(p[0] * c + kp[0] * s + k[0] * dot * (1.0 - c));
+		y = float(p[1] * c + kp[1] * s + k[1] * dot * (1.0 - c));
+		z = float(p[2] * c + kp[2] * s + k[2] * dot * (1.0 - c));
+	};
+	float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+	for (std::vector<TexturedVertex>& verts : prims)
+		for (TexturedVertex& v : verts) {
+			turn(v.x, v.y, v.z);
+			turn(v.nx, v.ny, v.nz);
+			lo[0] = std::min(lo[0], v.y), hi[0] = std::max(hi[0], v.y);
+			lo[1] = std::min(lo[1], v.z), hi[1] = std::max(hi[1], v.z);
+		}
+	const float dy = (lo[0] + hi[0]) / 2.0f, dz = (lo[1] + hi[1]) / 2.0f;
+	for (std::vector<TexturedVertex>& verts : prims)
+		for (TexturedVertex& v : verts)
+			v.y -= dy, v.z -= dz;
+	if (tilt > 0.1 * 3.14159265 / 180.0 || std::hypot(dy, dz) > 0.001f)
+		std::fprintf(stderr, "model: %s straightened (axis %.2f deg off X, centre %.1f mm off)\n", name, tilt * 180.0 / 3.14159265,
+			1000.0 * std::hypot(dy, dz));
 }
 
 bool modelLoad(const char* path, Model& model)
@@ -99,6 +183,8 @@ bool modelLoad(const char* path, Model& model)
 		if (!node.mesh)
 			continue;
 		std::vector<ModelPart> parts;
+		std::vector<std::vector<TexturedVertex>> partVerts; // per part, made into meshes once the node's all read
+		std::vector<std::vector<uint32_t>> partIndices;
 		std::vector<float> positions;
 		int triangles = 0;
 		for (size_t p = 0; p < node.mesh->primitives_count; ++p) {
@@ -132,14 +218,12 @@ bool modelLoad(const char* path, Model& model)
 				if (uv)
 					cgltf_accessor_read_float(uv, v, &out.u, 2);
 			}
-			for (const TexturedVertex& v : verts)
-				positions.insert(positions.end(), {v.x, v.y, v.z});
 			std::vector<uint32_t> indices(prim.indices->count);
 			for (size_t i = 0; i < indices.size(); ++i)
 				indices[i] = uint32_t(cgltf_accessor_read_index(prim.indices, i));
 			triangles += int(indices.size() / 3);
 
-			ModelPart part{meshCreateTextured(verts, indices), model.textures[0], model.textures[1],
+			ModelPart part{Mesh{}, model.textures[0], model.textures[1],
 				{1.0f, 1.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}};
 			if (mat) {
 				const float* factor = mat->pbr_metallic_roughness.base_color_factor;
@@ -160,11 +244,23 @@ bool modelLoad(const char* path, Model& model)
 			}
 			if (mat && mat->name)
 				part.materialName = mat->name;
-			for (int k = 0; k < 3; ++k) {
-				part.min[k] = position->has_min ? position->min[k] : 0.0f;
-				part.max[k] = position->has_max ? position->max[k] : 0.0f;
-			}
 			parts.push_back(part);
+			partVerts.push_back(std::move(verts));
+			partIndices.push_back(std::move(indices));
+		}
+		if (node.name && std::strncmp(node.name, "Wheel", 5) == 0)
+			straightenWheel(partVerts, partIndices, node.name);
+		for (size_t p = 0; p < parts.size(); ++p) {
+			ModelPart& part = parts[p];
+			part.mesh = meshCreateTextured(partVerts[p], partIndices[p]);
+			std::fill(part.min, part.min + 3, partVerts[p].empty() ? 0.0f : 1e9f);
+			std::fill(part.max, part.max + 3, partVerts[p].empty() ? 0.0f : -1e9f);
+			for (const TexturedVertex& v : partVerts[p]) {
+				positions.insert(positions.end(), {v.x, v.y, v.z});
+				const float xyz[3] = {v.x, v.y, v.z};
+				for (int k = 0; k < 3; ++k)
+					part.min[k] = std::min(part.min[k], xyz[k]), part.max[k] = std::max(part.max[k], xyz[k]);
+			}
 		}
 		model.names.push_back(node.name ? node.name : "");
 		model.nodes.push_back(std::move(parts));
