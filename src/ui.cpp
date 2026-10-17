@@ -1645,6 +1645,62 @@ static void message()
 
 static bool s_hidden; // uiSetHidden
 static bool s_onFoot; // uiSetOnFoot: no dashboard, a dot in the middle
+static void (*s_overlay)(); // uiSetOverlay
+static bool s_cutscene; // uiSetCutscene
+
+void uiSetCutscene(bool cutscene)
+{
+	s_cutscene = cutscene;
+}
+
+bool uiCutscene()
+{
+	return s_cutscene;
+}
+static float s_viewfinder, s_zoom, s_flash; // uiSetViewfinder, uiFlash (s)
+
+void uiSetOverlay(void (*draw)())
+{
+	s_overlay = draw;
+}
+
+void uiSetViewfinder(float raised, float zoom)
+{
+	s_viewfinder = raised;
+	s_zoom = zoom;
+}
+
+void uiFlash()
+{
+	s_flash = 0.12f;
+}
+
+// The photo camera's frame: corner marks, the zoom, and the flash as it fires.
+static void viewfinder()
+{
+	const ImGuiIO& io = ImGui::GetIO();
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	if (s_viewfinder > 0.01f) {
+		const ImU32 c = IM_COL32(255, 255, 255, int(200.0f * s_viewfinder));
+		const float w = io.DisplaySize.x, h = io.DisplaySize.y, m = 0.08f * h, l = 0.06f * h;
+		const ImVec2 corners[4] = {{m, m}, {w - m, m}, {w - m, h - m}, {m, h - m}};
+		for (int i = 0; i < 4; ++i) {
+			const float sx = i == 0 || i == 3 ? 1.0f : -1.0f, sy = i < 2 ? 1.0f : -1.0f;
+			dl->AddLine(corners[i], ImVec2(corners[i].x + sx * l, corners[i].y), c, 2.0f);
+			dl->AddLine(corners[i], ImVec2(corners[i].x, corners[i].y + sy * l), c, 2.0f);
+		}
+		const ImVec2 mid(0.5f * w, 0.5f * h);
+		dl->AddLine(ImVec2(mid.x - 12.0f, mid.y), ImVec2(mid.x + 12.0f, mid.y), c, 1.0f);
+		dl->AddLine(ImVec2(mid.x, mid.y - 12.0f), ImVec2(mid.x, mid.y + 12.0f), c, 1.0f);
+		char text[32];
+		std::snprintf(text, sizeof text, "%.1fx", s_zoom);
+		dl->AddText(ImVec2(w - m - 60.0f, h - m - 24.0f), c, text);
+	}
+	if (s_flash > 0.0f) {
+		dl->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(255, 255, 255, int(255.0f * std::min(1.0f, s_flash / 0.12f))));
+		s_flash -= io.DeltaTime;
+	}
+}
 
 void uiHidePanels()
 {
@@ -1698,8 +1754,10 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 	if (!paused && !s_hidden)
 		provingOverlay(); // first, so the dashboard covers labels behind it
 	s_labels.clear();
-	if (!s_hidden) {
-		if (s_onFoot) {
+	if (!s_hidden && !s_cutscene) {
+		if (s_onFoot && s_viewfinder > 0.5f) {
+			// the viewfinder's own marks instead
+		} else if (s_onFoot) {
 			// Where the eyes point: a small dot, dark-edged so it shows on sky and sand alike.
 			const ImVec2 c(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
 			ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -1710,10 +1768,15 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 		}
 		if (!paused)
 			edgeMessage();
-		mapOverlay(paused);
+		if (!s_overlay)
+			mapOverlay(paused);
 		if (!paused)
 			message();
+		if (!paused)
+			viewfinder();
 	}
+	if (!s_hidden && s_overlay)
+		s_overlay();
 	if (paused) {
 		const UiAction chosen = pauseMenu();
 		if (chosen != UiAction::None)
@@ -1767,7 +1830,9 @@ UiAction uiTitle(std::string& map, std::string& vehicle, float black)
 	ImGui::Separator();
 	UiAction action = UiAction::None;
 	if (!s_choosing) {
-		if (menuButton("Play") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+		if (menuButton("Story") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+			action = UiAction::Story;
+		if (menuButton("Free roam"))
 			s_choosing = true;
 		if (menuButton("Graphics"))
 			s_page = 1;

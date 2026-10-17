@@ -99,7 +99,8 @@ is slower than D3D11 here.
 
 **Animals** (NOTES: Animals). Skinned, animated models; scrub hares and springbok on the Swartberg map that graze,
 look up at the truck and run from it. The direction is now a Snowrunner / Pokemon Snap hybrid: animals to find and
-photograph on the journeys. On foot (F): first-person walking, running, crouching and jumping round the truck
+photograph on the journeys. Story mode's first slice: the opening placeholder, the camera store tutorial (R4,000, a
+first camera, a first photo), leaving Cape Town on the N1 (placeholder), to be continued (NOTES: Story mode). On foot (F): first-person walking, running, crouching and jumping round the truck
 (NOTES: On foot).
 
 **Game** (NOTES: Overlanding, M7 stage 6). Title screen with a cinematic on Chapman's Peak, map and vehicle select;

@@ -2290,7 +2290,7 @@ static void walkerTiles(float x, float z)
 		}
 }
 
-void simWalkerStart(float x, float z)
+void simWalkerStart(float x, float z, float feet)
 {
 	simWalkerStop();
 	walkerTiles(x, z);
@@ -2301,7 +2301,7 @@ void simWalkerStart(float x, float z)
 	settings.mMaxSlopeAngle = DegreesToRadians(40.0f);
 	settings.mSupportingVolume = Plane(Vec3::sAxisY(), -kWalkerRadius); // the lower sphere stands
 	settings.mMass = 80.0f;
-	const float y = worldTopHeight(x, z) + 0.05f;
+	const float y = std::max(feet, worldTopHeight(x, z)) + 0.05f;
 	s_walker = new CharacterVirtual(&settings, RVec3(x, y, z), Quat::sIdentity(), 0, s_physics.get());
 	s_walkerEye = kEyeStanding;
 	s_walkerJumpHeld = false;

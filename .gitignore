@@ -19,5 +19,7 @@ assets/maps/cape/buildings.json
 assets/maps/*/buildings.bin
 # Python bytecode from running the tools
 __pycache__/
+# Photos taken in the game (story.h, main.cpp)
+photos/
 build-package/
 dist/

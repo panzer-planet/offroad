@@ -25,6 +25,9 @@ The game's commands:
     animals at X Z | animals tame 0|1      a group of each species there; nothing scares them
     set NAME VALUE                         a graphics setting by its settings.json name for this run, not saved (also
                                            preset 0-2, cascades N)
+    story                                  start Story mode (as the main menu's), reloading into its first stage
+    use | skip                             Story's E (look and buy) and Space (past a card)
+    raise [0|1] | shoot | zoom Z           the photo camera on foot: up or down, take a picture, zoom 0..1
     hud 0|1                                hide or show the dashboard, map, panels and stats (clean shots)
     pause [0|1]                            toggle or set the pause
     quit

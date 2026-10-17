@@ -16,6 +16,7 @@
 #include "settings.h"
 #include "sim.h"
 #include "sky.h"
+#include "story.h"
 #include "terrain.h"
 #include "title.h"
 #include "ui.h"
@@ -37,6 +38,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -451,6 +453,12 @@ int main(int argc, char** argv)
 				while (glfwGetTime() < nextTitleFrame)
 					std::this_thread::sleep_for(std::chrono::microseconds(500));
 			}
+			if (chosen == UiAction::Story) {
+				storyStart();
+				mapName = storyMap();
+				vehicle = storyVehicle();
+				chosen = UiAction::Drive;
+			}
 			if (chosen != UiAction::Drive)
 				break;
 			if (vehicle != startVehicle || !first) // after a round trip the physics is fresh, with no vehicle in it
@@ -521,6 +529,10 @@ int main(int argc, char** argv)
 			map.spawnZ = spawnZ;
 			course = false; // no course here either way
 		}
+		if (float x, z, heading; storyStage() != StoryStage::None && storySpawn(x, z, heading)) {
+			map.spawnX = x, map.spawnZ = z, map.spawnHeading = heading;
+			course = false;
+		}
 
 		// Poly Haven ground textures, in TerrainVertex weight order; flat grey if a file is missing.
 		bgfx::TextureHandle ground[kGroundTextures];
@@ -542,6 +554,11 @@ int main(int argc, char** argv)
 		bool onFoot = false, prevExitKey = false, cursorCaptured = false;
 		float lookYaw = 0.0f, lookPitch = 0.0f;
 		int remoteStance = 0; // tools/ctl.py's "stance": 0 walk, 1 run, 2 crouch
+		StoryOutput storyOut;  // last frame's (story.h): what the stage wants of the truck, the keys and the camera
+		bool prevUse = false, prevSkip = false, prevShutter = false, photoTaken = false;
+		float photoRaise = 0.0f, photoZoom = 0.0f; // the camera up (0..1), and how far zoomed (0 wide .. 1 tele)
+		bool remoteRaise = false, remoteShoot = false; // tools/ctl.py's "raise", "shoot"
+		uiSetOverlay(storyStage() != StoryStage::None ? storyOverlay : nullptr);
 		auto respawn = [&] { // a restart, so with a full tank (shift-R recovers as it is)
 			if (onFoot) {
 				simWalkerStop();
@@ -770,7 +787,8 @@ int main(int argc, char** argv)
 		float lookFrom[3] = {}, lookTo[3] = {}, lookFov = 60.0f;
 		float lookAnimal[3] = {}, lookDistance = 6.0f, lookSide = 90.0f, lookHeight = 1.0f;
 		std::string tapKeys; // tools/ctl.py's "key": names pressed for one frame
-		bool tapExit = false;
+		bool tapExit = false, tapUse = false, tapSkip = false, prevStoryExit = false;
+		bool hudOff = false; // tools/ctl.py's "hud 0", which a photo's hidden frame mustn't undo
 		float lastAt[3] = {};
 		double prevCursorX = 0.0, prevCursorY = 0.0;
 		bool prevView = false;
@@ -893,6 +911,13 @@ int main(int argc, char** argv)
 				handBrakeKey = engineKey = false;
 				lowKey = lockKey = rearLockerKey = frontLockerKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = muteKey = false;
 				lightsKey = mapKey = false;
+			}
+			if (storyStage() != StoryStage::None) {
+				recoverKey = false; // a restart would put the player in the hidden truck
+				if (storyOut.letterbox) {
+					throttle = steer = 0.0f;
+					handBrakeKey = engineKey = lowKey = lockKey = manualKey = upKey = downKey = autoKey = false;
+				}
 			}
 			if (!tapKeys.empty() && !frozen) {
 				std::istringstream names(tapKeys);
@@ -1173,6 +1198,33 @@ int main(int argc, char** argv)
 					applySettings();
 					return "ok";
 				}
+				if (v == "story") { // as the main menu's Story
+					storyStart();
+					menuMap = storyMap();
+					menuVehicle = storyVehicle();
+					startDrive();
+					return "ok";
+				}
+				if (v == "use") {
+					tapUse = true;
+					return "ok";
+				}
+				if (v == "skip") {
+					tapSkip = true;
+					return "ok";
+				}
+				if (v == "raise") {
+					remoteRaise = count >= 1 ? n[0] != 0.0f : !remoteRaise;
+					return "ok";
+				}
+				if (v == "shoot") {
+					remoteShoot = true;
+					return "ok";
+				}
+				if (v == "zoom" && count >= 1) {
+					photoZoom = std::clamp(n[0], 0.0f, 1.0f);
+					return "ok";
+				}
 				if (v == "stance") {
 					remoteStance = std::strncmp(args, "run", 3) == 0 ? 1 : std::strncmp(args, "crouch", 6) == 0 ? 2 : 0;
 					return "ok";
@@ -1182,7 +1234,8 @@ int main(int argc, char** argv)
 					return "ok";
 				}
 				if (v == "hud") {
-					uiSetHidden(count >= 1 && n[0] == 0.0f);
+					hudOff = count >= 1 && n[0] == 0.0f;
+					uiSetHidden(hudOff);
 					return "ok";
 				}
 				if (v == "pause") {
@@ -1335,7 +1388,7 @@ int main(int argc, char** argv)
 				bodyMtx[13] -= drawnSink;
 			}
 
-			if (exitKey && !prevExitKey && !cinematic && !frozen) {
+			if (exitKey && !prevExitKey && !cinematic && !frozen && !storyOut.lockOnFoot) {
 				float feet[3];
 				simWalkerPosition(feet);
 				const float dx = feet[0] - bodyMtx[12], dz = feet[2] - bodyMtx[14];
@@ -1370,10 +1423,47 @@ int main(int argc, char** argv)
 			// Orbit: drag with either mouse button (outside the UI) or the right stick; scroll zooms; V resets.
 			double cursorX, cursorY;
 			glfwGetCursorPos(window, &cursorX, &cursorY);
+			// The photo camera (on foot, once there is one: the story's, else free roam's): the right button raises it, the
+			// wheel zooms it, the left button takes the picture (the HUD hidden for that frame) into photos/.
+			const PhotoCamera* photoCamera = storyStage() != StoryStage::None ? storyCamera() : &photoDefaultCamera();
+			photoTaken = false;
+			float viewFov = 60.0f;
+			{
+				const bool raise = onFoot && photoCamera && !frozen
+					&& ((cursorCaptured && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS) || remoteRaise);
+				photoRaise = std::clamp(photoRaise + (raise ? 6.0f : -6.0f) * frameDt, 0.0f, 1.0f);
+				if (raise && photoCamera->teleFov < photoCamera->wideFov) {
+					photoZoom = std::clamp(photoZoom + 0.12f * s_scroll, 0.0f, 1.0f);
+					s_scroll = 0.0f;
+				}
+				const float fovOut = photoCamera ? photoCamera->wideFov + (photoCamera->teleFov - photoCamera->wideFov) * photoZoom : 60.0f;
+				viewFov = 60.0f + (fovOut - 60.0f) * photoRaise;
+				if (onFoot && !freeCam)
+					renderSetFov(viewFov);
+				const bool shutter = (cursorCaptured && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) || remoteShoot;
+				remoteShoot = false;
+				if (shutter && !prevShutter && photoRaise > 0.9f) {
+					char name[64];
+					const std::time_t now = std::time(nullptr);
+					std::strftime(name, sizeof name, "photo-%Y%m%d-%H%M%S.tga", std::localtime(&now));
+					std::error_code ignored;
+					std::filesystem::create_directories(offroadPath("photos/"), ignored);
+					renderScreenshot((std::string(offroadPath("photos/")) + name).c_str());
+					photoTaken = true;
+					uiSetHidden(true); // this frame's picture without the HUD; back next frame
+				} else if (uiHidden() && !hudOff) {
+					uiSetHidden(false);
+					if (prevShutter)
+						uiFlash();
+				}
+				prevShutter = shutter && photoRaise > 0.9f;
+				uiSetViewfinder(onFoot ? photoRaise : 0.0f, photoCamera ? photoCamera->wideFov / fovOut : 1.0f);
+			}
 			if (onFoot) {
+				const float sensitivity = 0.0025f * viewFov / 60.0f; // zoomed in, the view turns as much less as it's narrower
 				if (cursorCaptured) {
-					lookYaw += 0.0025f * float(cursorX - prevCursorX);
-					lookPitch -= 0.0025f * float(cursorY - prevCursorY);
+					lookYaw += sensitivity * float(cursorX - prevCursorX);
+					lookPitch -= sensitivity * float(cursorY - prevCursorY);
 				}
 				GLFWgamepadstate lookPad;
 				if (!frozen && glfwGetGamepadState(GLFW_JOYSTICK_1, &lookPad)) {
@@ -1382,7 +1472,7 @@ int main(int argc, char** argv)
 					lookPitch -= (std::abs(sy) > 0.15f ? sy : 0.0f) * 2.0f * frameDt;
 				}
 				lookPitch = std::clamp(lookPitch, -1.45f, 1.45f);
-				if (!frozen)
+				if (!frozen && !storyOut.freeze)
 					simWalkerMove(frameDt, lookYaw, walkForward, walkRight, walkRun, walkCrouch, walkJump);
 			}
 			const bool dragging = !onFoot && !uiWantsMouse() && (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS
@@ -1469,6 +1559,53 @@ int main(int argc, char** argv)
 				renderSetFov(lookFov);
 			}
 			std::copy(at, at + 3, lastAt);
+			if (storyStage() != StoryStage::None && !cinematic) {
+				StoryInput in{};
+				in.dt = frameDt;
+				in.map = mapName.c_str();
+				in.loading = loading;
+				in.paused = paused;
+				std::copy(eye, eye + 3, in.eye);
+				const float lx = at[0] - eye[0], ly = at[1] - eye[1], lz = at[2] - eye[2], ll = std::max(std::sqrt(lx * lx + ly * ly + lz * lz), 1e-4f);
+				in.look[0] = lx / ll, in.look[1] = ly / ll, in.look[2] = lz / ll;
+				in.onFoot = onFoot;
+				const bool use = !paused && !uiWantsKeyboard() && (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS || tapUse);
+				const bool skip = !paused && !uiWantsKeyboard() && (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS
+					|| glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS || tapSkip);
+				tapUse = tapSkip = false;
+				in.use = use && !prevUse;
+				in.skip = skip && !prevSkip;
+				prevUse = use, prevSkip = skip;
+				in.exit = exitKey && !prevStoryExit;
+				prevStoryExit = exitKey;
+				in.raised = photoRaise > 0.9f;
+				in.photoTaken = photoTaken;
+				storyOut = storyUpdate(in);
+				uiSetCutscene(storyOut.letterbox);
+				uiSetOverlay(storyStage() != StoryStage::None ? storyOverlay : nullptr);
+				if (storyOut.startWalker) {
+					simWalkerStart(storyOut.walkerX, storyOut.walkerZ, storyOut.walkerY);
+					onFoot = true;
+					lookYaw = storyOut.walkerYaw;
+					lookPitch = 0.0f;
+				}
+				if (storyOut.driveTo && uiSetDestination(storyOut.driveX, storyOut.driveZ)) {
+					roadPilot = true;
+					handBrakeOn = false;
+					if (simStatus().manual)
+						simToggleManual();
+				}
+				if (storyOut.reload) {
+					menuMap = storyMap();
+					menuVehicle = storyVehicle();
+					startDrive();
+				}
+				if (storyOut.toTitle) {
+					uiSetOverlay(nullptr);
+					uiSetCutscene(false);
+					enterTitle();
+				}
+			}
 			if (cinematic) {
 				const TitleView view = titleFrame(loading ? 0.0f : frameDt);
 				titleFocus = {view.focus, view.blur};
@@ -1485,7 +1622,8 @@ int main(int argc, char** argv)
 
 			// The sun and moon over the map now (or at the pause menu's fixed hour, or OFFROAD_TIME="YYYY-MM-DD
 			// HH:MM" in the map's local time, for screenshots).
-			const SkyBodies sky = skyBodies(cinematic ? titleTime : skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, map.lon), map.lat, map.lon);
+			const int hour = storyHour() >= 0 ? storyHour() : settings().timeOfDay - 1; // a story stage's own, else the setting's
+			const SkyBodies sky = skyBodies(cinematic ? titleTime : skyTime(std::getenv("OFFROAD_TIME"), hour, map.lon), map.lat, map.lon);
 			Lighting lighting;
 			skyLighting(sky, eye[1] + map.altitude, lighting);
 			lighting.clouds = map.clouds;
@@ -1569,6 +1707,7 @@ int main(int argc, char** argv)
 			animalsDraw(eye);
 			buildingsSetLoading(loading);
 			buildingsDraw(eye, focus, windowGlow);
+			storyDraw();
 			// The reflection probe round the truck: this frame's face or two of the world it reflects.
 			for (int k = 0; renderProbeFace(k, pos); ++k) {
 				terrainDrawProbe(pos, ground);
@@ -1636,6 +1775,8 @@ int main(int argc, char** argv)
 				simWheelTransform(i, wheelMtx);
 				wheelMtx[13] -= drawnSink;
 				renderMotionObject(i, wheelMtx, tyreMin, tyre, true);
+				if (storyOut.hideVehicle)
+					continue; // the player hasn't got one yet
 				if (physicsView)
 					meshDraw(wheel, wheelMtx);
 				else
@@ -1648,7 +1789,7 @@ int main(int argc, char** argv)
 					meshDraw(body[i], mtx, 0.35f); // see-through, so the axles and wheels show
 				}
 			}
-			else {
+			else if (!storyOut.hideVehicle) {
 				modelDraw(truck, "Body", bodyMtx, truckShadow);
 				chassisDraw(truck, bodyMtx, drawnSink, truckShadow); // the live axles and links, if the model has them
 			}
@@ -1680,7 +1821,7 @@ int main(int argc, char** argv)
 			std::snprintf(gear, sizeof(gear), "%s", s.gear < 0 ? "R" : s.gear == 0 ? "N" : "");
 			if (s.gear > 0)
 				std::snprintf(gear, sizeof(gear), "%d", s.gear);
-			const bool showStats = settings().showStats && !loading && !cinematic && !uiHidden(); // graphics setting: the debug text lines
+			const bool showStats = settings().showStats && !loading && !cinematic && !uiHidden() && !uiCutscene(); // graphics setting: the debug text lines
 			if (showStats) {
 				char drive[48]; // the transfer and diffs
 				if (simParams().fwd)
@@ -1746,6 +1887,12 @@ int main(int argc, char** argv)
 				const UiAction action = uiTitle(menuMap, menuVehicle, black);
 				if (action == UiAction::Drive)
 					startDrive();
+				else if (action == UiAction::Story) {
+					storyStart();
+					menuMap = storyMap();
+					menuVehicle = storyVehicle();
+					startDrive();
+				}
 				else if (action == UiAction::Quit)
 					glfwSetWindowShouldClose(window, GLFW_TRUE);
 			}
@@ -1753,7 +1900,7 @@ int main(int argc, char** argv)
 			case UiAction::Pause: paused = true; break;
 			case UiAction::Resume: paused = false; break;
 			case UiAction::Restart: respawn(); paused = false; break;
-			case UiAction::Title: enterTitle(); break;
+			case UiAction::Title: storyStop(); uiSetOverlay(nullptr); uiSetCutscene(false); enterTitle(); break;
 			case UiAction::Quit: glfwSetWindowShouldClose(window, GLFW_TRUE); break;
 			default: break;
 			}
@@ -1792,6 +1939,7 @@ int main(int argc, char** argv)
 		const double leaving = glfwGetTime();
 		sceneryShutdown();
 		animalsShutdown();
+		storyUnload();
 		buildingsShutdown();
 		grassShutdown();
 		for (const Rock& r : rocks)

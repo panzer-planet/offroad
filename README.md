@@ -32,7 +32,13 @@ and editable in the params panel (F1).
 | `elk` | ISO 3888-2 elk test lane | `obstacles.json` |
 | `testground` | procedural hills | none |
 
-The title screen picks the map and vehicle; `--map <name>` and `--vehicle <id>` skip it.
+The title screen's Story starts the game proper (below); Free roam picks a map and vehicle to drive (`--map <name>`
+and `--vehicle <id>` skip the title).
+
+**Story** (first slice, `src/story.*`): a placeholder card for the opening cutscene; the camera store (`store`, interior
+only, no vehicle: R4,000 to buy a first camera, a short tutorial, then F at the door); leaving Cape Town on the N1 in
+the Corolla at golden hour (for now the road autopilot and the chase camera, letterboxed; Space skips); "to be
+continued". Nothing is saved yet.
 
 The Cape's 1.2 million buildings (Microsoft's footprints, 105 MB) aren't committed. Generate them once (Python 3,
 no packages needed):
@@ -116,6 +122,8 @@ Controls (keyboard; a gamepad works too, and the pause menu lists everything):
 | F11 | full screen |
 | F | get out (beside the driver's door) / back in (within reach of the truck; pad: R3); the handbrake stays as you left it |
 | on foot: mouse, W A S D | look, walk; Shift runs, Ctrl crouches (animals let you get closer), Space jumps |
+| on foot: right mouse, wheel, left mouse | raise the photo camera, zoom, take a photo (into `photos/`) |
+| E | in Story: buy what you're looking at |
 | Esc | pause |
 
 ## Tests

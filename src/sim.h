@@ -495,7 +495,7 @@ bool simSaveParams(const char* path);
 // On foot: a person as a capsule (Jolt's CharacterVirtual) in the truck's world, walking on the streamed ground
 // (tiles are kept round it as round the truck), stepping over small rocks, stopped by buildings, trunks, boulders, the
 // truck, steep slopes, water over the knees and the play area's edge. Its feet at (x, z) on the ground.
-void simWalkerStart(float x, float z);
+void simWalkerStart(float x, float z, float y = -1e9f); // y: its feet's height, if not the ground's (a floor)
 void simWalkerStop();
 bool simWalkerActive();
 // One frame of walking: forward and right -1..1 in the direction of yaw (rad, from +z towards +x), run and crouch

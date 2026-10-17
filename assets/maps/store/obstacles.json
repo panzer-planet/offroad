@@ -1,0 +1,11 @@
+{
+ "_doc": [
+  "Story mode's first stage (src/story.cpp): the camera store, interior only. A flat map in the proving ground's format;",
+  "the store itself (walls, counter, the cameras) is built by story.cpp round the origin. The truck is parked out of",
+  "sight at the spawn and hidden: the player has no vehicle yet."
+ ],
+ "spawn": [0, -160, 0], "gravel": [-60, -200, 60, 40],
+ "terrain": [],
+ "stations": [],
+ "obstacles": []
+}

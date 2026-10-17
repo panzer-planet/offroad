@@ -19,11 +19,19 @@ void uiInit(GLFWwindow* window, const char* vehicleFile);
 // Switches to another vehicle file: the truck is rebuilt where it stands.
 void uiLoadVehicle(const char* vehicleFile);
 void uiShutdown();
-enum class UiAction { None, Pause, Resume, Restart, Drive, Title, Quit };
+enum class UiAction { None, Pause, Resume, Restart, Drive, Story, Title, Quit };
 // Builds and draws the UI; call between renderBeginFrame and renderEndFrame. Esc pauses; while
 // paused it draws the pause menu (graphics settings edit settings() live) and returns its choice.
 // headlights: 0 off, 1 low beam, 2 high beam, for the dashboard lamps.
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights);
+// Drawn inside the UI's frame after the HUD (story.h storyOverlay), null for none; hides the minimap with it.
+void uiSetOverlay(void (*draw)());
+// A cutscene: the HUD (dashboard, map, messages, the debug text) hidden, the overlay alone.
+void uiSetCutscene(bool cutscene);
+bool uiCutscene();
+// The photo camera raised (0..1: the viewfinder fades in) at a zoom (x, for its readout); a white flash as one's taken.
+void uiSetViewfinder(float raised, float zoom);
+void uiFlash();
 // On foot: the dashboard gives way to a dot where the eyes point.
 void uiSetOnFoot(bool onFoot);
 // The F1 panels shut, as a map loads.

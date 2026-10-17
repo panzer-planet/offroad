@@ -1749,6 +1749,25 @@ and ran at ~7 m (ctl stalk test).
 Next: a body (arms holding the camera, a shadow), footsteps, a camera to take photos with, climbing onto the truck,
 opening its doors, swimming.
 
+## Story mode (first slice, 2026-10-17)
+
+The direction set: a Snowrunner / Pokemon Snap hybrid with a story. The title's Story (src/story.*, driven by
+main.cpp through storyUpdate's input and output) runs stages in order, each with its map:
+- **Opening:** a black card standing in for the cutscene to come (Space).
+- **The camera store** (`assets/maps/store`, a flat obstacle-format map; the room built by story.cpp round the origin,
+  interior only, no shadows indoors as there are no lamps yet): no vehicle (the truck is parked 160 m off and not
+  drawn), on foot, R4,000. The tutorial's steps advance by doing them: walk, look at a camera on the counter, E buys it
+  (a used phone R900, a budget smartphone R2,200 with 2x zoom, a used compact R3,400 with 5x optical zoom), raise it
+  (right mouse), take a photo (left mouse; the springbok on a plinth is the subject), then F at the door.
+- **Leaving Cape Town:** the Corolla spawned on the N1's outbound carriageway (15340, 17035, heading -97) and the road
+  autopilot sent towards Paarl (-15555, 28678), 18:00, the chase camera, letterbox and a caption; no HUD (uiSetCutscene).
+  A placeholder for the film-style opening cinematic: nothing complex until it's made properly (the user's call).
+- **To be continued**, then the title.
+
+The photo camera (main.cpp, on foot): raising it narrows the view to the camera's (PhotoCamera wide and tele fov), the
+wheel zooms, the mouse slows with the zoom, and the shutter writes the frame (the HUD hidden for it) to
+photos/photo-<date>-<time>.tga; a flash after. Free roam has the store's compact. No scoring or album yet.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
