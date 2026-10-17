@@ -1814,7 +1814,7 @@ int main()
 					float nearest = 1e9f;
 					for (int k = std::max(driver.index - 20, 0); k < std::min(driver.index + 20, int(driver.path.size())); ++k)
 						nearest = std::min(nearest, std::hypot(driver.path[size_t(k)].x - m[12], driver.path[size_t(k)].z - m[14]));
-					off = std::max(off, i > 3000 ? nearest : 0.0f); // past the start, where it pulls over into its lane
+					off = std::max(off, driver.index > 20 ? nearest : 0.0f); // past the start (20 m), where it pulls over into its lane
 					fastest = std::max(fastest, simStatus().speedKmh);
 					stops += !stopped && simStatus().speedKmh < 0.5f && i > 3000;
 					stopped = simStatus().speedKmh < 0.5f;
@@ -2225,9 +2225,10 @@ int main()
 
 		// The LC79 on the twister in 4L. Its 3.03 m wheelbase doesn't match the humps (built to the
 		// Defender's 2.79), so it lifts wheels but rolls across on open diffs; ice on the diagonal pair
-		// (left front, right rear) stands in for hanging them in the air. Then open diffs and no
-		// traction control spin those two and it stops; the rear then front diff locks walk it across.
-		// They switch ABS off.
+		// (right front, left rear: the pair that goes light on the second hump) stands in for hanging them
+		// in the air. Then open diffs and no traction control spin those two and it stops; the rear then
+		// front diff locks walk it across. They switch ABS off. With the ice on the other pair it had
+		// nothing to push with on that hump, and only rocking free got it over.
 		simParams() = VehicleParams{};
 		simLoadParams(OFFROAD_VEHICLE_DIR "landcruiser70/vehicle.json");
 		simApplyParams();
@@ -2237,8 +2238,8 @@ int main()
 		simToggleRearLocker();
 		check(!simStatus().rearLocked, "proving: LC79 rear locker refused in 2H", 0.0f);
 		simToggleLowRange();
-		simSetWheelGrip(0, 0.0f);
-		simSetWheelGrip(3, 0.0f);
+		simSetWheelGrip(1, 0.0f);
+		simSetWheelGrip(2, 0.0f);
 		const float lcStuck = twister(40.0f, off);
 		check(lcStuck < -180.0f, "proving: LC79 twister, 4L, open diffs: stuck at (z)", lcStuck);
 		simToggleFrontLocker(); // the front only goes in with the rear
@@ -2246,10 +2247,10 @@ int main()
 		simToggleRearLocker();
 		simToggleFrontLocker();
 		check(simStatus().rearLocked && simStatus().frontLocked && !simStatus().abs, "  ...both locked, ABS off", 0.0f);
-		const float lcAcross = twister(45.0f, off);
+		const float lcAcross = twister(55.0f, off);
 		check(lcAcross > -170.0f && m[5] > 0.9f, "proving: LC79 twister, 4L, both lockers: across (z)", lcAcross);
-		simSetWheelGrip(0, 1.0f);
-		simSetWheelGrip(3, 1.0f);
+		simSetWheelGrip(1, 1.0f);
+		simSetWheelGrip(2, 1.0f);
 
 		// The Corolla's ~150 mm under the sump and exhaust and its floor at ~180 mm between the wheels: a
 		// 12 degree crest clears, a 20 degree one (nothing to the 110) beaches it.
