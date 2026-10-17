@@ -1006,9 +1006,9 @@ int main()
 	// In 2H on a sealed road, as the tests were run: rock (mu 0.9) stands in for tarmac. On dirt the
 	// light rear axle spins its wheels and it barely makes 100.
 	t100 = stripRun(kRock, 100.0f, 30.0f).t;
-	// On the real 265/70R16s (0.389 m, Toyota SA) third runs out at 86 km/h at the auto's 3400 rpm upshift, so 100
-	// takes fourth (15.2 s); the testers' manuals held third towards the 4000 rpm cut (shiftUpRpm 3850 gives 14.3 s).
-	check(t100 > 10.9f && t100 < 15.5f, "LC79: 0-100 km/h (s), tests: 13.4-14.5", t100);
+	// On the real 265/70R16s (0.389 m, Toyota SA) third ran out at 86 km/h at a 3400 rpm upshift and 100 took fourth
+	// (15.2 s); flat out the auto now holds to 3850 (shiftUpLightRpm keeps 3400 up to half pedal), as the testers' manuals did.
+	check(t100 > 10.9f && t100 < 15.0f, "LC79: 0-100 km/h (s), tests: 13.4-14.5", t100);
 	// Fuel: owners and tests ~12-14 L/100 km combined for the V8; idle ~1.2-1.8 L/h.
 	const StripRun lcEco = stripRun(kRock, 80.0f, 30.0f, 30.0f);
 	check(lcEco.l100 > 10.0f && lcEco.l100 < 14.0f, "LC79: fuel at a steady 80 km/h in 5th (L/100 km)", lcEco.l100);

@@ -125,8 +125,7 @@ In order unless the user says otherwise:
 
 Smaller items, any time:
 - **Vehicles:** front-wheel self-steer (steering compliance, caster), load sensitivity of mu and the Magic
-  Formula's E term; the V8 short-shifting or feathering so 2H launches on dirt don't sit on the limiter, and an
-  upshift point for flat-out runs (its 0-100 is 15.2 s vs 13.4-14.5); per-axle track and ride frequency (the LC79's
+  Formula's E term; the V8 short-shifting or feathering so 2H launches on dirt don't sit on the limiter; per-axle track and ride frequency (the LC79's
   treads and leaves); the Corolla's strut geometry (camber, roll centre, torque steer).
 - **Proving ground:** a twister sized for the LC79's wheelbase, station 10 (see-saw, tilting platform, timed lap).
 - **Graphics:** grass shadows on High; a headlight shadow map; eye adaptation from the image; Vulkan's crash;

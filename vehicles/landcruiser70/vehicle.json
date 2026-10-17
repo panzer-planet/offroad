@@ -110,8 +110,9 @@
     "reverse": 4.313,
     "clutchCapacity": 1.4,
     "shiftTime": 0.5,
-    "shiftUpRpm": 3400,
-    "shiftDownRpm": 1300
+    "shiftUpRpm": 3850,
+    "shiftDownRpm": 1470,
+    "shiftUpLightRpm": 3400
   },
   "drivetrain": {
     "type": "partTime",

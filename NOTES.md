@@ -492,14 +492,13 @@ of the 1555 / 1460 treads; the glb draws each axle at its own. `tools/fix_landcr
 run after prepare_landcruiser_model.py) reshapes the wheels to a 16" rim in the new tyre and stretches the tray behind
 the cab 0.153 m (laid over the spec sheet's drawing the model was short there; the rear arch and everything aft move
 back whole). maxSteer 32.7 keeps the measured 7.31 m outer-wheel radius (Toyota 7.2; the 7.19 above was kinematic).
-Headline now: 0-100 15.2 s (third runs out at 86 km/h at the auto's 3400 rpm upshift; holding to 3850 gives 14.3 s,
-but shiftUpRpm applies at every throttle on the trucks), top speed 157 km/h, 100-0 ~52 m, fuel at 80 13.7 L/100 km.
+Headline now: 0-100 14.3 s, top speed 157 km/h, 100-0 ~52 m, fuel at 80 13.7 L/100 km. On the real tyres third
+ran out at 86 km/h at the auto's 3400 rpm upshift (15.2 s), so the box now shifts at 3400 up to half pedal
+(`shiftUpLightRpm`) rising to 3850 flat out, shiftDownRpm 1470 so part throttle still comes down at 1300.
 
 Gaps:
 - One track per vehicle: the real per-axle treads (1555 / 1460) need a per-axle track in the sim.
 - The axle housings are part of the body mesh: they sit ~6 cm above the hubs at rest and don't move with the wheels.
-- An upshift point for flat-out runs (a `shiftUpLightRpm` with a higher `shiftUpRpm`) would bring 0-100 into the
-  13.4-14.5 s road tests.
 - Separate front/rear ride rates need a per-axle frequency.
 - ~~Tacho range and redline are the Defender's~~ (done 2026-10-13: from `engine.cutRpm`, red from 4000).
 
