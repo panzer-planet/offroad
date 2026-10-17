@@ -150,18 +150,26 @@ void main()
 		float lanes = mod(style, 8.0), oneway = mod(floor(style / 8.0), 2.0), unpaved = floor(style / 16.0);
 		float painted = step(0.5, lanes); // town streets and yards: no lines (lanes 0)
 		lanes = max(lanes, 2.0 - oneway);
-		roadMask = valid ? max(strip(across, 2.0 * halfW, fwX), smoothstep(0.75, 1.0, roadW))
-			: code > 0.5 ? roadW : clamp((roadW - 0.5) / fwW + 0.5, 0.0, 1.0);
+		// Another road's surface (a ramp beside its freeway, the far side of a junction) is where the blurred weight
+		// crosses a half: a pixel-wide edge there, as the frame's road has (a soft 0.75-1 ramp of it smeared a metre
+		// or two of verge over the tarmac between a ramp and its freeway, a muddy streak up to the nose). Far off,
+		// where the pixel spans the blur, the weight itself (its mean, and a narrow road on a coarse level).
+		float other = mix(clamp((roadW - 0.55) / fwW + 0.5, 0.0, 1.0), roadW, smoothstep(1.0, 4.0, footprint));
+		roadMask = valid ? max(strip(across, 2.0 * halfW, fwX), other) : other;
 		// Gravel or tarmac by the blend weights (worldRoad's surface: the paved road's where two cover a junction), not
 		// the frame's road, which near a minor road's mouth is that road's over the through road's tarmac; the frame's
 		// only where the weights fade out (a narrow road on a coarse level).
 		float unpavedShare = v_texcoord0.y / max(roadW, 1e-3);
 		unpavedShare = valid ? mix(unpaved, unpavedShare, smoothstep(0.0, 0.1, roadW)) : unpavedShare;
 		float lum1 = pow(abs(dot(gravel, vec3(0.3, 0.59, 0.11))), 1.0 / 2.2); // as picked, on sRGB
-		// Asphalt (SA's are mostly chip seal): the gravel's stone grain, grey, in blotches of wear; in the lanes,
-		// patches and the wheel paths (below).
-		float blotch = valueNoise(xz * 0.45) * 0.6 + valueNoise(xz * 1.7) * 0.4;
-		vec3 asphalt = toLinear(vec3(0.22, 0.22, 0.23) * (0.3 + 1.4 * lum1) * (0.7 + 0.6 * blotch * blotch));
+		// Asphalt (SA's are mostly chip seal): the gravel's stone grain, grey, fine and low in contrast (the texture at
+		// two unrelated scales, so neither repeat shows from above), weathered a little lighter or darker over tens of
+		// metres; in the lanes, patches and the wheel paths (below). It was the grain's 15 m copy in 2 m blotches of
+		// wear squared: high-contrast mottling that read as camouflage from a few metres up.
+		float grainA = pow(abs(dot(texture2D(s_gravel, xz / 2.25).rgb, vec3(0.3, 0.59, 0.11))), 1.0 / 2.2);
+		float grainB = pow(abs(dot(texture2D(s_gravel, xz / 5.7 + vec2(0.37, 0.61)).rgb, vec3(0.3, 0.59, 0.11))), 1.0 / 2.2);
+		float weather = valueNoise(xz * 0.045) * 0.6 + valueNoise(xz * 0.17 + 3.0) * 0.4;
+		vec3 asphalt = toLinear(vec3(0.225, 0.225, 0.23) * (0.3 + 0.62 * (grainA + grainB)) * (0.88 + 0.24 * weather));
 		float looseShare = 0.45;
 		if (valid) {
 			float lane = unpaved > 0.5 ? 2.75 : 3.5, width = lanes * 0.5 * lane;
@@ -180,7 +188,7 @@ void main()
 				vec2 mid = vec2(cell.x * 6.0 + 3.0 + (hash(cell + vec2(1.7, 2.9)) - 0.5) * (6.0 - size.x),
 					(cell.y + 0.5) * lane - width + (hash(cell + vec2(4.1, 8.3)) - 0.5) * (lane - size.y));
 				float seal = strip(along - mid.x, size.x, fwA) * strip(across - mid.y, size.y, fwX) * inside;
-				asphalt *= mix(1.0, pick < 0.08 ? 0.7 : 1.2, seal);
+				asphalt *= mix(1.0, pick < 0.08 ? 0.82 : 1.12, seal);
 			}
 			// Gravel: one pair of wheel tracks down the crown (everyone drives the middle), soft, fading out
 			// once a pixel is wider than them.
