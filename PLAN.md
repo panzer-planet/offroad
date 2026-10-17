@@ -124,7 +124,10 @@ In order unless the user says otherwise:
    effect that only blows the budget there may be bandwidth-bound, not dear on a discrete card. Also a "Native"
    resolution option (rendering is capped at 1080p today, so full screen on a bigger monitor is stretched).
 3. **Wildlife and photography** (NOTES: Animals): more behaviours and clips, a kudu, photo mode with scoring and an
-   album.
+   album. The scorer is deterministic and gives its reasons as facts from the game, not pixels: the subject and its
+   keypoints in frame or cut (horns, feet), its share of the frame, distance, the light (golden hour, against the
+   sun), the horizon's tilt, motion blur, the camera's quality. The money comes from those alone; the editor's note
+   is written from them (canned sentences first, a model's voice later: Ideas, AI as flavour).
 4. **Sample-based engine sound:** recorded loops crossfaded and pitched by rpm and load, synth turbo and clatter on
    top; `sound.engine.type` selects it.
 5. **Hand-made landmarks** (NOTES: Buildings): the Cape Point lighthouse, Sani Mountain Lodge, farm stalls as
@@ -166,3 +169,18 @@ The ones that matter most; each area's full list is at the end of its NOTES sect
 - **Exploration loop:** pick somewhere unvisited, plan, drive, discover viewpoints, passes and campsites into a
   journal; kit widens the range (NOTES: Gameplay loop).
 - **Import cars from Automation** via its BeamNG export (NOTES: Import cars from Automation).
+- **AI as flavour** (local models: Whisper, an LLM, Kokoro; Lemonade on the EVO-X2's NPU). Rules: never load-bearing
+  (each has a canned fallback and the game is whole without it); gated by the hardware found at launch (the iMac,
+  the floor, gets the fallback); an optional download; grounded (no fact leaves the model that didn't enter it as
+  game state); logged, capped and tested with seeded snapshots; Steam's AI disclosure and the models' licences
+  checked. In order, each useful without AI:
+  1. **The photo editor's note:** the scorer's reasons (roadmap 3) in a magazine editor's voice. "Nice light, but
+     you cut off the horns." The scorer, never the model, sets the price.
+  2. **The field journal:** an event log (crossings, recoveries, first sightings), which save and the exploration
+     loop need anyway, written up as the trip's diary at the end of a journey, and at camp once there is one.
+  3. **Commissions:** a client's brief ("a black-backed jackal, golden hour, near the pan") as JSON against a
+     schema, every field checked against the species and biome tables; the model only adds the client's voice.
+  4. **The radio ranger:** hold the PTT, speak, a ranger answers in character over VHF static (the latency is the
+     radio's "stand by"). Answers only from tools into the world: animals seen, roads, places, water depth on a
+     crossing against the vehicle's wading height; each kind of question is a tool to build. Kokoro likely has no
+     South African voice. Last, as an experiment on the EVO-X2.

@@ -24,6 +24,14 @@
       "density": 4,
       "wander": 8,
       "zigzag": true,
+      "value": 300,
+      "keypoints": {
+        "head": ["Head.001_012"],
+        "ears": ["ear.003.L_end_034", "ear.003.R_end_035"],
+        "feet": ["FrontLeg.005.L_end_036", "FrontLeg.005.R_end_037", "BackLeg.004.L_end_033", "BackLeg.004.R_end_039"],
+        "tail": ["tail.001_end_038"],
+        "body": ["body.002_08"]
+      },
       "habitat": {"slopeMax": 0.5, "roadClear": 3, "buildingClear": 15, "landuse": ["wild", "farmland", "olive", "orchard"]}
     },
     {
@@ -51,6 +59,15 @@
       "spread": 25,
       "density": 0.8,
       "wander": 30,
+      "value": 600,
+      "keypoints": {
+        "head": ["Gazelle_Head_JawEndSHJnt_030"],
+        "horns": ["Gazelle_Head_TopSHJnt_031"],
+        "ears": ["Ear_L_032", "Ear_R_033"],
+        "feet": ["Gazelle_l_FrontLeg_BallSHJnt_025", "Gazelle_r_FrontLeg_BallSHJnt_038", "Gazelle_l_HindLeg_BallSHJnt_011", "Gazelle_r_HindLeg_BallSHJnt_016"],
+        "tail": ["Gazelle_Tail_01_03SHJnt_041"],
+        "body": ["Gazelle_Spine_02SHJnt_018"]
+      },
       "habitat": {"slopeMax": 0.25, "roadClear": 10, "buildingClear": 60, "landuse": ["wild", "farmland"]}
     }
   ]

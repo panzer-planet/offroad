@@ -28,6 +28,7 @@ The game's commands:
     story                                  start Story mode (as the main menu's), reloading into its first stage
     use | skip                             Story's E (look and buy) and Space (past a card)
     raise [0|1] | shoot | zoom Z           the photo camera on foot: up or down, take a picture, zoom 0..1
+    photo                                  the last picture's score (src/photo.h): price, facts, the editor's note
     hud 0|1                                hide or show the dashboard, map, panels and stats (clean shots)
     pause [0|1]                            toggle or set the pause
     quit

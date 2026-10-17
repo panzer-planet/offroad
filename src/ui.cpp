@@ -4,6 +4,7 @@
 #include "course.h"
 #include "grass.h"
 #include "json.h"
+#include "photo.h"
 #include "proving.h"
 #include "render.h"
 #include "roaddriver.h"
@@ -164,6 +165,8 @@ static BuiltLayer s_built[2];
 static bool s_fullMap;
 static float s_viewX, s_viewZ, s_viewSpan; // the full map's view: its centre (world x, z) and metres across
 static std::vector<ImVec2> s_trail; // world x, z every 20 m
+static PhotoScore s_photo;          // uiPhotoResult's, shown for a while from s_photoTime
+static double s_photoTime = -1e9;
 static std::string s_message;       // uiMessage's, shown for a few seconds from s_messageTime (ImGui's clock)
 static double s_messageTime = -1e9;
 
@@ -1138,6 +1141,38 @@ void uiMessage(const char* text)
 	s_messageTime = ImGui::GetTime();
 }
 
+void uiPhotoResult(const PhotoScore& score)
+{
+	s_photo = score;
+	s_photoTime = ImGui::GetTime();
+}
+
+// The last photo's score for 9 s, fading over the last: what the magazine would pay, the subject, the editor's note.
+static void photoCard()
+{
+	const float age = float(ImGui::GetTime() - s_photoTime), alpha = std::clamp(9.0f - age, 0.0f, 1.0f);
+	if (alpha <= 0.0f || age < 0.15f) // not over the flash
+		return;
+	const ImVec2 display = ImGui::GetIO().DisplaySize;
+	const float width = std::min(560.0f, display.x - 48.0f), pad = 18.0f;
+	char head[96];
+	if (s_photo.species.empty())
+		std::snprintf(head, sizeof head, "R0");
+	else
+		std::snprintf(head, sizeof head, "R%d  %s", s_photo.price, s_photo.species.c_str());
+	ImFont* font = ImGui::GetFont();
+	const float big = ImGui::GetFontSize() * 2.0f, small = ImGui::GetFontSize() * 1.25f;
+	const ImVec2 headSize = font->CalcTextSizeA(big, FLT_MAX, 0.0f, head);
+	const ImVec2 noteSize = font->CalcTextSizeA(small, FLT_MAX, width - 2.0f * pad, s_photo.note.c_str());
+	const ImVec2 p0(24.0f, display.y * 0.55f);
+	const ImVec2 p1(p0.x + width, p0.y + pad + headSize.y + 10.0f + noteSize.y + pad);
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	dl->AddRectFilled(p0, p1, IM_COL32(10, 11, 14, int(225.0f * alpha)), 10.0f);
+	dl->AddText(font, big, ImVec2(p0.x + pad, p0.y + pad), IM_COL32(240, 220, 120, int(255.0f * alpha)), head);
+	dl->AddText(font, small, ImVec2(p0.x + pad, p0.y + pad + headSize.y + 10.0f), IM_COL32(225, 225, 225, int(255.0f * alpha)),
+		s_photo.note.c_str(), nullptr, width - 2.0f * pad);
+}
+
 bool uiSetDestination(float x, float z)
 {
 	float m[16];
@@ -1795,6 +1830,8 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 			mapOverlay(paused);
 		if (!paused)
 			message();
+		if (!paused)
+			photoCard();
 		if (!paused)
 			viewfinder();
 	}

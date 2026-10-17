@@ -1,5 +1,6 @@
 #include "animals.h"
 #include "json.h"
+#include "photo.h"
 #include "render.h"
 #include "skinned.h"
 #include "world.h"
@@ -48,6 +49,14 @@ namespace
 		uint32_t landuse = 1u << kWild;
 		bool zigzag = false;           // jinks as it runs (a hare)
 		float length = 1.0f;           // m nose to tail, for leaning to the slope
+		int value = 0;                 // rand a magazine pays for a perfect photo of one (photo.h)
+		struct Key
+		{
+			PhotoKey kind;
+			size_t joint;  // in the skin's order (the bones' index)
+			float bind[3]; // where it is in the bind pose, the model's frame
+		};
+		std::vector<Key> keys;         // the photo scorer's keypoints: "keypoints" in animals.json, by bone name
 	};
 
 	enum State { kStateGraze, kStateIdle, kStateWalk, kStateAlert, kStateFlee };
@@ -106,6 +115,36 @@ namespace
 		while (a < -kPi)
 			a += 2.0f * kPi;
 		return a;
+	}
+
+	// The model's frame to the map's: on the ground, leaning with the slope along its heading.
+	void placement(const Animal& a, const Species& s, float mtx[16])
+	{
+		const float half = 0.4f * s.length;
+		const float sh = std::sin(a.heading), ch = std::cos(a.heading);
+		const float rise = worldHeight(a.x + half * sh, a.z + half * ch) - worldHeight(a.x - half * sh, a.z - half * ch);
+		float f[3] = {sh, rise / (2.0f * half), ch};
+		const float fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+		for (float& v : f)
+			v /= fl;
+		// up = f x side, side = (0, 1, 0) x f
+		float side[3] = {f[2], 0.0f, -f[0]};
+		const float sl = std::sqrt(side[0] * side[0] + side[2] * side[2]);
+		side[0] /= sl, side[2] /= sl;
+		const float up[3] = {f[1] * side[2] - f[2] * side[1], f[2] * side[0] - f[0] * side[2], f[0] * side[1] - f[1] * side[0]};
+		// The model's own frame turned by its yaw, scaled, its floor's centre at the origin.
+		const float cy = std::cos(s.yaw), sy = std::sin(s.yaw), k = s.scale;
+		const float mx[3] = {k * cy, 0.0f, -k * sy}, mz[3] = {k * sy, 0.0f, k * cy}; // the model's x and z in the basis
+		for (int row = 0; row < 3; ++row) {
+			mtx[0 + row] = mx[0] * side[row] + mx[2] * f[row];
+			mtx[4 + row] = k * up[row];
+			mtx[8 + row] = mz[0] * side[row] + mz[2] * f[row];
+		}
+		mtx[3] = mtx[7] = mtx[11] = 0.0f;
+		const float pos[3] = {a.x, a.y, a.z};
+		for (int row = 0; row < 3; ++row)
+			mtx[12 + row] = pos[row] - (mtx[row] * s.centre[0] + mtx[4 + row] * s.centre[1] + mtx[8 + row] * s.centre[2]);
+		mtx[15] = 1.0f;
 	}
 
 	// Can this species stand at (x, z): not too steep, dry, off the roads, clear of buildings, on its kind of land.
@@ -380,6 +419,34 @@ void animalsInit(const char* dir, const char* mapName)
 				if (home["landuse"].contains(kLanduse[l]))
 					s.landuse |= 1u << l;
 		}
+		// The photo scorer's keypoints: each named bone's joint, and where it sits in the bind pose (the inverse bind's
+		// inverse applied to the origin), so the pose's skinning matrix carries it to where it is now.
+		s.value = int(j["value"].num(0.0f));
+		static const std::pair<const char*, PhotoKey> kKinds[] = {{"head", PhotoKey::Head}, {"ears", PhotoKey::Ears},
+			{"horns", PhotoKey::Horns}, {"feet", PhotoKey::Foot}, {"tail", PhotoKey::Tail}, {"body", PhotoKey::Body}};
+		for (const auto& [key, kind] : kKinds)
+			for (const Json& bone : j["keypoints"][key].items) {
+				const int node = skinnedNode(m, bone.str());
+				const auto it = std::find(m.joints.begin(), m.joints.end(), node);
+				if (node < 0 || it == m.joints.end()) {
+					std::fprintf(stderr, "animals: %s: no bone %s for its %s\n", s.name.c_str(), bone.str(), key);
+					continue;
+				}
+				Species::Key k{kind, size_t(it - m.joints.begin()), {}};
+				const float* ib = m.inverseBind[k.joint].data(); // column-major [A | t]: the point is -A^-1 t
+				const float a[3][3] = {{ib[0], ib[4], ib[8]}, {ib[1], ib[5], ib[9]}, {ib[2], ib[6], ib[10]}};
+				const float det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+					+ a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+				if (std::abs(det) < 1e-12f)
+					continue;
+				const float inv[3][3] = {
+					{a[1][1] * a[2][2] - a[1][2] * a[2][1], a[0][2] * a[2][1] - a[0][1] * a[2][2], a[0][1] * a[1][2] - a[0][2] * a[1][1]},
+					{a[1][2] * a[2][0] - a[1][0] * a[2][2], a[0][0] * a[2][2] - a[0][2] * a[2][0], a[0][2] * a[1][0] - a[0][0] * a[1][2]},
+					{a[1][0] * a[2][1] - a[1][1] * a[2][0], a[0][1] * a[2][0] - a[0][0] * a[2][1], a[0][0] * a[1][1] - a[0][1] * a[1][0]}};
+				for (int r = 0; r < 3; ++r)
+					k.bind[r] = -(inv[r][0] * ib[12] + inv[r][1] * ib[13] + inv[r][2] * ib[14]) / det;
+				s.keys.push_back(k);
+			}
 		std::fprintf(stderr, "animals: %s, %d triangles, %zu bones, %zu clips, x%.3f\n", s.name.c_str(), m.triangles, m.joints.size(),
 			m.clips.size(), s.scale);
 		s_species.push_back(std::move(s));
@@ -444,33 +511,8 @@ void animalsDraw(const float eye[3])
 			if (a.weight[c] > 0.01f && s.clip[c] >= 0)
 				layers[count++] = {s.clip[c], a.clipTime[c], a.weight[c]};
 		skinnedPose(*s.model, layers, count, s.hold, a.bones);
-		// Placed on the ground, leaning with the slope along its heading.
-		const float half = 0.4f * s.length;
-		const float sh = std::sin(a.heading), ch = std::cos(a.heading);
-		const float rise = worldHeight(a.x + half * sh, a.z + half * ch) - worldHeight(a.x - half * sh, a.z - half * ch);
-		float f[3] = {sh, rise / (2.0f * half), ch};
-		const float fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
-		for (float& v : f)
-			v /= fl;
-		// up = f x side, side = (0, 1, 0) x f
-		float side[3] = {f[2], 0.0f, -f[0]};
-		const float sl = std::sqrt(side[0] * side[0] + side[2] * side[2]);
-		side[0] /= sl, side[2] /= sl;
-		const float up[3] = {f[1] * side[2] - f[2] * side[1], f[2] * side[0] - f[0] * side[2], f[0] * side[1] - f[1] * side[0]};
-		// The model's own frame turned by its yaw, scaled, its floor's centre at the origin.
-		const float cy = std::cos(s.yaw), sy = std::sin(s.yaw), k = s.scale;
-		const float mx[3] = {k * cy, 0.0f, -k * sy}, mz[3] = {k * sy, 0.0f, k * cy}; // the model's x and z in the basis
 		float mtx[16];
-		for (int row = 0; row < 3; ++row) {
-			mtx[0 + row] = mx[0] * side[row] + mx[2] * f[row];
-			mtx[4 + row] = k * up[row];
-			mtx[8 + row] = mz[0] * side[row] + mz[2] * f[row];
-		}
-		mtx[3] = mtx[7] = mtx[11] = 0.0f;
-		const float pos[3] = {a.x, a.y, a.z};
-		for (int row = 0; row < 3; ++row)
-			mtx[12 + row] = pos[row] - (mtx[row] * s.centre[0] + mtx[4 + row] * s.centre[1] + mtx[8 + row] * s.centre[2]);
-		mtx[15] = 1.0f;
+		placement(a, s, mtx);
 		skinnedDraw(*s.model, mtx, a.bones, d2 < kShadowRange * kShadowRange ? kShadowNear : 0);
 	}
 	// The nearest to the eye, where it is from there.
@@ -540,4 +582,46 @@ bool animalsNearest(float x, float z, int n, float pos[3], float* heading)
 const char* animalsStats()
 {
 	return s_stats;
+}
+
+std::vector<PhotoSubject> animalsPhotoSubjects(const float eye[3], float range)
+{
+	std::vector<PhotoSubject> out;
+	for (const Animal& a : s_animals) {
+		const Species& s = s_species[size_t(a.species)];
+		const float dx = a.x - eye[0], dy = a.y - eye[1], dz = a.z - eye[2];
+		if (a.bones.empty() || s.keys.empty() || dx * dx + dy * dy + dz * dz > range * range)
+			continue; // never posed (not drawn yet), or nothing to score it by
+		float mtx[16];
+		placement(a, s, mtx);
+		PhotoSubject p;
+		p.species = s.name;
+		p.state = kStateNames[a.state];
+		p.value = s.value;
+		p.pos[0] = a.x, p.pos[1] = a.y, p.pos[2] = a.z;
+		p.heading = a.heading;
+		for (const Species::Key& k : s.keys) {
+			if ((k.joint + 1) * 12 > a.bones.size())
+				continue;
+			const float* b = &a.bones[k.joint * 12]; // the last pose's skinning matrix, rows of 4
+			float posed[3];
+			for (int r = 0; r < 3; ++r)
+				posed[r] = b[r * 4] * k.bind[0] + b[r * 4 + 1] * k.bind[1] + b[r * 4 + 2] * k.bind[2] + b[r * 4 + 3];
+			PhotoKeypoint key{k.kind, {}};
+			for (int r = 0; r < 3; ++r)
+				key.pos[r] = mtx[r] * posed[0] + mtx[4 + r] * posed[1] + mtx[8 + r] * posed[2] + mtx[12 + r];
+			p.keys.push_back(key);
+		}
+		out.push_back(std::move(p));
+	}
+	return out;
+}
+
+std::vector<float> animalsPositions()
+{
+	std::vector<float> xz;
+	xz.reserve(2 * s_animals.size());
+	for (const Animal& a : s_animals)
+		xz.push_back(a.x), xz.push_back(a.z);
+	return xz;
 }

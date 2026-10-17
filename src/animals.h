@@ -1,6 +1,9 @@
 #pragma once
 
+#include "photo.h"
+
 #include <string>
+#include <vector>
 
 // Wild animals (hares, kudu, ...) round the truck: skinned, animated models (skinned.h) that graze, wander, look up
 // at an approaching vehicle and run from it. Species and where they live are in assets/animals/animals.json; a map
@@ -25,3 +28,8 @@ std::string animalsJson(float x, float z, int count);
 bool animalsNearest(float x, float z, int n, float pos[3], float* heading);
 // A line for the stats overlay: counts by species and state.
 const char* animalsStats();
+// Every animal's x, z (map coordinates), in turn: the map's red dots with the debug view on.
+std::vector<float> animalsPositions();
+// The animals within range (m) of eye, with the photo scorer's keypoints where they stand in their last pose (the
+// ones drawn lately: the others haven't been posed).
+std::vector<PhotoSubject> animalsPhotoSubjects(const float eye[3], float range);

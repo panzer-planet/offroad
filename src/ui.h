@@ -35,8 +35,12 @@ bool uiCutscene();
 // The photo camera raised (0..1: the viewfinder fades in) at a zoom (x, for its readout); a white flash as one's taken.
 void uiSetViewfinder(float raised, float zoom);
 void uiFlash();
+// The photo just taken's score (photo.h): its price and the editor's note on a card for a few seconds.
+struct PhotoScore;
+void uiPhotoResult(const PhotoScore& score);
 // On foot: the dashboard gives way to a dot where the eyes point.
-void uiSetOnFoot(bool onFoot);
+// yaw: where the eyes look (rad, from +z towards +x), for the maps, which follow the person then.
+void uiSetOnFoot(bool onFoot, float yaw = 0.0f);
 // The F1 panels shut, as a map loads.
 void uiHidePanels();
 // Everything but the pause menu hidden (tools/ctl.py "hud 0"), for clean screenshots.

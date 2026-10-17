@@ -8,6 +8,7 @@
 #include "grass.h"
 #include "model.h"
 #include "paths.h"
+#include "photo.h"
 #include "proving.h"
 #include "render.h"
 #include "roaddriver.h"
@@ -558,6 +559,11 @@ int main(int argc, char** argv)
 		int remoteStance = 0; // tools/ctl.py's "stance": 0 walk, 1 run, 2 crouch
 		StoryOutput storyOut;  // last frame's (story.h): what the stage wants of the truck, the keys and the camera
 		bool prevUse = false, prevSkip = false, prevShutter = false, photoTaken = false;
+		// A photo taken this frame, scored once the frame's camera and sun are known (photo.h); the last score's JSON for
+		// tools/ctl.py "photo".
+		bool photoPending = false;
+		float photoQuality = 0.0f;
+		std::string photoPath, lastPhotoJson = "{}";
 		float photoRaise = 0.0f, photoZoom = 0.0f; // the camera up (0..1), and how far zoomed (0 wide .. 1 tele)
 		bool remoteRaise = false, remoteShoot = false; // tools/ctl.py's "raise", "shoot"
 		uiSetOverlay(storyStage() != StoryStage::None ? storyOverlay : nullptr);
@@ -1233,6 +1239,8 @@ int main(int argc, char** argv)
 					remoteShoot = true;
 					return "ok";
 				}
+				if (v == "photo") // the last photo's score
+					return lastPhotoJson;
 				if (v == "zoom" && count >= 1) {
 					photoZoom = std::clamp(n[0], 0.0f, 1.0f);
 					return "ok";
@@ -1460,8 +1468,10 @@ int main(int argc, char** argv)
 					std::strftime(name, sizeof name, "photo-%Y%m%d-%H%M%S.tga", std::localtime(&now));
 					std::error_code ignored;
 					std::filesystem::create_directories(offroadPath("photos/"), ignored);
-					renderScreenshot((std::string(offroadPath("photos/")) + name).c_str());
-					photoTaken = true;
+					photoPath = std::string(offroadPath("photos/")) + name;
+					renderScreenshot(photoPath.c_str());
+					photoTaken = photoPending = true;
+					photoQuality = photoCamera->quality;
 					uiSetHidden(true); // this frame's picture without the HUD; back next frame
 				} else if (uiHidden() && !hudOff) {
 					uiSetHidden(false);
@@ -1644,6 +1654,25 @@ int main(int argc, char** argv)
 			// HH:MM" in the map's local time, for screenshots).
 			const int hour = storyHour() >= 0 ? storyHour() : settings().timeOfDay - 1; // a story stage's own, else the setting's
 			const SkyBodies sky = skyBodies(cinematic ? titleTime : skyTime(std::getenv("OFFROAD_TIME"), hour, map.lon), map.lat, map.lon);
+			// The photo just taken, scored against this frame's camera and sun (photo.h): its card, and its facts in a .json
+			// beside the picture, for the album to come.
+			if (photoPending) {
+				photoPending = false;
+				PhotoView view{};
+				const float fx = at[0] - eye[0], fy = at[1] - eye[1], fz = at[2] - eye[2], fl = std::max(std::sqrt(fx * fx + fy * fy + fz * fz), 1e-4f);
+				std::copy(eye, eye + 3, view.eye);
+				view.forward[0] = fx / fl, view.forward[1] = fy / fl, view.forward[2] = fz / fl;
+				view.fovDeg = viewFov;
+				view.aspect = float(width) / float(std::max(height, 1));
+				view.quality = photoQuality;
+				std::copy(sky.sun, sky.sun + 3, view.sun);
+				view.sunElevation = sky.sunElevation;
+				const PhotoScore score = photoScore(view, animalsPhotoSubjects(eye, 600.0f), [](float x, float z) { return worldHeight(x, z); });
+				lastPhotoJson = photoJson(score);
+				uiPhotoResult(score);
+				std::ofstream(photoPath.substr(0, photoPath.size() - 4) + ".json") << lastPhotoJson << "\n";
+				std::fprintf(stderr, "photo: %s\n", lastPhotoJson.c_str());
+			}
 			Lighting lighting;
 			skyLighting(sky, eye[1] + map.altitude, lighting);
 			lighting.clouds = map.clouds;
