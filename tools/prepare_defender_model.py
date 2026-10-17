@@ -10,7 +10,7 @@
 # left, origin at the physics body centre (BODY_HEIGHT above ground, FRONT_AXLE behind the front axle). Each
 # Wheel_* node sits at its physics hub, its mesh scaled to the physics tyre radius and moved to the physics
 # track. The glass is cut out as on the LC79 (a mask material whose alpha is under the cutoff); the round
-# headlamp lenses are Main_Headlights.
+# headlamp lenses are Main_Headlights. The high-mounted stop lamp in the rear window is cut out.
 import bmesh
 import bpy
 import mathutils
@@ -288,6 +288,16 @@ for o in [body] + list(wheels.values()):  # the source's normals smear over the 
 ground = sum(h.z for h in hubs.values()) / 4 - TYRE_RADIUS  # the physics hubs sit a tyre radius up
 origin = mathutils.Vector((0.0, (hubs["FL"].y + hubs["FR"].y) / 2 + FRONT_AXLE, ground + BODY_HEIGHT))  # forward is -Y
 body.data.transform(mathutils.Matrix.Translation(-origin))
+# No high-mounted stop lamp: the source's red lens up in the rear door's window, with its chrome reflector and bulb
+# (those materials' faces centred in its box; the game's frame on Blender's axes, the rear +Y). The user's call.
+STOP_LAMP = ((-0.11, 0.11), (2.13, 2.19), (0.49, 0.61))
+bm = bmesh.new()
+bm.from_mesh(body.data)
+names = [m.name for m in body.data.materials]
+bmesh.ops.delete(bm, geom=[f for f in bm.faces if names[f.material_index] in ("Lamp_Red", "Chrome", "Lamp_Clear")
+	and all(lo <= c <= hi for c, (lo, hi) in zip(f.calc_center_median(), STOP_LAMP))], context='FACES')
+bm.to_mesh(body.data)
+bm.free()
 radius = {}
 for c, w in wheels.items():
 	hub = hubs[c]
