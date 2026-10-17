@@ -139,6 +139,12 @@ def sheet(name, cols, names):
         w, h, rows = read_tga(path)
         tiles.append(to_rgb(rows, 0, 0, w, h, 2 if len(names) <= 4 else 3))
     tw, th = len(tiles[0][0]), len(tiles[0])
+    # Every tile to the first's size (the window may have changed size between shots), nearest pixel.
+    for i, tile in enumerate(tiles):
+        sw, sh = len(tile[0]) // 3, len(tile)
+        if (sw * 3, sh) != (tw, th):
+            tiles[i] = [b''.join(tile[y * sh // th][(x * sw // (tw // 3)) * 3:(x * sw // (tw // 3)) * 3 + 3] for x in range(tw // 3))
+                        for y in range(th)]
     rows_out = []
     for r in range((len(tiles) + cols - 1) // cols):
         for y in range(th):

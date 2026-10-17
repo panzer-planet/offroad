@@ -26,6 +26,9 @@ enum class UiAction { None, Pause, Resume, Restart, Drive, Story, Title, Quit };
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights);
 // Drawn inside the UI's frame after the HUD (story.h storyOverlay), null for none; hides the minimap with it.
 void uiSetOverlay(void (*draw)());
+// The cutscenes' title font (Cinzel), null if it's missing: draw with ImGui's AddText at any size.
+struct ImFont;
+ImFont* uiTitleFont();
 // A cutscene: the HUD (dashboard, map, messages, the debug text) hidden, the overlay alone.
 void uiSetCutscene(bool cutscene);
 bool uiCutscene();

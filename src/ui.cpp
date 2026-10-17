@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "paths.h"
 #include "audio.h"
 #include "course.h"
 #include "grass.h"
@@ -107,11 +108,17 @@ static void applyDraft()
 	audioSetEngine(simParams().sound);
 }
 
+static ImFont* s_titleFont; // uiTitleFont
+
 void uiInit(GLFWwindow* window, const char* paramsPath)
 {
 	ImGui::CreateContext();
 	ImPlot::CreateContext();
 	ImGui::GetIO().IniFilename = nullptr; // windows open where the code puts them
+	// ImGui's own font for everything; Cinzel (assets/fonts, SIL OFL) for the cutscenes' titles, any size crisp.
+	ImGui::GetIO().Fonts->AddFontDefault();
+	if (const char* title = offroadPath("assets/fonts/Cinzel.ttf"); std::filesystem::exists(title))
+		s_titleFont = ImGui::GetIO().Fonts->AddFontFromFileTTF(title, 64.0f);
 	ImGui_ImplGlfw_InitForOther(window, true);
 	renderImguiInit();
 
@@ -1647,6 +1654,10 @@ static bool s_hidden; // uiSetHidden
 static bool s_onFoot; // uiSetOnFoot: no dashboard, a dot in the middle
 static void (*s_overlay)(); // uiSetOverlay
 static bool s_cutscene; // uiSetCutscene
+ImFont* uiTitleFont()
+{
+	return s_titleFont;
+}
 
 void uiSetCutscene(bool cutscene)
 {

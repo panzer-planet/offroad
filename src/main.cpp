@@ -17,6 +17,7 @@
 #include "sim.h"
 #include "sky.h"
 #include "story.h"
+#include "departure.h"
 #include "terrain.h"
 #include "title.h"
 #include "ui.h"
@@ -1198,8 +1199,11 @@ int main(int argc, char** argv)
 					applySettings();
 					return "ok";
 				}
-				if (v == "story") { // as the main menu's Story
-					storyStart();
+				if (v == "story") { // as the main menu's Story; "story n1" straight to the cinematic
+					if (std::strncmp(args, "n1", 2) == 0)
+						storyStartLeaving();
+					else
+						storyStart();
 					menuMap = storyMap();
 					menuVehicle = storyVehicle();
 					startDrive();
@@ -1558,6 +1562,14 @@ int main(int argc, char** argv)
 				}
 				renderSetFov(lookFov);
 			}
+			// A story stage's cinematic films it itself, as the title's director does.
+			DepartureView storyView{};
+			const bool storyFilm = !cinematic && storyShot(frozen ? 0.0f : frameDt, storyView);
+			if (storyFilm) {
+				std::copy(storyView.eye, storyView.eye + 3, eye);
+				std::copy(storyView.at, storyView.at + 3, at);
+				renderSetFov(storyView.fov);
+			}
 			std::copy(at, at + 3, lastAt);
 			if (storyStage() != StoryStage::None && !cinematic) {
 				StoryInput in{};
@@ -1650,10 +1662,12 @@ int main(int argc, char** argv)
 			// chase camera focuses on the truck, with only a little blur beyond it.
 			{
 				const GraphicsSettings& gs = settings();
-				const bool title = cinematic && !forcedPost; // which measures it as set
+				const bool title = (cinematic || storyFilm) && !forcedPost; // which measures it as set
 				renderSetPost(title || gs.motionBlur, title || gs.depthOfField, gs.lensFlare);
 				if (cinematic)
 					renderSetFocus(titleFocus.distance, titleFocus.blur);
+				else if (storyFilm)
+					renderSetFocus(storyView.focus, storyView.blur);
 				else
 					renderSetFocus(onFoot ? 30.0f : std::hypot(eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2]), onFoot ? 0.0005f : 0.0015f);
 			}

@@ -1634,6 +1634,35 @@ void simPlace(float x, float z, float yawDeg)
 	place(x, z, yawDeg, FLT_MAX);
 }
 
+void simLaunch(float speed)
+{
+	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
+	const Vec3 velocity = s_chassis->GetWorldTransform().GetAxisZ() * speed;
+	bodies.SetLinearAndAngularVelocity(s_chassis->GetID(), velocity, Vec3::sZero());
+	if (s_rear)
+		bodies.SetLinearAndAngularVelocity(s_rear->GetID(), velocity, Vec3::sZero());
+	for (const Axle& axle : s_axles) {
+		if (axle.independent) {
+			for (int side = 0; side < 2; ++side)
+				bodies.SetLinearAndAngularVelocity(axle.hubs[side]->GetID(), velocity, Vec3::sZero());
+		} else {
+			bodies.SetLinearAndAngularVelocity(axle.body->GetID(), velocity, Vec3::sZero());
+		}
+	}
+	for (WheelState& w : s_wheels)
+		w.omega = speed / s_params.wheelRadius;
+	// The highest gear that keeps the engine well off idle; the box takes it from there.
+	constexpr float kRpm = 60.0f / (2.0f * JPH_PI);
+	if (!s_manual)
+		for (int g = s_params.gearCount; g >= 1; --g) {
+			s_gear = g;
+			if (speed / s_params.wheelRadius * totalRatio() * kRpm > 1.8f * s_params.idleRpm)
+				break;
+		}
+	s_engineOmega = std::max(speed / s_params.wheelRadius * totalRatio(), s_params.idleRpm / kRpm);
+	s_shiftTimer = 0.0f;
+}
+
 void simRecover()
 {
 	const RMat44 chassis = s_chassis->GetWorldTransform();

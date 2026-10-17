@@ -116,6 +116,12 @@ buildings.json is offered under the same licence.
 - **Prince Albert and the Swartberg Pass** (`assets/maps/swartberg/`): the same source and terms, 64 km
   round (-33.30, 21.92).
 
+## Fonts
+
+- **Cinzel** by Natanael Gama (The Cinzel Project Authors, [github.com/NDISCOVER/Cinzel](https://github.com/NDISCOVER/Cinzel)),
+  via [Google Fonts](https://fonts.google.com/specimen/Cinzel), licensed under the
+  [SIL Open Font License 1.1](assets/fonts/Cinzel-OFL.txt): `assets/fonts/Cinzel.ttf`, the cutscenes' titles.
+
 ## Software
 
 Fetched at build time by CMake, not kept in this repository:

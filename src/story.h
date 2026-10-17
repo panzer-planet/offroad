@@ -23,6 +23,8 @@ enum class StoryStage { None, Opening, Store, Leaving, End };
 
 void storyStart(); // from the main menu: the opening, then the store
 void storyStop();  // back to the menu
+// Straight to the N1 stage with the store's best camera bought (tools/ctl.py "story n1", for working on the cinematic).
+void storyStartLeaving();
 StoryStage storyStage();
 // What the current stage needs loaded, and where the vehicle starts (false: the map's own spawn).
 const char* storyMap();
@@ -63,5 +65,8 @@ StoryOutput storyUpdate(const StoryInput& in);
 void storyUnload();
 // The stage's own geometry (the store), after the scenery.
 void storyDraw();
+// The stage's own camera this frame (the opening cinematic's), false if it has none: main.cpp films it as the title's.
+struct DepartureView;
+bool storyShot(float dt, DepartureView& view);
 // Its cards, tutorial, prompts and money, inside the UI's frame (ImGui).
 void storyOverlay();

@@ -1,4 +1,5 @@
 #include "story.h"
+#include "departure.h"
 #include "paths.h"
 #include "render.h"
 #include "sim.h"
@@ -72,6 +73,7 @@ namespace
 	Mesh s_items[kCameraCount][3]; // per camera: body, a second part, a third (lens, stand)
 	int s_itemParts[kCameraCount];
 	SkinnedModel s_springbok;
+	float s_black; // the cinematic's fade, for the overlay
 	std::vector<float> s_springbokBones;
 	float s_springbokMtx[16];
 
@@ -253,6 +255,15 @@ void storyStart()
 	enter(StoryStage::Opening);
 }
 
+void storyStartLeaving()
+{
+	storyStart();
+	s_owned = kCameraCount - 1;
+	s_budget -= kCameras[s_owned].price;
+	s_step = kDone;
+	enter(StoryStage::Leaving);
+}
+
 void storyStop()
 {
 	destroyStore();
@@ -377,11 +388,14 @@ StoryOutput storyUpdate(const StoryInput& in)
 	case StoryStage::Leaving:
 		out.letterbox = true;
 		if (!s_started) {
+			// Already driving at the N1's 80 when the picture comes up, the autopilot taking it on towards Paarl.
 			s_started = true;
+			simLaunch(80.0f / 3.6f);
+			departureStart();
 			out.driveTo = true;
-			out.driveX = -15555.0f, out.driveZ = 28678.0f; // out along the N1 towards Paarl
+			out.driveX = -15555.0f, out.driveZ = 28678.0f;
 		}
-		if (s_time > 45.0f || (in.skip && s_time > 1.0f))
+		if (departureTime() >= departureLength() || (in.skip && s_time > 1.0f))
 			enter(StoryStage::End);
 		break;
 	case StoryStage::End:
@@ -402,6 +416,15 @@ void storyUnload()
 	s_colliders.clear(); // gone with the world
 	destroyStore();
 	s_started = false;
+}
+
+bool storyShot(float dt, DepartureView& view)
+{
+	if (s_stage != StoryStage::Leaving || !s_started)
+		return false;
+	view = departureFrame(dt);
+	s_black = view.black;
+	return true;
 }
 
 void storyDraw()
@@ -471,18 +494,26 @@ void storyOverlay()
 		break;
 	}
 	case StoryStage::Leaving: {
+		// 2.39:1, the fades, and the titles in Cinzel: the game's name over the road ahead, the chapter's over the crane.
 		ImDrawList* dl = ImGui::GetForegroundDrawList();
-		const float bar = 0.11f * io.DisplaySize.y;
-		dl->AddRectFilled(ImVec2(0, 0), ImVec2(io.DisplaySize.x, bar), IM_COL32(0, 0, 0, 255));
-		dl->AddRectFilled(ImVec2(0, io.DisplaySize.y - bar), io.DisplaySize, IM_COL32(0, 0, 0, 255));
-		const float alpha = std::clamp((s_time - 1.5f) / 1.5f, 0.0f, 1.0f) * std::clamp((12.0f - s_time) / 2.0f, 0.0f, 1.0f);
-		if (alpha > 0.0f) {
-			const char* text = "Leaving Cape Town. The N1, northbound.";
-			const float size = 1.5f * ImGui::GetFontSize();
-			const ImVec2 extent = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
-			dl->AddText(ImGui::GetFont(), size, ImVec2(0.5f * (io.DisplaySize.x - extent.x), io.DisplaySize.y - 0.5f * bar - 0.5f * extent.y),
-				IM_COL32(235, 230, 220, int(255.0f * alpha)), text);
-		}
+		const float w = io.DisplaySize.x, h = io.DisplaySize.y, bar = std::max(0.0f, 0.5f * (h - w / 2.39f));
+		if (s_black > 0.0f)
+			dl->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, int(255.0f * std::min(s_black, 1.0f))));
+		dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, bar), IM_COL32(0, 0, 0, 255));
+		dl->AddRectFilled(ImVec2(0, h - bar), io.DisplaySize, IM_COL32(0, 0, 0, 255));
+		ImFont* font = uiTitleFont() ? uiTitleFont() : ImGui::GetFont();
+		const float t = departureTime();
+		auto title = [&](const char* text, float from, float to, float size, float y) {
+			const float alpha = std::clamp((t - from) / 1.5f, 0.0f, 1.0f) * std::clamp((to - t) / 1.2f, 0.0f, 1.0f);
+			if (alpha <= 0.0f)
+				return;
+			const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+			const ImVec2 at(0.5f * (w - extent.x), y - 0.5f * extent.y);
+			dl->AddText(font, size, ImVec2(at.x + 2.0f, at.y + 2.0f), IM_COL32(0, 0, 0, int(110.0f * alpha)), text); // a soft lift
+			dl->AddText(font, size, at, IM_COL32(244, 236, 220, int(255.0f * alpha)), text);
+		};
+		title("O F F R O A D", 15.8f, 20.8f, 0.11f * h, 0.42f * h);
+		title("The Adventure Begins", 35.8f, 41.0f, 0.065f * h, 0.36f * h);
 		break;
 	}
 	case StoryStage::End:

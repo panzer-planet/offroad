@@ -478,6 +478,9 @@ void simRecover();
 // Drops the truck on its wheels at (x, z), heading yawDeg from +Z towards +X, settled to the slope: on a bridge's
 // deck where one spans it (world.h worldTopHeight).
 void simPlace(float x, float z, float yawDeg);
+// Sets the vehicle rolling straight ahead at speed m/s, as if it had been driving (a film's opening shot): every body
+// moving, the wheels turning, the automatic box in the gear that speed wants and the engine at its revs. After simPlace.
+void simLaunch(float speed);
 
 // The ECU's torque demand for a pedal position, 0..1 (the pedal itself without an ECU).
 float simPedalDemand(const VehicleParams& p, float pedal, bool lowRange);

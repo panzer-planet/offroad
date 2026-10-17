@@ -1759,9 +1759,18 @@ main.cpp through storyUpdate's input and output) runs stages in order, each with
   drawn), on foot, R4,000. The tutorial's steps advance by doing them: walk, look at a camera on the counter, E buys it
   (a used phone R900, a budget smartphone R2,200 with 2x zoom, a used compact R3,400 with 5x optical zoom), raise it
   (right mouse), take a photo (left mouse; the springbok on a plinth is the subject), then F at the door.
-- **Leaving Cape Town:** the Corolla spawned on the N1's outbound carriageway (15340, 17035, heading -97) and the road
-  autopilot sent towards Paarl (-15555, 28678), 18:00, the chase camera, letterbox and a caption; no HUD (uiSetCutscene).
-  A placeholder for the film-style opening cinematic: nothing complex until it's made properly (the user's call).
+- **Leaving Cape Town, "The Adventure Begins"** (src/departure.*): the Corolla spawned on the N1's outbound
+  carriageway (15340, 17035, heading -97), launched at 80 km/h (simLaunch: already driving as the picture comes up)
+  and the road autopilot sent towards Paarl (-15555, 28678), 18:00, the low sun behind it in the west. 43 s of
+  authored shots round the smoothed car, as the title's director films (its depth of field and motion blur):
+  departure (a 15 degree lens on a roadside camera 25 m up the road and 4.5 m up, looking back at the car coming
+  with Devil's Peak and the city behind), a wheel rig, head-on (a long lens in the lane, the frame 3.5 m tall at the
+  car), the road ahead (behind and above, drifting back; OFFROAD in Cinzel), tracking (side on at 12 m, 22 degrees),
+  the pass (low on the verge as it flashes by with Table Mountain behind, panning after it), the crane (drawing back
+  5 m/s and up 0.9: the sight line flattens until the road and the mountains open up over the car, tilted to keep it
+  just under the middle, clear of the 2.39:1 letterbox; "The Adventure Begins"), the fade. Fixed cameras are planted
+  where the car will be (straight on at its speed) and raised until they see it. No HUD (uiSetCutscene); Space skips.
+  `tools/ctl.py "story n1"` goes straight there. Next: music, a shot with the sun in the lens, sound design.
 - **To be continued**, then the title.
 
 The photo camera (main.cpp, on foot): raising it narrows the view to the camera's (PhotoCamera wide and tele fov), the
