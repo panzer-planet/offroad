@@ -1233,6 +1233,10 @@ static void mapOverlay(bool paused)
 	float m[16];
 	simBodyTransform(m);
 	float px = m[12], pz = m[14], flen = std::max(std::hypot(m[8], m[10]), 1e-3f), fx = m[8] / flen, fz = m[10] / flen;
+	// A jump of over 100 m since the last point (a point is laid every 20 m) is a teleport: the map's double-click,
+	// tools/ctl.py, an event. The trail starts again from there rather than joining two drives.
+	if (!s_trail.empty() && std::hypot(px - s_trail.back().x, pz - s_trail.back().y) > 100.0f)
+		s_trail.clear();
 	// ponytail: capped at 10000 points (200 km), then it stops growing.
 	if (s_trail.size() < 10000 && (s_trail.empty() || std::hypot(px - s_trail.back().x, pz - s_trail.back().y) > 20.0f))
 		s_trail.push_back(ImVec2(px, pz)); // the first is where this run started (--spawn, the course's run-up)
@@ -1250,7 +1254,7 @@ static void mapOverlay(bool paused)
 	const ImTextureRef tex(ImTextureID(s_mapTexture.idx));
 	const ImU32 frame = IM_COL32(10, 11, 14, 225), white = IM_COL32(255, 255, 255, 255), dark = IM_COL32(20, 20, 20, 255);
 	// The trail through toScreen, outlined so it shows on any ground, a point per 2 px so the whole
-	// map's worth stays cheap; jumps over 100 m are respawns and teleports, not driven.
+	// map's worth stays cheap (a teleport starts it again: no jumps in it).
 	auto trail = [&](auto toScreen) {
 		static std::vector<ImVec2> line;
 		auto flush = [&] {
@@ -1259,8 +1263,6 @@ static void mapOverlay(bool paused)
 			line.clear();
 		};
 		for (size_t i = 0; i < s_trail.size(); ++i) {
-			if (i > 0 && std::hypot(s_trail[i].x - s_trail[i - 1].x, s_trail[i].y - s_trail[i - 1].y) > 100.0f)
-				flush();
 			const ImVec2 p = toScreen(s_trail[i]);
 			if (line.empty() || std::abs(p.x - line.back().x) + std::abs(p.y - line.back().y) > 2.0f || i + 1 == s_trail.size())
 				line.push_back(p);
