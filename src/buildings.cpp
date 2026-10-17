@@ -277,9 +277,10 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 		ring = b.xz;
 	}
 	const size_t n = ring.size() / 2;
-	float cx = 0.0f, cz = 0.0f;
-	for (size_t k = 0; k < n; ++k)
-		cx += ring[2 * k] / float(n), cz += ring[2 * k + 1] / float(n);
+	// Which way the ring winds (twice its signed area) says which side of every wall is out, whatever its shape.
+	float winding = 0.0f;
+	for (size_t k = 0, j = n - 1; k < n; j = k++)
+		winding += ring[2 * j] * ring[2 * k + 1] - ring[2 * k] * ring[2 * j + 1];
 	float longest = 0.0f;
 	size_t door = 0;
 	for (size_t k = 0; k < n; ++k) {
@@ -294,10 +295,10 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 		const float len = std::hypot(c.x - a.x, c.z - a.z);
 		if (len < 0.05f)
 			continue;
-		// Out: away from the footprint's middle (exact for a rectangle, near enough for the rest).
+		// Out by the ring's winding. Away from the footprint's middle, as it was, turned an L's or a U's inner walls
+		// inside out, and culled they were missing: 88 % of the cape's non-rectangular buildings lost some.
 		V3 out{(c.z - a.z) / len, 0.0f, -(c.x - a.x) / len};
-		const V3 mid{0.5f * (a.x + c.x) - cx, 0.0f, 0.5f * (a.z + c.z) - cz};
-		if (dot(out, mid) < 0.0f)
+		if (winding < 0.0f)
 			out = out * -1.0f;
 		if (shed || tank || !detailed) { // the plain mesh (450 m on, the band ~1 px) without the band: the vertices are the cost
 			g.face({a, c, {c.x, top, c.z}, {a.x, top, a.z}}, out, wall);
