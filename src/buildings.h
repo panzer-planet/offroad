@@ -4,7 +4,7 @@
 // by kind and size, vertex-coloured by the map's palette (the Karoo's plaster and iron, the Cape's brick and
 // tile; a church steeple), merged per 256 m chunk into one mesh per detail level, built on the world pool as the eye comes
 // within range and dropped behind it; past that a far town of plain boxes; box colliders for those near the truck.
-// See PLAN.md, Swartberg map.
+// See NOTES.md, Swartberg map.
 void buildingsInit(); // after worldLoad and simInit
 void buildingsShutdown();
 // Streams chunks round eye, colliders round focus (the truck); glow 0..1 lights the windows (night).

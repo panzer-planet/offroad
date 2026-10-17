@@ -53,7 +53,7 @@ enum Surface : uint8_t
 	kGravel,
 	kMud,
 	kSand,
-	kTarmac, // sealed roads (worldSurface on a paved road, PLAN.md roads stage 2)
+	kTarmac, // sealed roads (worldSurface on a paved road, NOTES.md roads stage 2)
 	kSurfaceCount
 };
 
@@ -90,7 +90,7 @@ struct BodyShape
 
 // One vehicle, everything about it the physics needs: vehicles/<id>/vehicle.json (grouped, see
 // kParams for where each number lives), and its engine sound from sound.json next to it. The defaults are the Land Rover Defender 110 Puma and mirror
-// vehicles/defender110/vehicle.json (a test checks). See PLAN.md; "verify" = unconfirmed.
+// vehicles/defender110/vehicle.json (a test checks). See NOTES.md; "verify" = unconfirmed.
 struct VehicleParams
 {
 	char name[64] = "Land Rover Defender 110 Puma 2.4 TDCi";

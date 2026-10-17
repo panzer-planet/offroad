@@ -4,7 +4,7 @@
 
 // Streamed, variable-LOD terrain: a quadtree of 65 x 65 vertex nodes over the map (leaves 1 m,
 // each level doubling), built on the world pool, uploaded here, geomorphed between levels.
-// See PLAN.md, M7 stage 3.
+// See NOTES.md, M7 stage 3.
 struct TerrainStats
 {
 	int drawn, resident, pending; // nodes

@@ -2,7 +2,7 @@ $input v_worldPos
 
 #include <bgfx_shader.sh>
 
-// Depth of field (PLAN.md graphics 4): a thin lens's circle of confusion, blur x |1 - focus / distance|, at half the
+// Depth of field (NOTES.md graphics 4): a thin lens's circle of confusion, blur x |1 - focus / distance|, at half the
 // screen's size: the scene and its signed circle (+ beyond the focus, - nearer) taken down (mode 0), then gathered
 // (mode 1) along a golden-angle spiral out to the largest circle (Gustafsson 2018, "Bokeh depth of field in a single
 // pass"): each tap counts where its own circle reaches this pixel, and one behind this pixel no further than twice

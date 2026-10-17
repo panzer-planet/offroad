@@ -1,0 +1,147 @@
+# Offroad
+
+A desktop 4x4 simulator where the truck behaves like a real truck on rocks, mud, sand and water: solid axles
+that articulate, open and locking diffs, low range, tyre pressure, wading. It's set on real terrain: the Cape
+Peninsula, Sani Pass, and Prince Albert with the Swartberg Pass, from elevation data and OpenStreetMap. C++20 on
+[bgfx](https://github.com/bkaradzic/bgfx), [Jolt Physics](https://github.com/jrouwe/JoltPhysics), GLFW, Dear
+ImGui and miniaudio; it runs on macOS (Metal) and Windows (Direct3D 11).
+
+The direction is overlanding: long journeys where fuel, daylight and the ground matter. See [PLAN.md](PLAN.md)
+for the design and roadmap, [NOTES.md](NOTES.md) for the detailed engineering record (measurements, fixes and
+the reasons behind them), and [CREDITS.md](CREDITS.md) for the models, textures and data.
+
+## Vehicles
+
+| Id | Vehicle | Drivetrain |
+|---|---|---|
+| `defender110` | Land Rover Defender 110 Puma, 2.4 TDCi (the reference truck) | permanent 4WD, LT230, lockable centre diff |
+| `landcruiser70` | Toyota Land Cruiser 79 single cab, 4.5 V8 | part-time 4WD (2H / 4H / 4L), diff lockers |
+| `corolla` | Toyota Corolla 1.6 (AE101) sedan | front-wheel drive, independent suspension |
+
+Every number lives in `vehicles/<id>/vehicle.json` (and the engine sound in `sound.json` beside it), hot-reloaded
+and editable in the params panel (F1).
+
+## Maps
+
+| Name | What | Data |
+|---|---|---|
+| `cape` | Cape Peninsula, 64 km: Cape Point to Bloubergstrand, the Cape Flats, the sea | in git, except its buildings (below) |
+| `swartberg` | Prince Albert and the Swartberg Pass, 64 km, every street and building | in git |
+| `sani` | Sani Pass, 16 km | in git |
+| `proving` | proving ground: axle twister, RTI ramp, side slopes, steps, rock garden, mud and sand | `obstacles.json` |
+| `elk` | ISO 3888-2 elk test lane | `obstacles.json` |
+| `testground` | procedural hills | none |
+
+The title screen picks the map and vehicle; `--map <name>` and `--vehicle <id>` skip it.
+
+The Cape's 1.2 million buildings (Microsoft's footprints, 105 MB) aren't committed. Generate them once (Python 3,
+no packages needed):
+
+```
+python3 -I tools/fetch_ms_buildings.py cape    # ~120 MB download into .cache/buildings/
+python3 -I tools/import_buildings.py cape      # assets/maps/cape/buildings.json, ~2 min
+```
+
+Without them the Cape has no buildings; the first load after importing writes `buildings.bin` beside the JSON,
+a cache that makes later loads fast.
+
+## Building
+
+You need CMake 3.24 or newer and a C++20 compiler. The first configure downloads bgfx, GLFW, Jolt, ImGui, ImPlot
+and miniaudio (bgfx's checkout is ~700 MB), and the first build compiles bgfx's shader tools (~1200 steps);
+later builds only recompile the game.
+
+**macOS** (Xcode command line tools):
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+./build/offroad
+```
+
+**Windows** (Visual Studio 2022 or 2026 with the C++ workload, plus Ninja; from a "x64 Native Tools" prompt, or
+after calling `vcvars64.bat`):
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+build\offroad.exe
+```
+
+Assets are found through paths compiled in from the source tree, so run the binary from anywhere, but keep the
+checkout where it was built.
+
+## Running
+
+```
+offroad [--map <name>] [--vehicle <id>] [--spawn <x> <z>]
+```
+
+`--spawn` places the truck at map coordinates in metres from the map's centre. Graphics settings (presets Low /
+Medium / High, anti-aliasing, shadows, clouds, reflections, full screen and so on) are in the pause menu (Esc)
+and saved in `params/settings.json`.
+
+Controls (keyboard; a gamepad works too, and the pause menu lists everything):
+
+| Key | |
+|---|---|
+| W / S, A / D | throttle / brake (reverse when stopped), steer |
+| Space | handbrake |
+| I | engine on / off |
+| L | low range |
+| C | centre diff lock; 2H / 4H on a part-time 4WD |
+| X / Z | rear / front diff lock, where fitted |
+| M, Q / E | manual / auto box, shift down / up |
+| B / T | ABS / traction control |
+| [ / ] | tyre pressure down / up |
+| H | headlights: low, high, off |
+| Tab | map (right-click it to plan a road route; P drives it on autopilot) |
+| + / - | map zoom, minimap range |
+| R, Shift-R | restart, right the truck where it is |
+| 1-9 | proving ground: drop at a station |
+| F1 / F2 / F3 | telemetry and params panels / save the last 30 s to CSV / physics view |
+| F11 | full screen |
+| Esc | pause |
+
+## Tests
+
+```
+ctest --test-dir build --output-on-failure
+```
+
+`vehicle_test` (headless physics against published figures: weight distribution, ride frequency, 0-100,
+braking, turning circle, diff behaviour, wading, the road and building geometry, determinism; ~80 s),
+`sky_test` (sun, moon, atmosphere, clouds, tonemap) and `scenery_test`. GitHub Actions builds and tests on
+Windows and Intel macOS (`.github/workflows/build.yml`).
+
+## Data and tools
+
+Everything in `assets/` that's committed can be regenerated by the tools; their header comments say how and
+from what. The importers use only Python's standard library, apart from `import_dem.py` (numpy, tifffile).
+The model and texture tools run in Blender, headless:
+`blender --background --factory-startup --python tools/<tool>.py`.
+
+| Tool | Writes |
+|---|---|
+| `import_dem.py` | a map's `height.r16` and `map.json` from Copernicus GLO-30 |
+| `import_roads.py` | `roads.json`, the road network from OpenStreetMap |
+| `import_places.py` | `places.json`: towns, peaks, passes, fuel stations |
+| `import_water.py` | `water.json`: lakes, dams and rivers |
+| `import_landuse.py` | `landuse.json`: orchards, vineyards, fields, furrows |
+| `fetch_ms_buildings.py`, `import_buildings.py` | `buildings.json` from Microsoft's footprints and OSM |
+| `prepare_defender_model.py`, `prepare_landcruiser_model.py`, `prepare_corolla_model.py` (Blender) | the vehicles' `.glb` from their Sketchfab downloads (not in git) |
+| `add_defender_chassis.py` | the Defender's chassis, axles and links, added to its `.glb` after the above |
+| `fix_landcruiser_geometry.py` | the LC79's real tyres and wheelbase, applied to its `.glb` after the above |
+| `prepare_building_textures.py` (Blender) | the buildings' materials in `assets/textures/buildings/` |
+| `spike_bench.py` | a scripted run of the game, summarising frame rate, GPU time, frame spikes and load time |
+
+Downloads are cached in `.cache/` (gitignored).
+
+### Measuring switches
+
+Environment variables for scripted, repeatable runs (the full list is in `main.cpp`):
+`OFFROAD_STATS=1` (a stats line a second and every frame spike), `OFFROAD_PRESET=0-2` (a preset, not saved),
+`OFFROAD_VSYNC=0` (no vsync or frame cap), `OFFROAD_TIME="2026-10-17 12:00"` (the clock; the default is real
+time at the map), `OFFROAD_SHOTS="prefix t1 t2"` (screenshots at those seconds), `OFFROAD_CAMERA="yaw pitch
+distance"`, `OFFROAD_DRIVE="throttle steer"`, `OFFROAD_EVENTS` (scripted teleports, routes, keys),
+`OFFROAD_WINDOW="x y w h"` (an unfocused window), `OFFROAD_RENDERER=d3d11|d3d12|vulkan|metal|opengl`.

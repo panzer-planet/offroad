@@ -24,7 +24,7 @@ FetchContent_Declare(glfw
   GIT_TAG 3.4
   GIT_SHALLOW TRUE)
 
-set(DOUBLE_PRECISION ON CACHE BOOL "" FORCE) # 64 km maps: positions in doubles, see PLAN.md (Cape Peninsula)
+set(DOUBLE_PRECISION ON CACHE BOOL "" FORCE) # 64 km maps: positions in doubles, see NOTES.md (Cape Peninsula)
 set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE) # MSVC: the DLL runtime (/MD), as bgfx and glfw use
 set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)

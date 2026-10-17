@@ -409,7 +409,7 @@ bool titleInit()
 		const RoadWay& w = r.ways[size_t(r.edges[size_t(e)].way)];
 		return w.name == "Chapman's Peak Drive" && !w.oneway && !w.tunnel;
 	};
-	// The piece through the viewpoint over Hout Bay (PLAN.md's screenshot spawn): the cliffs above the sea.
+	// The piece through the viewpoint over Hout Bay (NOTES.md's screenshot spawn): the cliffs above the sea.
 	int first = -1;
 	float nearest = 1e18f;
 	for (int e = 0; e < int(r.edges.size()); ++e)
@@ -461,7 +461,7 @@ bool titleInit()
 		carry = l - (t - 1.0f);
 	}
 	// The longest run without a grade over 15 % in 20 m, less 30 m at each end: the cliff section, where OSM's line
-	// and the DEM disagree, sits on steep fills (PLAN.md roads stage 2, gaps).
+	// and the DEM disagree, sits on steep fills (NOTES.md roads stage 2, gaps).
 	const int n = int(metres.size() / 2);
 	std::vector<float> h(size_t(std::max(n, 0)));
 	for (int i = 0; i < n; ++i)

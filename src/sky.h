@@ -2,7 +2,7 @@
 
 #include <vector>
 
-// Where the sun and the moon are, from the clock and the map's latitude/longitude (PLAN.md, time of
+// Where the sun and the moon are, from the clock and the map's latitude/longitude (NOTES.md, time of
 // day). Pure maths, no rendering, so it can be checked headless.
 struct SkyBodies
 {
@@ -17,7 +17,7 @@ SkyBodies skyBodies(double unixSeconds, double latDeg, double lonDeg);
 // The map's local time is its time zone's standard time, UTC + round(lon / 15) hours.
 double skyTime(const char* override, int fixedHour, double lonDeg);
 
-// The atmosphere (PLAN.md graphics 1; Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere
+// The atmosphere (NOTES.md graphics 1; Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere
 // Rendering Technique"): Earth's air with haze x its aerosols (1 = a clear day; map.json "haze"). The two
 // lookup tables that depend only on the air, transmittance to the top of it and multiple scattering, are
 // built here (RGBA floats, row by row) and uploaded by the renderer, which renders the sky view and the
@@ -42,7 +42,7 @@ void skyTransmittance(float altitude, const float dir[3], float out[3]);
 struct Lighting;
 void skyLighting(const SkyBodies& bodies, float altitude, Lighting& out);
 
-// Clouds (PLAN.md graphics 3): a weather map of where the cumulus cells are, tiling every kCloudWeatherSpan
+// Clouds (NOTES.md graphics 3): a weather map of where the cumulus cells are, tiling every kCloudWeatherSpan
 // m, its values spread evenly over 0..1 so coverage c covers that share of the sky (cloudThickness; R the
 // flat layer's cells, G the volumetric clouds', B how tall those grow), and a tiling 3D noise the
 // volumetric clouds build and erode their cells with (RGBA: Perlin-Worley, then Worley at 2x, 4x and 8x).

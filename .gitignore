@@ -17,3 +17,5 @@ assets/models/corolla_source.glb
 assets/maps/cape/buildings.json
 # Every map's buildings.json cached at its first load (world.cpp loadBuildings)
 assets/maps/*/buildings.bin
+# Python bytecode from running the tools
+__pycache__/

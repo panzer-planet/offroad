@@ -3,7 +3,7 @@ $input v_worldPos
 #include <bgfx_shader.sh>
 #include "ao.sh"
 
-// Ambient occlusion, filtered (PLAN.md graphics 6): fs_ao's raw AO blurred over its 3x3 among the pixels at
+// Ambient occlusion, filtered (NOTES.md graphics 6): fs_ao's raw AO blurred over its 3x3 among the pixels at
 // about its depth (so the blur stops at edges), then blended into the last frames' result found by the
 // camera's motion (as TAA finds its history), so the spiral's per-pixel and per-frame turn averages away and
 // TAA's jitter doesn't shimmer it. A history at another depth there (a disocclusion) isn't used.

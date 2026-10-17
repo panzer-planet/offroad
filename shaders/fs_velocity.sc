@@ -2,7 +2,7 @@ $input v_worldPos
 
 #include <bgfx_shader.sh>
 
-// Motion blur and depth of field, first pass (PLAN.md graphics 4): each pixel's blur from its depth, as a camera
+// Motion blur and depth of field, first pass (NOTES.md graphics 4): each pixel's blur from its depth, as a camera
 // with a 180 degree shutter would see it. The point it shows, back through the last frame's view: the world stands
 // still, but the truck's body and wheels (render.cpp renderMotionObject: boxes, the wheels round) went where they
 // were last frame, so a chase camera doesn't blur the truck it follows and its wheels blur round as they turn.

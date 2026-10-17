@@ -2,7 +2,7 @@ $input v_worldPos
 
 #include <bgfx_shader.sh>
 
-// Bloom (PLAN.md graphics 4): the scene's float target halved down a chain of mips, then each mip's blur
+// Bloom (NOTES.md graphics 4): the scene's float target halved down a chain of mips, then each mip's blur
 // added back up into the one above it (Jimenez 2014, "Next generation post processing in Call of Duty"),
 // so the tonemap gets the scene through a wide, soft glow (fs_tonemap mixes a little of it in).
 SAMPLER2D(s_bloom, 0); // down: the level above (the scene for the first); up: the level below

@@ -1,6 +1,6 @@
 # Writes assets/maps/<name>/buildings.json, the map's buildings, from two footprint sources:
 #   python3 -I tools/import_buildings.py swartberg [--fetch]
-#   python3 -I tools/import_buildings.py cape     (no streets box: Microsoft's alone, ~1.2 M, see PLAN.md)
+#   python3 -I tools/import_buildings.py cape     (no streets box: Microsoft's alone, ~1.2 M, see NOTES.md)
 #
 # - OpenStreetMap buildings in the map.json "roads" "streets" box: .cache/osm/core_buildings.json, an Overpass
 #   `nwr[building](box); out geom;` (fetched only with --fetch), with their tags: type and name;

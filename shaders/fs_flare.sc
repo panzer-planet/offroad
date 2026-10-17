@@ -2,7 +2,7 @@ $input v_worldPos
 
 #include <bgfx_shader.sh>
 
-// Lens flare's light meter (PLAN.md graphics 4): the scene's mean over the sun's (or the moon's) disc, into one
+// Lens flare's light meter (NOTES.md graphics 4): the scene's mean over the sun's (or the moon's) disc, into one
 // texel fs_tonemap reads. Whatever covers the disc (a hill, the truck, a cloud, the screen's edge) dims it as it
 // dims the disc, so the flare fades as the sun goes behind things with no read back to the CPU, in any AA mode.
 SAMPLER2D(s_hdr, 0);

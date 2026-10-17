@@ -2,7 +2,7 @@ $input v_worldPos
 
 #include <bgfx_shader.sh>
 
-// Temporal anti-aliasing (PLAN.md graphics 4): the scene, drawn each frame a sub-pixel off (render.cpp jitters
+// Temporal anti-aliasing (NOTES.md graphics 4): the scene, drawn each frame a sub-pixel off (render.cpp jitters
 // the projection along a Halton sequence), blended into what the last frames saw at the same spot, so edges,
 // grass blades, thin branches and glints average over 8 sample positions instead of flickering between pixels.
 // The history is found by the camera's motion (this pixel's depth back through last frame's view), the truck's

@@ -1,4 +1,4 @@
-// Ambient occlusion (PLAN.md graphics 6; render.cpp, fs_aodepth, fs_ao, fs_aofilter): how much of the sky's and the
+// Ambient occlusion (NOTES.md graphics 6; render.cpp, fs_aodepth, fs_ao, fs_aofilter): how much of the sky's and the
 // ground's light gets into a spot past what stands round it, from the depth at half the screen's size. The
 // lit shaders read last frame's result, reprojected, so it costs no depth prepass.
 SAMPLER2D(s_ao, 13); // x: the AO (0 shut in .. 1 open), y: that pixel's depth from the eye (m)

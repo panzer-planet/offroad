@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-// Dense clumped grass near the camera (PLAN.md M7 stage 5c): a ring of small cells filled on the
+// Dense clumped grass near the camera (NOTES.md M7 stage 5c): a ring of small cells filled on the
 // world pool with clumps of crossed blades, drawn instanced in three LODs, thinning and shrinking
 // out with distance onto terrain that carries the same grass colour (grassAt), so there is no
 // grass line. Blades sway in the shared wind and lean away from the truck (pushers).

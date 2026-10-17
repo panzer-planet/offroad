@@ -2,7 +2,7 @@
 
 #include "sim.h"
 
-// The title screen's cinematic (PLAN.md "Cinematic title screen"): Chapman's Peak Drive at golden hour, the
+// The title screen's cinematic (NOTES.md "Cinematic title screen"): Chapman's Peak Drive at golden hour, the
 // vehicles taking turns along it on a road driver, and a camera director cutting between shots, behind the menu.
 // A segment is one vehicle's run: placed on the road, driven ~50 s or until it stops, leaves the road or rolls,
 // then a fade through black to the next.

@@ -110,7 +110,7 @@ static float s_crankTime;     // s on the starter
 // Fuel, burnt from the work the cylinders do: (brake torque + the engine's own friction) x omega over
 // indicated efficiency x diesel's heating value. The friction is the curve's motoring drag (zero at idle)
 // plus a base friction mean effective pressure x swept volume, which the governed, net-torque curve never
-// shows but which an idling engine burns fuel against. Calibrated on idle and 80 km/h cruise (PLAN.md).
+// shows but which an idling engine burns fuel against. Calibrated on idle and 80 km/h cruise (NOTES.md).
 constexpr float kDieselLhv = 42.6e6f;        // J/kg
 constexpr float kDieselDensity = 0.835f;     // kg/L
 constexpr float kIndicatedEfficiency = 0.42f;

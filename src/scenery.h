@@ -3,7 +3,7 @@
 // Streamed scenery with dynamic LOD: species from assets/scenery/biome.json placed per 64 m cell
 // from a hash (the same every visit), built on the world pool, drawn instanced with LOD by
 // projected size, hysteresis, a dithered cross-fade and distance thinning. Trees and boulders get
-// physics colliders while their cell is near the truck. See PLAN.md, M7 stage 4.
+// physics colliders while their cell is near the truck. See NOTES.md, M7 stage 4.
 // Call after simInit (and courseInit on the testground: it keeps clear of the course).
 // modelDir null loads the biome table only (no models or atlases, no bgfx): for the tests.
 void sceneryInit(const char* modelDir, const char* biomeFile);

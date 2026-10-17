@@ -4,7 +4,7 @@
 
 #include <vector>
 
-// Roads stage 5 (PLAN.md): the road driver. A route searched on worldRoads() by travel time, laid out as the lane to
+// Roads stage 5 (NOTES.md): the road driver. A route searched on worldRoads() by travel time, laid out as the lane to
 // drive in (the kerb-side lane, on map.json driveOn's side), a point a metre, each with the speed to pass it at; then
 // course.cpp's pure pursuit and cruise control along it, stopping at stop signs and at the end. The player's road
 // autopilot drives with one (roadAutopilot); AI traffic will have one each.

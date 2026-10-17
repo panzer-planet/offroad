@@ -534,7 +534,7 @@ void skyLighting(const SkyBodies& b, float altitude, Lighting& l)
 		8.0f + 40.0f * smoothstep(-14.0f, -4.0f, e));
 	// That was for the old gamma-space screen. Light is linear now, through AgX's curve (fs_tonemap), which
 	// shows the dark brighter: the same mid albedo looks as it did with ~1.1x the light at midday and ever
-	// less as the light the eye has adapted to falls (fitted on the curve; PLAN.md graphics 4), down to a
+	// less as the light the eye has adapted to falls (fitted on the curve; NOTES.md graphics 4), down to a
 	// quarter in the twilight, so dusk keeps its old look instead of turning grey. At night the light left is
 	// the headlights' (the airglow and the moon are scaled to match, kNightScale): 2.5x the old exposure
 	// shows the road in them as before.

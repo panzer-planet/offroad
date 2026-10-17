@@ -17,7 +17,7 @@ uniform vec4 u_tonemap; // x: exposure, y: bloom share, z: 1 / bloom levels, w: 
 uniform vec4 u_flare[3]; // [0] xy: the sun on the screen (uv), z: width / height, w: 1 with a flare, else 0;
                          // [1] rgb: the flare's light; [2] x: 1 / the disc's mean uncovered, y: the star's turn
 
-// Lens flare (PLAN.md graphics 4): what a camera's glass makes of the sun in the frame, as much as its disc shows
+// Lens flare (NOTES.md graphics 4): what a camera's glass makes of the sun in the frame, as much as its disc shows
 // (fs_flare's meter): ghosts, reflections between the lens's elements, strung along the line from the sun through
 // the screen's centre, each a soft disc with a brighter rim in its coating's tint; a faint ring round the sun with
 // the colours a little apart; and a six-point star (a six-bladed aperture's diffraction). Linear light, before the

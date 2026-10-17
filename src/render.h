@@ -37,7 +37,7 @@ void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool b
 // probe's share of the world (terrain, buildings, the big scenery: renderViewProj is the face's while it lasts, and
 // nothing casts shadows); false when this frame's faces are done, the draws going to the scene again.
 bool renderProbeFace(int k, const float centre[3]);
-// The camera's effects (PLAN.md graphics 4), set each frame (the title has the blurs whatever the settings): motion
+// The camera's effects (NOTES.md graphics 4), set each frame (the title has the blurs whatever the settings): motion
 // blur (a 180 degree shutter), depth of field (renderSetFocus) and the sun's lens flare. The blurs need the scene's
 // depth, so they're off under MSAA; the flare works in every mode.
 void renderSetPost(bool motionBlur, bool depthOfField, bool lensFlare);

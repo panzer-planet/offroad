@@ -78,14 +78,16 @@ shrub_searsia.glb, restio.glb and protea_coastal.glb (the bush and the scrub mou
 ## Map data
 
 Place names and fuel stations (`assets/maps/*/places.json`, `tools/import_places.py`) and the road network
-(`assets/maps/*/roads.json`, `tools/import_roads.py`), the Swartberg map's OSM buildings, landuse and
+(`assets/maps/*/roads.json`, `tools/import_roads.py`), lakes, dams and rivers (`assets/maps/*/water.json`,
+`tools/import_water.py`), the Swartberg map's OSM buildings, landuse and
 waterways (`assets/maps/swartberg/buildings.json`, `landuse.json`; `tools/import_buildings.py`,
 `tools/import_landuse.py`), via the
 [Overpass API](https://overpass-api.de): © [OpenStreetMap](https://www.openstreetmap.org/copyright)
 contributors, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
 The Tab map shows "© OpenStreetMap contributors" in its corner.
 
-Building footprints (`assets/maps/swartberg/buildings.json`, those not in OpenStreetMap):
+Building footprints (`assets/maps/swartberg/buildings.json`, those not in OpenStreetMap, and the Cape's, which
+`tools/fetch_ms_buildings.py` and `tools/import_buildings.py` generate locally rather than commit):
 [Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints),
 © Microsoft, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
 Simplified, deduplicated against OSM's and classified by `tools/import_buildings.py`; the derived
@@ -101,3 +103,16 @@ buildings.json is offered under the same licence.
   E018/E019); the seabed is made up from the distance to the shore by `tools/import_dem.py --sea`.
 - **Prince Albert and the Swartberg Pass** (`assets/maps/swartberg/`): the same source and terms, 64 km
   round (-33.30, 21.92).
+
+## Software
+
+Fetched at build time by CMake, not kept in this repository:
+
+- [bgfx](https://github.com/bkaradzic/bgfx) (with bx and bimg) by Branimir Karadžić, via
+  [bgfx.cmake](https://github.com/bkaradzic/bgfx.cmake): BSD 2-Clause.
+- [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jorrit Rouwé: MIT.
+- [GLFW](https://www.glfw.org): zlib/libpng.
+- [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut and [ImPlot](https://github.com/epezent/implot) by
+  Evan Pezent: MIT.
+- [miniaudio](https://github.com/mackron/miniaudio) by David Reid: public domain or MIT-0.
+- [cgltf](https://github.com/jkuhlmann/cgltf) by Johannes Kuhlmann (bundled with bgfx): MIT.

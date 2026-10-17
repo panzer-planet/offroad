@@ -65,7 +65,7 @@ float beds(float y, float period, float fy)
 	return shade * (1.0 - smoothstep(0.15, 0.5, fy / period));
 }
 
-// The mountains' rock at mapPos, facing n (PLAN.md graphics 5); ground: what grows on its ledges.
+// The mountains' rock at mapPos, facing n (NOTES.md graphics 5); ground: what grows on its ledges.
 vec3 mountainRock(vec3 mapPos, vec3 n, vec3 ground)
 {
 	// Triplanar, sharpened so a cliff takes its side projections whole rather than a smear of all three.
@@ -128,7 +128,7 @@ void main()
 	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + scree * w1.y + earth * 0.02)
 		/ (w0.x + w0.y + w0.z + w0.w + w1.x + w1.y + 0.02);
 
-	// Roads (PLAN.md roads stage 3), drawn here rather than as ribbons, so they follow every LOD and morph
+	// Roads (NOTES.md roads stage 3), drawn here rather than as ribbons, so they follow every LOD and morph
 	// without z-fighting and take the terrain's shadows: each vertex has its nearest road's frame (across,
 	// along) and code, which interpolate exactly along a straight road, so its edges, lanes and markings
 	// are crisp at any distance (box-filtered by the pixel's footprint, so they fade to their mean far

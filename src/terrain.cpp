@@ -183,7 +183,7 @@ static void buildNode(Node& n)
 			const float across = worldMap().driveLeft ? rp.across : -rp.across;
 			const int16_t frame[2] = {int16_t(std::lround(std::clamp(across * 100.0f, -32767.0f, 32767.0f))),
 				int16_t(std::lround(std::fmod(rp.mouth < FLT_MAX ? rp.mouth : rp.along, kRoadAlongWrap) * 10.0f))};
-			// Sky visibility, for the ambient (PLAN.md graphics 2): in 8 directions the horizon, the steepest rise to
+			// Sky visibility, for the ambient (NOTES.md graphics 2): in 8 directions the horizon, the steepest rise to
 			// 4 samples out to 540 m, and the cosine-weighted share of the sky above it, 1 - sin^2. Carried as the
 			// normal's length (fs_terrain), the vertex having no spare bytes. By position only, so every level agrees.
 			// ponytail: the share level ground would see, whatever this one's tilt; the horizons themselves would

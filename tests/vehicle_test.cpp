@@ -1991,7 +1991,7 @@ int main()
 		check(off < 1.0f, "road driver: ...worst off its lane (m)", off);
 		simShutdown();
 	}
-	// Inland water (water.json, tools/import_water.py; PLAN.md, Inland water): Oukloof Dam north-west of Prince Albert is
+	// Inland water (water.json, tools/import_water.py; NOTES.md, Inland water): Oukloof Dam north-west of Prince Albert is
 	// water at one level over a bed carved under it, a dry river's bed is sand and no water, and the Defender driven into the
 	// dam floods as it does in the sea; on the Cape, Zeekoevlei is a lake above the sea, not the sea.
 	if (worldLoad("swartberg", OFFROAD_MAP_DIR)) {

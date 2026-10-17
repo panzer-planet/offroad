@@ -283,7 +283,7 @@ static float bilinear(const std::vector<float>& grid, float x, float z)
 		+ (dem(grid, ix, iz + 1) * (1.0f - tx) + dem(grid, ix + 1, iz + 1) * tx) * tz;
 }
 
-// ---- roads in the ground (PLAN.md roads stage 2): each edge of roads.json gets a centreline profile
+// ---- roads in the ground (NOTES.md roads stage 2): each edge of roads.json gets a centreline profile
 // at load, and worldHeight flattens a ribbon to it, blended back to the natural ground over a batter ----
 
 namespace
@@ -1989,7 +1989,7 @@ static void loadLanduse(const std::string& path)
 		}
 }
 
-// ---- inland water (PLAN.md, Inland water): water.json's lakes and rivers (tools/import_water.py), each at its own level ----
+// ---- inland water (NOTES.md, Inland water): water.json's lakes and rivers (tools/import_water.py), each at its own level ----
 // A lake's level is the low tenth of the ground round its shore; a river's runs down its course a little under the lowest
 // ground so far. worldHeight shapes the ground by the signed distance from the shore (negative in the water): a bed sloping
 // to a floor, the bank cut back above the water, and a lip where the ground outside falls away (a dam's wall). Lakes'

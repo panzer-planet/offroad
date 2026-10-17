@@ -5,7 +5,7 @@
 #
 # Fetches the 1 degree COG tiles covering the square from the public bucket into .cache/dem/ (gitignored,
 # ~40 MB each), crops a square of the nearest power of two metres around (lat, lon), resamples it
-# bilinearly onto a 32 m metric grid (local equirectangular: +Z north, +X west, see PLAN.md) and writes
+# bilinearly onto a 32 m metric grid (local equirectangular: +Z north, +X west, see NOTES.md) and writes
 # uint16 heights above the crop's minimum. Spawn defaults to the map centre, heading 0 = north.
 # --sea: GLO-30 has the sea flat at 0 m; it gets a seabed from the distance to land (a ~1:30 beach shelf,
 # then steeper, down to a cap) and map.json says "seaLevel": 0.

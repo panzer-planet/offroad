@@ -2,7 +2,7 @@ $input v_worldPos
 
 #include <bgfx_shader.sh>
 
-// Motion blur (PLAN.md graphics 4), McGuire et al. 2012, "A reconstruction filter for plausible motion blur": the
+// Motion blur (NOTES.md graphics 4), McGuire et al. 2012, "A reconstruction filter for plausible motion blur": the
 // longest blur in each 16 px tile (mode 0) and of the 3 x 3 tiles round it (mode 1), then each pixel gathers along
 // that and along its own blur (mode 2, half the taps each, Jimenez 2014), each tap weighted by whether it's in front
 // and blurred over this pixel, or behind and seen through this pixel's own blur. So a fast thing smears out over

@@ -2,7 +2,7 @@ $input v_worldPos
 
 #include <bgfx_shader.sh>
 
-// Ambient occlusion, raw (PLAN.md graphics 6): McGuire's scalable AO (2012) at half the screen's size, from
+// Ambient occlusion, raw (NOTES.md graphics 6): McGuire's scalable AO (2012) at half the screen's size, from
 // fs_aodepth's depths. Six taps on a spiral round each pixel, a metre or so across in the world; each point
 // nearer than that and above the surface shuts out some sky, falling to nothing at the radius, so the truck
 // against far ground or the sky casts no halo. The spiral turns per pixel and per frame; fs_aofilter blurs and

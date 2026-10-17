@@ -10,7 +10,7 @@
 
 // The ground as a function of position, for every consumer (physics tiles, render nodes, scenery).
 // A map is the procedural "testground" or assets/maps/<name>/ from tools/import_dem.py: a 32 m DEM
-// crop plus deterministic detail noise. See PLAN.md, M7.
+// crop plus deterministic detail noise. See NOTES.md, M7.
 struct MapInfo
 {
 	const char* name = nullptr; // null until worldLoad
@@ -152,7 +152,7 @@ float worldSlope(float x, float z);
 Surface worldSurface(float x, float z, bool roads = true);
 // 0..1 how much of a spacing-wide footprint round (x, z) is road surface: at 1 m, 1 on the road and 0 off
 // it; wider footprints (coarse LODs) reach spacing / 2 past the edge with the road's share. surface, if
-// given, gets that road's. Roads stage 2 (PLAN.md): worldHeight carves the roads into the ground.
+// given, gets that road's. Roads stage 2 (NOTES.md): worldHeight carves the roads into the ground.
 // at, if given, gets the road whose edge is nearest (the most inside one where they overlap) within
 // reach of its batter: the terrain draws its lanes and markings from it (roads stage 3).
 struct RoadPoint
@@ -207,7 +207,7 @@ struct WorldNode
 };
 // A level's range is a few node sizes (2 by default, the graphics setting picks 1.5-3); a node draws
 // morphed into its parent's shape over the last part of it. Crack-free needs morph start
-// >= 0.5 + size / (2 x range) (see PLAN.md); worldMorphStart() keeps 0.05 above that.
+// >= 0.5 + size / (2 x range) (see NOTES.md); worldMorphStart() keeps 0.05 above that.
 float worldSetRangeFactor(float factor); // returns the one it replaces
 float worldMorphStart(); // fraction of a node's range
 float worldNodeRange(int level);

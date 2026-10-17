@@ -2,7 +2,7 @@ $input v_worldPos
 
 #include <bgfx_shader.sh>
 
-// Ambient occlusion, first (PLAN.md graphics 6): the scene's depth at half its size, as metres from the eye, for
+// Ambient occlusion, first (NOTES.md graphics 6): the scene's depth at half its size, as metres from the eye, for
 // fs_ao's taps: a quarter of the texels to fetch from, and no reconstruction per tap.
 SAMPLER2D(s_depth, 1);    // the scene's depth (reversed: 1 at the near plane, 0 the far)
 uniform vec4 u_aoPass[4]; // as fs_ao
