@@ -1723,7 +1723,9 @@ Direction: a Snowrunner / Pokemon Snap hybrid, so the world needs animals worth 
   springbok, eland, gazelle). The hare is bluekiwi.dog's (idle, walk, run only); the springbok is planeta-elefante's
   gazelle (23 in-place clips, among them a pronk, drinking, lying down). Alternates found: WildMesh_3D's doe and
   pronghorn (realistic, 50+ clips, root motion baked in, spec-gloss materials), Pneshik's rabbit (has "eat").
-- **Measuring:** `OFFROAD_ANIMALS_AT`, `OFFROAD_ANIMALS_TAME`, and a spinning `OFFROAD_CAMERA` (README).
+- **Measuring:** `tools/ctl.py` (README, Remote control): `animals at`, `animals tame`, `look animal`, `spin`. The
+  camera, screenshot and graphics-override environment variables (OFFROAD_CAMERA, _SHOTS, _AA, _AO, _REFLECTIONS,
+  _POST, _CASCADES) went when the remote came in (2026-10-17); older entries here still name them.
 
 Next: the springbok's pronk when it starts to flee, drinking at dams, lying down at midday, dawn and dusk activity;
 a kudu (commission or make one); photo mode and scoring; LODs (the hare is 7k triangles); positional sounds.

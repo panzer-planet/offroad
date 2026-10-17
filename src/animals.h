@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 // Wild animals (hares, kudu, ...) round the truck: skinned, animated models (skinned.h) that graze, wander, look up
 // at an approaching vehicle and run from it. Species and where they live are in assets/animals/animals.json; a map
 // lists the ones it has there. Spawned by 256 m cells round the truck, each cell's animals the same every visit.
@@ -12,5 +14,13 @@ void animalsShutdown();
 void animalsUpdate(float dt, const float truck[3], float speed);
 // After the scenery; eye is the camera's.
 void animalsDraw(const float eye[3]);
+// A group of each species round (x, z), 10 m apart (tools/ctl.py's "animals at").
+void animalsSpawnAt(float x, float z);
+// Tame: nothing scares them (tools/ctl.py's "animals tame"), for looking at their clips.
+void animalsSetTame(bool tame);
+// The nearest count to (x, z), nearest first, as a JSON array of {species, x, y, z, distance, heading (deg), state}.
+std::string animalsJson(float x, float z, int count);
+// The nth nearest to (x, z): its position and heading (rad, from +z towards +x); false if there aren't that many.
+bool animalsNearest(float x, float z, int n, float pos[3], float* heading);
 // A line for the stats overlay: counts by species and state.
 const char* animalsStats();

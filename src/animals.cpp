@@ -74,6 +74,7 @@ namespace
 	std::vector<Animal> s_animals;
 	std::unordered_set<int64_t> s_cells;
 	int s_groups = 0;
+	bool s_tame = false;
 	char s_stats[512];
 
 	int64_t cellKey(int cx, int cz)
@@ -129,13 +130,13 @@ namespace
 		const int size = s.groupMin + int(random01(rnd) * float(s.groupMax - s.groupMin + 1) * 0.999f);
 		const int group = s_groups++;
 		for (int m = 0; m < size; ++m) {
+			// Somewhere round the middle it can stand, or the last try anyway (not the middle: they'd all stack there).
 			float x = gx, z = gz;
 			for (int tries = 0; tries < 6; ++tries) {
 				const float a = random01(rnd) * 2.0f * kPi, r = s.spread * std::sqrt(random01(rnd));
-				if (habitat(s, gx + r * std::cos(a), gz + r * std::sin(a))) {
-					x = gx + r * std::cos(a), z = gz + r * std::sin(a);
+				x = gx + r * std::cos(a), z = gz + r * std::sin(a);
+				if (habitat(s, x, z))
 					break;
-				}
 			}
 			Animal a{int(si), key, group, x, z, worldHeight(x, z), random01(rnd) * 2.0f * kPi};
 			a.rnd = hash(rnd + uint32_t(m));
@@ -213,8 +214,7 @@ namespace
 		const float d = std::sqrt(dx * dx + dz * dz);
 		// A parked truck is less of a worry than a moving one: it can creep up on them.
 		const float moving = std::clamp(truckSpeed / 2.0f, 0.0f, 1.0f);
-		// OFFROAD_ANIMALS_TAME=1: nothing scares them (for looking at their clips).
-		static const float fear = std::getenv("OFFROAD_ANIMALS_TAME") ? 0.0f : 1.0f;
+		const float fear = s_tame ? 0.0f : 1.0f;
 		const float flee = fear * (s.flee + s.perSpeed * truckSpeed) * (0.5f + 0.5f * moving);
 		const float alert = fear * (s.alert + s.perSpeed * truckSpeed) * (0.6f + 0.4f * moving);
 		a.timer -= dt;
@@ -400,15 +400,6 @@ void animalsUpdate(float dt, const float truck[3], float speed)
 	dt = std::min(dt, 0.1f);
 	// The ring of cells round the truck: new ones filled, ones left behind emptied.
 	const int tx = int(std::floor(truck[0] / kCell)), tz = int(std::floor(truck[2] / kCell));
-	// OFFROAD_ANIMALS_AT="x z": a group of each species there too, 10 m apart (for looking at them).
-	static bool placed = false;
-	if (float x, z; !placed && std::getenv("OFFROAD_ANIMALS_AT") && std::sscanf(std::getenv("OFFROAD_ANIMALS_AT"), "%f %f", &x, &z) == 2) {
-		uint32_t rnd = 1;
-		std::fprintf(stderr, "animals: a group of each at %.0f %.0f\n", x, z);
-		for (size_t si = 0; si < s_species.size(); ++si)
-			spawnGroup(si, x + 10.0f * float(si), z, rnd, cellKey(int(std::floor(x / kCell)), int(std::floor(z / kCell))));
-	}
-	placed = true;
 	for (int j = -kRing; j <= kRing; ++j)
 		for (int i = -kRing; i <= kRing; ++i)
 			if (s_cells.insert(cellKey(tx + i, tz + j)).second)
@@ -493,6 +484,54 @@ void animalsDraw(const float eye[3])
 		std::snprintf(s_stats + pos, sizeof(s_stats) - size_t(pos), ", nearest a %s %.0f m off (%+.0f, %+.0f), %s",
 			s_species[size_t(nearest->species)].name.c_str(), std::sqrt(nearestD2), nearest->x - eye[0], nearest->z - eye[2],
 			kStateNames[nearest->state]);
+}
+
+void animalsSpawnAt(float x, float z)
+{
+	static uint32_t rnd = 1;
+	for (size_t si = 0; si < s_species.size(); ++si)
+		spawnGroup(si, x + 10.0f * float(si), z, rnd, cellKey(int(std::floor(x / kCell)), int(std::floor(z / kCell))));
+}
+
+void animalsSetTame(bool tame)
+{
+	s_tame = tame;
+}
+
+static std::vector<const Animal*> byDistance(float x, float z)
+{
+	std::vector<const Animal*> sorted;
+	for (const Animal& a : s_animals)
+		sorted.push_back(&a);
+	auto d2 = [x, z](const Animal* a) { return (a->x - x) * (a->x - x) + (a->z - z) * (a->z - z); };
+	std::sort(sorted.begin(), sorted.end(), [&](const Animal* a, const Animal* b) { return d2(a) < d2(b); });
+	return sorted;
+}
+
+std::string animalsJson(float x, float z, int count)
+{
+	const std::vector<const Animal*> sorted = byDistance(x, z);
+	std::string out = "[";
+	for (int i = 0; i < count && i < int(sorted.size()); ++i) {
+		const Animal& a = *sorted[size_t(i)];
+		char item[256];
+		std::snprintf(item, sizeof item, "%s{\"species\": \"%s\", \"x\": %.1f, \"y\": %.1f, \"z\": %.1f, \"distance\": %.1f, \"heading\": %.0f, \"state\": \"%s\"}",
+			i ? ", " : "", s_species[size_t(a.species)].name.c_str(), a.x, a.y, a.z, std::hypot(a.x - x, a.z - z),
+			a.heading * 180.0f / kPi, kStateNames[a.state]);
+		out += item;
+	}
+	return out + "]";
+}
+
+bool animalsNearest(float x, float z, int n, float pos[3], float* heading)
+{
+	const std::vector<const Animal*> sorted = byDistance(x, z);
+	if (n < 0 || n >= int(sorted.size()))
+		return false;
+	const Animal& a = *sorted[size_t(n)];
+	pos[0] = a.x, pos[1] = a.y, pos[2] = a.z;
+	*heading = a.heading;
+	return true;
 }
 
 const char* animalsStats()

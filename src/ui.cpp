@@ -37,7 +37,7 @@ static std::vector<std::string> s_vehicles; // folder names in vehicles/
 static std::vector<std::string> s_vehicleNames; // and each one's "name", for the title screen
 // Sliders edit this; Apply/Save copy it into the live params so the truck never runs half-applied.
 static VehicleParams s_draft;
-static bool s_visible = !std::getenv("OFFROAD_SHOTS"); // F1; measuring screenshots want the view clear
+static bool s_visible; // F1: the telemetry and params panels, hidden as each map loads (uiHidePanels)
 
 // Rolling telemetry history for the plots, one sample per frame.
 constexpr int kHistory = 1200;
@@ -1641,6 +1641,23 @@ static void message()
 	dl->AddText(ImGui::GetFont(), size, ImVec2(p0.x + 18.0f, p0.y + 8.0f), IM_COL32(120, 200, 255, int(255.0f * alpha)), s_message.c_str());
 }
 
+static bool s_hidden; // uiSetHidden
+
+void uiHidePanels()
+{
+	s_visible = false;
+}
+
+void uiSetHidden(bool hidden)
+{
+	s_hidden = hidden;
+}
+
+bool uiHidden()
+{
+	return s_hidden;
+}
+
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights)
 {
 	// Hot reload: the file changed on disk, e.g. saved from an editor.
@@ -1666,19 +1683,21 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 		s_visible = !s_visible;
 	if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
 		saveRecording();
-	if (s_visible && !paused) {
+	if (s_visible && !paused && !s_hidden) {
 		telemetryWindow(t);
 		paramsWindow();
 	}
-	if (!paused)
+	if (!paused && !s_hidden)
 		provingOverlay(); // first, so the dashboard covers labels behind it
 	s_labels.clear();
-	dashboard(t, autopilot, headlights);
-	if (!paused)
-		edgeMessage();
-	mapOverlay(paused);
-	if (!paused)
-		message();
+	if (!s_hidden) {
+		dashboard(t, autopilot, headlights);
+		if (!paused)
+			edgeMessage();
+		mapOverlay(paused);
+		if (!paused)
+			message();
+	}
 	if (paused) {
 		const UiAction chosen = pauseMenu();
 		if (chosen != UiAction::None)

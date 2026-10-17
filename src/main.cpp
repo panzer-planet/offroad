@@ -1,5 +1,7 @@
+#include "animals.h"
 #include "audio.h"
 #include "chassis.h"
+#include "control.h"
 #include "course.h"
 #include "json.h"
 #include "dust.h"
@@ -8,7 +10,6 @@
 #include "proving.h"
 #include "render.h"
 #include "roaddriver.h"
-#include "animals.h"
 #include "buildings.h"
 #include "scenery.h"
 #include "settings.h"
@@ -149,6 +150,9 @@ static float approach(float value, float target, float maxDelta)
 	return value + std::clamp(target - value, -maxDelta, maxDelta);
 }
 
+// OFFROAD_PRESET, or tools/ctl.py's "set": settings changed for measuring, not by the player, so the file is left alone.
+static bool settingsUnsaved;
+
 int main(int argc, char** argv)
 {
 	// No --map: the title screen picks the map and vehicle.
@@ -252,54 +256,24 @@ int main(int argc, char** argv)
 		return 1;
 	}
 	renderLoadBuildingMaterials(OFFROAD_TEXTURE_DIR "buildings/");
+	controlInit(); // OFFROAD_CONTROL=<port>: tools/ctl.py drives it
 
 	simInit();
 	glfwSetScrollCallback(window, onScroll);
 	uiInit(window, (OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
 	uiSetRenderSize(width, height);
 
-	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
-	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
-	// pitch distance [spin]" sets the orbit (radians, m, rad/s turning it round; a pitch below the player's lets the eye down to the ground, for
-	// looking under the truck), OFFROAD_AA=0-4 the anti-aliasing, OFFROAD_AO=0/1 the
-	// ambient occlusion, OFFROAD_REFLECTIONS=0-2 the reflections, OFFROAD_VSYNC=0 neither vsync nor a frame cap and OFFROAD_POST=1,0,1 the motion blur, depth of field and lens flare (with a preset, so unsaved).
+	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a preset,
+	// OFFROAD_VSYNC=0 (with a preset) neither vsync nor a frame cap, OFFROAD_DRIVE="throttle steer" holds the pedals.
+	// The rest is tools/ctl.py's, live (OFFROAD_CONTROL). Settings changed either way aren't saved.
+	settingsUnsaved = std::getenv("OFFROAD_PRESET") != nullptr;
 	if (const char* preset = std::getenv("OFFROAD_PRESET")) {
 		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
-		if (const char* aa = std::getenv("OFFROAD_AA"))
-			settings().antiAliasing = std::clamp(std::atoi(aa), 0, 4);
-		if (const char* ao = std::getenv("OFFROAD_AO"))
-			settings().ambientOcclusion = std::atoi(ao) != 0;
-		if (const char* reflections = std::getenv("OFFROAD_REFLECTIONS"))
-			settings().reflections = std::clamp(std::atoi(reflections), 0, 2);
 		if (const char* vsync = std::getenv("OFFROAD_VSYNC"); vsync && std::atoi(vsync) == 0) { // uncapped, for measuring
 			settings().vsync = false;
 			settings().frameCap = 2;
 		}
-		if (int blur, focus, flare; std::getenv("OFFROAD_POST") && std::sscanf(std::getenv("OFFROAD_POST"), "%d,%d,%d", &blur, &focus, &flare) == 3) {
-			settings().motionBlur = blur != 0;
-			settings().depthOfField = focus != 0;
-			settings().lensFlare = flare != 0;
-		}
 	}
-	// OFFROAD_SHOTS="prefix t1 t2 ...": a screenshot at each wall time (s), as <prefix><t>.tga (<t> as given: 12, 12.5,
-	// 12.05).
-	char shotPrefix[256] = "";
-	std::vector<float> shotTimes;
-	if (const char* shots = std::getenv("OFFROAD_SHOTS")) {
-		int used = 0;
-		float t;
-		for (std::sscanf(shots, "%255s%n", shotPrefix, &used); std::sscanf(shots += used, "%f%n", &t, &used) == 1;)
-			shotTimes.push_back(t);
-	}
-	auto takeShots = [&](double wall) { // before renderEndFrame: the shot is of the frame it ends
-		if (!shotTimes.empty() && wall >= shotTimes.front()) {
-			char t[32];
-			std::snprintf(t, sizeof t, "%g", shotTimes.front());
-			const std::string path = std::string(shotPrefix) + t + ".tga";
-			renderScreenshot(path.c_str());
-			shotTimes.erase(shotTimes.begin());
-		}
-	};
 	// OFFROAD_EVENTS="t:r t:p2 t:x,z t:vlandcruiser70 t:h t:o13 t:l ...": at wall time t respawn, pick preset
 	// n, teleport to (x, z) facing north (t:x,z,heading in degrees for another way), switch vehicle, cycle the headlights, toggle the full map (t:m), zoom it in by f about the truck (t:kf), set the minimap range (t:n0-4, as in the menu), set the time of day (0 real, 1-24
 	// the hours 00:00-23:00, as in the pause menu), set the fuel in litres (t:f<litres>), run the elk test's driver at a speed (t:e<km/h>), drive to (x, z) on the road autopilot
@@ -308,7 +282,7 @@ int main(int argc, char** argv)
 	// The times run on across round trips, so one list scripts several maps.
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
-	const bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
+	bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
 	std::future<bool> audioLoading; // the sound device opens once, beside the first map's load
 
 	// The title's backdrop, set up and begun for one frame: the sky over Sani right now, looking east.
@@ -333,7 +307,6 @@ int main(int argc, char** argv)
 		const double from = glfwGetTime();
 		bool named = !renderCloudsReady();
 		auto splash = [&](float progress) {
-			takeShots(glfwGetTime());
 			named = named || glfwGetTime() - from > 0.5;
 			uiLoading("", named ? progress : -1.0f);
 			renderEndFrame();
@@ -409,7 +382,25 @@ int main(int argc, char** argv)
 				const double begun = glfwGetTime();
 				chosen = uiTitle(mapName, vehicle);
 				const double drawn = glfwGetTime();
-				takeShots(drawn);
+				// tools/ctl.py on the title: a screenshot, a map to drive (event g<map>[,<vehicle>]), or quit.
+				for (std::string line; controlNext(line);) {
+					char m[64], v[64] = "";
+					if (line.rfind("shot ", 0) == 0) {
+						renderScreenshot(line.c_str() + 5);
+						controlReply("ok");
+					} else if (std::sscanf(line.c_str(), "event g%63[^, ],%63s", m, v) >= 1) {
+						mapName = m;
+						if (*v)
+							vehicle = v;
+						chosen = UiAction::Drive;
+						controlReply("ok");
+					} else if (line == "quit") {
+						glfwSetWindowShouldClose(window, GLFW_TRUE);
+						controlReply("ok");
+					} else {
+						controlReply(line == "state" ? "{\"title\": true, \"loading\": false}" : "error: on the title (shot, event g, quit)");
+					}
+				}
 				renderEndFrame();
 				if (logTitle) { // the gap to this frame's start is the last frame's: its work, then the frame cap's sleep
 					const double ended = glfwGetTime();
@@ -436,7 +427,7 @@ int main(int argc, char** argv)
 					clouds = renderCloudsReady();
 					lastStart = frameStart;
 				}
-				if (!(settings() == saved) && !std::getenv("OFFROAD_PRESET")) {
+				if (!(settings() == saved) && !settingsUnsaved) {
 					settingsSave(OFFROAD_SETTINGS_FILE);
 					saved = settings();
 				}
@@ -517,6 +508,7 @@ int main(int argc, char** argv)
 			sceneryInit(OFFROAD_SCENERY_DIR, std::filesystem::exists(mapBiome) ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
 		});
 		animalsInit(OFFROAD_ANIMAL_DIR, mapName.c_str());
+		uiHidePanels();
 		loadingStep(0.35f);
 		MapInfo map = worldMap();
 		renderSetAtmosphere(skyAtmosphere(map.haze));
@@ -758,12 +750,16 @@ int main(int argc, char** argv)
 		// The orbit's centre over the body's origin and the eye's least height over the ground (m); a measuring
 		// camera pitched below the player's lies in the dirt looking at the chassis.
 		float aimHeight = 0.8f, minPitch = 0.05f, eyeClearance = 1.5f;
-		float camSpin = 0.0f; // rad/s: OFFROAD_CAMERA's fourth number turns the orbit round, for looking all round in screenshots
-		if (const char* cam = std::getenv("OFFROAD_CAMERA")) {
-			std::sscanf(cam, "%f %f %f %f", &camYaw, &camPitch, &camDistance, &camSpin);
-			if (camPitch < minPitch)
-				aimHeight = -0.5f, minPitch = -0.6f, eyeClearance = 0.2f;
-		}
+		float camSpin = 0.0f; // rad/s turning the orbit round (tools/ctl.py's orbit)
+		int forcedCascades = -1; // tools/ctl.py's "set cascades"
+		bool forcedPost = false; // "set" changed the motion blur or depth of field: the title measures them as set
+		// tools/ctl.py's camera: 0 the chase, 1 "look" from a point at a point (heights over the ground), 2 "look animal"
+		// beside the one it picked, following it.
+		int freeCam = 0;
+		float lookFrom[3] = {}, lookTo[3] = {}, lookFov = 60.0f;
+		float lookAnimal[3] = {}, lookDistance = 6.0f, lookSide = 90.0f, lookHeight = 1.0f;
+		std::string tapKeys; // tools/ctl.py's "key": names pressed for one frame
+		float lastAt[3] = {};
 		double prevCursorX = 0.0, prevCursorY = 0.0;
 		bool prevView = false;
 		double simTime = glfwGetTime();
@@ -783,8 +779,8 @@ int main(int argc, char** argv)
 			const GraphicsSettings& gs = settings();
 			// Medium: two cascades to 150 m; High: three to 600 m (NOTES.md stage 5).
 			int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
-			if (const char* forced = std::getenv("OFFROAD_CASCADES")) // for measuring
-				cascades = std::clamp(std::atoi(forced), 0, kMaxCascades);
+			if (forcedCascades >= 0) // for measuring
+				cascades = std::min(forcedCascades, kMaxCascades);
 			renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom, gs.clouds, gs.ambientOcclusion, gs.reflections);
 			worldSetRangeFactor(settingsTerrainRange());
 			scenerySetDetail(settingsFoliageScale());
@@ -886,6 +882,18 @@ int main(int argc, char** argv)
 				lowKey = lockKey = rearLockerKey = frontLockerKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = muteKey = false;
 				lightsKey = mapKey = false;
 			}
+			if (!tapKeys.empty() && !frozen) {
+				std::istringstream names(tapKeys);
+				std::vector<std::string> pressed;
+				for (std::string name; names >> name;)
+					pressed.push_back(name);
+				auto has = [&](const char* k) { return std::find(pressed.begin(), pressed.end(), k) != pressed.end(); };
+				lowKey |= has("l"), lockKey |= has("c"), rearLockerKey |= has("x"), frontLockerKey |= has("z");
+				recoverKey |= has("r"), manualKey |= has("m"), upKey |= has("e"), downKey |= has("q"), absKey |= has("b");
+				tcKey |= has("t"), autoKey |= has("p"), lightsKey |= has("h"), mapKey |= has("tab"), engineKey |= has("i");
+				handBrakeKey |= has("space"), airDownKey |= has("["), airUpKey |= has("]"), muteKey |= has("n");
+				tapKeys.clear();
+			}
 
 			float padTarget = 0.0f, padStick = 0.0f;
 			GLFWgamepadstate pad;
@@ -951,15 +959,16 @@ int main(int argc, char** argv)
 					simPlace(x, z, heading);
 				prevStation[i] = down;
 			}
-			if (float t, a, b; events && *events && std::sscanf(events, "%f:", &t) == 1 && wall >= t) {
-				int used = 0;
-				char what = 0;
-				std::sscanf(events, "%*f:%c%n", &what, &used);
+			// One event: OFFROAD_EVENTS's without its time, or tools/ctl.py's "event"; false if it isn't one.
+			auto runEvent = [&](const char* e) {
+				float a, b;
+				const char what = *e;
+				const char* args = e + 1;
 				if (what == 'r')
 					respawn();
 				else if (what == 'b' && !cinematic)
 					enterTitle();
-				else if (char m[64], v[64] = ""; what == 'g' && cinematic && std::sscanf(events + used, "%63[^, ],%63[^ ]", m, v) >= 1) {
+				else if (char m[64], v[64] = ""; what == 'g' && cinematic && std::sscanf(args, "%63[^, ],%63[^ ]", m, v) >= 1) {
 					menuMap = m;
 					if (*v)
 						menuVehicle = v;
@@ -967,38 +976,176 @@ int main(int argc, char** argv)
 				}
 				else if (what == 'm')
 					uiMapToggle();
-				else if (what == 'd' && std::sscanf(events + used, "%f,%f", &a, &b) == 2 && uiSetDestination(a, b)) {
+				else if (what == 'd' && std::sscanf(args, "%f,%f", &a, &b) == 2 && uiSetDestination(a, b)) {
 					roadPilot = true;
 					handBrakeOn = false;
 					if (simStatus().manual)
 						simToggleManual();
 				}
-				else if (what == 'f' && std::sscanf(events + used, "%f", &a) == 1)
+				else if (what == 'f' && std::sscanf(args, "%f", &a) == 1)
 					simSetFuel(a);
-				else if (what == 'k' && std::sscanf(events + used, "%f", &a) == 1)
+				else if (what == 'k' && std::sscanf(args, "%f", &a) == 1)
 					uiMapZoom(a);
-				else if (what == 'n' && std::sscanf(events + used, "%f", &a) == 1)
+				else if (what == 'n' && std::sscanf(args, "%f", &a) == 1)
 					settings().minimap = std::clamp(int(a), 0, 4);
 				else if (what == 'h')
 					headlights = (headlights + 1) % 3;
 				else if (what == 'l' || what == 'c' || what == 'x' || what == 'z') // the drivetrain keys
 					(what == 'l' ? simToggleLowRange : what == 'c' ? simToggleCentreDiffLock : what == 'x' ? simToggleRearLocker
 						: simToggleFrontLocker)();
-				else if (what == 'o' && std::sscanf(events + used, "%f", &a) == 1)
+				else if (what == 'o' && std::sscanf(args, "%f", &a) == 1)
 					settings().timeOfDay = std::clamp(int(a), 0, 24);
-				else if (what == 'p' && std::sscanf(events + used, "%f", &a) == 1)
+				else if (what == 'p' && std::sscanf(args, "%f", &a) == 1)
 					settingsPreset(int(a));
-				else if (what == 'e' && std::sscanf(events + used, "%f", &a) == 1) { // the elk test's driver at a km/h
+				else if (what == 'e' && std::sscanf(args, "%f", &a) == 1) { // the elk test's driver at a km/h
 					elkKmh = a;
 					elkInput = {};
 					respawn();
 				}
-				else if (char id[64]; what == 'v' && std::sscanf(events + used, "%63[^ ]", id) == 1)
+				else if (char id[64]; what == 'v' && std::sscanf(args, "%63[^ ]", id) == 1)
 					uiLoadVehicle((OFFROAD_VEHICLE_DIR + std::string(id) + "/vehicle.json").c_str());
-				else if (float heading = 0.0f; std::sscanf(events + used - 1, "%f,%f,%f", &a, &b, &heading) >= 2)
+				else if (float heading = 0.0f; std::sscanf(e, "%f,%f,%f", &a, &b, &heading) >= 2)
 					simPlace(a, b, heading);
+				else
+					return false;
+				return true;
+			};
+			if (float t; events && *events && std::sscanf(events, "%f:", &t) == 1 && wall >= t) {
+				if (const char* colon = std::strchr(events, ':'))
+					runEvent(colon + 1);
 				events = std::strchr(events, ' ') ? std::strchr(events, ' ') + 1 : "";
 			}
+			// tools/ctl.py's commands (control.h), each answered with a line: "ok", JSON, or "error: ...".
+			auto command = [&](const std::string& line) -> std::string {
+				char verb[32] = "";
+				int used = 0;
+				std::sscanf(line.c_str(), "%31s%n", verb, &used);
+				const char* args = line.c_str() + used;
+				while (*args == ' ')
+					++args;
+				const std::string v = verb;
+				float n[8] = {};
+				const int count = std::sscanf(args, "%f %f %f %f %f %f %f %f", &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6], &n[7]);
+				if (v == "state") {
+					const SimStatus st = simStatus();
+					float m[16];
+					simBodyTransform(m);
+					char out[1024];
+					std::snprintf(out, sizeof out,
+						"{\"map\": \"%s\", \"loading\": %s, \"paused\": %s, \"title\": %s, \"fps\": %.0f, \"pos\": [%.1f, %.1f, %.1f], "
+						"\"heading\": %.0f, \"speedKmh\": %.1f, \"gear\": %d, \"rpm\": %.0f, \"engine\": %s, \"fuel\": %.1f, "
+						"\"eye\": [%.1f, %.1f, %.1f], \"at\": [%.1f, %.1f, %.1f], \"animals\": ",
+						mapName.c_str(), loading ? "true" : "false", paused ? "true" : "false", cinematic ? "true" : "false",
+						frameDt > 0.0f ? 1.0f / frameDt : 0.0f, m[12], m[13], m[14], std::atan2(m[8], m[10]) * 180.0f / 3.14159265f,
+						st.speedKmh, st.gear, st.rpm, st.engineRunning ? "true" : "false", st.fuel, eye[0], eye[1], eye[2], lastAt[0],
+						lastAt[1], lastAt[2]);
+					return out + animalsJson(m[12], m[14], 8) + "}";
+				}
+				if (v == "orbit" && count >= 3) {
+					camYaw = n[0], camPitch = n[1], camDistance = n[2], camSpin = count >= 4 ? n[3] : 0.0f;
+					// A pitch below the player's lets the eye down to the ground, for looking under the truck.
+					if (camPitch < 0.05f)
+						aimHeight = -0.5f, minPitch = -0.6f, eyeClearance = 0.2f;
+					else
+						aimHeight = 0.8f, minPitch = 0.05f, eyeClearance = 1.5f;
+					freeCam = 0;
+					renderSetFov(60.0f);
+					return "ok";
+				}
+				if (v == "follow") {
+					freeCam = 0;
+					renderSetFov(60.0f);
+					return "ok";
+				}
+				if (v == "look" && std::strncmp(args, "animal", 6) == 0) {
+					float which = 0.0f, fov = 40.0f, heading;
+					lookDistance = 6.0f, lookSide = 90.0f, lookHeight = 1.0f;
+					std::sscanf(args + 6, "%f %f %f %f %f", &which, &lookDistance, &lookSide, &lookHeight, &fov);
+					float m[16];
+					simBodyTransform(m);
+					if (!animalsNearest(m[12], m[14], int(which), lookAnimal, &heading))
+						return "error: no animal that near";
+					freeCam = 2;
+					lookFov = fov;
+					return "ok";
+				}
+				if (v == "look" && count >= 6) {
+					std::copy(n, n + 3, lookFrom);
+					std::copy(n + 3, n + 6, lookTo);
+					lookFov = count >= 7 ? n[6] : 60.0f;
+					freeCam = 1;
+					return "ok";
+				}
+				if (v == "drive" && count >= 1) {
+					drive = true;
+					driveThrottle = n[0], driveSteer = count >= 2 ? n[1] : 0.0f;
+					return "ok";
+				}
+				if (v == "key" && *args) {
+					tapKeys += std::string(" ") + args;
+					return "ok";
+				}
+				if (v == "event" && *args)
+					return runEvent(args) ? "ok" : "error: not an event";
+				if (v == "shot" && *args) {
+					renderScreenshot(args);
+					return "ok";
+				}
+				if (v == "animals" && std::sscanf(args, "at %f %f", &n[0], &n[1]) == 2) {
+					animalsSpawnAt(n[0], n[1]);
+					return "ok";
+				}
+				if (v == "animals" && std::sscanf(args, "tame %f", &n[0]) == 1) {
+					animalsSetTame(n[0] != 0.0f);
+					return "ok";
+				}
+				if (char key[32]; v == "set" && std::sscanf(args, "%31s %f", key, &n[0]) == 2) {
+					// A graphics setting by its settings.json name, for this run only (not saved).
+					GraphicsSettings& g = settings();
+					const int i = int(n[0]);
+					const bool on = n[0] != 0.0f;
+					const std::string k = key;
+					if (k == "cascades")
+						forcedCascades = i;
+					else if (k == "resolution") g.resolution = std::clamp(i, 0, 2);
+					else if (k == "antiAliasing") g.antiAliasing = std::clamp(i, 0, 4);
+					else if (k == "vsync") g.vsync = on;
+					else if (k == "frameCap") g.frameCap = std::clamp(i, 0, 2);
+					else if (k == "shadows") g.shadows = on;
+					else if (k == "bloom") g.bloom = on;
+					else if (k == "ambientOcclusion") g.ambientOcclusion = on;
+					else if (k == "motionBlur") g.motionBlur = on, forcedPost = true;
+					else if (k == "depthOfField") g.depthOfField = on, forcedPost = true;
+					else if (k == "lensFlare") g.lensFlare = on;
+					else if (k == "clouds") g.clouds = std::clamp(i, 0, 2);
+					else if (k == "reflections") g.reflections = std::clamp(i, 0, 2);
+					else if (k == "terrainDetail") g.terrainDetail = std::clamp(i, 0, 2);
+					else if (k == "foliageDetail") g.foliageDetail = std::clamp(i, 0, 2);
+					else if (k == "viewDistance") g.viewDistance = std::clamp(i, 0, 2);
+					else if (k == "timeOfDay") g.timeOfDay = std::clamp(i, 0, 24);
+					else if (k == "preset") settingsPreset(std::clamp(i, 0, 2));
+					else
+						return "error: no setting " + k;
+					settingsUnsaved = true;
+					applySettings();
+					return "ok";
+				}
+				if (v == "hud") {
+					uiSetHidden(count >= 1 && n[0] == 0.0f);
+					return "ok";
+				}
+				if (v == "pause") {
+					paused = count >= 1 ? n[0] != 0.0f : !paused;
+					return "ok";
+				}
+				if (v == "quit") {
+					glfwSetWindowShouldClose(window, GLFW_TRUE);
+					return "ok";
+				}
+				return "error: unknown command " + line;
+			};
+			for (std::string line; controlNext(line);)
+				controlReply(command(line));
 			if (recoverKey && !prevRecover) {
 				if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)
 					simRecover(); // right it in place
@@ -1199,6 +1346,23 @@ int main(int argc, char** argv)
 			// black, the next vehicle in its turn (its model a spare: no loading).
 			float black = 0.0f;
 			struct { float distance, blur; } titleFocus = {10.0f, 0.0f};
+			if (freeCam && !cinematic) {
+				if (freeCam == 2) {
+					// Beside the animal picked, following it (the nearest to where it was), at its height plus lookHeight.
+					float heading;
+					animalsNearest(lookAnimal[0], lookAnimal[2], 0, lookAnimal, &heading);
+					const float side = heading + lookSide * 3.14159265f / 180.0f;
+					eye[0] = lookAnimal[0] + lookDistance * std::sin(side);
+					eye[2] = lookAnimal[2] + lookDistance * std::cos(side);
+					eye[1] = std::max(lookAnimal[1], simTerrainHeight(eye[0], eye[2])) + lookHeight;
+					at[0] = lookAnimal[0], at[1] = lookAnimal[1] + 0.5f, at[2] = lookAnimal[2];
+				} else {
+					eye[0] = lookFrom[0], eye[2] = lookFrom[2], eye[1] = simTerrainHeight(lookFrom[0], lookFrom[2]) + lookFrom[1];
+					at[0] = lookTo[0], at[2] = lookTo[2], at[1] = simTerrainHeight(lookTo[0], lookTo[2]) + lookTo[1];
+				}
+				renderSetFov(lookFov);
+			}
+			std::copy(at, at + 3, lastAt);
 			if (cinematic) {
 				const TitleView view = titleFrame(loading ? 0.0f : frameDt);
 				titleFocus = {view.focus, view.blur};
@@ -1242,7 +1406,7 @@ int main(int argc, char** argv)
 			// chase camera focuses on the truck, with only a little blur beyond it.
 			{
 				const GraphicsSettings& gs = settings();
-				const bool title = cinematic && !std::getenv("OFFROAD_POST"); // which measures it as set
+				const bool title = cinematic && !forcedPost; // which measures it as set
 				renderSetPost(title || gs.motionBlur, title || gs.depthOfField, gs.lensFlare);
 				if (cinematic)
 					renderSetFocus(titleFocus.distance, titleFocus.blur);
@@ -1410,7 +1574,7 @@ int main(int argc, char** argv)
 			std::snprintf(gear, sizeof(gear), "%s", s.gear < 0 ? "R" : s.gear == 0 ? "N" : "");
 			if (s.gear > 0)
 				std::snprintf(gear, sizeof(gear), "%d", s.gear);
-			const bool showStats = settings().showStats && !loading && !cinematic; // graphics setting: the debug text lines
+			const bool showStats = settings().showStats && !loading && !cinematic && !uiHidden(); // graphics setting: the debug text lines
 			if (showStats) {
 				char drive[48]; // the transfer and diffs
 				if (simParams().fwd)
@@ -1488,12 +1652,11 @@ int main(int argc, char** argv)
 			default: break;
 			}
 			audioSetPaused(paused || loading);
-			if (!paused && !(settings() == saved) && !std::getenv("OFFROAD_PRESET")) { // measuring runs leave the file alone
+			if (!paused && !(settings() == saved) && !settingsUnsaved) { // measuring runs leave the file alone
 				settingsSave(OFFROAD_SETTINGS_FILE);
 				saved = settings();
 			}
 			lastUiMs = float(1000.0 * (glfwGetTime() - tick));
-			takeShots(wall);
 			tick = glfwGetTime();
 			renderEndFrame();
 			lastFrameMs = float(1000.0 * (glfwGetTime() - tick)); // bgfx::frame: submit + the vsync wait
@@ -1559,7 +1722,7 @@ int main(int argc, char** argv)
 		if (!backToTitle && !reload)
 			break;
 		// Back to the title screen (or on to the map picked over it), with a fresh physics world, as at startup.
-		if (!std::getenv("OFFROAD_PRESET"))
+		if (!settingsUnsaved)
 			settingsSave(OFFROAD_SETTINGS_FILE); // changed in the pause menu, not saved yet (that's on resume)
 		audioSetPaused(true);
 		simInit();
@@ -1571,6 +1734,7 @@ int main(int argc, char** argv)
 			std::fprintf(stderr, "back to the title in %.2f s\n", glfwGetTime() - leaving);
 	}
 
+	controlShutdown();
 	audioShutdown();
 	uiShutdown();
 	renderShutdown();

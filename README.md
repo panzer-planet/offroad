@@ -134,16 +134,31 @@ The model and texture tools run in Blender, headless:
 | `fix_landcruiser_geometry.py` | the LC79's real tyres and wheelbase, applied to its `.glb` after the above |
 | `prepare_building_textures.py` (Blender) | the buildings' materials in `assets/textures/buildings/` |
 | `spike_bench.py` | a scripted run of the game, summarising frame rate, GPU time, frame spikes and load time |
+| `ctl.py` | drives a running game over its control port: launch it, move the camera, drive, press keys, take screenshots (see below) |
 
 Downloads are cached in `.cache/` (gitignored).
 
+### Remote control
+
+`OFFROAD_CONTROL=<port>` makes the game listen on 127.0.0.1 for commands, a line each; `tools/ctl.py` speaks it
+(port 7878 unless `OFFROAD_CONTROL` says otherwise) and turns screenshots into PNGs in `.cache/ctl/`:
+
+```
+python3 -I tools/ctl.py launch --map swartberg --spawn -10265 11500
+python3 -I tools/ctl.py "hud 0" "look animal 0 5 90 1 35" "wait 1" "shot springbok scale=2" "spin round"
+python3 -I tools/ctl.py "drive 0.5 0.2" "wait 3" state "key l" "event r" quit
+```
+
+`python3 -I tools/ctl.py --help` lists the commands: the camera (orbit, a fixed point, beside an animal), the pedals,
+key taps, any `OFFROAD_EVENTS` event, graphics settings for the run (`set antiAliasing 0`, not saved), animals, pause,
+the HUD, screenshots and contact sheets.
+
 ### Measuring switches
 
-Environment variables for scripted, repeatable runs (the full list is in `main.cpp`):
-`OFFROAD_STATS=1` (a stats line a second and every frame spike), `OFFROAD_PRESET=0-2` (a preset, not saved),
-`OFFROAD_VSYNC=0` (no vsync or frame cap), `OFFROAD_TIME="2026-10-17 12:00"` (the clock; the default is real
-time at the map), `OFFROAD_SHOTS="prefix t1 t2"` (screenshots at those seconds), `OFFROAD_CAMERA="yaw pitch
-distance"`, `OFFROAD_DRIVE="throttle steer"`, `OFFROAD_EVENTS` (scripted teleports, routes, keys),
-`OFFROAD_WINDOW="x y w h"` (an unfocused window), `OFFROAD_RENDERER=d3d11|d3d12|vulkan|metal|opengl`,
-`OFFROAD_ANIMALS_AT="x z"` (a group of each species there) and `OFFROAD_ANIMALS_TAME=1` (nothing scares them). The
-camera's fourth number turns it round: `OFFROAD_CAMERA="0 0.1 9 0.785"` circles the truck at 45 degrees a second.
+Environment variables for what has to be set before the game starts (the full list is in `main.cpp`); everything
+else (camera, screenshots, settings, animals) is the remote's, live:
+`OFFROAD_CONTROL=<port>` (the remote, above), `OFFROAD_STATS=1` (a stats line a second and every frame spike),
+`OFFROAD_PRESET=0-2` (a preset, not saved), `OFFROAD_VSYNC=0` (no vsync or frame cap), `OFFROAD_TIME="2026-10-17
+12:00"` (the clock; the default is real time at the map), `OFFROAD_DRIVE="throttle steer"`, `OFFROAD_EVENTS` (scripted
+teleports, routes, keys, for `spike_bench.py`), `OFFROAD_WINDOW="x y w h"` (an unfocused window),
+`OFFROAD_RENDERER=d3d11|d3d12|vulkan|metal|opengl`.

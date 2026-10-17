@@ -537,7 +537,9 @@ struct Callback : bgfx::CallbackI
 	void screenShot(const char* path, uint32_t width, uint32_t height, uint32_t pitch, bgfx::TextureFormat::Enum,
 		const void* data, uint32_t, bool yflip) override
 	{
-		FILE* f = std::fopen(path, "wb");
+		// Written beside it and renamed when whole, so a watcher (tools/ctl.py) never reads half a file.
+		const std::string part = std::string(path) + ".part";
+		FILE* f = std::fopen(part.c_str(), "wb");
 		if (!f)
 			return;
 		// Uncompressed 32-bit TGA; the pixels are BGRA like TGA's, bottom row first unless flipped.
@@ -547,6 +549,8 @@ struct Callback : bgfx::CallbackI
 		for (uint32_t y = 0; y < height; ++y)
 			std::fwrite(static_cast<const uint8_t*>(data) + size_t(y) * pitch, 4, width, f);
 		std::fclose(f);
+		std::remove(path);
+		std::rename(part.c_str(), path);
 	}
 	void captureBegin(uint32_t, uint32_t, uint32_t, bgfx::TextureFormat::Enum, bool) override {}
 	void captureEnd() override {}
