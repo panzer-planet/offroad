@@ -16,6 +16,18 @@
   sedan picked from its alternate parts, painted, and given tyres and rims by `tools/prepare_corolla_model.py`
   into `assets/models/corolla.glb`.
 
+## Animals
+
+From [Sketchfab](https://sketchfab.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in
+`assets/animals/` as downloaded (scaled, placed and posed at run time; `animals.json` maps their clips):
+
+- **Hare (animated)** by [bluekiwi.dog](https://sketchfab.com/bluekiwi.dog), from
+  [Sketchfab](https://sketchfab.com/3d-models/hare-animated-948938cd237d49a9868662213fa05543). File: `hare.glb`, the
+  scrub hare.
+- **Gazelle** by [planeta-elefante](https://sketchfab.com/planeta-elefante), from
+  [Sketchfab](https://sketchfab.com/3d-models/gazelle-cb987b6bd52f4811b452ca444205ce92). File: `springbok.glb`, standing
+  in for the springbok.
+
 ## Textures
 
 Ground and obstacle textures from [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/)

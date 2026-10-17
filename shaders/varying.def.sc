@@ -18,6 +18,8 @@ vec2 a_texcoord0 : TEXCOORD0;
 float a_texcoord1 : TEXCOORD1;
 vec2 a_texcoord2 : TEXCOORD2;
 vec4 a_color2   : COLOR2;
+vec4 a_indices  : BLENDINDICES;
+vec4 a_weight   : BLENDWEIGHT;
 
 // Instance data: bgfx's D3D11/D3D12 input layouts bind it by HLSL semantic, TEXCOORD31 downwards
 // (BGFX_CONFIG_INSTANCE_DATA_FIRST_TEXCOORD, bgfx's 05-instancing); Metal, Vulkan and GL bind by

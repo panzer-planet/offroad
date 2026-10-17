@@ -15,6 +15,8 @@
 #include <generated/shaders/spirv/vs_tex.sc.bin.h>
 #include <generated/shaders/spirv/fs_tex.sc.bin.h>
 #include <generated/shaders/spirv/vs_shadow.sc.bin.h>
+#include <generated/shaders/spirv/vs_skin.sc.bin.h>
+#include <generated/shaders/spirv/vs_shadow_skin.sc.bin.h>
 #include <generated/shaders/spirv/fs_shadow.sc.bin.h>
 #include <generated/shaders/spirv/vs_dust.sc.bin.h>
 #include <generated/shaders/spirv/fs_dust.sc.bin.h>
@@ -50,6 +52,8 @@
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
 #include <generated/shaders/glsl/fs_tex.sc.bin.h>
 #include <generated/shaders/glsl/vs_shadow.sc.bin.h>
+#include <generated/shaders/glsl/vs_skin.sc.bin.h>
+#include <generated/shaders/glsl/vs_shadow_skin.sc.bin.h>
 #include <generated/shaders/glsl/fs_shadow.sc.bin.h>
 #include <generated/shaders/glsl/vs_dust.sc.bin.h>
 #include <generated/shaders/glsl/fs_dust.sc.bin.h>
@@ -85,6 +89,8 @@
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
 #include <generated/shaders/essl/fs_tex.sc.bin.h>
 #include <generated/shaders/essl/vs_shadow.sc.bin.h>
+#include <generated/shaders/essl/vs_skin.sc.bin.h>
+#include <generated/shaders/essl/vs_shadow_skin.sc.bin.h>
 #include <generated/shaders/essl/fs_shadow.sc.bin.h>
 #include <generated/shaders/essl/vs_dust.sc.bin.h>
 #include <generated/shaders/essl/fs_dust.sc.bin.h>
@@ -121,6 +127,8 @@
 #	include <generated/shaders/metal/vs_tex.sc.bin.h>
 #	include <generated/shaders/metal/fs_tex.sc.bin.h>
 #	include <generated/shaders/metal/vs_shadow.sc.bin.h>
+#	include <generated/shaders/metal/vs_skin.sc.bin.h>
+#	include <generated/shaders/metal/vs_shadow_skin.sc.bin.h>
 #	include <generated/shaders/metal/fs_shadow.sc.bin.h>
 #	include <generated/shaders/metal/vs_dust.sc.bin.h>
 #	include <generated/shaders/metal/fs_dust.sc.bin.h>
@@ -157,6 +165,8 @@
 #	include <generated/shaders/dxbc/vs_tex.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_tex.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_shadow.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_skin.sc.bin.h>
+#	include <generated/shaders/dxbc/vs_shadow_skin.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_shadow.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_dust.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_dust.sc.bin.h>
@@ -192,6 +202,8 @@
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
 #	include <generated/shaders/dxil/fs_tex.sc.bin.h>
 #	include <generated/shaders/dxil/vs_shadow.sc.bin.h>
+#	include <generated/shaders/dxil/vs_skin.sc.bin.h>
+#	include <generated/shaders/dxil/vs_shadow_skin.sc.bin.h>
 #	include <generated/shaders/dxil/fs_shadow.sc.bin.h>
 #	include <generated/shaders/dxil/vs_dust.sc.bin.h>
 #	include <generated/shaders/dxil/fs_dust.sc.bin.h>
@@ -245,6 +257,8 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(vs_tex),
 	BGFX_EMBEDDED_SHADER(fs_tex),
 	BGFX_EMBEDDED_SHADER(vs_shadow),
+	BGFX_EMBEDDED_SHADER(vs_skin),
+	BGFX_EMBEDDED_SHADER(vs_shadow_skin),
 	BGFX_EMBEDDED_SHADER(fs_shadow),
 	BGFX_EMBEDDED_SHADER(vs_dust),
 	BGFX_EMBEDDED_SHADER(fs_dust),
@@ -331,6 +345,9 @@ static bgfx::ProgramHandle s_program;
 static bgfx::UniformHandle s_opacity;
 static bgfx::VertexLayout s_texLayout;
 static bgfx::ProgramHandle s_texProgram;
+static bgfx::VertexLayout s_skinLayout;
+static bgfx::ProgramHandle s_skinProgram, s_shadowSkinProgram;
+static bgfx::UniformHandle s_bonesUniform;
 static bgfx::UniformHandle s_albedo, s_material;
 static bgfx::ProgramHandle s_shadowProgram;
 static bgfx::FrameBufferHandle s_shadowMaps[kMaxCascades] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
@@ -755,6 +772,22 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_tex"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_tex"),
 		true);
+	s_skinLayout.begin()
+		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Indices, 4, bgfx::AttribType::Float)
+		.add(bgfx::Attrib::Weight, 4, bgfx::AttribType::Float)
+		.end();
+	s_skinProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_skin"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_tex"),
+		true);
+	s_shadowSkinProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_shadow_skin"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_shadow"),
+		true);
+	s_bonesUniform = bgfx::createUniform("u_bones", bgfx::UniformType::Vec4, 3 * kMaxBones);
 	s_albedo = bgfx::createUniform("s_albedo", bgfx::UniformType::Sampler);
 	s_material = bgfx::createUniform("u_material", bgfx::UniformType::Vec4);
 	// Draw in submit order, so translucent meshes drawn last land on top of what's behind them.
@@ -1167,6 +1200,9 @@ void renderShutdown()
 		if (bgfx::isValid(u))
 			bgfx::destroy(u);
 	bgfx::destroy(s_texProgram);
+	bgfx::destroy(s_skinProgram);
+	bgfx::destroy(s_shadowSkinProgram);
+	bgfx::destroy(s_bonesUniform);
 	bgfx::destroy(s_opacity);
 	bgfx::destroy(s_program);
 	bgfx::shutdown();
@@ -2245,6 +2281,49 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
 	bgfx::submit(s_drawView, s_texProgram);
+}
+
+Mesh meshCreateSkinned(const std::vector<SkinnedVertex>& verts, const std::vector<uint32_t>& indices)
+{
+	return {bgfx::createVertexBuffer(bgfx::copy(verts.data(), uint32_t(verts.size() * sizeof(SkinnedVertex))), s_skinLayout),
+		bgfx::createIndexBuffer(bgfx::copy(indices.data(), uint32_t(indices.size() * sizeof(uint32_t))), BGFX_BUFFER_INDEX32)};
+}
+
+void meshDrawSkinned(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough, const float material[4],
+	const float pbr[4], const float mapModel[16], const float* bones, int boneCount, int shadowMask)
+{
+	const uint16_t rows = uint16_t(3 * std::min(boneCount, kMaxBones));
+	float model[16];
+	fromOrigin(mapModel, model);
+	for (int i = 0; i < s_cascades && s_drawView == 0; ++i) { // castShadow, posed
+		if (!(shadowMask >> i & 1))
+			continue;
+		bgfx::setTransform(model);
+		bgfx::setUniform(s_bonesUniform, bones, rows);
+		bgfx::setVertexBuffer(0, mesh.vb);
+		bgfx::setIndexBuffer(mesh.ib);
+		bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+		bgfx::submit(bgfx::ViewId(kShadowView + i), s_shadowSkinProgram);
+	}
+	bgfx::setTransform(model);
+	bgfx::setVertexBuffer(0, mesh.vb);
+	bgfx::setIndexBuffer(mesh.ib);
+	bgfx::setUniform(s_bonesUniform, bones, rows);
+	bindLighting();
+	bgfx::setTexture(0, s_albedo, texture);
+	bgfx::setTexture(1, s_metalRough, metalRough);
+	bgfx::setUniform(s_material, material);
+	const float pbrFade[4] = {pbr[0], pbr[1], s_msaa > 0 && s_msaa != kTaa ? 0.15f : 0.0f, pbr[3]};
+	bgfx::setUniform(s_pbr, pbrFade);
+	const float dry[2][4] = {};
+	bgfx::setUniform(s_wetUniform, dry, 2);
+	bgfx::setTexture(14, s_probeSampler, s_probeTex);
+	bindAoMotion();
+	const float probe[4] = {0.0f, std::log2(float(kProbeSize)), 0.0f, 0.0f}; // the sky's reflection only: fur isn't glossy
+	bgfx::setUniform(s_probeUniform, probe);
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest | BGFX_STATE_CULL_CW
+		| BGFX_STATE_MSAA | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
+	bgfx::submit(s_drawView, s_skinProgram);
 }
 
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,

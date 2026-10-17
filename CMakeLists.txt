@@ -70,7 +70,7 @@ target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/
 target_include_directories(imgui PRIVATE $<TARGET_PROPERTY:glfw,INTERFACE_INCLUDE_DIRECTORIES>) # offroad links glfw
 
 set(SHADER_OUT ${CMAKE_BINARY_DIR}/include/generated/shaders)
-bgfx_compile_shaders(TYPE VERTEX SHADERS shaders/vs_lit.sc shaders/vs_tex.sc shaders/vs_shadow.sc shaders/vs_dust.sc shaders/vs_sky.sc shaders/vs_terrain.sc shaders/vs_foliage.sc shaders/vs_shadow_inst.sc shaders/vs_impostor.sc shaders/vs_grass.sc shaders/vs_water.sc
+bgfx_compile_shaders(TYPE VERTEX SHADERS shaders/vs_lit.sc shaders/vs_tex.sc shaders/vs_shadow.sc shaders/vs_dust.sc shaders/vs_sky.sc shaders/vs_terrain.sc shaders/vs_foliage.sc shaders/vs_shadow_inst.sc shaders/vs_impostor.sc shaders/vs_grass.sc shaders/vs_water.sc shaders/vs_skin.sc shaders/vs_shadow_skin.sc
   VARYING_DEF ${CMAKE_SOURCE_DIR}/shaders/varying.def.sc OUTPUT_DIR ${SHADER_OUT} AS_HEADERS
   INCLUDE_DIRS ${bgfx_SOURCE_DIR}/bgfx/src ${CMAKE_SOURCE_DIR}/shaders)
 bgfx_compile_shaders(TYPE FRAGMENT SHADERS shaders/fs_lit.sc shaders/fs_tex.sc shaders/fs_shadow.sc shaders/fs_dust.sc shaders/fs_barrier.sc shaders/fs_sky.sc shaders/fs_terrain.sc shaders/fs_foliage.sc shaders/fs_impostor.sc shaders/fs_grass.sc shaders/fs_tonemap.sc shaders/fs_bloom.sc shaders/fs_water.sc shaders/fs_skyview.sc shaders/fs_aerial.sc shaders/fs_clouds.sc shaders/fs_taa.sc shaders/fs_aodepth.sc shaders/fs_ao.sc shaders/fs_aofilter.sc shaders/fs_velocity.sc shaders/fs_motion.sc shaders/fs_dof.sc shaders/fs_flare.sc
@@ -83,14 +83,18 @@ foreach(SHADER fs_lit fs_tex fs_sky fs_terrain fs_foliage fs_impostor fs_dust fs
   add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/lighting.sh
     ${CMAKE_SOURCE_DIR}/shaders/grass.sh ${CMAKE_SOURCE_DIR}/shaders/wind.sh ${CMAKE_SOURCE_DIR}/shaders/atmosphere.sh ${CMAKE_SOURCE_DIR}/shaders/clouds.sh ${CMAKE_SOURCE_DIR}/shaders/ao.sh ${CMAKE_SOURCE_DIR}/shaders/sea.sh)
 endforeach()
+foreach(SHADER vs_skin vs_shadow_skin)
+  add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/skin.sh)
+endforeach()
 
-add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/chassis.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp
+add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/chassis.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp src/skinned.cpp src/animals.cpp
   src/roaddriver.cpp src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/title.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/fs_barrier.sc shaders/vs_sky.sc shaders/fs_sky.sc
   shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/vs_foliage.sc shaders/fs_foliage.sc shaders/vs_shadow_inst.sc
   shaders/vs_impostor.sc shaders/fs_impostor.sc shaders/vs_grass.sc shaders/fs_grass.sc shaders/fs_tonemap.sc shaders/fs_bloom.sc shaders/vs_water.sc shaders/fs_water.sc shaders/fs_skyview.sc shaders/fs_aerial.sc shaders/fs_clouds.sc shaders/fs_taa.sc shaders/fs_aodepth.sc shaders/fs_ao.sc shaders/fs_aofilter.sc shaders/fs_velocity.sc shaders/fs_motion.sc shaders/fs_dof.sc shaders/fs_flare.sc shaders/lighting.sh
-  shaders/ao.sh shaders/grass.sh shaders/wind.sh shaders/atmosphere.sh shaders/clouds.sh shaders/sea.sh)
+  shaders/ao.sh shaders/grass.sh shaders/wind.sh shaders/atmosphere.sh shaders/clouds.sh shaders/sea.sh shaders/vs_skin.sc
+  shaders/vs_shadow_skin.sc shaders/skin.sh)
 # Prebuilt imgui shaders from the bgfx examples, so we don't compile our own.
 target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
   ${bgfx_SOURCE_DIR}/bgfx/3rdparty ${miniaudio_SOURCE_DIR})
@@ -100,6 +104,7 @@ target_compile_definitions(offroad PRIVATE OFFROAD_VEHICLE_DIR="${CMAKE_SOURCE_D
   OFFROAD_MODEL_DIR="${CMAKE_SOURCE_DIR}/assets/models/"
   OFFROAD_TEXTURE_DIR="${CMAKE_SOURCE_DIR}/assets/textures/"
   OFFROAD_SCENERY_DIR="${CMAKE_SOURCE_DIR}/assets/models/foliage/"
+  OFFROAD_ANIMAL_DIR="${CMAKE_SOURCE_DIR}/assets/animals/"
   OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
   OFFROAD_BIOME_FILE="${CMAKE_SOURCE_DIR}/assets/scenery/biome.json"
   OFFROAD_CLOUD_CACHE="${CMAKE_SOURCE_DIR}/.cache/clouds.bin")

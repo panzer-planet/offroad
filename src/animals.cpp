@@ -1,0 +1,501 @@
+#include "animals.h"
+#include "json.h"
+#include "render.h"
+#include "skinned.h"
+#include "world.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace
+{
+	constexpr float kPi = 3.14159265f;
+	constexpr float kCell = 256.0f;     // m: animals are placed by cell, the same ones every time a cell comes in
+	constexpr int kRing = 4;            // cells either side of the truck's with animals in (~1 km)
+	constexpr float kDrawRange = 600.0f; // m: drawn (and posed) within this of the eye
+	constexpr float kShadowRange = 60.0f; // m: casting shadows within this
+	constexpr float kBlendRate = 5.0f;  // 1/s: clip weights ease towards their targets
+
+	enum Clip { kIdle, kGraze, kWalk, kRun, kAlert, kClips };
+	const char* const kClipKeys[kClips] = {"idle", "graze", "walk", "run", "alert"};
+
+	struct Species
+	{
+		std::string name;
+		std::unique_ptr<SkinnedModel> model = std::make_unique<SkinnedModel>();
+		float scale = 1.0f, yaw = 0.0f; // the model to metres, and its forward's turn from +z (rad)
+		float centre[3] = {};          // the bind pose's bounds' centre (x, z) and floor (y), in the model's frame
+		int hold = -1;                 // root motion's node, held in place (skinned.h)
+		int clip[kClips];              // -1 where the model has none
+		float clipSpeed[kClips] = {};  // m/s the walk and run clips move at as played (feet matched by playback rate)
+		float walkSpeed = 1.0f, runSpeed = 8.0f, accel = 6.0f, turnRate = 3.0f; // m/s, m/s^2, rad/s
+		float alert = 50.0f, flee = 30.0f, calm = 120.0f; // m from the truck: looks up, runs, settles again
+		float perSpeed = 2.0f;         // s: the truck's speed adds this times it (m/s) to alert and flee
+		int groupMin = 1, groupMax = 1;
+		float spread = 10.0f;          // m: a group's members round its middle
+		float density = 1.0f;          // groups per km^2 of suitable ground
+		float wander = 20.0f;          // m: how far a calm walk goes
+		float slopeMax = 0.6f, roadClear = 8.0f, buildingClear = 30.0f;
+		uint32_t landuse = 1u << kWild;
+		bool zigzag = false;           // jinks as it runs (a hare)
+		float length = 1.0f;           // m nose to tail, for leaning to the slope
+	};
+
+	enum State { kStateGraze, kStateIdle, kStateWalk, kStateAlert, kStateFlee };
+	const char* const kStateNames[] = {"graze", "idle", "walk", "alert", "flee"};
+
+	struct Animal
+	{
+		int species;
+		int64_t cell;
+		int group;           // members share it: they keep together and run together
+		float x, z, y, heading, speed = 0.0f;
+		State state = kStateGraze;
+		float timer = 0.0f;   // s left in the state
+		float tx = 0.0f, tz = 0.0f; // a walk's goal
+		float clipTime[kClips] = {};
+		float weight[kClips] = {};
+		float jink = 0.0f;    // s to the next zigzag
+		float jinkTurn = 0.0f; // rad off the line away
+		uint32_t rnd;
+		std::vector<float> bones;
+	};
+
+	std::vector<Species> s_species;
+	std::vector<Animal> s_animals;
+	std::unordered_set<int64_t> s_cells;
+	int s_groups = 0;
+	char s_stats[512];
+
+	int64_t cellKey(int cx, int cz)
+	{
+		return (int64_t(cx) << 32) ^ int64_t(uint32_t(cz));
+	}
+
+	uint32_t hash(uint32_t x)
+	{
+		x ^= x >> 16;
+		x *= 0x7feb352dU;
+		x ^= x >> 15;
+		x *= 0x846ca68bU;
+		x ^= x >> 16;
+		return x;
+	}
+
+	// 0..1, and the state moved on.
+	float random01(uint32_t& state)
+	{
+		state = hash(state + 0x9e3779b9U);
+		return float(state >> 8) / 16777216.0f;
+	}
+
+	float wrapAngle(float a)
+	{
+		while (a > kPi)
+			a -= 2.0f * kPi;
+		while (a < -kPi)
+			a += 2.0f * kPi;
+		return a;
+	}
+
+	// Can this species stand at (x, z): not too steep, dry, off the roads, clear of buildings, on its kind of land.
+	bool habitat(const Species& s, float x, float z)
+	{
+		const float half = 0.5f * worldMap().size - 200.0f;
+		if (std::abs(x) > half || std::abs(z) > half || worldPlayEdge(x, z) < 50.0f)
+			return false;
+		if (worldSlope(x, z) > s.slopeMax || waterLevelAt(x, z) > worldHeight(x, z) - 0.05f)
+			return false;
+		if (!(s.landuse >> (worldLanduse(x, z) & 7) & 1))
+			return false;
+		if (worldRoad(x, z, 2.0f * s.roadClear) > 0.0f)
+			return false;
+		return worldBuildingDistance(x, z, s.buildingClear) >= s.buildingClear;
+	}
+
+	// A group of species si round (gx, gz), its members where they can stand, belonging to cell key.
+	void spawnGroup(size_t si, float gx, float gz, uint32_t& rnd, int64_t key)
+	{
+		const Species& s = s_species[si];
+		const int size = s.groupMin + int(random01(rnd) * float(s.groupMax - s.groupMin + 1) * 0.999f);
+		const int group = s_groups++;
+		for (int m = 0; m < size; ++m) {
+			float x = gx, z = gz;
+			for (int tries = 0; tries < 6; ++tries) {
+				const float a = random01(rnd) * 2.0f * kPi, r = s.spread * std::sqrt(random01(rnd));
+				if (habitat(s, gx + r * std::cos(a), gz + r * std::sin(a))) {
+					x = gx + r * std::cos(a), z = gz + r * std::sin(a);
+					break;
+				}
+			}
+			Animal a{int(si), key, group, x, z, worldHeight(x, z), random01(rnd) * 2.0f * kPi};
+			a.rnd = hash(rnd + uint32_t(m));
+			a.timer = 2.0f + 8.0f * random01(a.rnd);
+			a.state = random01(a.rnd) < 0.7f ? kStateGraze : kStateIdle;
+			for (float& t : a.clipTime)
+				t = 10.0f * random01(a.rnd); // out of step with each other
+			a.weight[a.state == kStateGraze ? kGraze : kIdle] = 1.0f;
+			s_animals.push_back(std::move(a));
+		}
+	}
+
+	void spawnCell(int cx, int cz)
+	{
+		const int64_t key = cellKey(cx, cz);
+		for (size_t si = 0; si < s_species.size(); ++si) {
+			const Species& s = s_species[si];
+			uint32_t rnd = hash(uint32_t(cx) * 73856093U ^ uint32_t(cz) * 19349663U ^ uint32_t(si + 1) * 83492791U);
+			const float expected = s.density * kCell * kCell * 1e-6f;
+			const int groups = int(expected) + (random01(rnd) < expected - std::floor(expected) ? 1 : 0);
+			for (int g = 0; g < groups; ++g)
+				for (int tries = 0; tries < 8; ++tries) {
+					const float gx = (float(cx) + random01(rnd)) * kCell, gz = (float(cz) + random01(rnd)) * kCell;
+					if (habitat(s, gx, gz)) {
+						spawnGroup(si, gx, gz, rnd, key);
+						break;
+					}
+				}
+		}
+	}
+
+	// The group's middle (calm members walk back towards it).
+	void groupCentre(int group, float& x, float& z)
+	{
+		float sx = 0.0f, sz = 0.0f;
+		int n = 0;
+		for (const Animal& a : s_animals)
+			if (a.group == group)
+				sx += a.x, sz += a.z, ++n;
+		x = n ? sx / float(n) : 0.0f;
+		z = n ? sz / float(n) : 0.0f;
+	}
+
+	void calmNext(Animal& a, const Species& s)
+	{
+		const float r = random01(a.rnd);
+		if (r < 0.5f) {
+			a.state = kStateGraze;
+			a.timer = 4.0f + 10.0f * random01(a.rnd);
+		} else if (r < 0.75f) {
+			a.state = kStateIdle;
+			a.timer = 2.0f + 5.0f * random01(a.rnd);
+		} else {
+			// A walk somewhere near the group's middle, where it can stand.
+			float cx, cz;
+			groupCentre(a.group, cx, cz);
+			for (int tries = 0; tries < 4; ++tries) {
+				const float ang = random01(a.rnd) * 2.0f * kPi, dist = s.wander * (0.3f + 0.7f * random01(a.rnd));
+				const float tx = 0.5f * (a.x + cx) + dist * std::cos(ang), tz = 0.5f * (a.z + cz) + dist * std::sin(ang);
+				if (habitat(s, tx, tz)) {
+					a.state = kStateWalk;
+					a.tx = tx, a.tz = tz;
+					a.timer = 3.0f * s.wander / s.walkSpeed;
+					return;
+				}
+			}
+			a.state = kStateIdle;
+			a.timer = 3.0f;
+		}
+	}
+
+	void update(Animal& a, const Species& s, float dt, const float truck[3], float truckSpeed)
+	{
+		const float dx = a.x - truck[0], dz = a.z - truck[2];
+		const float d = std::sqrt(dx * dx + dz * dz);
+		// A parked truck is less of a worry than a moving one: it can creep up on them.
+		const float moving = std::clamp(truckSpeed / 2.0f, 0.0f, 1.0f);
+		// OFFROAD_ANIMALS_TAME=1: nothing scares them (for looking at their clips).
+		static const float fear = std::getenv("OFFROAD_ANIMALS_TAME") ? 0.0f : 1.0f;
+		const float flee = fear * (s.flee + s.perSpeed * truckSpeed) * (0.5f + 0.5f * moving);
+		const float alert = fear * (s.alert + s.perSpeed * truckSpeed) * (0.6f + 0.4f * moving);
+		a.timer -= dt;
+		float want = a.heading, wantSpeed = 0.0f;
+		const float away = std::atan2(dx, dz); // heading straight away from the truck
+		switch (a.state) {
+		case kStateGraze:
+		case kStateIdle:
+		case kStateWalk:
+			if (d < flee) {
+				a.state = kStateFlee;
+				a.timer = 3.0f + 3.0f * random01(a.rnd);
+			} else if (d < alert) {
+				a.state = kStateAlert;
+				a.timer = 3.0f + 5.0f * random01(a.rnd);
+			} else if (a.state == kStateWalk) {
+				const float wx = a.tx - a.x, wz = a.tz - a.z;
+				if (wx * wx + wz * wz < 1.0f || a.timer <= 0.0f)
+					calmNext(a, s);
+				else
+					want = std::atan2(wx, wz), wantSpeed = s.walkSpeed;
+			} else if (a.timer <= 0.0f) {
+				calmNext(a, s);
+			}
+			break;
+		case kStateAlert:
+			want = away + kPi; // facing it
+			if (d < flee) {
+				a.state = kStateFlee;
+				a.timer = 3.0f + 3.0f * random01(a.rnd);
+			} else if (a.timer <= 0.0f && d > alert) {
+				calmNext(a, s);
+			} else if (a.timer <= 0.0f) {
+				a.timer = 1.0f;
+			}
+			break;
+		case kStateFlee:
+			wantSpeed = s.runSpeed;
+			if (s.zigzag) {
+				a.jink -= dt;
+				if (a.jink <= 0.0f) {
+					a.jink = 0.4f + 0.6f * random01(a.rnd);
+					a.jinkTurn = (a.jinkTurn > 0.0f ? -1.0f : 1.0f) * (0.3f + 0.5f * random01(a.rnd));
+				}
+			}
+			want = away + a.jinkTurn;
+			if (d > s.calm && a.timer <= 0.0f) {
+				// Far enough: trot off a little, then settle.
+				a.state = kStateWalk;
+				a.tx = a.x + s.wander * std::sin(away), a.tz = a.z + s.wander * std::cos(away);
+				a.timer = 2.0f * s.wander / s.walkSpeed;
+			}
+			break;
+		}
+		// Steer round what it can't cross: try turning either way, in widening steps, for ground it can stand on 4 m on.
+		if (wantSpeed > 0.0f) {
+			const float look = std::max(4.0f, a.speed * 0.6f);
+			for (float off : {0.0f, 0.5f, -0.5f, 1.0f, -1.0f, 1.6f, -1.6f, 2.4f, -2.4f}) {
+				const float h = want + off;
+				if (habitat(s, a.x + look * std::sin(h), a.z + look * std::cos(h)) || off == -2.4f) {
+					want = h;
+					break;
+				}
+			}
+		}
+		const float turn = std::clamp(wrapAngle(want - a.heading), -s.turnRate * dt, s.turnRate * dt);
+		a.heading = wrapAngle(a.heading + turn);
+		// Slow for a sharp turn, so a walk ends facing its goal rather than circling it.
+		const float targetSpeed = wantSpeed * std::max(0.2f, std::cos(std::min(std::abs(wrapAngle(want - a.heading)), 1.5f)));
+		a.speed += std::clamp(targetSpeed - a.speed, -2.0f * s.accel * dt, s.accel * dt);
+		a.x += a.speed * dt * std::sin(a.heading);
+		a.z += a.speed * dt * std::cos(a.heading);
+		a.y = worldHeight(a.x, a.z);
+
+		// The clips: idle, graze or alert standing; walk into run by speed.
+		float target[kClips] = {};
+		if (a.speed > 0.05f) {
+			const float run = std::clamp((a.speed - s.walkSpeed) / std::max(s.runSpeed - s.walkSpeed, 0.1f), 0.0f, 1.0f);
+			const float move = std::clamp(a.speed / s.walkSpeed, 0.0f, 1.0f);
+			target[kWalk] = move * (1.0f - run);
+			target[kRun] = move * run;
+			target[a.state == kStateGraze ? kGraze : kIdle] = 1.0f - move;
+		} else {
+			target[a.state == kStateGraze ? kGraze : a.state == kStateAlert ? kAlert : kIdle] = 1.0f;
+		}
+		for (int c = 0; c < kClips; ++c) {
+			a.weight[c] += (target[c] - a.weight[c]) * std::min(1.0f, kBlendRate * dt);
+			// The walk and run play at the rate that keeps the feet on the ground; the rest as made.
+			const float rate = (c == kWalk || c == kRun) && s.clipSpeed[c] > 0.0f ? a.speed / s.clipSpeed[c] : 1.0f;
+			a.clipTime[c] += dt * rate;
+		}
+	}
+}
+
+void animalsInit(const char* dir, const char* mapName)
+{
+	animalsShutdown();
+	std::ifstream file(std::string(dir) + "animals.json");
+	if (!file)
+		return;
+	std::stringstream text;
+	text << file.rdbuf();
+	const Json root = Json::parse(text.str());
+	for (const Json& j : root["species"].items) {
+		if (!j["maps"].contains(mapName))
+			continue;
+		Species s;
+		s.name = j["name"].str();
+		const std::string path = std::string(dir) + j["model"].str();
+		if (!skinnedLoad(path.c_str(), *s.model)) {
+			std::fprintf(stderr, "animals: %s: can't load %s\n", s.name.c_str(), path.c_str());
+			continue;
+		}
+		const SkinnedModel& m = *s.model;
+		// Scaled to the species' height at the shoulder (or the model's own size, with "scale").
+		const float height = m.max[1] - m.min[1];
+		s.scale = j["scale"].num(0.0f) > 0.0f ? j["scale"].num() : j["height"].num(1.0f) / std::max(height, 1e-4f);
+		s.yaw = j["yaw"].num(0.0f) * kPi / 180.0f;
+		s.centre[0] = 0.5f * (m.min[0] + m.max[0]);
+		s.centre[1] = m.min[1] + j["sink"].num(0.0f) / s.scale;
+		s.centre[2] = 0.5f * (m.min[2] + m.max[2]);
+		s.length = s.scale * std::max(m.max[0] - m.min[0], m.max[2] - m.min[2]);
+		s.hold = j["rootNode"].type == Json::kString ? skinnedNode(m, j["rootNode"].str()) : -1;
+		const Json& clips = j["clips"];
+		for (int c = 0; c < kClips; ++c) {
+			const Json& clip = clips[kClipKeys[c]];
+			s.clip[c] = skinnedClip(m, clip["name"].str(clip.str()));
+			s.clipSpeed[c] = clip["speed"].num(0.0f);
+		}
+		// Missing clips stand in for each other: no graze or alert is the idle, no idle the first clip.
+		if (s.clip[kIdle] < 0)
+			s.clip[kIdle] = m.clips.empty() ? -1 : 0;
+		for (int c : {kGraze, kAlert, kWalk})
+			if (s.clip[c] < 0)
+				s.clip[c] = s.clip[kIdle];
+		if (s.clip[kRun] < 0)
+			s.clip[kRun] = s.clip[kWalk];
+		s.walkSpeed = j["walkSpeed"].num(s.walkSpeed);
+		s.runSpeed = j["runSpeed"].num(s.runSpeed);
+		s.accel = j["accel"].num(s.accel);
+		s.turnRate = j["turnRate"].num(180.0f) * kPi / 180.0f;
+		s.alert = j["alertDistance"].num(s.alert);
+		s.flee = j["fleeDistance"].num(s.flee);
+		s.calm = j["calmDistance"].num(s.calm);
+		s.perSpeed = j["perSpeed"].num(s.perSpeed);
+		s.groupMin = std::max(1, int(j["group"][0].num(1.0f)));
+		s.groupMax = std::max(s.groupMin, int(j["group"][1].num(float(s.groupMin))));
+		s.spread = j["spread"].num(s.spread);
+		s.density = j["density"].num(s.density);
+		s.wander = j["wander"].num(s.wander);
+		s.zigzag = j["zigzag"].num(0.0f) != 0.0f;
+		const Json& home = j["habitat"];
+		s.slopeMax = home["slopeMax"].num(s.slopeMax);
+		s.roadClear = home["roadClear"].num(s.roadClear);
+		s.buildingClear = home["buildingClear"].num(s.buildingClear);
+		if (home["landuse"].type == Json::kArray) {
+			static const char* const kLanduse[] = {"wild", "farmland", "orchard", "olive", "vineyard"};
+			s.landuse = 0;
+			for (int l = 0; l < 5; ++l)
+				if (home["landuse"].contains(kLanduse[l]))
+					s.landuse |= 1u << l;
+		}
+		std::fprintf(stderr, "animals: %s, %d triangles, %zu bones, %zu clips, x%.3f\n", s.name.c_str(), m.triangles, m.joints.size(),
+			m.clips.size(), s.scale);
+		s_species.push_back(std::move(s));
+	}
+}
+
+void animalsShutdown()
+{
+	for (Species& s : s_species)
+		skinnedDestroy(*s.model);
+	s_species.clear();
+	s_animals.clear();
+	s_cells.clear();
+	s_groups = 0;
+}
+
+void animalsUpdate(float dt, const float truck[3], float speed)
+{
+	if (s_species.empty())
+		return;
+	dt = std::min(dt, 0.1f);
+	// The ring of cells round the truck: new ones filled, ones left behind emptied.
+	const int tx = int(std::floor(truck[0] / kCell)), tz = int(std::floor(truck[2] / kCell));
+	// OFFROAD_ANIMALS_AT="x z": a group of each species there too, 10 m apart (for looking at them).
+	static bool placed = false;
+	if (float x, z; !placed && std::getenv("OFFROAD_ANIMALS_AT") && std::sscanf(std::getenv("OFFROAD_ANIMALS_AT"), "%f %f", &x, &z) == 2) {
+		uint32_t rnd = 1;
+		std::fprintf(stderr, "animals: a group of each at %.0f %.0f\n", x, z);
+		for (size_t si = 0; si < s_species.size(); ++si)
+			spawnGroup(si, x + 10.0f * float(si), z, rnd, cellKey(int(std::floor(x / kCell)), int(std::floor(z / kCell))));
+	}
+	placed = true;
+	for (int j = -kRing; j <= kRing; ++j)
+		for (int i = -kRing; i <= kRing; ++i)
+			if (s_cells.insert(cellKey(tx + i, tz + j)).second)
+				spawnCell(tx + i, tz + j);
+	for (auto it = s_cells.begin(); it != s_cells.end();) {
+		const int cx = int(*it >> 32), cz = int(int32_t(uint32_t(*it)));
+		if (std::abs(cx - tx) > kRing + 1 || std::abs(cz - tz) > kRing + 1) {
+			const int64_t key = *it;
+			std::erase_if(s_animals, [key](const Animal& a) { return a.cell == key; });
+			it = s_cells.erase(it);
+		} else {
+			++it;
+		}
+	}
+	for (Animal& a : s_animals)
+		update(a, s_species[size_t(a.species)], dt, truck, speed);
+}
+
+void animalsDraw(const float eye[3])
+{
+	int counts[5] = {};
+	float viewProj[16], planes[6][4];
+	renderViewProj(viewProj);
+	worldFrustumPlanes(viewProj, planes);
+	int drawn = 0;
+	for (Animal& a : s_animals) {
+		++counts[a.state];
+		const Species& s = s_species[size_t(a.species)];
+		const float dx = a.x - eye[0], dy = a.y - eye[1], dz = a.z - eye[2];
+		const float d2 = dx * dx + dy * dy + dz * dz;
+		const float r = s.length;
+		const float min[3] = {a.x - r, a.y - r, a.z - r}, max[3] = {a.x + r, a.y + 2.0f * r, a.z + r};
+		if (d2 > kDrawRange * kDrawRange || !worldBoxInFrustum(planes, min, max))
+			continue;
+		++drawn;
+		PoseLayer layers[kClips];
+		int count = 0;
+		for (int c = 0; c < kClips; ++c)
+			if (a.weight[c] > 0.01f && s.clip[c] >= 0)
+				layers[count++] = {s.clip[c], a.clipTime[c], a.weight[c]};
+		skinnedPose(*s.model, layers, count, s.hold, a.bones);
+		// Placed on the ground, leaning with the slope along its heading.
+		const float half = 0.4f * s.length;
+		const float sh = std::sin(a.heading), ch = std::cos(a.heading);
+		const float rise = worldHeight(a.x + half * sh, a.z + half * ch) - worldHeight(a.x - half * sh, a.z - half * ch);
+		float f[3] = {sh, rise / (2.0f * half), ch};
+		const float fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+		for (float& v : f)
+			v /= fl;
+		// up = f x side, side = (0, 1, 0) x f
+		float side[3] = {f[2], 0.0f, -f[0]};
+		const float sl = std::sqrt(side[0] * side[0] + side[2] * side[2]);
+		side[0] /= sl, side[2] /= sl;
+		const float up[3] = {f[1] * side[2] - f[2] * side[1], f[2] * side[0] - f[0] * side[2], f[0] * side[1] - f[1] * side[0]};
+		// The model's own frame turned by its yaw, scaled, its floor's centre at the origin.
+		const float cy = std::cos(s.yaw), sy = std::sin(s.yaw), k = s.scale;
+		const float mx[3] = {k * cy, 0.0f, -k * sy}, mz[3] = {k * sy, 0.0f, k * cy}; // the model's x and z in the basis
+		float mtx[16];
+		for (int row = 0; row < 3; ++row) {
+			mtx[0 + row] = mx[0] * side[row] + mx[2] * f[row];
+			mtx[4 + row] = k * up[row];
+			mtx[8 + row] = mz[0] * side[row] + mz[2] * f[row];
+		}
+		mtx[3] = mtx[7] = mtx[11] = 0.0f;
+		const float pos[3] = {a.x, a.y, a.z};
+		for (int row = 0; row < 3; ++row)
+			mtx[12 + row] = pos[row] - (mtx[row] * s.centre[0] + mtx[4 + row] * s.centre[1] + mtx[8 + row] * s.centre[2]);
+		mtx[15] = 1.0f;
+		skinnedDraw(*s.model, mtx, a.bones, d2 < kShadowRange * kShadowRange ? kShadowNear : 0);
+	}
+	// The nearest to the eye, where it is from there.
+	const Animal* nearest = nullptr;
+	float nearestD2 = 1e30f;
+	for (const Animal& a : s_animals) {
+		const float d2 = (a.x - eye[0]) * (a.x - eye[0]) + (a.z - eye[2]) * (a.z - eye[2]);
+		if (d2 < nearestD2)
+			nearestD2 = d2, nearest = &a;
+	}
+	int pos = std::snprintf(s_stats, sizeof(s_stats), "animals %zu (%d drawn): %d graze %d idle %d walk %d alert %d flee", s_animals.size(),
+		drawn, counts[0], counts[1], counts[2], counts[3], counts[4]);
+	if (nearest)
+		std::snprintf(s_stats + pos, sizeof(s_stats) - size_t(pos), ", nearest a %s %.0f m off (%+.0f, %+.0f), %s",
+			s_species[size_t(nearest->species)].name.c_str(), std::sqrt(nearestD2), nearest->x - eye[0], nearest->z - eye[2],
+			kStateNames[nearest->state]);
+}
+
+const char* animalsStats()
+{
+	return s_stats;
+}

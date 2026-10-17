@@ -97,6 +97,10 @@ Presets Low / Medium / High; full screen.
 Cape's N2 bench. The user's RX 6700 XT is the mid reference. Vulkan crashes at the first scenery; D3D12 works but
 is slower than D3D11 here.
 
+**Animals** (NOTES: Animals). Skinned, animated models; scrub hares and springbok on the Swartberg map that graze,
+look up at the truck and run from it. The direction is now a Snowrunner / Pokemon Snap hybrid: animals to find and
+photograph on the journeys.
+
 **Game** (NOTES: Overlanding, M7 stage 6). Title screen with a cinematic on Chapman's Peak, map and vehicle select;
 Tab map and minimap with places, fuel stations, roads and buildings; the trail; time of day real or fixed; fuel
 with running dry; the road autopilot. No refuelling, payload, journey, save or camp yet.
@@ -117,11 +121,13 @@ In order unless the user says otherwise:
    cards; the 8060S and the RX 6700 XT are what get measured. The 8060S shares memory bandwidth with the CPU, so an
    effect that only blows the budget there may be bandwidth-bound, not dear on a discrete card. Also a "Native"
    resolution option (rendering is capped at 1080p today, so full screen on a bigger monitor is stretched).
-3. **Sample-based engine sound:** recorded loops crossfaded and pitched by rpm and load, synth turbo and clatter on
+3. **Wildlife and photography** (NOTES: Animals): more behaviours and clips, a kudu, photo mode with scoring and an
+   album.
+4. **Sample-based engine sound:** recorded loops crossfaded and pitched by rpm and load, synth turbo and clatter on
    top; `sound.engine.type` selects it.
-4. **Hand-made landmarks** (NOTES: Buildings): the Cape Point lighthouse, Sani Mountain Lodge, farm stalls as
+5. **Hand-made landmarks** (NOTES: Buildings): the Cape Point lighthouse, Sani Mountain Lodge, farm stalls as
    resupply points.
-5. **AI traffic** on the road driver: spawned round the player, gaps, giving way.
+6. **AI traffic** on the road driver: spawned round the player, gaps, giving way.
 
 Smaller items, any time:
 - **Vehicles:** front-wheel self-steer (steering compliance, caster), load sensitivity of mu and the Magic

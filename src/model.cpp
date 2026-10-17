@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
-static bgfx::TextureHandle loadTexture(const cgltf_image* image, bool srgb)
+bgfx::TextureHandle modelLoadTexture(const cgltf_image* image, bool srgb)
 {
 	static bx::DefaultAllocator allocator;
 	if (!image->buffer_view)
@@ -160,7 +160,7 @@ bool modelLoad(const char* path, Model& model)
 	std::atomic<size_t> next{0};
 	auto decode = [&] {
 		for (size_t i; (i = next++) < images.size();)
-			loaded[i] = loadTexture(images[i].first, images[i].second);
+			loaded[i] = modelLoadTexture(images[i].first, images[i].second);
 	};
 	std::vector<std::thread> threads;
 	for (size_t i = 1; i < std::min<size_t>(images.size(), 6); ++i) // ponytail: a thread per call, ~1 ms to start

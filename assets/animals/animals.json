@@ -1,0 +1,57 @@
+{
+  "species": [
+    {
+      "name": "scrub hare",
+      "model": "hare.glb",
+      "maps": ["swartberg"],
+      "height": 0.5,
+      "yaw": 0,
+      "clips": {
+        "idle": "Armature|Idle  ",
+        "walk": {"name": "Armature|walk", "speed": 0.8},
+        "run": {"name": "Armature|run ", "speed": 6}
+      },
+      "walkSpeed": 0.6,
+      "runSpeed": 11,
+      "accel": 14,
+      "turnRate": 360,
+      "alertDistance": 30,
+      "fleeDistance": 14,
+      "calmDistance": 70,
+      "perSpeed": 1,
+      "group": [1, 1],
+      "spread": 2,
+      "density": 4,
+      "wander": 8,
+      "zigzag": true,
+      "habitat": {"slopeMax": 0.5, "roadClear": 3, "buildingClear": 15, "landuse": ["wild", "farmland", "olive", "orchard"]}
+    },
+    {
+      "name": "springbok",
+      "model": "springbok.glb",
+      "maps": ["swartberg"],
+      "height": 1.15,
+      "yaw": 0,
+      "clips": {
+        "idle": "Idle",
+        "graze": "Eating",
+        "alert": "Idle01",
+        "walk": {"name": "Walk", "speed": 1.1},
+        "run": {"name": "Run", "speed": 9}
+      },
+      "walkSpeed": 1.1,
+      "runSpeed": 14,
+      "accel": 6,
+      "turnRate": 150,
+      "alertDistance": 90,
+      "fleeDistance": 50,
+      "calmDistance": 220,
+      "perSpeed": 3,
+      "group": [5, 14],
+      "spread": 25,
+      "density": 0.8,
+      "wander": 30,
+      "habitat": {"slopeMax": 0.25, "roadClear": 10, "buildingClear": 60, "landuse": ["wild", "farmland"]}
+    }
+  ]
+}

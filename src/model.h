@@ -27,6 +27,9 @@ struct Model
 	std::vector<bgfx::TextureHandle> textures;
 };
 
+// A GLB's embedded image, decoded and mipped (skinned.cpp too); invalid if it isn't embedded or won't decode.
+struct cgltf_image;
+bgfx::TextureHandle modelLoadTexture(const cgltf_image* image, bool srgb);
 // False if the file is missing or not a glTF it can read; the model is left empty.
 bool modelLoad(const char* path, Model& model);
 void modelDestroy(Model& model);

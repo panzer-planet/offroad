@@ -144,4 +144,6 @@ Environment variables for scripted, repeatable runs (the full list is in `main.c
 `OFFROAD_VSYNC=0` (no vsync or frame cap), `OFFROAD_TIME="2026-10-17 12:00"` (the clock; the default is real
 time at the map), `OFFROAD_SHOTS="prefix t1 t2"` (screenshots at those seconds), `OFFROAD_CAMERA="yaw pitch
 distance"`, `OFFROAD_DRIVE="throttle steer"`, `OFFROAD_EVENTS` (scripted teleports, routes, keys),
-`OFFROAD_WINDOW="x y w h"` (an unfocused window), `OFFROAD_RENDERER=d3d11|d3d12|vulkan|metal|opengl`.
+`OFFROAD_WINDOW="x y w h"` (an unfocused window), `OFFROAD_RENDERER=d3d11|d3d12|vulkan|metal|opengl`,
+`OFFROAD_ANIMALS_AT="x z"` (a group of each species there) and `OFFROAD_ANIMALS_TAME=1` (nothing scares them). The
+camera's fourth number turns it round: `OFFROAD_CAMERA="0 0.1 9 0.785"` circles the truck at 45 degrees a second.

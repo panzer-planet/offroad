@@ -8,6 +8,7 @@
 #include "proving.h"
 #include "render.h"
 #include "roaddriver.h"
+#include "animals.h"
 #include "buildings.h"
 #include "scenery.h"
 #include "settings.h"
@@ -259,7 +260,7 @@ int main(int argc, char** argv)
 
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
-	// pitch distance" sets the orbit (radians, m; a pitch below the player's lets the eye down to the ground, for
+	// pitch distance [spin]" sets the orbit (radians, m, rad/s turning it round; a pitch below the player's lets the eye down to the ground, for
 	// looking under the truck), OFFROAD_AA=0-4 the anti-aliasing, OFFROAD_AO=0/1 the
 	// ambient occlusion, OFFROAD_REFLECTIONS=0-2 the reflections, OFFROAD_VSYNC=0 neither vsync nor a frame cap and OFFROAD_POST=1,0,1 the motion blur, depth of field and lens flare (with a preset, so unsaved).
 	if (const char* preset = std::getenv("OFFROAD_PRESET")) {
@@ -515,6 +516,7 @@ int main(int argc, char** argv)
 		std::future<void> sceneryLoading = std::async(std::launch::async, [&mapBiome] {
 			sceneryInit(OFFROAD_SCENERY_DIR, std::filesystem::exists(mapBiome) ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
 		});
+		animalsInit(OFFROAD_ANIMAL_DIR, mapName.c_str());
 		loadingStep(0.35f);
 		MapInfo map = worldMap();
 		renderSetAtmosphere(skyAtmosphere(map.haze));
@@ -756,8 +758,9 @@ int main(int argc, char** argv)
 		// The orbit's centre over the body's origin and the eye's least height over the ground (m); a measuring
 		// camera pitched below the player's lies in the dirt looking at the chassis.
 		float aimHeight = 0.8f, minPitch = 0.05f, eyeClearance = 1.5f;
+		float camSpin = 0.0f; // rad/s: OFFROAD_CAMERA's fourth number turns the orbit round, for looking all round in screenshots
 		if (const char* cam = std::getenv("OFFROAD_CAMERA")) {
-			std::sscanf(cam, "%f %f %f", &camYaw, &camPitch, &camDistance);
+			std::sscanf(cam, "%f %f %f %f", &camYaw, &camPitch, &camDistance, &camSpin);
 			if (camPitch < minPitch)
 				aimHeight = -0.5f, minPitch = -0.6f, eyeClearance = 0.2f;
 		}
@@ -1165,6 +1168,8 @@ int main(int argc, char** argv)
 				camDistance = kChaseDistance;
 			}
 			prevView = viewKey;
+			if (!frozen)
+				camYaw += camSpin * frameDt;
 			camPitch = std::clamp(camPitch, minPitch, 1.45f);
 			camDistance = std::clamp(camDistance, 4.0f, 40.0f);
 
@@ -1290,6 +1295,8 @@ int main(int argc, char** argv)
 			tick = glfwGetTime();
 			scenerySetLoading(loading);
 			sceneryDraw(eye, pos, now);
+			animalsUpdate(frozen ? 0.0f : frameDt, pos, std::abs(simStatus().speedKmh) / 3.6f);
+			animalsDraw(eye);
 			buildingsSetLoading(loading);
 			buildingsDraw(eye, pos, windowGlow);
 			// The reflection probe round the truck: this frame's face or two of the world it reflects.
@@ -1445,6 +1452,7 @@ int main(int argc, char** argv)
 			if (showStats) {
 				bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
 				bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s  %s  %s", sceneryStats(), grassStats(), buildingsStats());
+				bgfx::dbgTextPrintf(1, 6, 0x08, "%s", animalsStats());
 			}
 			// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal, and
 			// every spike with what the main thread was doing that frame.
@@ -1452,8 +1460,8 @@ int main(int argc, char** argv)
 			static double nextLog = 0.0;
 			if (logStats && now >= nextLog) {
 				nextLog = now + 1.0;
-				std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s  %s  %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats(),
-					grassStats(), buildingsStats());
+				std::fprintf(stderr, "%s  pos %.0f %.0f %.0f  %dx%d  scenery %s  %s  %s  %s\n", hud, pos[0], pos[1], pos[2], width, height, sceneryStats(),
+					grassStats(), buildingsStats(), animalsStats());
 			}
 			if (proving) {
 				for (const ProvingLabel& l : provingLabels())
@@ -1514,6 +1522,7 @@ int main(int argc, char** argv)
 
 		const double leaving = glfwGetTime();
 		sceneryShutdown();
+		animalsShutdown();
 		buildingsShutdown();
 		grassShutdown();
 		for (const Rock& r : rocks)

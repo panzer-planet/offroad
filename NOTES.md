@@ -1701,6 +1701,33 @@ Low 60 there. Baseline cape without them: 60 fps, GPU 12 ms.
   6 ms, was 78. (3) A city's far tiles keep only the boxes the kSpeck cut can ever draw (nearer than the fade
   they're clipped): RSS ~2.2-2.3 GB after load, was ~2.7.
 
+## Animals (first slice, 2026-10-17)
+
+Direction: a Snowrunner / Pokemon Snap hybrid, so the world needs animals worth finding and photographing.
+
+- **Skinning** (`src/skinned.*`, `shaders/vs_skin.sc`, `vs_shadow_skin.sc`, `skin.sh`): the first skin of a GLB, its
+  meshes with 4 bones a vertex, its clips (translation, rotation, scale; linear or step, a cubic spline's values taken
+  linearly). Poses blend any number of clips by weight on the CPU (rotations sign-aligned and normalised), and go to
+  the shader as 3 rows per bone, up to 128 bones. Bounds come from the bind pose, so a model's junk hierarchy
+  (Sketchfab's Z-up and 0.01 wrappers, the gazelle's sitting 900 units off the origin) cancels out: it's scaled to
+  `height` and its floor's centre put on the ground. A colour-by-emission material (the hare) uses the emissive map
+  as albedo. No motion vectors for the limbs (TAA sees the camera's motion only).
+- **Animals** (`src/animals.*`, `assets/animals/animals.json`): species per map, spawned by 256 m cells 4 deep round
+  the truck (the same animals each time a cell comes in), in groups on ground that suits them (slope, dry, landuse,
+  clear of roads and buildings). Calm: graze, idle, short walks round the group. A truck nearer than the alert
+  distance: stop and face it. Nearer than the flee distance: run straight away (a hare jinks), steering round what
+  it can't stand on, until past the calm distance. Both distances grow with the truck's speed, and shrink for a
+  parked truck (so a photographer can wait for them). Clips blend by speed (walk into run, played at the rate that
+  matches their ground speed) and by state. Drawn within 600 m, shadows within 60 m.
+- **Models** (CREDITS): no rigged kudu exists under a usable licence (2026-10-17 search: kudu, nyala, impala,
+  springbok, eland, gazelle). The hare is bluekiwi.dog's (idle, walk, run only); the springbok is planeta-elefante's
+  gazelle (23 in-place clips, among them a pronk, drinking, lying down). Alternates found: WildMesh_3D's doe and
+  pronghorn (realistic, 50+ clips, root motion baked in, spec-gloss materials), Pneshik's rabbit (has "eat").
+- **Measuring:** `OFFROAD_ANIMALS_AT`, `OFFROAD_ANIMALS_TAME`, and a spinning `OFFROAD_CAMERA` (README).
+
+Next: the springbok's pronk when it starts to flee, drinking at dams, lying down at midday, dawn and dusk activity;
+a kudu (commission or make one); photo mode and scoring; LODs (the hare is 7k triangles); positional sounds.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add

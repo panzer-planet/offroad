@@ -18,6 +18,17 @@ struct TexturedVertex
 	float u, v;
 };
 
+// A skinned model's vertex (render.cpp meshDrawSkinned): up to four bones (indices into the pose) and their weights.
+struct SkinnedVertex
+{
+	float x, y, z;
+	float nx, ny, nz;
+	float u, v;
+	float bones[4];
+	float weights[4];
+};
+constexpr int kMaxBones = 128; // shaders/skin.sh
+
 struct Mesh
 {
 	bgfx::VertexBufferHandle vb;
@@ -222,6 +233,11 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 // texture (green roughness, blue metalness), scaled by pbr.x (roughness) and pbr.y (metallic).
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
 	const float material[4], const float pbr[4], const float model[16], int shadowMask = kShadowAll);
+Mesh meshCreateSkinned(const std::vector<SkinnedVertex>& verts, const std::vector<uint32_t>& indices);
+// meshDrawTextured with a pose: bones x 12 floats, each bone's skinning matrix (its pose times its inverse bind, in the
+// model's frame) as the top three rows of the 4x4, row by row; at most kMaxBones.
+void meshDrawSkinned(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough, const float material[4],
+	const float pbr[4], const float model[16], const float* bones, int boneCount, int shadowMask = kShadowAll);
 // opacity < 1 blends; draw those last. glow lights the vertices whose colour alpha is under 1 (lit windows,
 // by 1 - alpha) with warm lamplight, 0 by day; shadowMask: the cascades it casts into. building 1 (a chunk) or 2
 // (the far town's boxes): its vertex alpha is a material instead (fs_lit: lit window, corrugated iron, plaster),
