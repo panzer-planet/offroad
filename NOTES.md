@@ -1227,6 +1227,17 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      line sits square to the approach (a skewed junction's mouth isn't); no "STOP" lettering, yield triangles, gore chevrons,
      turn arrows or a solid centre line before the stop line; the through road's centre dashes run across the mouth (as in
      SA) but at a crossroads of equals both have mouths; a stop or give_way at a junction node goes to the minor roads.
+   - *The look (2026-10-17; the user: "the roads are quite a mess visually in places")*, `fs_terrain.sc`. *Gores:* between a
+     ramp and its freeway (the N1 at (14843, 17137), the M5 interchange) a muddy streak ran up to the nose, sometimes inside
+     the asphalt: another road's surface came in through the 3x3-blurred blend weights as a soft 0.75-1 ramp, a metre or
+     two of verge smeared over the tarmac. Now it is the weight's 0.55 contour, a pixel wide (as the frame's own road and a
+     proving ground's tarmac were), the weight itself only once a pixel spans the blur (far off, and a narrow road on a
+     coarse level): the verge wedge between the two is crisp down to the nose, and a wedge narrower than ~a metre is paved.
+     *Asphalt:* the gravel grain's 15 m copy in 2 m blotches of wear, squared, read as camouflage from a few metres up; now
+     the grain fine and low in contrast (the texture at 2.25 and 5.7 m, two unrelated repeats, +-15 %), weathered +-12 %
+     over 20-70 m, the wheel paths and patches as before (the patches 0.82 / 1.12, were 0.7 / 1.2 on the mottle).
+     Sheets (`tools/ctl.py circle`, High): `.cache/ctl/nose0.png` -> `nose1.png`, `gore0.png`. Gaps: no painted gore
+     (chevrons, the solid edges converging to the nose: it would want both roads' frames at a vertex), no nose barrier.
    - *Smooth curves* (done 2026-10-14; the user: "I think we need to do something about the angular roads").
      Every bend was a chain of straight segments: corners in the edges, the lines and the carving. Fixed once in
      the shared geometry: at load (`world.cpp` `smoothRoads`, before the profiles) every corner of every edge
@@ -1287,11 +1298,20 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      batter that barely reaches fades in (a road 6 m off at 1 % took a third from an embankment 13 m off).
    - *Geometry:* per bridge, quads at every profile sample: the road surface (drawn by fs_terrain with the road's frame
      and style, so the approach's asphalt and markings run on), a 1.2 m slab, a 0.4 x 0.9 m concrete parapet each side,
-     the ends closed; wall piers every <= 30 m (moved up to 12 m to stand clear of the roads below, else left out: the
+     the ends closed; piers every <= 30 m (moved up to 12 m to stand clear of the roads below, else left out: the
      N2's go in its median and verge), an abutment wall at each end where the ground falls away. A 1.5 m lip past each
      end on along the end's slope, 25 cm under it: a tyre (one deepest contact each) took the slab's edge flush with
      the road for a wall (the title's Corolla stopped dead on Chapman's Peak's bridge). Concrete is vertex-coloured
      (fs_lit), merged per 1 km tile, drawn within 6 km, casting shadows on the roads below.
+     *Concrete (2026-10-17):* the piers were flat wall slabs and the decks plain boxes. A pier is now a crosshead (0.7 of the
+     deck's width, 1.2 m deep and thick) on round columns (16-sided, 0.6 m radius, a pair under a two-lane deck, one under a
+     narrower ramp's; a wall still where there's under 2.2 m of room, and the abutments); the slab's edge beam stands 0.2 m
+     proud of the parapet's face, so the deck has a shadow line along it. Parapets only where the deck stands clear: none
+     from either end in while it is within 1 m of the ground 2.5 m out from its edge (an approach at grade has none), nor
+     where a parapet's foot is on another road's surface or on another deck at about its height: two one-lane bridges side by
+     side (the M5's and its link's over the N1 at (15540, 16970), 9 m apart and 8.5 m wide) laid their inner parapets, lips
+     and ends across each other's lanes. Without one the slab keeps its 0.4 m ledge at road level. Same mesh for the
+     colliders. Sheets: `.cache/ctl/m5n1_0.png` -> `m5n1_2.png`, `top.png` -> `top2.png`, `spine.png`.
    - *Physics:* one static MeshShape per bridge (deck, parapets, piers; tarmac or the road's surface), local to its
      corner, added within 2 tiles of the look-ahead and dropped past 3 of the truck, like the ground tiles; the ground
      under it stays the heightfield. simPlace sits on a deck where one spans (world.h worldTopHeight), simRecover and
@@ -1314,8 +1334,9 @@ per-class default), bridge/tunnel; stop / give_way / traffic_signals nodes; `map
      Prince Albert `-10312,13791,-15`.
    - *Gaps:* (ramp terminals lifted with a bridge blended their ramps' slopes into the through road, and a lower road
      wasn't kept clear of a lifted one's batter: junction geometry, below); the deck is straight between its ends and its crests (no camber, no curve in a long viaduct's
-     profile beyond the vertical curves); piers are walls, no bearings, abutments only where the ground falls away;
-     a road crossing a railway (not imported) gets no clearance; the deck's concrete is plain colour; bridges over
+     profile beyond the vertical curves); no bearings, abutments only where the ground falls away (big blank walls); two
+     decks overlapping at slightly different heights show one's slab side across the other;
+     a road crossing a railway (not imported) gets no clearance; bridges over
      water have water under them inland only where OSM maps the river (Inland water); the colliders and meshes are built for
      every bridge at load (streaming if a map has thousands).
    *Junction geometry* (`world.cpp` buildJunctions, roadHeight, roadSample; done 2026-10-15): the road geometry's rough
