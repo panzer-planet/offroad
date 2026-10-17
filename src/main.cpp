@@ -537,7 +537,16 @@ int main(int argc, char** argv)
 			std::fprintf(stderr, "no audio device, running silent\n");
 		// The course, its markers and the scenery are built for the testground; a real map just spawns
 		// the truck where map.json says (scenery streams in stage 4, a course needs real tracks, stage 7).
+		// On foot (F): the person walking (sim.h simWalker*), looking along lookYaw and lookPitch (rad); the truck stays
+		// as it was left, handbrake and gear and all, and rolls off if that's how it was left.
+		bool onFoot = false, prevExitKey = false, cursorCaptured = false;
+		float lookYaw = 0.0f, lookPitch = 0.0f;
+		int remoteStance = 0; // tools/ctl.py's "stance": 0 walk, 1 run, 2 crouch
 		auto respawn = [&] { // a restart, so with a full tank (shift-R recovers as it is)
+			if (onFoot) {
+				simWalkerStop();
+				onFoot = false;
+			}
 			simSetFuel(simParams().fuelTank);
 			if (course)
 				courseRestart(); // on the run-up to the line, facing down the course
@@ -761,6 +770,7 @@ int main(int argc, char** argv)
 		float lookFrom[3] = {}, lookTo[3] = {}, lookFov = 60.0f;
 		float lookAnimal[3] = {}, lookDistance = 6.0f, lookSide = 90.0f, lookHeight = 1.0f;
 		std::string tapKeys; // tools/ctl.py's "key": names pressed for one frame
+		bool tapExit = false;
 		float lastAt[3] = {};
 		double prevCursorX = 0.0, prevCursorY = 0.0;
 		bool prevView = false;
@@ -894,6 +904,7 @@ int main(int argc, char** argv)
 				recoverKey |= has("r"), manualKey |= has("m"), upKey |= has("e"), downKey |= has("q"), absKey |= has("b");
 				tcKey |= has("t"), autoKey |= has("p"), lightsKey |= has("h"), mapKey |= has("tab"), engineKey |= has("i");
 				handBrakeKey |= has("space"), airDownKey |= has("["), airUpKey |= has("]"), muteKey |= has("n");
+				tapExit = has("f");
 				tapKeys.clear();
 			}
 
@@ -928,6 +939,36 @@ int main(int argc, char** argv)
 			if (drive && !frozen) {
 				throttle += driveThrottle;
 				steer += driveSteer;
+			}
+			// F gets out (beside the driver's door) or back in (within reach of the truck); the pad's right stick pressed.
+			// Not with the map open: there they centre it on the truck.
+			bool exitKey = keys && !uiMapOpen() && glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
+			if (!frozen && !cinematic && !uiMapOpen() && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad))
+				exitKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_RIGHT_THUMB] != 0;
+			exitKey |= tapExit;
+			tapExit = false;
+			float walkForward = 0.0f, walkRight = 0.0f;
+			bool walkRun = false, walkCrouch = false, walkJump = false;
+			if (onFoot) {
+				// W/S and A/D (and the pad's left stick) walk; Shift runs, Ctrl crouches, Space jumps. Nothing reaches the truck.
+				walkForward = std::clamp(throttle, -1.0f, 1.0f);
+				walkRight = std::clamp(steer, -1.0f, 1.0f);
+				if (!frozen && !cinematic && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
+					const float lx = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X], ly = pad.axes[GLFW_GAMEPAD_AXIS_LEFT_Y];
+					walkForward = std::clamp(walkForward - (std::abs(ly) > 0.15f ? ly : 0.0f), -1.0f, 1.0f);
+					walkRight = std::clamp(walkRight + (std::abs(lx) > 0.15f ? lx : 0.0f), -1.0f, 1.0f);
+					walkRun = pad.buttons[GLFW_GAMEPAD_BUTTON_LEFT_THUMB] != 0;
+					walkCrouch = pad.buttons[GLFW_GAMEPAD_BUTTON_B] != 0;
+				}
+				walkRun |= keys && (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS);
+				walkCrouch |= keys && (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS);
+				walkRun |= remoteStance == 1;
+				walkCrouch |= remoteStance == 2;
+				walkJump = handBrakeKey;
+				throttle = steer = 0.0f;
+				handBrakeKey = engineKey = lowKey = lockKey = rearLockerKey = frontLockerKey = recoverKey = manualKey = false;
+				upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = false;
+				padTarget = 0.0f;
 			}
 			input.forward = std::clamp(throttle, -1.0f, 1.0f);
 			// Keys and the stick turn the wheel at a hand's pace instead of snapping it: centre to full lock in
@@ -1036,10 +1077,10 @@ int main(int argc, char** argv)
 					std::snprintf(out, sizeof out,
 						"{\"map\": \"%s\", \"loading\": %s, \"paused\": %s, \"title\": %s, \"fps\": %.0f, \"pos\": [%.1f, %.1f, %.1f], "
 						"\"heading\": %.0f, \"speedKmh\": %.1f, \"gear\": %d, \"rpm\": %.0f, \"engine\": %s, \"fuel\": %.1f, "
-						"\"eye\": [%.1f, %.1f, %.1f], \"at\": [%.1f, %.1f, %.1f], \"animals\": ",
+						"\"onFoot\": %s, \"eye\": [%.1f, %.1f, %.1f], \"at\": [%.1f, %.1f, %.1f], \"animals\": ",
 						mapName.c_str(), loading ? "true" : "false", paused ? "true" : "false", cinematic ? "true" : "false",
 						frameDt > 0.0f ? 1.0f / frameDt : 0.0f, m[12], m[13], m[14], std::atan2(m[8], m[10]) * 180.0f / 3.14159265f,
-						st.speedKmh, st.gear, st.rpm, st.engineRunning ? "true" : "false", st.fuel, eye[0], eye[1], eye[2], lastAt[0],
+						st.speedKmh, st.gear, st.rpm, st.engineRunning ? "true" : "false", st.fuel, onFoot ? "true" : "false", eye[0], eye[1], eye[2], lastAt[0],
 						lastAt[1], lastAt[2]);
 					return out + animalsJson(m[12], m[14], 8) + "}";
 				}
@@ -1130,6 +1171,14 @@ int main(int argc, char** argv)
 						return "error: no setting " + k;
 					settingsUnsaved = true;
 					applySettings();
+					return "ok";
+				}
+				if (v == "stance") {
+					remoteStance = std::strncmp(args, "run", 3) == 0 ? 1 : std::strncmp(args, "crouch", 6) == 0 ? 2 : 0;
+					return "ok";
+				}
+				if (v == "face" && count >= 1) {
+					lookYaw = n[0], lookPitch = count >= 2 ? n[1] : 0.0f;
 					return "ok";
 				}
 				if (v == "hud") {
@@ -1286,10 +1335,57 @@ int main(int argc, char** argv)
 				bodyMtx[13] -= drawnSink;
 			}
 
+			if (exitKey && !prevExitKey && !cinematic && !frozen) {
+				float feet[3];
+				simWalkerPosition(feet);
+				const float dx = feet[0] - bodyMtx[12], dz = feet[2] - bodyMtx[14];
+				if (!onFoot) {
+					// Out of the driver's door (South Africa's on the right), a step clear of it, facing the way the truck does.
+					const float sx = bodyMtx[0], sz = bodyMtx[2], len = std::max(std::hypot(sx, sz), 1e-3f);
+					const float side = 0.5f * simParams().track + 1.0f;
+					simWalkerStart(bodyMtx[12] - side * sx / len, bodyMtx[14] - side * sz / len);
+					lookYaw = std::atan2(bodyMtx[8], bodyMtx[10]);
+					lookPitch = 0.0f;
+					onFoot = true;
+				} else if (dx * dx + dz * dz < 4.5f * 4.5f) { // back in, within reach of the truck
+					simWalkerStop();
+					onFoot = false;
+					snapCamera = true;
+				} else {
+					uiMessage("Too far from the truck to get in");
+				}
+			}
+			prevExitKey = exitKey;
+			uiSetOnFoot(onFoot);
+			renderSetNear(onFoot ? 0.1f : 0.5f);
+			// The cursor is the eyes on foot: captured (hidden, unbounded) while walking, free in the menu, the map and
+			// when the window isn't in front.
+			const bool capture = onFoot && !paused && !loading && !uiMapOpen() && glfwGetWindowAttrib(window, GLFW_FOCUSED);
+			if (capture != cursorCaptured) {
+				glfwSetInputMode(window, GLFW_CURSOR, capture ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+				cursorCaptured = capture;
+				glfwGetCursorPos(window, &prevCursorX, &prevCursorY); // no jump in the view as it changes
+			}
+
 			// Orbit: drag with either mouse button (outside the UI) or the right stick; scroll zooms; V resets.
 			double cursorX, cursorY;
 			glfwGetCursorPos(window, &cursorX, &cursorY);
-			const bool dragging = !uiWantsMouse() && (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS
+			if (onFoot) {
+				if (cursorCaptured) {
+					lookYaw += 0.0025f * float(cursorX - prevCursorX);
+					lookPitch -= 0.0025f * float(cursorY - prevCursorY);
+				}
+				GLFWgamepadstate lookPad;
+				if (!frozen && glfwGetGamepadState(GLFW_JOYSTICK_1, &lookPad)) {
+					const float sx = lookPad.axes[GLFW_GAMEPAD_AXIS_RIGHT_X], sy = lookPad.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y];
+					lookYaw += (std::abs(sx) > 0.15f ? sx : 0.0f) * 2.5f * frameDt;
+					lookPitch -= (std::abs(sy) > 0.15f ? sy : 0.0f) * 2.0f * frameDt;
+				}
+				lookPitch = std::clamp(lookPitch, -1.45f, 1.45f);
+				if (!frozen)
+					simWalkerMove(frameDt, lookYaw, walkForward, walkRight, walkRun, walkCrouch, walkJump);
+			}
+			const bool dragging = !onFoot && !uiWantsMouse() && (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS
 				|| glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS);
 			if (dragging) {
 				camYaw -= 0.006f * float(cursorX - prevCursorX);
@@ -1344,11 +1440,19 @@ int main(int argc, char** argv)
 			for (int i = 0; i < 3; ++i)
 				eye[i] += (desired[i] - eye[i]) * follow;
 			float at[3] = {pos[0], pos[1] + aimHeight, pos[2]};
+			// What the world streams and reacts round: the truck, or the person on foot.
+			float focus[3] = {pos[0], pos[1], pos[2]};
+			if (onFoot) {
+				simWalkerPosition(focus);
+				eye[0] = focus[0], eye[1] = focus[1] + simWalkerEyeHeight(), eye[2] = focus[2];
+				const float cp = std::cos(lookPitch);
+				at[0] = eye[0] + cp * std::sin(lookYaw), at[1] = eye[1] + std::sin(lookPitch), at[2] = eye[2] + cp * std::cos(lookYaw);
+			}
 			// The cinematic's director has the camera instead, and the sound's level; between segments, behind the
 			// black, the next vehicle in its turn (its model a spare: no loading).
 			float black = 0.0f;
 			struct { float distance, blur; } titleFocus = {10.0f, 0.0f};
-			if (freeCam && !cinematic) {
+			if (freeCam && !cinematic && !onFoot) {
 				if (freeCam == 2) {
 					// Beside the animal picked, following it (the nearest to where it was), at its height plus lookHeight.
 					float heading;
@@ -1413,10 +1517,10 @@ int main(int argc, char** argv)
 				if (cinematic)
 					renderSetFocus(titleFocus.distance, titleFocus.blur);
 				else
-					renderSetFocus(std::hypot(eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2]), 0.0015f);
+					renderSetFocus(onFoot ? 30.0f : std::hypot(eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2]), onFoot ? 0.0005f : 0.0015f);
 			}
 			double tick = glfwGetTime();
-			renderBeginFrame(width, height, eye, at, pos);
+			renderBeginFrame(width, height, eye, at, focus);
 			const float beginMs = float(1000.0 * (glfwGetTime() - tick));
 			(void)beginMs;
 			// Grass before the terrain, so early depth spares the terrain's texturing under the blades.
@@ -1437,7 +1541,7 @@ int main(int argc, char** argv)
 			}
 			const float grassMs = float(1000.0 * (glfwGetTime() - tick));
 			tick = glfwGetTime();
-			const TerrainStats terrain = terrainDraw(eye, pos, ground);
+			const TerrainStats terrain = terrainDraw(eye, focus, ground);
 			const float terrainMs = float(1000.0 * (glfwGetTime() - tick));
 			for (const Marker& m : markers)
 				meshDraw(*m.mesh, m.mtx);
@@ -1460,11 +1564,11 @@ int main(int argc, char** argv)
 			}
 			tick = glfwGetTime();
 			scenerySetLoading(loading);
-			sceneryDraw(eye, pos, now);
-			animalsUpdate(frozen ? 0.0f : frameDt, pos, std::abs(simStatus().speedKmh) / 3.6f);
+			sceneryDraw(eye, focus, now);
+			animalsUpdate(frozen ? 0.0f : frameDt, focus, onFoot ? simWalkerSpeed() : std::abs(simStatus().speedKmh) / 3.6f, onFoot);
 			animalsDraw(eye);
 			buildingsSetLoading(loading);
-			buildingsDraw(eye, pos, windowGlow);
+			buildingsDraw(eye, focus, windowGlow);
 			// The reflection probe round the truck: this frame's face or two of the world it reflects.
 			for (int k = 0; renderProbeFace(k, pos); ++k) {
 				terrainDrawProbe(pos, ground);

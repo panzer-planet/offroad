@@ -24,6 +24,8 @@ enum class UiAction { None, Pause, Resume, Restart, Drive, Title, Quit };
 // paused it draws the pause menu (graphics settings edit settings() live) and returns its choice.
 // headlights: 0 off, 1 low beam, 2 high beam, for the dashboard lamps.
 UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool paused, int headlights);
+// On foot: the dashboard gives way to a dot where the eyes point.
+void uiSetOnFoot(bool onFoot);
 // The F1 panels shut, as a map loads.
 void uiHidePanels();
 // Everything but the pause menu hidden (tools/ctl.py "hud 0"), for clean screenshots.

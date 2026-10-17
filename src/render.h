@@ -106,6 +106,8 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);
 // The vertical field of view, degrees (60 unless set; the title's shots set their own), from the next renderBeginFrame.
 void renderSetFov(float degrees);
+// The scene's near plane, m (0.5 by default): on foot the eyes come within a few tenths of a wall.
+void renderSetNear(float metres);
 // Sun shadows: up to 3 cascades fitted to slices of the view frustum (see renderSetOptions).
 // Casters say which cascades they cast into with a bit mask; kShadowNear = the first two (things
 // near the truck), kShadowAll = every cascade. The cascade's bounding sphere, for picking casters.

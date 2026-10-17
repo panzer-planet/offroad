@@ -492,6 +492,20 @@ void simApplyParams();
 bool simLoadParams(const char* path);
 bool simSaveParams(const char* path);
 
+// On foot: a person as a capsule (Jolt's CharacterVirtual) in the truck's world, walking on the streamed ground
+// (tiles are kept round it as round the truck), stepping over small rocks, stopped by buildings, trunks, boulders, the
+// truck, steep slopes, water over the knees and the play area's edge. Its feet at (x, z) on the ground.
+void simWalkerStart(float x, float z);
+void simWalkerStop();
+bool simWalkerActive();
+// One frame of walking: forward and right -1..1 in the direction of yaw (rad, from +z towards +x), run and crouch
+// as held, jump on the press. Moves the walker by dt (s), any rate; the truck's fixed steps don't drive it.
+void simWalkerMove(float dt, float yaw, float forward, float right, bool run, bool crouch, bool jump);
+// Its feet, its eyes' height over them (lower crouched), and m/s over the ground.
+void simWalkerPosition(float feet[3]);
+float simWalkerEyeHeight();
+float simWalkerSpeed();
+
 // Ground height under (x, z), from the resident tile's 1 m grid (see world.h for the map itself).
 // The map is picked with worldLoad before simInit.
 float simTerrainHeight(float x, float z);

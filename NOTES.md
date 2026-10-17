@@ -1730,6 +1730,25 @@ Direction: a Snowrunner / Pokemon Snap hybrid, so the world needs animals worth 
 Next: the springbok's pronk when it starts to flee, drinking at dams, lying down at midday, dawn and dusk activity;
 a kudu (commission or make one); photo mode and scoring; LODs (the hare is 7k triangles); positional sounds.
 
+## On foot (first pass, 2026-10-17)
+
+F gets out beside the driver's door (the right: South Africa's) and back in within 4.5 m of the truck. The person is a
+Jolt CharacterVirtual capsule (0.3 m radius, 1.8 m, its own object layer: the ground's tiles, the scenery's and the
+buildings' colliders, the truck's body, cones) moved once a frame outside the truck's fixed steps: 1.5 m/s walking,
+5.5 running, 0.7 crouched, 40 degree slopes, 0.45 m steps, a 0.7 m jump; not into water over 0.7 m nor past the play
+area's edge. The ground's tiles are kept round it as round the truck, and the world's focus (scenery and buildings'
+colliders, grass, the shadows' centre, the animals' worry) is it while it's out. Mouse look with the cursor captured
+(released in the menu, the map, an unfocused window), the pad's sticks; a dot replaces the dashboard; the near plane
+comes in to 0.1 m (renderSetNear) or a door 0.3 m off is cut away.
+
+The truck carries on as left: handbrake off and it rolls away down a slope (deliberately; the user: "It would be so
+funny if somebody got out of the truck but forgot to engage the handbrake"). Animals treat a person as 70 % of a
+truck's distances, and creeping as standing still: crouched, a scrub hare grazed on to ~16 m, watched from ~15 m
+and ran at ~7 m (ctl stalk test).
+
+Next: a body (arms holding the camera, a shadow), footsteps, a camera to take photos with, climbing onto the truck,
+opening its doors, swimming.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add

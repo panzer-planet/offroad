@@ -99,7 +99,8 @@ is slower than D3D11 here.
 
 **Animals** (NOTES: Animals). Skinned, animated models; scrub hares and springbok on the Swartberg map that graze,
 look up at the truck and run from it. The direction is now a Snowrunner / Pokemon Snap hybrid: animals to find and
-photograph on the journeys.
+photograph on the journeys. On foot (F): first-person walking, running, crouching and jumping round the truck
+(NOTES: On foot).
 
 **Game** (NOTES: Overlanding, M7 stage 6). Title screen with a cinematic on Chapman's Peak, map and vehicle select;
 Tab map and minimap with places, fuel stations, roads and buildings; the trail; time of day real or fixed; fuel

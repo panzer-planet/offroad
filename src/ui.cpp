@@ -788,7 +788,9 @@ static UiAction pauseMenu()
 			{"B / T", "ABS / traction control"}, {"[ / ]", "tyre pressure down / up"}, {"R", "restart"},
 			{"Shift-R", "right the truck where it is"}, {"P", "autopilot: the test ground's course, or the road route (map: right-click)"}, {"N", "sound on / off"}, {"H", "headlights: low beam, high beam, off"}, {"Tab", "map (pad: d-pad left)"},
 			{"+ / -", "map zoom, minimap range (pad: triggers, d-pad right)"}, {"Map: drag, wheel", "pan, zoom (pad: right stick); F (R3) centres on the truck"},
-			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F1", "telemetry and params panels"},
+			{"Drag / scroll", "orbit / zoom the camera, V resets it"}, {"F", "get out / back in (pad: R3); the handbrake stays as it was"},
+			{"On foot", "mouse looks, W A S D walk, Shift runs, Ctrl crouches, Space jumps (pad: sticks, L3 runs, B crouches, A jumps)"},
+			{"F1", "telemetry and params panels"},
 			{"F2", "save the last 30 s to CSV"}, {"F3", "physics view"}, {"F11", "full screen"}, {"Esc", "pause"},
 		};
 		ImGui::TextUnformatted("CONTROLS");
@@ -1642,10 +1644,16 @@ static void message()
 }
 
 static bool s_hidden; // uiSetHidden
+static bool s_onFoot; // uiSetOnFoot: no dashboard, a dot in the middle
 
 void uiHidePanels()
 {
 	s_visible = false;
+}
+
+void uiSetOnFoot(bool onFoot)
+{
+	s_onFoot = onFoot;
 }
 
 void uiSetHidden(bool hidden)
@@ -1691,7 +1699,15 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 		provingOverlay(); // first, so the dashboard covers labels behind it
 	s_labels.clear();
 	if (!s_hidden) {
-		dashboard(t, autopilot, headlights);
+		if (s_onFoot) {
+			// Where the eyes point: a small dot, dark-edged so it shows on sky and sand alike.
+			const ImVec2 c(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
+			ImDrawList* dl = ImGui::GetForegroundDrawList();
+			dl->AddCircleFilled(c, 3.0f, IM_COL32(0, 0, 0, 120));
+			dl->AddCircleFilled(c, 1.8f, IM_COL32(255, 255, 255, 200));
+		} else {
+			dashboard(t, autopilot, headlights);
+		}
 		if (!paused)
 			edgeMessage();
 		mapOverlay(paused);

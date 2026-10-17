@@ -472,6 +472,7 @@ static bgfx::TextureHandle s_skyView, s_aerial;
 static bgfx::ProgramHandle s_skyViewProgram, s_aerialProgram;
 static bgfx::UniformHandle s_atmosUniform, s_tableSamplers[4]; // s_transmittance, s_multiScatter, s_skyView, s_aerial
 static float s_farPlane = 24000.0f; // m, also the aerial perspective table's reach
+static float s_near = 0.5f;         // m: the scene's near plane; nearer on foot (renderSetNear)
 static float s_fov = 60.0f;         // degrees, vertical: the title's director narrows it per shot
 static float s_tablesFor[2][4];     // the u_atmos they were last drawn with (zero: never, or lost in a reset)
 // Clouds (sky.h; lighting.sh u_clouds): the weather map and 3D noise, and two targets fs_clouds draws
@@ -1380,6 +1381,11 @@ void renderMotionObject(int slot, const float model[16], const float min[3], con
 	o.now = true;
 }
 
+void renderSetNear(float metres)
+{
+	s_near = metres;
+}
+
 void renderSetFov(float degrees)
 {
 	s_fov = degrees;
@@ -1410,7 +1416,7 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 			std::fill(std::begin(s_cascadeParams[i]), std::end(s_cascadeParams[i]), 0.0f);
 			continue;
 		}
-		const float near = i == 0 ? 0.5f : kSplits[s_cascades][i - 1], far = kSplits[s_cascades][i];
+		const float near = i == 0 ? s_near : kSplits[s_cascades][i - 1], far = kSplits[s_cascades][i];
 		// Sphere round the slice's eight corners, centred on the view axis.
 		bx::Vec3 centre = bx::mad(forward, 0.5f * (near + far), eyeV);
 		float radius = 0.0f;
@@ -1460,10 +1466,10 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		byte(s_light.clearColor[0]) << 24 | byte(s_light.clearColor[1]) << 16 | byte(s_light.clearColor[2]) << 8 | 0xff, 0.0f, 0);
 	float view[16], proj[16], depthProj[16];
 	bx::mtxLookAt(view, eyeV, atV, {0.0f, 1.0f, 0.0f}, bx::Handedness::Right);
-	bx::mtxProj(proj, s_fov, float(width) / float(height), 0.5f, s_farPlane,
+	bx::mtxProj(proj, s_fov, float(width) / float(height), s_near, s_farPlane,
 		bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
 	// Near and far swapped: reversed depth (kSceneDepthTest). Culling keeps the usual one.
-	bx::mtxProj(depthProj, s_fov, float(width) / float(height), s_farPlane, 0.5f,
+	bx::mtxProj(depthProj, s_fov, float(width) / float(height), s_farPlane, s_near,
 		bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
 	bgfx::setViewTransform(0, view, depthProj);
 	std::copy(std::begin(view), std::end(view), s_view);

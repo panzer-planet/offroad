@@ -8,12 +8,15 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
@@ -52,7 +55,8 @@ namespace Layers
 	static constexpr ObjectLayer kChassis = 1;
 	static constexpr ObjectLayer kAxle = 2; // hits the ground, not the chassis it hangs from
 	static constexpr ObjectLayer kCone = 3; // loose things the truck knocks over (the elk test's cones)
-	static constexpr uint kCount = 4;
+	static constexpr ObjectLayer kWalker = 4; // the person on foot: the ground, the scenery, the truck
+	static constexpr uint kCount = 5;
 }
 
 struct Axle
@@ -149,6 +153,7 @@ struct Tile
 };
 static std::unordered_map<uint64_t, std::unique_ptr<Tile>> s_tiles;
 static int s_lookTx = INT_MIN, s_lookTz; // tile under the look-ahead point at the last ring update
+static int s_walkTx = INT_MIN, s_walkTz; // tile under the walker at its last ring update (INT_MIN: none on foot)
 static int s_tileStalls; // times the main thread had to build a tile itself
 // One hull per point set (a scenery kind's model), scaled per boulder: building the hull was ~2-3 ms a
 // boulder, the frame spikes when the near ring's colliders streamed in. ponytail: keyed by the points'
@@ -225,7 +230,8 @@ static void updateTiles()
 		// Drop what's more than 3 tiles from the truck, once nothing on the pool still refers to it.
 		for (auto it = s_tiles.begin(); it != s_tiles.end();) {
 			Tile& t = *it->second;
-			if ((std::abs(t.tx - tx) > 3 || std::abs(t.tz - tz) > 3) && t.jobDone.load(std::memory_order_acquire)) {
+			const bool nearWalker = s_walkTx != INT_MIN && std::abs(t.tx - s_walkTx) <= 3 && std::abs(t.tz - s_walkTz) <= 3;
+			if ((std::abs(t.tx - tx) > 3 || std::abs(t.tz - tz) > 3) && !nearWalker && t.jobDone.load(std::memory_order_acquire)) {
 				if (!t.body.IsInvalid()) {
 					bodies.RemoveBody(t.body);
 					bodies.DestroyBody(t.body);
@@ -1123,9 +1129,12 @@ void simInit()
 	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kChassis, BroadPhaseLayer(1));
 	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kAxle, BroadPhaseLayer(1));
 	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kCone, BroadPhaseLayer(1));
+	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kWalker, BroadPhaseLayer(1));
 	s_objectLayerFilter = std::make_unique<ObjectLayerPairFilterTable>(Layers::kCount);
 	s_objectLayerFilter->EnableCollision(Layers::kChassis, Layers::kStatic);
 	s_objectLayerFilter->EnableCollision(Layers::kAxle, Layers::kStatic);
+	for (ObjectLayer layer : {Layers::kStatic, Layers::kChassis, Layers::kAxle, Layers::kCone})
+		s_objectLayerFilter->EnableCollision(Layers::kWalker, layer);
 	for (ObjectLayer layer : {Layers::kStatic, Layers::kChassis, Layers::kAxle, Layers::kCone})
 		s_objectLayerFilter->EnableCollision(Layers::kCone, layer);
 	s_objectVsBroadPhaseFilter = std::make_unique<ObjectVsBroadPhaseLayerFilterTable>(*s_broadPhaseLayers, 2,
@@ -1146,6 +1155,7 @@ void simInit()
 
 void simShutdown()
 {
+	simWalkerStop();
 	destroyVehicle();
 	worldPoolDrain(); // tiles still being built would be freed under the pool's feet
 	s_tiles.clear();
@@ -2230,4 +2240,150 @@ void simAxleTransform(int axle, float out[16])
 	const Axle& a = s_axles[axle];
 	storeTransform(a.independent ? a.chassis->GetWorldTransform() * Mat44::sTranslation(Vec3(0.0f, a.rideY, a.z))
 		: a.body->GetWorldTransform(), out);
+}
+
+// ---- on foot ----
+
+namespace
+{
+	constexpr float kWalkerRadius = 0.3f, kWalkerHeight = 1.8f; // m: a capsule, feet to crown
+	constexpr float kEyeStanding = 1.65f, kEyeCrouched = 1.05f; // m over the feet
+	constexpr float kWalkSpeed = 1.5f, kRunSpeed = 5.5f, kCrouchSpeed = 0.7f; // m/s
+	constexpr float kJumpSpeed = 3.8f;     // m/s up: ~0.7 m
+	constexpr float kWadeDepth = 0.7f;     // m of water it won't walk into
+	constexpr float kAcceleration = 12.0f; // m/s^2 on the ground, a quarter of it in the air
+}
+static Ref<CharacterVirtual> s_walker;
+static float s_walkerEye = kEyeStanding;
+static bool s_walkerJumpHeld;
+
+// The ground's tiles round the walker: as round the truck, the 5 x 5 asked for and the 3 x 3 under it there now.
+static void walkerTiles(float x, float z)
+{
+	const int tx = tileIndex(x), tz = tileIndex(z);
+	if (tx != s_walkTx || tz != s_walkTz) {
+		s_walkTx = tx, s_walkTz = tz;
+		for (int j = -2; j <= 2; ++j)
+			for (int i = -2; i <= 2; ++i)
+				if (tileInMap(tx + i, tz + j))
+					tileRequest(tx + i, tz + j);
+	}
+	BodyInterface& bodies = s_physics->GetBodyInterfaceNoLock();
+	for (int j = -1; j <= 1; ++j)
+		for (int i = -1; i <= 1; ++i) {
+			if (!tileInMap(tx + i, tz + j))
+				continue;
+			Tile& t = tileRequest(tx + i, tz + j);
+			int queued = 0;
+			if (t.state.compare_exchange_strong(queued, 1)) {
+				buildTile(t);
+				++s_tileStalls;
+			}
+			while (t.state.load(std::memory_order_acquire) != 2)
+				std::this_thread::yield();
+			if (t.body.IsInvalid()) {
+				BodyCreationSettings body(t.shape, RVec3(Real(t.tx) * kLeafSize, 0.0, Real(t.tz) * kLeafSize), Quat::sIdentity(),
+					EMotionType::Static, Layers::kStatic);
+				body.mFriction = s_params.surfaceMu;
+				t.body = bodies.CreateAndAddBody(body, EActivation::DontActivate);
+			}
+		}
+}
+
+void simWalkerStart(float x, float z)
+{
+	simWalkerStop();
+	walkerTiles(x, z);
+	CharacterVirtualSettings settings;
+	const float half = 0.5f * kWalkerHeight - kWalkerRadius;
+	settings.mShape = RotatedTranslatedShapeSettings(Vec3(0.0f, half + kWalkerRadius, 0.0f), Quat::sIdentity(),
+		new CapsuleShape(half, kWalkerRadius)).Create().Get();
+	settings.mMaxSlopeAngle = DegreesToRadians(40.0f);
+	settings.mSupportingVolume = Plane(Vec3::sAxisY(), -kWalkerRadius); // the lower sphere stands
+	settings.mMass = 80.0f;
+	const float y = worldTopHeight(x, z) + 0.05f;
+	s_walker = new CharacterVirtual(&settings, RVec3(x, y, z), Quat::sIdentity(), 0, s_physics.get());
+	s_walkerEye = kEyeStanding;
+	s_walkerJumpHeld = false;
+}
+
+void simWalkerStop()
+{
+	s_walker = nullptr;
+	s_walkTx = INT_MIN;
+}
+
+bool simWalkerActive()
+{
+	return s_walker != nullptr;
+}
+
+void simWalkerMove(float dt, float yaw, float forward, float right, bool run, bool crouch, bool jump)
+{
+	if (!s_walker || dt <= 0.0f)
+		return;
+	dt = std::min(dt, 0.05f);
+	const RVec3 at = s_walker->GetPosition();
+	walkerTiles(float(at.GetX()), float(at.GetZ()));
+	// Where it wants to go, flat: forward along yaw, right 90 degrees clockwise of it seen from above.
+	const float sy = std::sin(yaw), cy = std::cos(yaw);
+	Vec3 wish(forward * sy - right * cy, 0.0f, forward * cy + right * sy);
+	if (wish.LengthSq() > 1.0f)
+		wish = wish.Normalized();
+	const float speed = crouch ? kCrouchSpeed : run ? kRunSpeed : kWalkSpeed;
+	wish *= speed;
+	// Not into deep water or past the edge: what's ahead there stops the wish.
+	const Vec3 ahead = wish.LengthSq() > 0.0f ? wish.Normalized() * 0.6f : Vec3::sZero();
+	const float ax = float(at.GetX()) + ahead.GetX(), az = float(at.GetZ()) + ahead.GetZ();
+	if (waterLevelAt(ax, az) - worldTopHeight(ax, az) > kWadeDepth || worldPlayEdge(ax, az) < 0.0f)
+		wish = Vec3::sZero();
+
+	const bool grounded = s_walker->GetGroundState() == CharacterBase::EGroundState::OnGround;
+	Vec3 velocity = s_walker->GetLinearVelocity();
+	Vec3 flat(velocity.GetX(), 0.0f, velocity.GetZ());
+	const Vec3 change = wish - flat;
+	const float most = kAcceleration * (grounded ? 1.0f : 0.25f) * dt;
+	flat += change.Length() > most ? change.Normalized() * most : change;
+	float up = velocity.GetY();
+	if (grounded) {
+		up = 0.0f;
+		if (jump && !s_walkerJumpHeld && !crouch)
+			up = kJumpSpeed;
+	}
+	s_walkerJumpHeld = jump;
+	up -= 9.81f * dt;
+	s_walker->SetLinearVelocity(Vec3(flat.GetX(), up, flat.GetZ()));
+
+	CharacterVirtual::ExtendedUpdateSettings update;
+	update.mWalkStairsStepUp = Vec3(0.0f, 0.45f, 0.0f);   // a rock, a kerb, a stoep's step
+	update.mStickToFloorStepDown = Vec3(0.0f, -0.5f, 0.0f); // down the slope without hopping
+	s_walker->ExtendedUpdate(dt, Vec3(0.0f, -9.81f, 0.0f), update, s_physics->GetDefaultBroadPhaseLayerFilter(Layers::kWalker),
+		s_physics->GetDefaultLayerFilter(Layers::kWalker), {}, {}, *s_tempAllocator);
+	// Never under the ground (a tile swapped beneath it, a gap between colliders).
+	RVec3 p = s_walker->GetPosition();
+	const float ground = worldTopHeight(float(p.GetX()), float(p.GetZ()));
+	if (float(p.GetY()) < ground - 0.3f)
+		s_walker->SetPosition(RVec3(p.GetX(), ground, p.GetZ()));
+	// Crouching lowers the eyes over a few tenths of a second.
+	const float eye = crouch ? kEyeCrouched : kEyeStanding;
+	s_walkerEye += (eye - s_walkerEye) * std::min(1.0f, 10.0f * dt);
+}
+
+void simWalkerPosition(float feet[3])
+{
+	const RVec3 p = s_walker ? s_walker->GetPosition() : RVec3::sZero();
+	feet[0] = float(p.GetX()), feet[1] = float(p.GetY()), feet[2] = float(p.GetZ());
+}
+
+float simWalkerEyeHeight()
+{
+	return s_walkerEye;
+}
+
+float simWalkerSpeed()
+{
+	if (!s_walker)
+		return 0.0f;
+	const Vec3 v = s_walker->GetLinearVelocity();
+	return std::sqrt(v.GetX() * v.GetX() + v.GetZ() * v.GetZ());
 }

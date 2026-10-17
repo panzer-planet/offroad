@@ -114,6 +114,8 @@ Controls (keyboard; a gamepad works too, and the pause menu lists everything):
 | 1-9 | proving ground: drop at a station |
 | F1 / F2 / F3 | telemetry and params panels / save the last 30 s to CSV / physics view |
 | F11 | full screen |
+| F | get out (beside the driver's door) / back in (within reach of the truck; pad: R3); the handbrake stays as you left it |
+| on foot: mouse, W A S D | look, walk; Shift runs, Ctrl crouches (animals let you get closer), Space jumps |
 | Esc | pause |
 
 ## Tests

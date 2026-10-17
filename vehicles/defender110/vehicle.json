@@ -100,6 +100,9 @@
   "fuel": {
     "tank": 75
   },
+  "dashboard": {
+    "speedoMaxKmh": 160
+  },
   "ecu": {
     "pedalMap": {
       "high": [[0, 0], [0.25, 0.15], [0.5, 0.4], [0.75, 0.7], [1, 1]],

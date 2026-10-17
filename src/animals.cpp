@@ -208,15 +208,18 @@ namespace
 		}
 	}
 
-	void update(Animal& a, const Species& s, float dt, const float truck[3], float truckSpeed)
+	void update(Animal& a, const Species& s, float dt, const float truck[3], float truckSpeed, bool onFoot)
 	{
 		const float dx = a.x - truck[0], dz = a.z - truck[2];
 		const float d = std::sqrt(dx * dx + dz * dz);
 		// A parked truck is less of a worry than a moving one: it can creep up on them.
 		const float moving = std::clamp(truckSpeed / 2.0f, 0.0f, 1.0f);
 		const float fear = s_tame ? 0.0f : 1.0f;
-		const float flee = fear * (s.flee + s.perSpeed * truckSpeed) * (0.5f + 0.5f * moving);
-		const float alert = fear * (s.alert + s.perSpeed * truckSpeed) * (0.6f + 0.4f * moving);
+		// A person on foot is smaller and quieter than a truck: 70 % of its distances, walking or standing; and moving
+		// slowly (creeping, crouched) counts as standing still.
+		const float person = onFoot ? 0.7f : 1.0f;
+		const float flee = fear * person * (s.flee + s.perSpeed * truckSpeed) * (0.5f + 0.5f * moving);
+		const float alert = fear * person * (s.alert + s.perSpeed * truckSpeed) * (0.6f + 0.4f * moving);
 		a.timer -= dt;
 		float want = a.heading, wantSpeed = 0.0f;
 		const float away = std::atan2(dx, dz); // heading straight away from the truck
@@ -393,7 +396,7 @@ void animalsShutdown()
 	s_groups = 0;
 }
 
-void animalsUpdate(float dt, const float truck[3], float speed)
+void animalsUpdate(float dt, const float truck[3], float speed, bool onFoot)
 {
 	if (s_species.empty())
 		return;
@@ -415,7 +418,7 @@ void animalsUpdate(float dt, const float truck[3], float speed)
 		}
 	}
 	for (Animal& a : s_animals)
-		update(a, s_species[size_t(a.species)], dt, truck, speed);
+		update(a, s_species[size_t(a.species)], dt, truck, speed, onFoot);
 }
 
 void animalsDraw(const float eye[3])

@@ -10,8 +10,9 @@
 // After worldLoad. dir holds animals.json and the models; mapName picks the species that live on it.
 void animalsInit(const char* dir, const char* mapName);
 void animalsShutdown();
-// Moves them on by dt (s), the truck at truck (map coordinates) going speed m/s.
-void animalsUpdate(float dt, const float truck[3], float speed);
+// Moves them on by dt (s), what worries them at threat (map coordinates) going speed m/s: the truck, or a person on
+// foot (onFoot), who gets nearer before they look up, and nearer still creeping.
+void animalsUpdate(float dt, const float threat[3], float speed, bool onFoot = false);
 // After the scenery; eye is the camera's.
 void animalsDraw(const float eye[3]);
 // A group of each species round (x, z), 10 m apart (tools/ctl.py's "animals at").
