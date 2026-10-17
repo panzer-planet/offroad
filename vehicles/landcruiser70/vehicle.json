@@ -5,22 +5,22 @@
     "mass": 2200,
     "frontWeightShare": 0.6,
     "cogHeight": 0.78,
-    "inertiaHalfExtents": [0.9, 0.75, 2.5],
+    "inertiaHalfExtents": [0.9, 0.75, 2.57],
     "dragArea": 2,
     "torsionStiffness": 6000,
     "torsionDamping": 0.2,
     "shapes": [
-      {"centre": [0, 0.075, -0.075], "halfExtents": [0.9, 0.675, 2.375]},
-      {"centre": [0, -0.7, 0.075], "halfExtents": [0.5, 0.15, 1.075]},
+      {"centre": [0, 0.075, -0.152], "halfExtents": [0.9, 0.675, 2.452]},
+      {"centre": [0, -0.7, -0.002], "halfExtents": [0.5, 0.15, 1.152]},
       {"centre": [0, -0.475, 2.5], "halfExtents": [0.85, 0.225, 0.2]},
-      {"centre": [0, -0.6, -2.4], "halfExtents": [0.6, 0.05, 0.1]}
+      {"centre": [0, -0.6, -2.553], "halfExtents": [0.6, 0.05, 0.1]}
     ]
   },
   "dimensions": {
-    "wheelbase": 3.027,
-    "track": 1.482,
+    "wheelbase": 3.18,
+    "track": 1.508,
     "frontAxleOffset": 1.6,
-    "bodyCentreHeight": 1.2
+    "bodyCentreHeight": 1.18
   },
   "suspension": {
     "rideFrequency": 1.4,
@@ -47,7 +47,7 @@
     }
   },
   "tyres": {
-    "radius": 0.445,
+    "radius": 0.389,
     "width": 0.265,
     "wheelInertia": 4,
     "nominalPressure": 2.4,
@@ -81,7 +81,7 @@
     }
   },
   "steering": {
-    "maxSteer": 31
+    "maxSteer": 32.7
   },
   "engine": {
     "fuel": "diesel",

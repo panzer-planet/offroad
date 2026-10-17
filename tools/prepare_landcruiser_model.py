@@ -6,8 +6,12 @@
 # merges the body by material, trims it to ~150k triangles, names the headlamp lens Main_Headlights
 # and puts it in the game's frame (as prepare_defender_model.py): origin at the physics body centre,
 # BODY_HEIGHT above ground and FRONT_AXLE behind the front axle; each Wheel_* node at its hub, its
-# mesh scaled to the physics tyre radius. The model's own wheelbase and track are kept (they're a
-# little short and narrow for a real 79): vehicles/landcruiser70/vehicle.json uses what this prints.
+# mesh scaled to TYRE_RADIUS. The model's own wheelbase (3.027) and track (1.482) come out of this; then
+# tools/fix_landcruiser_geometry.py puts on the real truck's (Toyota SA spec sheet: 265/70R16, wheelbase 3180,
+# treads 1555 / 1460) by binary surgery on the glb: run it right after this script, as the last step:
+#   python tools/fix_landcruiser_geometry.py assets/models/landcruiser70.glb assets/models/landcruiser70.glb
+# It expects the 0.445 m wheels and 1.20 / 1.60 frame below; vehicle.json carries its numbers, not what this prints.
+# (Untested since the source lives on the Mac: the fix was applied to the glb this wrote, on Windows.)
 import bmesh
 import bpy
 import mathutils
@@ -16,7 +20,7 @@ import os
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SOURCE = os.path.join(ROOT, "assets/models/landcruiser79_source.glb")
 OUTPUT = os.path.join(ROOT, "assets/models/landcruiser70.glb")
-LENGTH, TYRE_RADIUS, BODY_HEIGHT, FRONT_AXLE = 5.22, 0.445, 1.20, 1.60
+LENGTH, TYRE_RADIUS, BODY_HEIGHT, FRONT_AXLE = 5.22, 0.445, 1.20, 1.60  # fix_landcruiser_geometry.py's input: keep
 TARGET_TRIANGLES = 150000
 
 scene = bpy.context.scene  # run with --background: a fresh startup scene, cleared below
