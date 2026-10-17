@@ -84,7 +84,7 @@ foreach(SHADER fs_lit fs_tex fs_sky fs_terrain fs_foliage fs_impostor fs_dust fs
     ${CMAKE_SOURCE_DIR}/shaders/grass.sh ${CMAKE_SOURCE_DIR}/shaders/wind.sh ${CMAKE_SOURCE_DIR}/shaders/atmosphere.sh ${CMAKE_SOURCE_DIR}/shaders/clouds.sh ${CMAKE_SOURCE_DIR}/shaders/ao.sh ${CMAKE_SOURCE_DIR}/shaders/sea.sh)
 endforeach()
 
-add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp
+add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/chassis.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp
   src/roaddriver.cpp src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/title.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/fs_barrier.sc shaders/vs_sky.sc shaders/fs_sky.sc

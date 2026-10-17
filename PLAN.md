@@ -20,6 +20,14 @@ Everything else (audio, glTF models, menus, networking) waits until the truck dr
 *M6 built:* textured Defender 110 (glTF via cgltf, prepared in Blender by
 tools/prepare_defender_model.py), sun shadow map, glossy metal/roughness materials, sky dome,
 surface-coloured terrain, dust per surface, synthesised engine/tyre/wind sound (miniaudio).
+*Defender underside (2026-10-17):* a real 110 chassis instead of the source's slab (tools/add_defender_chassis.py,
+binary glb surgery after prepare_defender_model.py; 3208 old triangles dropped, 4552 added). Static on the Body: boxed
+rails kicked up over the axles, crossmembers, outriggers, turrets, brackets, engine/gearbox/LT230, fuel tank. Live:
+nodes Axle_Front/Axle_Rear drawn on the sim's axle frames (housing tubes, offset Rover/Salisbury diffs, hubs, discs)
+and unit-length Coil/Damper/Link_Bar/Radius_Arm/Prop_Shaft meshes stretched each frame between axle and body anchors
+(src/chassis.cpp's table = the tool's brackets), so coils compress, links and props follow articulation. Models
+without the nodes draw nothing extra. OFFROAD_CAMERA with a negative pitch now looks under the truck (measuring
+only). Left: the exhaust clips ~1 cm into the LH rear coil; the rails run inside the tub over the axles (unseen).
 
 ## Physics model (the part that matters)
 

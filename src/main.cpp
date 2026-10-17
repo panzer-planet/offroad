@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "chassis.h"
 #include "course.h"
 #include "json.h"
 #include "dust.h"
@@ -258,7 +259,8 @@ int main(int argc, char** argv)
 
 	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a
 	// preset and isn't saved, OFFROAD_DRIVE="throttle steer" holds the pedals, OFFROAD_CAMERA="yaw
-	// pitch distance" sets the orbit (radians, m), OFFROAD_AA=0-4 the anti-aliasing, OFFROAD_AO=0/1 the
+	// pitch distance" sets the orbit (radians, m; a pitch below the player's lets the eye down to the ground, for
+	// looking under the truck), OFFROAD_AA=0-4 the anti-aliasing, OFFROAD_AO=0/1 the
 	// ambient occlusion, OFFROAD_REFLECTIONS=0-2 the reflections, OFFROAD_VSYNC=0 neither vsync nor a frame cap and OFFROAD_POST=1,0,1 the motion blur, depth of field and lens flare (with a preset, so unsaved).
 	if (const char* preset = std::getenv("OFFROAD_PRESET")) {
 		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
@@ -751,8 +753,14 @@ int main(int argc, char** argv)
 		// Orbit camera, relative to the truck's heading: yaw 0 is straight behind. Defaults are the chase view.
 		constexpr float kChaseYaw = 0.0f, kChasePitch = 0.29f, kChaseDistance = 9.4f; // ~9 m behind, 3.5 m up
 		float camYaw = kChaseYaw, camPitch = kChasePitch, camDistance = kChaseDistance;
-		if (const char* cam = std::getenv("OFFROAD_CAMERA"))
+		// The orbit's centre over the body's origin and the eye's least height over the ground (m); a measuring
+		// camera pitched below the player's lies in the dirt looking at the chassis.
+		float aimHeight = 0.8f, minPitch = 0.05f, eyeClearance = 1.5f;
+		if (const char* cam = std::getenv("OFFROAD_CAMERA")) {
 			std::sscanf(cam, "%f %f %f", &camYaw, &camPitch, &camDistance);
+			if (camPitch < minPitch)
+				aimHeight = -0.5f, minPitch = -0.6f, eyeClearance = 0.2f;
+		}
 		double prevCursorX = 0.0, prevCursorY = 0.0;
 		bool prevView = false;
 		double simTime = glfwGetTime();
@@ -1157,7 +1165,7 @@ int main(int argc, char** argv)
 				camDistance = kChaseDistance;
 			}
 			prevView = viewKey;
-			camPitch = std::clamp(camPitch, 0.05f, 1.45f);
+			camPitch = std::clamp(camPitch, minPitch, 1.45f);
 			camDistance = std::clamp(camDistance, 4.0f, 40.0f);
 
 			// Camera follows the truck's heading on the ground plane, offset by the orbit.
@@ -1170,9 +1178,9 @@ int main(int argc, char** argv)
 			const float bx = -fx * std::cos(camYaw) - fz * std::sin(camYaw);
 			const float bz = -fz * std::cos(camYaw) + fx * std::sin(camYaw);
 			const float horizontal = camDistance * std::cos(camPitch);
-			float desired[3] = {pos[0] + horizontal * bx, pos[1] + 0.8f + camDistance * std::sin(camPitch),
+			float desired[3] = {pos[0] + horizontal * bx, pos[1] + aimHeight + camDistance * std::sin(camPitch),
 				pos[2] + horizontal * bz};
-			desired[1] = std::max(desired[1], simTerrainHeight(desired[0], desired[2]) + 1.5f);
+			desired[1] = std::max(desired[1], simTerrainHeight(desired[0], desired[2]) + eyeClearance);
 			desired[1] = std::max(desired[1], waterLevelAt(desired[0], desired[2]) + 1.0f); // never under the water
 			// Smooth chase, but the camera tracks a drag directly so orbiting doesn't feel laggy, and sits behind
 			// the truck from the first loading frame (easing in from the map's centre streamed the ground under a
@@ -1181,7 +1189,7 @@ int main(int argc, char** argv)
 			snapCamera = false;
 			for (int i = 0; i < 3; ++i)
 				eye[i] += (desired[i] - eye[i]) * follow;
-			float at[3] = {pos[0], pos[1] + 0.8f, pos[2]};
+			float at[3] = {pos[0], pos[1] + aimHeight, pos[2]};
 			// The cinematic's director has the camera instead, and the sound's level; between segments, behind the
 			// black, the next vehicle in its turn (its model a spare: no loading).
 			float black = 0.0f;
@@ -1363,8 +1371,10 @@ int main(int argc, char** argv)
 					meshDraw(body[i], mtx, 0.35f); // see-through, so the axles and wheels show
 				}
 			}
-			else
+			else {
 				modelDraw(truck, "Body", bodyMtx, truckShadow);
+				chassisDraw(truck, bodyMtx, drawnSink, truckShadow); // the live axles and links, if the model has them
+			}
 			renderSetWet(nullptr, nullptr, 0.0f);
 
 			{
