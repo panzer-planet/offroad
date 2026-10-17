@@ -1,5 +1,5 @@
 # Writes assets/maps/<name>/roads.json, the road network, from OpenStreetMap:
-#   python3 -I tools/import_roads.py cape
+#   python3 -I tools/import_roads.py cape [out.json]   (out.json in place of the map's roads.json: to compare)
 #
 # Which roads, per map in map.json "roads" (each key optional, the defaults here):
 #   "classes": OSM highway classes kept with their _link roads (CLASSES: motorway, trunk, primary, secondary),
@@ -143,17 +143,19 @@ def attributes(tags, street=False):
 
 
 def simplify(points, tolerance):
-	"""Douglas-Peucker on [(x, z)], ends kept."""
+	"""Douglas-Peucker on [(x, z)], ends kept. A loop's ends coincide: with no chord to measure from, the distance
+	is to the end (to a zero-length chord every point measured 0 and a loop lost all its points)."""
 	keep = [False] * len(points)
 	keep[0] = keep[-1] = True
 	stack = [(0, len(points) - 1)]
 	while stack:
 		i, j = stack.pop()
 		(ax, az), (bx, bz) = points[i], points[j]
-		length = math.hypot(bx - ax, bz - az) or 1e-9
+		length = math.hypot(bx - ax, bz - az)
 		far, best = tolerance, -1
 		for k in range(i + 1, j):
-			d = abs((bx - ax) * (az - points[k][1]) - (ax - points[k][0]) * (bz - az)) / length
+			d = abs((bx - ax) * (az - points[k][1]) - (ax - points[k][0]) * (bz - az)) / length if length > 1e-6 \
+				else math.hypot(points[k][0] - ax, points[k][1] - az)
 			if d > far:
 				far, best = d, k
 		if best >= 0:
@@ -207,6 +209,7 @@ def build(elements, lat0, lon0, size, rule):
 			continue
 		attrs = attributes(e["tags"], e.get("street", False))
 		points = [(n, *project(lat0, lon0, g["lat"], g["lon"])) for n, g in zip(e["nodes"], e["geometry"])]
+		points = [p for k, p in enumerate(points) if k == 0 or p[0] != points[k - 1][0]]  # a node repeated: once
 		if e["tags"].get("oneway") == "-1":
 			points.reverse()
 		run = []
@@ -237,9 +240,11 @@ def build(elements, lat0, lon0, size, rule):
 			if uses[run[i][0]] >= 2:
 				line = simplify([(x, z) for _, x, z in run[start:i + 1]], TOLERANCE)
 				flat = [round(c, 1) for p in line[1:-1] for c in p]  # the ends are the nodes
-				for n, _, _ in run[start:i + 1]:
-					edge_of.setdefault(n, len(edges))
-				edges.append([node(*run[start]), node(*run[i]), way_index[key]] + flat)
+				a, b = node(*run[start]), node(*run[i])
+				if a != b or flat:  # a loop keeps its points; with none (a ring within 1 m) it is no road
+					for n, _, _ in run[start:i + 1]:
+						edge_of.setdefault(n, len(edges))
+					edges.append([a, b, way_index[key]] + flat)
 				start = i
 	controls = []
 	for e in elements:  # the edge each control node lies on
@@ -264,7 +269,7 @@ def main():
 		seen = {e["id"] for e in elements if e["type"] == "way"}
 		elements += [e for e in fetch_streets(rule["streets"]) if e["type"] != "way" or e["id"] not in seen]
 	nodes, ways, edges, controls = build(elements, lat0, lon0, size, rule)
-	path = os.path.join(out_dir, "roads.json")
+	path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(out_dir, "roads.json")
 	with open(path, "w") as f:
 		f.write('{"wayFields": ' + json.dumps(list(attributes({"highway": ""}))) + ',\n"nodes": '
 			+ json.dumps(nodes, separators=(",", ":")) + ',\n"ways": [\n'
