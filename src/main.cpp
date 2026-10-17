@@ -1997,11 +1997,11 @@ int main(int argc, char** argv)
 		uiMapShutdown();
 		renderSetFov(60.0f);
 		audioSetLevel(1.0f);
+		if (!settingsUnsaved) // changed in the pause menu, not saved yet (that's on resume): also when quitting from it
+			settingsSave(OFFROAD_SETTINGS_FILE);
 		if (!backToTitle && !reload)
 			break;
 		// Back to the title screen (or on to the map picked over it), with a fresh physics world, as at startup.
-		if (!settingsUnsaved)
-			settingsSave(OFFROAD_SETTINGS_FILE); // changed in the pause menu, not saved yet (that's on resume)
 		audioSetPaused(true);
 		simInit();
 		title = backToTitle;
