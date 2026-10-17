@@ -404,7 +404,7 @@ static float roadHeight(int k, float s, float x, float z, bool joins = true)
 static RoadSample roadSample(float x, float z, float spacing, const float* ground)
 {
 	RoadSample r;
-	float nearest = FLT_MAX; // the frame's road: m past its edge (negative inside)
+	float nearest = FLT_MAX; // the frame's road: m past its edge, or on its surface a rank by its width (below)
 	uint32_t n;
 	const uint32_t* ids = roadCell(x, z, n);
 	// The carving roads' influence, weight (before the sharpening below), height and noise share.
@@ -517,9 +517,14 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 				r.cover = cover;
 				r.surface = e.surface;
 			}
-			// The most inside road, so a narrow link beside a freeway doesn't take its shoulder.
-			if (d - e.half < nearest) {
-				nearest = d - e.half;
+			// The road whose markings show here: on several roads' surfaces the widest (a ramp or a side road merging into a
+			// freeway, overlapping its lanes, would paint its own edge lines across them: the through road's carry on and
+			// the ramp's start where it's on its own), and between equally wide ones (two pieces of one road, where an edge's
+			// round end overlaps the next's) the one it's most inside, or that end's edge line draws an arc across the
+			// lanes; off them all, the nearest edge.
+			const float rank = d < e.half ? -1000.0f - 20.0f * e.half + (d - e.half) : d - e.half;
+			if (rank < nearest) {
+				nearest = rank;
 				const float left = px * s.dz - pz * s.dx; // (dz, -dx) is the left of travel, y up
 				r.at = {s.edge, left < 0.0f ? -d : d, s.s0 + t * s.len, e.half};
 			}
@@ -2393,6 +2398,11 @@ void worldWaterQuads(std::vector<float>& xyz)
 static float syntheticHeight(float x, float z)
 {
 	return s_proving ? provingHeight(x, z) : generateHeight(x, z);
+}
+
+float worldDemHeight(float x, float z)
+{
+	return s_map.real ? bicubic(s_dem, x, z) : syntheticHeight(x, z);
 }
 
 float worldHeight(float x, float z, float spacing)

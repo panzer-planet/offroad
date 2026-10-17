@@ -144,6 +144,8 @@ constexpr float kLeafSize = 64.0f; // m: a physics tile, and the finest render n
 // them in; the road carving's edges widen to 1.5 x spacing and fade out from 16 to 64 m. Physics
 // samples at 1 m. Pure and thread-safe.
 float worldHeight(float x, float z, float spacing = 1.0f);
+// The DEM alone at (x, z): no roads carved, no detail noise (for measuring the roads against it).
+float worldDemHeight(float x, float z);
 // Rise over run of the DEM (no detail noise): what surface and texture choice are based on, so
 // every LOD level agrees and the ground under the tyre is what's drawn.
 float worldSlope(float x, float z);

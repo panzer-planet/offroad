@@ -1199,6 +1199,12 @@ int main(int argc, char** argv)
 					applySettings();
 					return "ok";
 				}
+				if (v == "ground" && count >= 2) { // the ground at (x, z): as carved, the DEM's, and what's on top (a deck)
+					char out[160];
+					std::snprintf(out, sizeof out, "{\"height\": %.2f, \"dem\": %.2f, \"top\": %.2f, \"road\": %.2f}", worldHeight(n[0], n[1]),
+						worldDemHeight(n[0], n[1]), worldTopHeight(n[0], n[1]), worldRoad(n[0], n[1], 1.0f));
+					return out;
+				}
 				if (v == "story") { // as the main menu's Story; "story n1" straight to the cinematic
 					if (std::strncmp(args, "n1", 2) == 0)
 						storyStartLeaving();

@@ -39,8 +39,11 @@ and this script's own:
                                            scaled down by N); prints its path
     sheet NAME COLS SHOT...                earlier shots tiled into .cache/ctl/NAME.png
     spin NAME [N] [PITCH] [DIST]           N shots (8) round the truck, tiled into one sheet
+    circle NAME X Z RADIUS HEIGHT [N] [FOV] N shots (8) round a point on the map from RADIUS m out and HEIGHT m up,
+                                           looking at it, tiled (needs the game near there: --spawn)
 """
 import json
+import math
 import os
 import socket
 import struct
@@ -167,6 +170,19 @@ def run(game, command):
         return shot(game, words[1], int(options.get('scale', '1')), crop)
     if words[0] == 'sheet':
         return sheet(words[1], int(words[2]), words[3:])
+    if words[0] == 'circle':  # circle NAME X Z RADIUS HEIGHT [N] [FOV]: round a point on the map, looking at it
+        name, x, z, radius, height = words[1], float(words[2]), float(words[3]), float(words[4]), words[5]
+        count = int(words[6]) if len(words) > 6 else 8
+        fov = words[7] if len(words) > 7 else '50'
+        names = []
+        for i in range(count):
+            a = i * 6.2831853 / count
+            game.send('look %.1f %s %.1f %.1f 0 %.1f %s' % (x + radius * math.sin(a), height, z + radius * math.cos(a), x, z, fov))
+            time.sleep(1.2)  # the ground and scenery stream in round the new eye
+            names.append('%s_%d' % (name, i))
+            shot(game, names[-1])
+        game.send('follow')
+        return sheet(name, 4, names)
     if words[0] == 'spin':
         name = words[1]
         count = int(words[2]) if len(words) > 2 else 8

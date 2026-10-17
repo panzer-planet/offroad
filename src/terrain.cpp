@@ -264,7 +264,9 @@ static void buildBridges()
 		float min[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, max[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
 	};
 	std::unordered_map<uint64_t, Build> tiles;
-	const uint32_t concrete = 0xff969ca0u; // sRGB (160, 156, 150): weathered concrete, ABGR
+	// sRGB (160, 156, 150): weathered concrete, ABGR; the alpha is fs_lit's concrete block material (buildings.cpp
+	// Material, 5 x 32), so it takes that texture and its normals along each face.
+	const uint32_t concrete = 0xa0969ca0u;
 	for (const BridgeMesh& b : worldBridges()) {
 		const int tx = int(std::floor(0.5f * (b.min[0] + b.max[0]) / kBridgeTile)), tz = int(std::floor(0.5f * (b.min[2] + b.max[2]) / kBridgeTile));
 		Build& t = tiles[uint64_t(uint32_t(tx)) << 32 | uint32_t(tz)];
@@ -540,7 +542,7 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		const float lod[8] = {eye[0] - corner[0], eye[1], eye[2] - corner[2], 0.0f, 1e9f, 1.0f, 0.0f, 0.0f};
 		meshDrawTerrainNode(t.deck, t.deckIndices, corner, textures, lod, shadows);
 		const float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t.x0, 0, t.z0, 1};
-		meshDraw(t.concrete, model, 1.0f, 0.0f, shadows);
+		meshDraw(t.concrete, model, 1.0f, 0.0f, shadows, 1, 1e9f); // a building chunk's materials, never faded out
 	}
 	stats.triangles = stats.drawn * (kGrid - 1) * (kGrid - 1) * 2;
 	return stats;
