@@ -7,6 +7,7 @@
 #include "dust.h"
 #include "grass.h"
 #include "model.h"
+#include "paths.h"
 #include "proving.h"
 #include "render.h"
 #include "roaddriver.h"
@@ -255,7 +256,7 @@ int main(int argc, char** argv)
 		glfwTerminate();
 		return 1;
 	}
-	renderLoadBuildingMaterials(OFFROAD_TEXTURE_DIR "buildings/");
+	renderLoadBuildingMaterials((std::string(OFFROAD_TEXTURE_DIR) + "buildings/").c_str());
 	controlInit(); // OFFROAD_CONTROL=<port>: tools/ctl.py drives it
 
 	simInit();
@@ -335,10 +336,11 @@ int main(int argc, char** argv)
 	// The title is a cinematic on the cape (title.h): it loads like a map behind the splash's name and bar, and
 	// runs in the drive loop below with the director's camera and the menu instead of the dashboard. Without the
 	// cape or Chapman's Peak in its roads, the sky-only title.
-	bool skyTitle = !std::filesystem::exists(OFFROAD_MAP_DIR "cape/roads.json") || !std::filesystem::exists(OFFROAD_MAP_DIR "cape/height.r16");
+	bool skyTitle = !std::filesystem::exists(std::string(OFFROAD_MAP_DIR) + "cape/roads.json")
+		|| !std::filesystem::exists(std::string(OFFROAD_MAP_DIR) + "cape/height.r16");
 	std::string menuMap, menuVehicle; // the menu's picks over the cinematic, whose own vehicle changes every segment
 	int titleSegment = 0;
-	auto vehicleFile = [](const std::string& id) { return OFFROAD_VEHICLE_DIR + id + "/vehicle.json"; };
+	auto vehicleFile = [](const std::string& id) { return std::string(OFFROAD_VEHICLE_DIR) + id + "/vehicle.json"; };
 
 	// Title, map, title again: the window, renderer, UI and sound live through every round trip; the world,
 	// physics and everything built for the map are torn down and loaded again as at startup.
@@ -490,7 +492,7 @@ int main(int argc, char** argv)
 			}
 		std::vector<std::future<bool>> sparesLoading;
 		for (auto& [file, model] : spares)
-			sparesLoading.push_back(std::async(std::launch::async, [&model = model, path = OFFROAD_MODEL_DIR + file] { return modelLoad(path.c_str(), model); }));
+			sparesLoading.push_back(std::async(std::launch::async, [&model = model, path = std::string(OFFROAD_MODEL_DIR) + file] { return modelLoad(path.c_str(), model); }));
 		std::future<bool> truckLoading = std::async(std::launch::async, [&truck, path = std::string(OFFROAD_MODEL_DIR) + simParams().model] {
 			return modelLoad(path.c_str(), truck);
 		});
@@ -503,7 +505,7 @@ int main(int argc, char** argv)
 		if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
 			return 1;
 		// A map's own biome.json (the Cape's fynbos) replaces the shared table.
-		const std::string mapBiome = OFFROAD_MAP_DIR + mapName + "/biome.json";
+		const std::string mapBiome = std::string(OFFROAD_MAP_DIR) + mapName + "/biome.json";
 		std::future<void> sceneryLoading = std::async(std::launch::async, [&mapBiome] {
 			sceneryInit(OFFROAD_SCENERY_DIR, std::filesystem::exists(mapBiome) ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
 		});
@@ -557,7 +559,7 @@ int main(int argc, char** argv)
 		bgfx::TextureHandle provingTexture[2] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}, flatRough = BGFX_INVALID_HANDLE;
 		Model boulder;
 		Mesh coneMesh = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
-		if (proving && provingInit((OFFROAD_MAP_DIR + mapName + "/obstacles.json").c_str())) {
+		if (proving && provingInit((std::string(OFFROAD_MAP_DIR) + mapName + "/obstacles.json").c_str())) {
 			if (provingElk()) {
 				std::vector<Vertex> verts;
 				for (const ProvingVertex& v : provingConeGeometry().verts)
@@ -590,7 +592,7 @@ int main(int argc, char** argv)
 			}
 			const uint32_t rough = 0xff00ff00; // glTF metal-rough: green = roughness 1, not metal
 			flatRough = textureCreateRgba8(1, 1, &rough, false);
-			if (modelLoad(OFFROAD_SCENERY_DIR "boulder_karoo.glb", boulder)) {
+			if (modelLoad((std::string(OFFROAD_SCENERY_DIR) + "boulder_karoo.glb").c_str(), boulder)) {
 				const std::vector<float>& points = modelPositions(boulder, "Boulder");
 				for (const ProvingRock& r : provingRocks()) {
 					Rock rock;
@@ -668,7 +670,7 @@ int main(int argc, char** argv)
 		std::string truckFile;
 		float lampLocal[2][3]; // headlamps in the body's frame
 		auto loadTruckModel = [&] {
-			const std::string path = OFFROAD_MODEL_DIR + std::string(simParams().model);
+			const std::string path = std::string(OFFROAD_MODEL_DIR) + simParams().model;
 			const auto spare = std::find_if(spares.begin(), spares.end(), [](const auto& s) { return s.first == simParams().model; });
 			bool loaded;
 			if (truckLoading.valid()) // the first is already loading

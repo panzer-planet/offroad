@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -70,6 +71,8 @@ bool settingsLoad(const char* path)
 
 bool settingsSave(const char* path)
 {
+	std::error_code ignored;
+	std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ignored); // a packaged build's first save
 	FILE* f = std::fopen(path, "w");
 	if (!f)
 		return false;

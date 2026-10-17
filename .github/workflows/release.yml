@@ -1,0 +1,164 @@
+name: release
+
+# A tag vX.Y.Z builds the shareable zips (tools/package.py) on Windows and macOS and publishes them as a GitHub
+# Release for the tag. Run by hand (Actions, release, Run workflow) it builds the zips as workflow artifacts only.
+#
+# Caches are scoped to the ref that saved them, and a tag's run can only restore its own or the default branch's: a
+# manual run on main saves the Cape's footprints, the FetchContent clones and the compiler cache for every later tag.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false # never half a release
+
+jobs:
+  package:
+    name: package (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: macos-15-intel # as build.yml; Apple Silicon Macs run it through Rosetta
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5 # `python` on both runners
+        with:
+          python-version: '3.12'
+
+      - uses: ilammy/msvc-dev-cmd@v1 # cl.exe on the PATH, so package.py skips vcvars64.bat
+        if: runner.os == 'Windows'
+
+      # The Cape's buildings: Microsoft's footprints (~120 MB download, .cache/buildings/cape_ms.geojsonl), cached
+      # by what decides them: the fetch script and the map's square (map.json's lat, lon, size).
+      - name: Footprints cache key
+        id: key
+        shell: bash
+        run: >-
+          python -I -c "import json; m = json.load(open('assets/maps/cape/map.json'));
+          print('square=%s_%s_%s' % (m['lat'], m['lon'], m['size']))" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: footprints
+        with:
+          path: .cache/buildings
+          key: ms-buildings-cape-${{ runner.os }}-${{ steps.key.outputs.square }}-${{ hashFiles('tools/fetch_ms_buildings.py') }}
+
+      - name: Fetch the Cape's footprints
+        id: fetch
+        if: steps.footprints.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        run: python -I tools/fetch_ms_buildings.py cape
+
+      # Saved only after a whole download, never a failed one's leftovers.
+      - uses: actions/cache/save@v4
+        if: steps.fetch.outcome == 'success'
+        with:
+          path: .cache/buildings
+          key: ${{ steps.footprints.outputs.cache-primary-key }}
+
+      - name: Import the Cape's buildings
+        id: import
+        if: steps.footprints.outputs.cache-hit == 'true' || steps.fetch.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        run: python -I tools/import_buildings.py cape
+
+      # Compiler cache (sccache for MSVC) and the FetchContent clones (bgfx's is big), as build.yml, but for
+      # build-package/ (its own paths, and /MT on Windows).
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: package-${{ matrix.os }}
+          variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          max-size: 1G
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build-package/_deps/*-src
+            build-package/_deps/*-subbuild
+          key: deps-package-${{ matrix.os }}-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Package
+        id: package
+        shell: bash
+        env:
+          # package.py configures build-package/ itself; CMake takes the launchers from the environment.
+          CMAKE_C_COMPILER_LAUNCHER: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          NAME: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          FETCH: ${{ steps.fetch.outcome }} # skipped: the cache had them
+          BUILDINGS: ${{ steps.import.outcome }}
+        run: |
+          args=()
+          if [ -n "$NAME" ]; then args+=(--name "$NAME"); fi
+          if [ "$BUILDINGS" != success ]; then
+            args+=(--no-cape-buildings)
+            echo "::warning::The Cape's buildings couldn't be generated (fetch: $FETCH, import: ${BUILDINGS:-skipped}); this zip has none."
+            {
+              echo "### No Cape buildings"
+              echo "Generating assets/maps/cape/buildings.json failed (fetch: $FETCH, import: ${BUILDINGS:-skipped}), so this zip was packaged with \`--no-cape-buildings\`: the Cape map has no buildings. See the step logs above."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python -I tools/package.py "${args[@]}"
+          zip=$(ls dist/offroad-*.zip)
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+          echo "- \`$(basename "$zip")\`: $(( $(wc -c < "$zip") / 1000000 )) MB, Cape buildings: $([ "$BUILDINGS" = success ] && echo yes || echo no)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offroad-${{ matrix.platform }}
+          path: ${{ steps.package.outputs.zip }}
+          compression-level: 0 # a zip already
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release, attach the zips
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: offroad-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          cat > notes.md <<'EOF'
+          **Playing it:** download the zip for your computer, unzip it, and run `offroad.exe` (Windows) or `offroad` (macOS) in the folder; keep the folder together. The program isn't signed, so the first time:
+
+          - **Windows** SmartScreen says "Windows protected your PC": click **More info**, then **Run anyway**.
+          - **macOS** Gatekeeper won't open it: right-click `offroad`, **Open**, then **Open** again (on macOS 15 Sequoia and later: **System Settings → Privacy & Security → Open Anyway**); or, in Terminal, `xattr -dr com.apple.quarantine <the unzipped folder>` before running it. The macOS build is made on macOS 15 for Intel; Apple Silicon Macs run it through Rosetta.
+
+          README.txt in the zip lists the keys; Esc in the game lists everything and has the graphics presets.
+          EOF
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac # v1.0.0-rc1
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip --repo "$GITHUB_REPOSITORY" --clobber # a re-run
+          else
+            gh release create "$TAG" dist/*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "Offroad $TAG" \
+              --notes-file notes.md --generate-notes "${prerelease[@]}"
+          fi

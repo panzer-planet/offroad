@@ -1,4 +1,5 @@
 #include "render.h"
+#include "paths.h"
 #include "sky.h"
 
 #include <bimg/bimg.h>

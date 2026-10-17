@@ -68,8 +68,21 @@ cmake --build build
 build\offroad.exe
 ```
 
-Assets are found through paths compiled in from the source tree, so run the binary from anywhere, but keep the
-checkout where it was built.
+The game finds its files in the source tree it was built from, so run the binary from anywhere, but keep the checkout
+where it was built; a packaged copy finds them beside itself instead.
+
+**A copy to share:** `python3 -I tools/package.py` builds a Release with the C++ runtime linked in (no Visual C++
+Redistributable needed) and zips it with the assets and vehicles into `dist/offroad-<platform>-<commit>.zip`
+(~90 MB with the Cape's buildings; `--no-cape-buildings` leaves them out). Unzip and run `offroad.exe`; settings
+stay in its folder.
+
+**Releases:** pushing a tag `vX.Y.Z` (`git tag v0.1.0 && git push origin v0.1.0`) runs `.github/workflows/release.yml`:
+it packages Windows and macOS (Intel) zips, `offroad-windows-v0.1.0.zip` and `offroad-macos-v0.1.0.zip`, with the
+Cape's buildings generated on the runner (left out, with a warning in the job summary, if that fails), and publishes
+them as a GitHub Release with generated notes; a tag with a `-` (`v0.2.0-rc1`) makes a pre-release. Run by hand
+(Actions, release, Run workflow) it only builds the zips as workflow artifacts. A manual run on `main` also fills the
+caches (footprints, dependencies, compiler) that later tags start from. GitHub Actions has to be unblocked on the
+account (billing) first.
 
 ## Running
 
@@ -134,6 +147,7 @@ The model and texture tools run in Blender, headless:
 | `fix_landcruiser_geometry.py` | the LC79's real tyres and wheelbase, applied to its `.glb` after the above |
 | `prepare_building_textures.py` (Blender) | the buildings' materials in `assets/textures/buildings/` |
 | `spike_bench.py` | a scripted run of the game, summarising frame rate, GPU time, frame spikes and load time |
+| `package.py` | a zip of the game to share (see Building) |
 | `ctl.py` | drives a running game over its control port: launch it, move the camera, drive, press keys, take screenshots (see below) |
 
 Downloads are cached in `.cache/` (gitignored).

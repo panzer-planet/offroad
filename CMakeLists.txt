@@ -7,6 +7,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(FetchContent)
 
+# A build to share (tools/package.py): the C++ runtime linked in, so it runs without Visual C++ Redistributable.
+option(OFFROAD_STATIC_RUNTIME "MSVC: link the C++ runtime statically (/MT)" OFF)
+if(OFFROAD_STATIC_RUNTIME)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE) # glfw's
+endif()
+
 set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BGFX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(BGFX_INSTALL OFF CACHE BOOL "" FORCE)
@@ -26,7 +33,7 @@ FetchContent_Declare(glfw
 
 set(DOUBLE_PRECISION ON CACHE BOOL "" FORCE) # 64 km maps: positions in doubles, see NOTES.md (Cape Peninsula)
 set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
-set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE) # MSVC: the DLL runtime (/MD), as bgfx and glfw use
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY ${OFFROAD_STATIC_RUNTIME} CACHE BOOL "" FORCE) # MSVC: Jolt's runtime, the same as the rest
 set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
 set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
 set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
@@ -87,7 +94,7 @@ foreach(SHADER vs_skin vs_shadow_skin)
   add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/skin.sh)
 endforeach()
 
-add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/chassis.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp src/skinned.cpp src/animals.cpp src/control.cpp
+add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/chassis.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp src/skinned.cpp src/animals.cpp src/control.cpp src/paths.cpp
   src/roaddriver.cpp src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/title.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/fs_barrier.sc shaders/vs_sky.sc shaders/fs_sky.sc
@@ -98,16 +105,9 @@ add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/chassis.
 # Prebuilt imgui shaders from the bgfx examples, so we don't compile our own.
 target_include_directories(offroad PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
   ${bgfx_SOURCE_DIR}/bgfx/3rdparty ${miniaudio_SOURCE_DIR})
-# ponytail: vehicles and params live in the source tree for hot reload while developing; ship next to the exe later.
-target_compile_definitions(offroad PRIVATE OFFROAD_VEHICLE_DIR="${CMAKE_SOURCE_DIR}/vehicles/"
-  OFFROAD_SETTINGS_FILE="${CMAKE_SOURCE_DIR}/params/settings.json"
-  OFFROAD_MODEL_DIR="${CMAKE_SOURCE_DIR}/assets/models/"
-  OFFROAD_TEXTURE_DIR="${CMAKE_SOURCE_DIR}/assets/textures/"
-  OFFROAD_SCENERY_DIR="${CMAKE_SOURCE_DIR}/assets/models/foliage/"
-  OFFROAD_ANIMAL_DIR="${CMAKE_SOURCE_DIR}/assets/animals/"
-  OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
-  OFFROAD_BIOME_FILE="${CMAKE_SOURCE_DIR}/assets/scenery/biome.json"
-  OFFROAD_CLOUD_CACHE="${CMAKE_SOURCE_DIR}/.cache/clouds.bin")
+# The game's files, found at run time (src/paths.h): beside the executable in a packaged build, else in the source tree
+# (vehicles and params there too, for hot reload while developing).
+target_compile_definitions(offroad PRIVATE OFFROAD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(offroad PRIVATE bgfx bimg_decode bimg bx glfw Jolt imgui)
 if(WIN32)
   target_link_libraries(offroad PRIVATE ws2_32) # control.cpp's socket

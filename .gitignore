@@ -19,3 +19,5 @@ assets/maps/cape/buildings.json
 assets/maps/*/buildings.bin
 # Python bytecode from running the tools
 __pycache__/
+build-package/
+dist/
