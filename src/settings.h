@@ -19,7 +19,7 @@ struct GraphicsSettings
 	int terrainDetail = 1; // 0 low, 1 medium, 2 high (high is for the 30 fps target)
 	int foliageDetail = 1; // 0 low, 1 medium, 2 high
 	int viewDistance = 1;  // 0 near, 1 normal, 2 far
-	bool showStats = true; // the debug text lines at the top of the screen
+	bool showStats = true; // the debug view: the text lines at the top of the screen, the animals on the map
 	int timeOfDay = 0;     // 0 real time, 1-24 a fixed hour (00:00-23:00) on today's date
 	bool sound = false;    // all game sound; off by default until the engine synth is sorted out
 	int minimap = 1;       // 0 off, 1 2.4 km, 2 8 km, 3 25 km, 4 the whole map across

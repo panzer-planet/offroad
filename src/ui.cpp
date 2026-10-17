@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "animals.h"
 #include "paths.h"
 #include "audio.h"
 #include "course.h"
@@ -774,7 +775,7 @@ static UiAction pauseMenu()
 		ImGui::PushItemWidth(200.0f);
 		ImGui::Combo("Frame rate cap", &s.frameCap, kCaps, 3);
 		ImGui::PopItemWidth();
-		ImGui::Checkbox("Debug text (status, keys, stats)", &s.showStats);
+		ImGui::Checkbox("Debug view (status, keys, stats, animals on the map)", &s.showStats);
 		static const char* const kMinimap[] = {"Off", "2.4 km", "8 km", "25 km", "Whole map"};
 		ImGui::PushItemWidth(200.0f);
 		ImGui::Combo("Minimap", &s.minimap, kMinimap, 5);
@@ -1222,16 +1223,25 @@ static void arrow(ImDrawList* dl, ImVec2 c, ImVec2 d, float size) // d: unit scr
 	dl->AddTriangle(tip, l, r, IM_COL32(20, 20, 20, 255), 1.5f);
 }
 
+static bool s_onFoot; // uiSetOnFoot: no dashboard, a dot in the middle
+static float s_footYaw; // and where the eyes look, for the maps
+
 static void mapOverlay(bool paused)
 {
 	if (!bgfx::isValid(s_mapTexture))
 		return;
 	float m[16];
 	simBodyTransform(m);
-	const float px = m[12], pz = m[14], flen = std::max(std::hypot(m[8], m[10]), 1e-3f), fx = m[8] / flen, fz = m[10] / flen;
+	float px = m[12], pz = m[14], flen = std::max(std::hypot(m[8], m[10]), 1e-3f), fx = m[8] / flen, fz = m[10] / flen;
 	// ponytail: capped at 10000 points (200 km), then it stops growing.
 	if (s_trail.size() < 10000 && (s_trail.empty() || std::hypot(px - s_trail.back().x, pz - s_trail.back().y) > 20.0f))
 		s_trail.push_back(ImVec2(px, pz)); // the first is where this run started (--spawn, the course's run-up)
+	// On foot the maps follow the person, turned the way the eyes look; the trail stays the truck's.
+	if (s_onFoot && simWalkerActive()) {
+		float feet[3];
+		simWalkerPosition(feet);
+		px = feet[0], pz = feet[2], fx = std::sin(s_footYaw), fz = std::cos(s_footYaw);
+	}
 
 	const MapInfo& map = worldMap();
 	ImGuiIO& io = ImGui::GetIO();
@@ -1256,6 +1266,18 @@ static void mapOverlay(bool paused)
 				line.push_back(p);
 		}
 		flush();
+	};
+	// With the debug view on (settings showStats), every animal as a red dot through toScreen, outlined: where they are,
+	// for finding them while working on them. Off, the player has to find them.
+	auto animalDots = [&](auto toScreen) {
+		if (!settings().showStats)
+			return;
+		const std::vector<float> xz = animalsPositions();
+		for (size_t i = 0; i + 1 < xz.size(); i += 2) {
+			const ImVec2 p = toScreen(ImVec2(xz[i], xz[i + 1]));
+			dl->AddCircleFilled(p, 3.5f, IM_COL32(0, 0, 0, 200));
+			dl->AddCircleFilled(p, 2.5f, IM_COL32(230, 40, 40, 255));
+		}
 	};
 	// The road autopilot's route (roadAutopilot) through toScreen, what's left of it, blue and outlined (a point per 2 px,
 	// like the trail), with a ring at the destination.
@@ -1584,6 +1606,7 @@ static void mapOverlay(bool paused)
 			shields(toScreen, lo, hi, ImVec2(p0.x, p0.y + 22.0f), p1);
 		trail(toScreen);
 		route(toScreen);
+		animalDots(toScreen);
 		const ImVec2 start = toScreen(s_trail.front());
 		dl->AddCircleFilled(start, 6.0f, white);
 		dl->AddCircle(start, 6.0f, dark, 0, 2.0f);
@@ -1650,6 +1673,7 @@ static void mapOverlay(bool paused)
 		across <= 8000.0f ? 1 : 0);
 	trail(toScreen);
 	route(toScreen);
+	animalDots(toScreen);
 	dl->AddCircleFilled(toScreen(s_trail.front()), 4.0f, white);
 	dl->PopClipRect();
 	arrow(dl, c, ImVec2(0.0f, -1.0f), 9.0f);
@@ -1698,7 +1722,6 @@ static void message()
 }
 
 static bool s_hidden; // uiSetHidden
-static bool s_onFoot; // uiSetOnFoot: no dashboard, a dot in the middle
 static void (*s_overlay)(); // uiSetOverlay
 static bool s_cutscene; // uiSetCutscene
 ImFont* uiTitleFont()
@@ -1765,9 +1788,10 @@ void uiHidePanels()
 	s_visible = false;
 }
 
-void uiSetOnFoot(bool onFoot)
+void uiSetOnFoot(bool onFoot, float yaw)
 {
 	s_onFoot = onFoot;
+	s_footYaw = yaw;
 }
 
 void uiSetHidden(bool hidden)

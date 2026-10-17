@@ -1429,7 +1429,7 @@ int main(int argc, char** argv)
 				}
 			}
 			prevExitKey = exitKey;
-			uiSetOnFoot(onFoot);
+			uiSetOnFoot(onFoot, lookYaw);
 			renderSetNear(onFoot ? 0.1f : 0.5f);
 			// The cursor is the eyes on foot: captured (hidden, unbounded) while walking, free in the menu, the map and
 			// when the window isn't in front.
