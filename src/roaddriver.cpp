@@ -434,6 +434,13 @@ DriverInput roadDriverStep(RoadDriver& d, const char*& handBack)
 	// it every step or two, a 20-30 Hz shudder.
 	input.forward = std::clamp(d.hold + 0.35f * error, 0.0f, 1.0f) * std::clamp(2.0f * (error + 1.0f), 0.0f, 1.0f);
 	input.brake = std::clamp(-0.4f * error - 0.2f, 0.0f, 1.0f);
+	// Pulling away it doesn't floor it, as a driver doesn't: flat out in first a car without traction control (the
+	// Corolla) lit its front tyres. A ceiling by road speed, not by wheelspin: easing off and back on as the tyres slip
+	// and grip worked the auto box's shift map (light throttle changes up early, pressing on kicks it back down), hunting
+	// between first and second. The box still shifts on what it wants: held at the ceiling up a climb, the part-throttle
+	// map changed the Corolla up at 3200 into a second that couldn't hold the grade, and it hunted all the same.
+	input.shiftDemand = input.forward;
+	input.forward = std::min(input.forward, 0.6f + 0.4f * std::clamp((status.speedKmh - 40.0f) / 40.0f, 0.0f, 1.0f));
 	if (target < 0.3f) { // stopping: firmly, a grade may be steep
 		input.forward = 0.0f;
 		input.brake = 1.0f;

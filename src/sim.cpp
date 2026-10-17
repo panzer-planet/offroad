@@ -803,11 +803,23 @@ constexpr float kBearingDrag = 0.01f;
 static bool s_abs = true, s_tractionControl = true;
 static bool s_absActive, s_tcActive;
 static float s_shiftTimer;
+// The automatic: at least this long in a gear before it shifts again, and the pedal its shift map reads, smoothed over
+// kShiftDemandLag. Shifting the moment the last one finished, on a pedal the autopilot moved as each shift jolted it,
+// the Corolla went 1-2-3-2-1 in a second.
+constexpr float kShiftDwell = 1.0f;     // s, on in the same direction (1-2-3)
+constexpr float kShiftBackDwell = 1.5f; // s, back the way it came (1-2-1): a crutch for the player, it never flicks
+constexpr float kShiftDemandLag = 0.4f; // s
+static float s_gearDwell; // s since the last shift, counting up
+static int s_lastShift;   // +1 up, -1 down, 0 none yet
+static float s_shiftDemand;
 static float s_clutch; // engagement 0..1, for the HUD and the manual's held clutch
 // Manual: a driver lets the clutch up over this on the throttle, however the engine takes it. ponytail:
 // one pace for every gear and slope; a driver who slips it longer in a tall gear isn't modelled.
 constexpr float kClutchLift = 2.0f; // s
 static float s_clutchLift;          // 0..1, how far the foot has let it up
+// However it's let in, it takes at least this from out to fully in: after a shift it snapped from 0 to 1 in a
+// step, a jolt that spun the Corolla's fronts. Pressing it is still instant.
+constexpr float kClutchEngage = 0.2f; // s
 static bool s_manual;
 static float s_drivelineRpm;
 static float s_handBrake; // last applied, for the dashboard lamp
@@ -820,12 +832,14 @@ static void changeGear(int gear)
 {
 	gear = std::clamp(gear, -1, s_params.gearCount);
 	if (gear != s_gear) {
+		s_lastShift = gear > s_gear ? 1 : -1;
 		s_gear = gear;
 		s_shiftTimer = s_params.shiftTime;
+		s_gearDwell = 0.0f;
 	}
 }
 
-static void drivetrain(float throttle, float brake, float handBrake, const float tyreTorque[kNumWheels])
+static void drivetrain(float throttle, float shiftDemand, float brake, float handBrake, const float tyreTorque[kNumWheels])
 {
 	const VehicleParams& p = s_params;
 	constexpr float kRpm = 60.0f / (2.0f * JPH_PI);
@@ -852,14 +866,21 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// shift map. The downshift point moves in proportion: a fixed one would leave the early upshift landing
 	// under it, so it wouldn't happen, and pressing harder raises it, which is the kickdown.
 	s_shiftTimer = std::max(0.0f, s_shiftTimer - kSimStep);
+	s_gearDwell += kSimStep;
+	s_shiftDemand += (shiftDemand - s_shiftDemand) * kSimStep / kShiftDemandLag;
 	if (!s_manual && s_shiftTimer == 0.0f && s_gear > 0) {
+		const float since = s_gearDwell - p.shiftTime; // in the new gear, clutch in
+		const bool upOk = since > (s_lastShift < 0 ? kShiftBackDwell : kShiftDwell), downOk = since > (s_lastShift > 0 ? kShiftBackDwell : kShiftDwell);
 		const float roadRpm = forwardSpeed() / p.wheelRadius * ratio * kRpm;
-		const float light = 1.0f - smoothstep(0.5f, 1.0f, simPedalDemand(p, throttle, s_lowRange));
+		const float light = 1.0f - smoothstep(0.5f, 1.0f, simPedalDemand(p, s_shiftDemand, s_lowRange));
 		const float scale = p.shiftUpLightRpm > 0.0f ? 1.0f + (p.shiftUpLightRpm / p.shiftUpRpm - 1.0f) * light : 1.0f;
 		const float upAt = std::min(p.shiftUpRpm * scale, p.cutRpm - 150.0f), downAt = p.shiftDownRpm * scale;
-		if (s_gear < p.gearCount && roadRpm > upAt && roadRpm * p.gears[s_gear] / p.gears[s_gear - 1] > downAt + 100.0f)
+		// On the limiter it changes up whatever the road reads and however soon after a kickdown: spinning the fronts,
+		// the road read under upAt, and held there by kShiftBackDwell the Corolla sat on the cut.
+		const bool limiter = s_engineOmega * kRpm > p.cutRpm - 50.0f && since > kShiftDwell;
+		if (((upOk && roadRpm > upAt) || limiter) && s_gear < p.gearCount && roadRpm * p.gears[s_gear] / p.gears[s_gear - 1] > downAt + 100.0f)
 			changeGear(s_gear + 1);
-		else if (s_gear > 1 && roadRpm < downAt
+		else if (downOk && s_gear > 1 && roadRpm < downAt
 			&& roadRpm * p.gears[s_gear - 2] / p.gears[s_gear - 1] < upAt - 100.0f)
 			changeGear(s_gear - 1);
 	}
@@ -962,11 +983,11 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	const bool lifting = s_manual && throttle > 0.0f && ratio != 0.0f && !shifting && s_engineRunning;
 	const float held = s_manual && brake <= 0.0f ? s_clutch : 0.0f;
 	s_clutchLift = lifting && (s_clutchLift > 0.0f || rpm > p.idleRpm) ? std::min(1.0f, s_clutchLift + kSimStep / kClutchLift) : 0.0f;
-	s_clutch = ratio == 0.0f || shifting ? 0.0f
+	s_clutch = std::min(s_clutch + kSimStep / kClutchEngage, ratio == 0.0f || shifting ? 0.0f
 		: !s_engineOn ? 1.0f
 		: !s_engineRunning ? 0.0f
 		: std::max({s_clutchLift, held, smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
-			brake > 0.0f ? 0.0f : smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm))});
+			brake > 0.0f ? 0.0f : smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm))}));
 	if (s_clutch > 0.0f) {
 		// FWD: through the front diff alone, like 2H the other way round.
 		const float q = -0.25f * ratio, front = twoWheel ? 0.0f : p.fwd ? 2.0f * q : q, rear = twoWheel ? 2.0f * q : p.fwd ? 0.0f : q;
@@ -1331,7 +1352,7 @@ void simStep(const DriverInput& input)
 	}
 	s_handBrake = input.handBrake;
 	s_throttle = std::abs(forward);
-	drivetrain(std::abs(forward), brake, input.handBrake, tyreTorque);
+	drivetrain(std::abs(forward), forward > 0.0f ? std::max(forward, input.shiftDemand) : std::abs(forward), brake, input.handBrake, tyreTorque);
 
 	// Aero drag at the centre of mass, so it adds no pitch moment. ponytail: no lift, no crosswind,
 	// and real drag acts above the CoG and would lift the nose a touch.
@@ -1618,7 +1639,9 @@ static void place(float x, float z, float yawDeg, float below)
 	s_engineOn = s_engineRunning = true;
 	s_stalled = false;
 	s_gear = 0; // neutral, so it lands without driving off
-	s_shiftTimer = 0.0f;
+	s_shiftTimer = s_shiftDemand = 0.0f;
+	s_gearDwell = 1e9f;
+	s_lastShift = 0;
 }
 
 void simPlace(float x, float z, float yawDeg)
@@ -1661,7 +1684,9 @@ void simLaunch(float speed)
 				break;
 		}
 	s_engineOmega = std::max(speed / s_params.wheelRadius * totalRatio(), s_params.idleRpm / kRpm);
-	s_shiftTimer = 0.0f;
+	s_shiftTimer = s_shiftDemand = 0.0f;
+	s_gearDwell = 1e9f;
+	s_lastShift = 0;
 }
 
 void simRecover()

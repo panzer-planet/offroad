@@ -11,6 +11,8 @@ struct DriverInput
 	float steer = 0;     // -1..1, positive = right
 	float brake = 0;     // 0..1
 	float handBrake = 0; // 0..1
+	float shiftDemand = 0; // 0..1, what the auto box's shift map reads when more than forward: a driver (the road autopilot)
+	                       // holding the pedal under what it wants, so it still holds the gear a firmer foot would
 };
 
 struct SimStatus
