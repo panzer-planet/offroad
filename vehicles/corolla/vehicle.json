@@ -59,11 +59,11 @@
       "relaxationLength": 0.25
     },
     "grip": {
-      "dirtMu": 0.6,
+      "dirtMu": 0.65,
       "maxSlip": 1,
       "surface": {
         "rock": 0.95,
-        "gravel": 0.85,
+        "gravel": 0.9,
         "mud": 0.6,
         "sand": 0.7,
         "tarmac": 1
@@ -89,10 +89,10 @@
     "fuel": "petrol",
     "displacement": 1.587,
     "peakTorque": 145,
-    "torqueCurve": [[0, 0.5], [800, 0.62], [1500, 0.74], [2500, 0.84], [3500, 0.92], [4800, 1], [5500, 0.98], [6000, 0.92], [6600, 0.8], [7200, 0.66]],
+    "torqueCurve": [[0, 0.5], [800, 0.62], [1500, 0.74], [2500, 0.84], [3500, 0.92], [4800, 1], [5500, 0.98], [6000, 0.92], [6500, 0.82]],
     "idleRpm": 800,
     "stallRpm": 500,
-    "cutRpm": 7200,
+    "cutRpm": 6500,
     "inertia": 0.12,
     "motoringDrag": 0.3,
     "turbo": {
