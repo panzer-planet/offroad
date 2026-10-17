@@ -2399,14 +2399,13 @@ void simWalkerMove(float dt, float yaw, float forward, float right, bool run, bo
 	const Vec3 change = wish - flat;
 	const float most = kAcceleration * (grounded ? 1.0f : 0.25f) * dt;
 	flat += change.Length() > most ? change.Normalized() * most : change;
-	float up = velocity.GetY();
-	if (grounded) {
-		up = 0.0f;
-		if (jump && !s_walkerJumpHeld && !crouch)
-			up = kJumpSpeed;
-	}
+	// Gravity only in the air: on the ground its push into a slope came back from the contacts as a slide downhill, carried
+	// into the next frame's flat speed, and standing still on a gentle slope crept down it. Down a slope it stays on the
+	// ground by the step down below.
+	float up = velocity.GetY() - 9.81f * dt;
+	if (grounded)
+		up = jump && !s_walkerJumpHeld && !crouch ? kJumpSpeed : 0.0f;
 	s_walkerJumpHeld = jump;
-	up -= 9.81f * dt;
 	s_walker->SetLinearVelocity(Vec3(flat.GetX(), up, flat.GetZ()));
 
 	CharacterVirtual::ExtendedUpdateSettings update;
