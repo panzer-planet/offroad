@@ -43,7 +43,7 @@ static bool s_visible; // F1: the telemetry and params panels, hidden as each ma
 // Rolling telemetry history for the plots, one sample per frame.
 constexpr int kHistory = 1200;
 enum { kLoad, kSlip, kAngle, kTorque, kTreadSpeed, kChannels }; // per wheel
-enum { kSpeed, kRpm, kDrivelineRpm, kClutch, kGear, kFrameMs, kPhysicsMs, kStick, kSteer, kScalars };
+enum { kSpeed, kRpm, kDrivelineRpm, kClutch, kGear, kFrameMs, kPhysicsMs, kStick, kSteer, kPitch, kRoll, kScalars };
 static float s_time[kHistory];
 static float s_values[kChannels][kNumWheels][kHistory];
 static float s_scalars[kScalars][kHistory];
@@ -207,6 +207,12 @@ static void record(float t, const FrameStats& stats)
 	s_scalars[kPhysicsMs][s_head] = stats.physicsMs;
 	s_scalars[kStick][s_head] = s_stick;
 	s_scalars[kSteer][s_head] = s_steer;
+	// The body's attitude: its forward axis (column 2) up out of level is pitch, its left axis (column 0) is roll.
+	float body[16];
+	simBodyTransform(body);
+	constexpr float kDeg = 180.0f / 3.14159265f;
+	s_scalars[kPitch][s_head] = std::asin(std::clamp(body[9], -1.0f, 1.0f)) * kDeg;
+	s_scalars[kRoll][s_head] = std::asin(std::clamp(body[1], -1.0f, 1.0f)) * kDeg;
 	s_head = (s_head + 1) % kHistory;
 	s_count = std::min(s_count + 1, kHistory);
 }
@@ -362,6 +368,12 @@ static void telemetryWindow(float t)
 		ImPlot::SetupAxisLimits(ImAxis_Y2, -1.05 * lock, 1.05 * lock, ImGuiCond_Always); // the command as the inner wheel's angle
 		ImPlot::PlotLine("stick", s_time, s_scalars[kStick], s_count, ringSpec());
 		ImPlot::PlotLine("command", s_time, s_scalars[kSteer], s_count, ringSpec());
+		ImPlot::EndPlot();
+	}
+	// Nose up and leaning right are positive: squat and dive under the pedals, roll in a turn, the slope it stands on.
+	if (ImGui::CollapsingHeader("Body", ImGuiTreeNodeFlags_DefaultOpen) && beginPlot("Body (pitch, roll deg)", t, 120.0f)) {
+		ImPlot::PlotLine("pitch", s_time, s_scalars[kPitch], s_count, ringSpec());
+		ImPlot::PlotLine("roll", s_time, s_scalars[kRoll], s_count, ringSpec());
 		ImPlot::EndPlot();
 	}
 	if (ImGui::CollapsingHeader("Drivetrain", ImGuiTreeNodeFlags_DefaultOpen))
