@@ -104,6 +104,9 @@
   "fuel": {
     "tank": 50
   },
+  "dashboard": {
+    "speedoMaxKmh": 200
+  },
   "gearbox": {
     "gears": [3.545, 1.904, 1.31, 0.969, 0.815],
     "reverse": 3.25,

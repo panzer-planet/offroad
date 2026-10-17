@@ -119,6 +119,7 @@ constexpr float kIndicatedEfficiency = 0.42f;
 constexpr float kPetrolLhv = 43.4e6f;
 constexpr float kPetrolDensity = 0.745f;
 constexpr float kPetrolIndicatedEfficiency = 0.33f;
+constexpr float kPetrolIdleAuthority = 0.12f;  // share of full load the idle valve can add, ~2 % climb in a Corolla's first
 constexpr float kBaseFmep = 2.4e5f;          // Pa: friction, pumping and accessories (fan, alternator) at idle
 static double s_fuel = VehicleParams{}.fuelTank; // L; a double, as a step burns ~1e-6 of 75
 static float s_fuelRate;                        // L/h
@@ -795,7 +796,7 @@ constexpr float kBearingDrag = 0.01f;
 static bool s_abs = true, s_tractionControl = true;
 static bool s_absActive, s_tcActive;
 static float s_shiftTimer;
-static float s_clutch; // engagement 0..1, for the HUD
+static float s_clutch; // engagement 0..1, for the HUD and the manual's held clutch
 // Manual: a driver lets the clutch up over this on the throttle, however the engine takes it. ponytail:
 // one pace for every gear and slope; a driver who slips it longer in a tall gear isn't modelled.
 constexpr float kClutchLift = 2.0f; // s
@@ -881,7 +882,12 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// the brakes cancel it: through the auto clutch, the governor's full torque in low would outpull them.
 	s_crawl = p.ecu && p.crawlRpm > 0.0f && throttle <= 0.0f && brake <= 0.0f && handBrake <= 0.0f && s_gear != 0 && (p.crawlRanges >> int(s_lowRange) & 1)
 		&& (p.crawlGears >> std::max(s_gear, 0) & 1) && (!p.crawlMoving || std::abs(drivelineRpm) > p.idleRpm - 200.0f);
-	const float governor = s_engineRunning ? std::clamp(((s_crawl ? p.crawlRpm : p.idleRpm) - rpm) / 100.0f, 0.0f, 1.0f) : 0.0f;
+	// A diesel's governor fuels up to full load to hold idle; a petrol's idle valve only opens a little past
+	// what the engine needs to keep turning, so in gear at idle it creeps on the flat, and a slight climb
+	// or the handbrake drags it down and stalls it. ponytail: one share for every petrol.
+	const float idleAuthority = p.petrol && !s_crawl ? kPetrolIdleAuthority : 1.0f;
+	const float governor = s_engineRunning
+		? idleAuthority * std::clamp(((s_crawl ? p.crawlRpm : p.idleRpm) - rpm) / 100.0f, 0.0f, 1.0f) : 0.0f;
 	// The ECU maps the pedal to a torque demand, and its road-speed limiter eases it off over the last 2 km/h.
 	float limited = simPedalDemand(p, throttle, s_lowRange);
 	if (p.ecu && p.speedLimitKmh > 0.0f)
@@ -944,12 +950,15 @@ static void drivetrain(float throttle, float brake, float handBrake, const float
 	// does, so pulling off in too tall a gear, lugging up a hill in top or driving into a wall drags it
 	// under stallRpm and stalls it. Off the throttle the foot is on the clutch: no clutch pedal, so braking
 	// to a stop never stalls it. The automatic is a torque converter: it never stalls.
+	// Manual, off the throttle, the foot stays off the clutch until the brake goes on: rolling in gear,
+	// once the clutch is in it stays in, so a climb or the handbrake drags the engine down to a stall.
 	const bool lifting = s_manual && throttle > 0.0f && ratio != 0.0f && !shifting && s_engineRunning;
+	const float held = s_manual && brake <= 0.0f ? s_clutch : 0.0f;
 	s_clutchLift = lifting && (s_clutchLift > 0.0f || rpm > p.idleRpm) ? std::min(1.0f, s_clutchLift + kSimStep / kClutchLift) : 0.0f;
 	s_clutch = ratio == 0.0f || shifting ? 0.0f
 		: !s_engineOn ? 1.0f
 		: !s_engineRunning ? 0.0f
-		: std::max({s_clutchLift, smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
+		: std::max({s_clutchLift, held, smoothstep(p.idleRpm + 50.0f, p.idleRpm + 600.0f, rpm),
 			brake > 0.0f ? 0.0f : smoothstep(p.idleRpm - 200.0f, p.idleRpm + 50.0f, std::abs(drivelineRpm))});
 	if (s_clutch > 0.0f) {
 		// FWD: through the front diff alone, like 2H the other way round.
@@ -1594,6 +1603,7 @@ static void place(float x, float z, float yawDeg, float below)
 	s_engineOmega = p.idleRpm * 2.0f * JPH_PI / 60.0f;
 	s_boost = 0.0f;
 	s_clutchTorque = 0.0f;
+	s_clutch = s_clutchLift = 0.0f;
 	s_engineOn = s_engineRunning = true;
 	s_stalled = false;
 	s_gear = 0; // neutral, so it lands without driving off

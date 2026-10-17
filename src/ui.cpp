@@ -579,7 +579,9 @@ static void dashboard(float t, bool autopilot, int headlights)
 		1000.0f, 4, cut, 1000.0f, "x1000 r/min", text);
 	std::snprintf(text, sizeof(text), "%.0f km/h", std::abs(st.speedKmh)); // no padding: centred, it ran into the 160
 	const ImVec2 speedo(origin.x + size.x - 100.0f, origin.y + 100.0f);
-	gauge(dl, speedo, r, std::abs(st.speedKmh), 160.0f, 20.0f, 2, 1e9f, 1.0f, "km/h", text);
+	// Full scale from the vehicle (dashboard.speedoMaxKmh), rounded up to a labelled 20.
+	gauge(dl, speedo, r, std::abs(st.speedKmh), std::ceil(simParams().speedoMaxKmh / 20.0f) * 20.0f, 20.0f, 2, 1e9f, 1.0f,
+		"km/h", text);
 	// Fuel: a small E-1/2-F bar in the speedo's open bottom, its lamp under it from 10 %. Narrow and low
 	// enough that the E clears the needle at rest (it runs down-left to 0.86 r).
 	{

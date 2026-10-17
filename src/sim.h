@@ -185,6 +185,7 @@ struct VehicleParams
 	// Fuel: tank litres (Puma 110: 75 L, verify) and swept volume in litres, which sets the friction the
 	// engine burns fuel against at idle (Puma 2402 cc).
 	float fuelTank = 75.0f;
+	float speedoMaxKmh = 160.0f;    // the dashboard speedometer's full scale
 	float displacement = 2.4f;
 	bool petrol = false;            // engine.fuel "petrol" or "diesel": what a litre holds and how well it's burnt
 	// rpm, fraction of peak. Land Rover figures: 360 Nm at 2000 rpm, 90 kW (122 PS) at 3500, >= 85 % torque
@@ -325,6 +326,7 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("engine.turbo.fullBoostRpm", fullBoostRpm, 500.0f, 6000.0f),
 	VEHICLE_PARAM("engine.intakeHeight", intakeHeight, 0.3f, 3.0f),
 	VEHICLE_PARAM("fuel.tank", fuelTank, 1.0f, 500.0f),
+	VEHICLE_PARAM("dashboard.speedoMaxKmh", speedoMaxKmh, 60.0f, 400.0f),
 	VEHICLE_PARAM("gearbox.reverse", reverse, 1.0f, 10.0f),
 	VEHICLE_PARAM("gearbox.clutchCapacity", clutchCapacity, 1.0f, 4.0f),
 	VEHICLE_PARAM("gearbox.shiftTime", shiftTime, 0.0f, 1.5f),
