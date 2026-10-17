@@ -32,7 +32,7 @@ COIL_TOP = -0.60      # body y of the chassis spring seats (the coil's lower sea
 RAIL_X, RAIL_W, RAIL_D = 0.34, 0.10, 0.16
 # Rail centre line (z, y): kicked up over the axles to clear the tube (top -0.70 at full bump) and the bump stop;
 # the floor slab is at -0.70 between the arches, the rear floor at -0.65.
-RAIL_LINE = [(-2.17, -0.78), (-1.72, -0.78), (-1.52, -0.60), (-1.03, -0.60), (-0.86, -0.80), (0.95, -0.80), (1.15, -0.60), (2.00, -0.60)]
+RAIL_LINE = [(-2.12, -0.74), (-1.72, -0.74), (-1.52, -0.60), (-1.03, -0.60), (-0.86, -0.80), (0.95, -0.80), (1.15, -0.60), (2.00, -0.60)]
 
 # Old pieces to drop (game frame boxes a piece must lie in, see below; Trim_Black and Silver only): the rear axle with
 # its diff, tubes, brackets and backing plates; the front tube and plates; the prop shaft; the tow frame (which
@@ -227,16 +227,18 @@ def build_body_parts():
 	for s in (1.0, -1.0):
 		p.rail(C, s * RAIL_X, RAIL_LINE, RAIL_W, RAIL_D)
 	# Crossmembers: front (between the rail ends behind the bumper), gearbox (a tube under the rails), the A-frame
-	# one ahead of the rear axle (high in the rails, the prop shaft passes under it) and the rear one under the tow ball.
+	# one ahead of the rear axle (high in the rails, the prop shaft passes under it) and at the back none: the source's
+	# black rear panel (y -0.70..-0.58, its lower corners chamfered) is the crossmember, the rail ends tucked under it, and
+	# the tow hitch hangs on a vertical drop plate below its middle (a box under the panel read as a second, low bar).
 	p.box(C, (-inner, -0.68, 1.90), (inner, -0.52, 1.98))
 	p.cylinder(C, (-inner, -0.85, 0.06), (inner, -0.85, 0.06), 0.035, segments=10)
 	p.box(C, (-inner, -0.78, -0.86), (inner, -0.72, -0.76))
-	p.box(C, (-0.80, -0.86, -2.20), (0.80, -0.70, -2.10))
+	p.box(T, (-0.12, -0.88, -2.19), (0.12, -0.68, -2.16))
 	# Outriggers to the sills (A-post and B-post stations) and the rear body's corners.
 	for s in (1.0, -1.0):
 		p.box(C, (min(s * outer, s * 0.78), -0.80, 0.80), (max(s * outer, s * 0.78), -0.71, 0.88))
 		p.box(C, (min(s * outer, s * 0.78), -0.80, -0.84), (max(s * outer, s * 0.78), -0.71, -0.76))
-		p.box(C, (min(s * outer, s * 0.66), -0.80, -1.99), (max(s * outer, s * 0.66), -0.72, -1.91))
+		p.box(C, (min(s * outer, s * 0.66), -0.78, -1.99), (max(s * outer, s * 0.66), -0.70, -1.91))
 	# Footwell floor plates either side of the gearbox, closing the gap in the source's floor between the slab and
 	# the engine bay (the cabin floor above is the interior's).
 	for s in (1.0, -1.0):
