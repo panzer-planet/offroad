@@ -289,7 +289,7 @@ bool storySpawn(float& x, float& z, float& headingDeg)
 {
 	if (s_stage != StoryStage::Leaving)
 		return false;
-	x = 15340.0f, z = 17035.0f, headingDeg = -97.0f; // the N1's outbound carriageway, past the city's interchanges
+	x = 15866.0f, z = 16493.0f, headingDeg = -27.0f; // the M5 northbound at the split for the flyover onto the N1
 	return true;
 }
 
@@ -388,9 +388,10 @@ StoryOutput storyUpdate(const StoryInput& in)
 	case StoryStage::Leaving:
 		out.letterbox = true;
 		if (!s_started) {
-			// Already driving at the N1's 80 when the picture comes up, the autopilot taking it on towards Paarl.
+			// Already driving when the picture comes up (65: the autopilot takes the flyover's ramp at 40, and it shouldn't
+			// stand on the brakes in the first shot), the autopilot taking it over the flyover onto the N1 and on towards Paarl.
 			s_started = true;
-			simLaunch(80.0f / 3.6f);
+			simLaunch(65.0f / 3.6f);
 			departureStart();
 			out.driveTo = true;
 			out.driveX = -15555.0f, out.driveZ = 28678.0f;
@@ -512,8 +513,8 @@ void storyOverlay()
 			dl->AddText(font, size, ImVec2(at.x + 2.0f, at.y + 2.0f), IM_COL32(0, 0, 0, int(110.0f * alpha)), text); // a soft lift
 			dl->AddText(font, size, at, IM_COL32(244, 236, 220, int(255.0f * alpha)), text);
 		};
-		title("O F F R O A D", 15.8f, 20.8f, 0.11f * h, 0.42f * h);
-		title("The Adventure Begins", 35.8f, 41.0f, 0.065f * h, 0.36f * h);
+		title("O F F R O A D", 18.5f, 23.5f, 0.11f * h, 0.42f * h);
+		title("The Adventure Begins", 40.5f, 46.0f, 0.065f * h, 0.36f * h);
 		break;
 	}
 	case StoryStage::End:
