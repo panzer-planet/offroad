@@ -1701,6 +1701,16 @@ Low 60 there. Baseline cape without them: 60 fps, GPU 12 ms.
   6 ms, was 78. (3) A city's far tiles keep only the boxes the kSpeck cut can ever draw (nearer than the fade
   they're clipped): RSS ~2.2-2.3 GB after load, was ~2.7.
 
+## Road visuals (2026-10-17)
+
+- **Markings at merges:** where roads' surfaces overlap, the widest owns the frame (worldRoad), so a ramp no longer
+  paints its yellow edge line across the freeway's lanes; between equally wide pieces the most-inside still wins.
+- **Bridge concrete** takes fs_lit's concrete block material (vertex alpha 160), textured along each face.
+- **Retaining walls** (src/walls.*): along motorways, trunk and primary roads, sampled every 2 m each side, where
+  the ground falls 1.5 m+ steeply onto another road, a concrete wall stands just past the foot of the step (its
+  parapet 0.9 m over the upper road, a shoulder over the fill), with colliders. The 1 m terrain drew that step as a
+  dark saw-toothed face (the M5 beside its link to the N1). Cape: ~200 walls, ~0.6 s at load on every core.
+
 ## Animals (first slice, 2026-10-17)
 
 Direction: a Snowrunner / Pokemon Snap hybrid, so the world needs animals worth finding and photographing.

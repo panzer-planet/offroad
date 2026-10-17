@@ -21,6 +21,7 @@
 #include "terrain.h"
 #include "title.h"
 #include "ui.h"
+#include "walls.h"
 #include "world.h"
 
 #include <bx/math.h>
@@ -637,6 +638,7 @@ int main(int argc, char** argv)
 		sceneryLoading.get();
 		loadingStep(0.7f);
 		terrainInit(); // after the biome, which sets how much of the ground is grass
+		wallsInit();
 		buildingsInit();
 		grassInit();
 		uiMapInit(); // the map image, from the heights (and the proving ground's obstacles)
@@ -1727,6 +1729,7 @@ int main(int argc, char** argv)
 			animalsDraw(eye);
 			buildingsSetLoading(loading);
 			buildingsDraw(eye, focus, windowGlow);
+			wallsDraw(eye);
 			storyDraw();
 			// The reflection probe round the truck: this frame's face or two of the world it reflects.
 			for (int k = 0; renderProbeFace(k, pos); ++k) {
@@ -1958,6 +1961,7 @@ int main(int argc, char** argv)
 
 		const double leaving = glfwGetTime();
 		sceneryShutdown();
+		wallsShutdown();
 		animalsShutdown();
 		storyUnload();
 		buildingsShutdown();

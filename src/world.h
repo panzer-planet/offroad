@@ -172,6 +172,8 @@ struct RoadPoint
 	bool urban = false;  // built up: no yellow edge lines (SA's mark rural roads and freeways)
 };
 float worldRoad(float x, float z, float spacing, Surface* surface = nullptr, RoadPoint* at = nullptr);
+// A road edge's half width (m: its lanes and shoulders, as carved), 0 for none.
+float worldRoadHalfWidth(int edge);
 // at's paint (mouth, stop, urban) from its edge and along (worldRoad's own; the bridge decks' frames, terrain.cpp).
 void worldRoadMarks(RoadPoint& at);
 // Bridges (roads stage 4): a bridge edge isn't carved into the ground (worldHeight, worldRoad and worldSurface

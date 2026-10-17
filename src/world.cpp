@@ -2467,6 +2467,11 @@ float worldRoad(float x, float z, float spacing, Surface* surface, RoadPoint* at
 	return r.cover;
 }
 
+float worldRoadHalfWidth(int edge)
+{
+	return edge >= 0 && size_t(edge) < s_shapes.size() ? s_shapes[size_t(edge)].half : 0.0f;
+}
+
 Surface worldSurface(float x, float z, bool roads)
 {
 	Surface road;
