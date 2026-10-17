@@ -1474,13 +1474,13 @@ int main(int argc, char** argv)
 			if (onFoot) {
 				const float sensitivity = 0.0025f * viewFov / 60.0f; // zoomed in, the view turns as much less as it's narrower
 				if (cursorCaptured) {
-					lookYaw += sensitivity * float(cursorX - prevCursorX);
+					lookYaw -= sensitivity * float(cursorX - prevCursorX);
 					lookPitch -= sensitivity * float(cursorY - prevCursorY);
 				}
 				GLFWgamepadstate lookPad;
 				if (!frozen && glfwGetGamepadState(GLFW_JOYSTICK_1, &lookPad)) {
 					const float sx = lookPad.axes[GLFW_GAMEPAD_AXIS_RIGHT_X], sy = lookPad.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y];
-					lookYaw += (std::abs(sx) > 0.15f ? sx : 0.0f) * 2.5f * frameDt;
+					lookYaw -= (std::abs(sx) > 0.15f ? sx : 0.0f) * 2.5f * frameDt;
 					lookPitch -= (std::abs(sy) > 0.15f ? sy : 0.0f) * 2.0f * frameDt;
 				}
 				lookPitch = std::clamp(lookPitch, -1.45f, 1.45f);
