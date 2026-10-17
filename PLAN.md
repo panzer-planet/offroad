@@ -879,7 +879,15 @@ Gaps:
   tools/prepare_building_textures.py from Poly Haven, 512 px detail and normal maps, 1 MB) projected in map metres
   along the face and up it or the slope (1 m brick and iron, 2 m the rest: they divide the origin's 1024 m step), the
   palette colour times twice the detail (mostly grey, its broad blotches filtered out so it doesn't checker), its
-  last mip the plain colour. No vertex data added. No window textures, no verandas (stoeps) or chimneys, footprints that aren't rectangles get a flat roof, a
+  last mip the plain colour. No vertex data added.
+  A close level (2026-10-17, buildings.cpp kLodClose): chunks within kClose (150 m, box distance) swap to a third mesh,
+  made on the pool from 250 m and freed past 400 m (1-4 chunks round the eye): window and door frames 7 cm proud
+  (white or charcoal per house), a window's middle bar and its sill, the eaves' fascia (0.2 m) and a gutter, a gable's
+  bargeboards, a ridge cap, a flat roof's 0.35 m coped parapet, a stoep (polished red or concrete) at half the
+  houses' doors. The detailed level (450 m) gained chimneys (a third of the houses over 5 m long, through one slope)
+  and burglar bars: fs_lit draws them on the glass (material 64 dark, 224 lit), white, 12.5 cm uprights and 45 cm
+  rails, faded as they near 3 px apart (~25 m), 75 % of the Cape's houses, a quarter of a Karoo town's. Parow at
+  14 m from the truck: 135 fps, 3 close chunks. No window textures, footprints that aren't rectangles get a flat roof, a
   church's transepts are lost in its box, colliders are the minimum rectangle (an L-shaped house's yard is solid). Past
   7 km a far town: every building a plain whitewashed box (its rectangle a quarter bigger), merged per 2 km tile (349
   meshes, ~10 triangles a building, made at load), the chunks and boxes cross-fading by a per-pixel dither over

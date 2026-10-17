@@ -18,6 +18,7 @@ namespace
 	constexpr float kPi = 3.14159265f;
 	constexpr float kChunk = 256.0f;     // m: buildings merge into one mesh per chunk (by their centre)
 	constexpr float kDetail = 450.0f;    // m: the detailed mesh (windows, doors, eaves' undersides) within this
+	constexpr float kClose = 150.0f;     // m: the close mesh (frames, sills, fascias, gutters) within this of a chunk
 	constexpr float kColliders = 120.0f; // m: buildings with colliders round the truck
 	constexpr int kUploadsPerFrame = 6;  // chunk meshes made a frame (a teleport would otherwise make hundreds)
 	constexpr int kCollidersPerFrame = 32;
@@ -42,6 +43,11 @@ namespace
 		std::vector<Vertex> verts[2];  // detailed, plain
 		std::vector<uint32_t> indices[2];
 		Mesh mesh[2] = {{BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}, {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}};
+		// The close mesh (kClose): made only for the chunks round the eye, its own state as above.
+		std::atomic<int> closeState{0};
+		std::vector<Vertex> closeVerts;
+		std::vector<uint32_t> closeIndices;
+		Mesh closeMesh = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 	};
 }
 
@@ -64,7 +70,7 @@ struct FarTile
 static std::vector<std::unique_ptr<FarTile>> s_far;
 static float s_range = kTownRange; // m: chunks built and drawn within this of the eye (worldMap().buildingRange)
 static bool s_loading;
-static char s_stats[128];
+static char s_stats[160];
 static int s_pending;
 
 static uint32_t hash(uint32_t a, uint32_t salt)
@@ -130,9 +136,11 @@ namespace
 	float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
 	uint32_t abgr(int r, int g, int b, int a = 255) { return uint32_t(a) << 24 | uint32_t(b) << 16 | uint32_t(g) << 8 | uint32_t(r); }
-	// The vertex alpha is fs_lit's material for buildings, in steps of 32: 0 a lit window, 32 plain (glass, doors),
-	// 96 face brick, 128 corrugated iron, 160 concrete block, 192 roof tile, 255 plaster.
-	enum Material : uint32_t { kLit = 0, kPlain = 32, kBrick = 96, kIron = 128, kBlock = 160, kTile = 192, kPlaster = 255 };
+	// The vertex alpha is fs_lit's material for buildings, in steps of 32: 0 a lit window, 32 plain (glass, doors,
+	// trim), 64 dark glass behind burglar bars, 96 face brick, 128 corrugated iron, 160 concrete block, 192 roof tile,
+	// 224 a lit window behind bars, 255 plaster.
+	enum Material : uint32_t { kLit = 0, kPlain = 32, kBarred = 64, kBrick = 96, kIron = 128, kBlock = 160, kTile = 192, kLitBarred = 224,
+		kPlaster = 255 };
 	uint32_t material(uint32_t colour, Material m) { return (colour & 0xffffffu) | uint32_t(m) << 24; }
 	uint32_t iron(uint32_t colour) { return material(colour, kIron); }
 	// a's rgb t of the way to b's, a's alpha.
@@ -166,6 +174,21 @@ namespace
 			}
 			for (uint32_t k = 1; k + 1 < n; ++k)
 				i.insert(i.end(), flip ? std::initializer_list<uint32_t>{first, first + k + 1, first + k} : std::initializer_list<uint32_t>{first, first + k, first + k + 1});
+		}
+		// A box round c, x and z unit and level (z out from what it stands against: no back face unless asked), half
+		// sizes hx, hy (up), hz; without its underside when it sits on something.
+		void block(V3 c, V3 x, V3 z, float hx, float hy, float hz, uint32_t colour, bool underside = true, bool back = false)
+		{
+			const V3 y{0.0f, 1.0f, 0.0f};
+			auto p = [&](float sx, float sy, float sz) { return c + x * (sx * hx) + y * (sy * hy) + z * (sz * hz); };
+			face({p(-1, -1, 1), p(1, -1, 1), p(1, 1, 1), p(-1, 1, 1)}, z, colour);
+			if (back)
+				face({p(-1, -1, -1), p(1, -1, -1), p(1, 1, -1), p(-1, 1, -1)}, z * -1.0f, colour);
+			face({p(-1, 1, -1), p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1)}, y, colour);
+			if (underside)
+				face({p(-1, -1, -1), p(1, -1, -1), p(1, -1, 1), p(-1, -1, 1)}, y * -1.0f, colour);
+			for (const float s : {-1.0f, 1.0f})
+				face({p(s, -1, -1), p(s, -1, 1), p(s, 1, 1), p(s, 1, -1)}, x * s, colour);
 		}
 	};
 
@@ -259,12 +282,22 @@ static uint32_t roofColour(uint32_t id, const Building& b, float area)
 	return iron(abgr(c[0], c[1], c[2]));
 }
 
+// The levels of detail: within kClose the windows and door framed with sills, the roof's fascia, gutters, bargeboards
+// and ridge, a flat roof's parapet, a stoep; within kDetail windows, a door, burglar bars (fs_lit) and chimneys; past
+// it the walls and roof alone.
+enum Lod { kLodClose, kLodDetailed, kLodPlain };
+
 // One building's walls, roof and (detailed) windows and door.
-static void buildOne(uint32_t id, const Building& b, const Box& box, bool detailed, Geo& g)
+static void buildOne(uint32_t id, const Building& b, const Box& box, Lod lod, Geo& g)
 {
+	const bool detailed = lod != kLodPlain, close = lod == kLodClose;
 	const float y0 = b.base - 0.6f; // into the ground a little, under the levelled apron's bumps
 	const bool shed = b.kind == Building::kShed, tank = b.kind == Building::kTank, church = b.kind == Building::kChurch;
 	const float area = 4.0f * box.halfL * box.halfW * box.fill;
+	// Trim: white or charcoal frames, fascias and gutters (one per house); most of the Cape's windows barred, a
+	// quarter of a Karoo town's.
+	const uint32_t trim = material(random01(id, 20) < 0.6f ? abgr(226, 224, 218) : abgr(58, 60, 62), kPlain);
+	const bool barred = random01(id, 21) < (worldMap().capePalette ? 0.75f : 0.25f);
 	const float storey = b.kind == Building::kShop ? 3.8f : 3.4f;
 	const float wallH = tank ? 2.6f : church ? 7.5f : shed ? 3.0f + std::clamp(std::sqrt(area) * 0.12f, 0.0f, 3.0f) : storey * float(b.levels);
 	const float top = b.base + wallH;
@@ -328,10 +361,31 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 				const float sill = b.base + float(s) * storey + (isDoor ? 0.05f : 0.9f), h = isDoor ? 2.1f : church ? 3.5f : 1.5f;
 				const V3 p = a + along * at + out * 0.04f;
 				const bool lit = !isDoor && random01(id * 64u + uint32_t(k * 8 + w), 14) < 0.45f;
-				const uint32_t colour = material(isDoor ? (random01(id, 15) < 0.5f ? abgr(92, 58, 36) : abgr(52, 78, 62)) : abgr(38, 44, 52), lit ? kLit : kPlain);
+				const Material glass = lit ? (barred ? kLitBarred : kLit) : (barred ? kBarred : kPlain);
+				const uint32_t colour = material(isDoor ? (random01(id, 15) < 0.5f ? abgr(92, 58, 36) : abgr(52, 78, 62)) : abgr(38, 44, 52), isDoor ? kPlain : glass);
 				const V3 p0 = p - along * halfW, p1 = p + along * halfW;
 				g.face({{p0.x, sill, p0.z}, {p1.x, sill, p1.z}, {p1.x, sill + h, p1.z}, {p0.x, sill + h, p0.z}}, out, colour);
+				if (!close)
+					continue;
+				// The frame standing 6 cm proud of the wall round the glass (the door's on three sides), a bar up a
+				// window's middle, and a sill under it reaching out 10 cm.
+				const V3 wallAt{a.x + along.x * at, 0.0f, a.z + along.z * at}; // heights below are absolute
+				const float fw = 0.035f, fd = 0.04f; // half the frame's width and depth
+				const V3 mid = wallAt + out * fd;
+				for (const float s : {-1.0f, 1.0f})
+					g.block(mid + along * (s * (halfW + fw)) + V3{0, sill + 0.5f * h, 0}, along, out, fw, 0.5f * h + fw, fd, trim);
+				g.block(mid + V3{0, sill + h + fw, 0}, along, out, halfW, fw, fd, trim);
+				if (isDoor)
+					continue;
+				g.block(mid + V3{0, sill + 0.5f * h, 0}, along, out, 0.6f * fw, 0.5f * h, 0.7f * fd, trim);
+				g.block(wallAt + out * 0.06f + V3{0, sill - 0.035f, 0}, along, out, halfW + 0.1f, 0.035f, 0.06f, material(abgr(196, 192, 184), kPlain));
 			}
+		// A stoep: a polished red or plain concrete slab before the door, on half the houses.
+		if (close && k == door && b.kind == Building::kHouse && random01(id, 22) < 0.5f) {
+			const float half = std::min(0.32f * len, 3.0f), depth = 0.8f;
+			const V3 c0 = a + along * (0.5f * len) + out * depth;
+			g.block({c0.x, b.base + 0.06f, c0.z}, along, out, half, 0.2f, depth, material(random01(id, 23) < 0.5f ? abgr(150, 62, 52) : abgr(176, 172, 164), kPlain), false);
+		}
 	}
 	// Roof.
 	const bool flat = !rect || (b.kind == Building::kShop && random01(id, 16) < 0.4f) || random01(id, 17) < 0.06f;
@@ -343,6 +397,20 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 		const uint32_t colour = tank ? iron(abgr(150, 146, 140)) : roof;
 		for (size_t t = 0; t + 2 < tris.size(); t += 3)
 			g.face({cap[tris[t]], cap[tris[t + 1]], cap[tris[t + 2]]}, up, colour);
+		if (close && !tank) // a parapet: the walls on 0.35 m, coped, 0.2 m thick
+			for (size_t k = 0; k < n; ++k) {
+				const size_t m = (k + 1) % n;
+				const float len = std::hypot(ring[2 * m] - ring[2 * k], ring[2 * m + 1] - ring[2 * k + 1]);
+				if (len < 0.05f)
+					continue;
+				V3 out{(ring[2 * m + 1] - ring[2 * k + 1]) / len, 0.0f, -(ring[2 * m] - ring[2 * k]) / len};
+				if (winding < 0.0f)
+					out = out * -1.0f;
+				const V3 a{ring[2 * k], top, ring[2 * k + 1]}, c{ring[2 * m], top, ring[2 * m + 1]}, in = out * -0.2f, rise{0.0f, 0.35f, 0.0f};
+				g.face({a, c, c + rise, a + rise}, out, wall);
+				g.face({a + in, c + in, c + in + rise, a + in + rise}, out * -1.0f, wall);
+				g.face({a + rise, c + rise, c + in + rise, a + in + rise}, up, material(abgr(204, 202, 196), kPlain));
+			}
 		return;
 	}
 	// Pitched: a gable or (a third of the houses) hipped roof along the long axis, eaves 0.4 m out; low on
@@ -374,6 +442,41 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 			g.face({at(end * L, -W, top), at(end * L, W, top), at(end * L, 0.0f, ridge)}, u * end, wall);
 		}
 	}
+	if (close && !shed && !church) {
+		// The eaves' fascia boards (0.2 m) and gutters along them; a gable's bargeboards up its edges; the ridge capped.
+		const uint32_t gutter = material(random01(id, 25) < 0.5f ? abgr(214, 212, 206) : abgr(120, 122, 124), kPlain);
+		const V3 drop{0.0f, -0.2f, 0.0f};
+		auto eaves = [&](V3 p0, V3 p1, V3 out) {
+			g.face({p0, p1, p1 + drop, p0 + drop}, out, trim);
+			const V3 mid = (p0 + p1) * 0.5f + out * 0.06f + V3{0.0f, -0.16f, 0.0f};
+			const V3 along = (p1 - p0) * (1.0f / std::max(std::sqrt(dot(p1 - p0, p1 - p0)), 1e-3f));
+			g.block(mid, along, out, 0.5f * std::sqrt(dot(p1 - p0, p1 - p0)), 0.05f, 0.06f, gutter);
+		};
+		for (const float side : {-1.0f, 1.0f})
+			eaves(at(-(L + o), side * (W + o), eave), at(L + o, side * (W + o), eave), v * side);
+		for (const float end : {-1.0f, 1.0f}) {
+			if (hipped) {
+				eaves(at(end * (L + o), -(W + o), eave), at(end * (L + o), W + o, eave), u * end);
+			} else {
+				for (const float side : {-1.0f, 1.0f}) {
+					const V3 p0 = at(end * (L + o), side * (W + o), eave), p1 = at(end * (L + o), 0.0f, ridge);
+					g.face({p0, p1, p1 + drop, p0 + drop}, u * end, trim);
+				}
+			}
+		}
+		for (const float side : {-1.0f, 1.0f}) {
+			const float y1 = ridge - 0.18f * t + 0.03f;
+			g.face({at(-r, 0.0f, ridge + 0.06f), at(r, 0.0f, ridge + 0.06f), at(r, side * 0.18f, y1), at(-r, side * 0.18f, y1)}, v * side + up, roof);
+		}
+	}
+	// A chimney on a third of the houses big enough, in the walls' brick or plaster, up through one slope.
+	if (detailed && b.kind == Building::kHouse && L > 2.5f && random01(id, 24) < 0.35f) {
+		const float su = (random01(id, 26) < 0.5f ? -0.5f : 0.5f) * L, sv = (random01(id, 27) < 0.5f ? -0.45f : 0.45f) * W;
+		const float bottom = ridge - std::abs(sv) * t - 0.3f, crown = ridge + 0.7f;
+		const V3 c0 = at(su, sv, 0.5f * (bottom + crown));
+		g.block(c0, u, v, 0.32f, 0.5f * (crown - bottom), 0.32f, wall, false, true);
+		g.block(at(su, sv, crown + 0.04f), u, v, 0.38f, 0.04f, 0.38f, material(abgr(90, 88, 84), kPlain), true, true);
+	}
 	if (church) { // NG Kerk: a square tower at one end, a spire on it
 		// At the end nearer a road (its frame within reach), else the +u one.
 		const float s = std::min(0.55f * W, 2.8f), tower = b.base + 21.0f, spire = b.base + 34.0f;
@@ -402,9 +505,18 @@ static void buildChunk(Chunk& c)
 	for (int lod = 0; lod < 2; ++lod) {
 		Geo g{c.verts[lod], c.indices[lod], {c.min[0], 0.0f, c.min[2]}};
 		for (const uint32_t id : c.ids)
-			buildOne(id, all[id], s_boxes[id], lod == 0, g);
+			buildOne(id, all[id], s_boxes[id], lod == 0 ? kLodDetailed : kLodPlain, g);
 	}
 	c.state.store(2, std::memory_order_release);
+}
+
+static void buildClose(Chunk& c)
+{
+	const std::vector<Building>& all = worldBuildings();
+	Geo g{c.closeVerts, c.closeIndices, {c.min[0], 0.0f, c.min[2]}};
+	for (const uint32_t id : c.ids)
+		buildOne(id, all[id], s_boxes[id], kLodClose, g);
+	c.closeState.store(2, std::memory_order_release);
 }
 
 void buildingsInit()
@@ -511,11 +623,26 @@ static void dropMeshes(Chunk& c)
 		}
 }
 
+// The close mesh, unless its job is still running (then on a later frame).
+static void dropClose(Chunk& c)
+{
+	const int state = c.closeState.load(std::memory_order_acquire);
+	if (state != 2 && state != 3)
+		return;
+	if (bgfx::isValid(c.closeMesh.vb))
+		meshDestroy(c.closeMesh);
+	c.closeMesh = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
+	c.closeVerts = {}, c.closeIndices = {};
+	c.closeState.store(0);
+}
+
 void buildingsShutdown()
 {
 	worldPoolDrain();
-	for (auto& [key, c] : s_chunks)
+	for (auto& [key, c] : s_chunks) {
 		dropMeshes(*c);
+		dropClose(*c);
+	}
 	for (const auto& f : s_far)
 		if (bgfx::isValid(f->mesh.vb))
 			meshDestroy(f->mesh);
@@ -560,7 +687,7 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 	float viewProj[16], planes[6][4];
 	renderViewProj(viewProj);
 	worldFrustumPlanes(viewProj, planes);
-	int uploads = s_loading ? INT32_MAX : kUploadsPerFrame, drawn = 0, chunks = 0;
+	int uploads = s_loading ? INT32_MAX : kUploadsPerFrame, drawn = 0, chunks = 0, closeChunks = 0;
 	s_pending = 0;
 	for (auto& [key, slot] : s_chunks) {
 		Chunk& c = *slot;
@@ -573,7 +700,23 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 					c.verts[lod] = {}, c.indices[lod] = {};
 				c.state.store(0);
 			}
+			dropClose(c);
 			continue;
+		}
+		// The close mesh: made from 100 m before it's wanted, freed 250 m after.
+		int closeState = c.closeState.load(std::memory_order_acquire);
+		if (d > kClose + 250.0f) {
+			dropClose(c);
+		} else if (d < kClose + 100.0f && closeState == 0) {
+			c.closeState.store(1);
+			Chunk* p = &c;
+			worldPoolPush(2, [p] { buildClose(*p); });
+		} else if (closeState == 2 && uploads > 0) {
+			--uploads;
+			if (!c.closeIndices.empty())
+				c.closeMesh = meshCreate(c.closeVerts, c.closeIndices);
+			c.closeVerts = {}, c.closeIndices = {};
+			c.closeState.store(3);
 		}
 		if (d > s_range)
 			continue;
@@ -599,12 +742,14 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 		}
 		if (!worldBoxInFrustum(planes, c.min, c.max))
 			continue;
-		const int lod = d < kDetail ? 0 : 1;
-		if (!bgfx::isValid(c.mesh[lod].vb))
+		const bool isClose = d < kClose && c.closeState.load(std::memory_order_acquire) == 3 && bgfx::isValid(c.closeMesh.vb);
+		const Mesh& mesh = isClose ? c.closeMesh : c.mesh[d < kDetail ? 0 : 1];
+		if (!bgfx::isValid(mesh.vb))
 			continue;
 		const float centre[3] = {0.5f * (c.min[0] + c.max[0]), 0.5f * (c.min[1] + c.max[1]), 0.5f * (c.min[2] + c.max[2])};
 		const float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.min[0], 0, c.min[2], 1};
-		meshDraw(c.mesh[lod], model, 1.0f, glow, d < 600.0f ? renderShadowMask(centre, 0.5f * (c.max[0] - c.min[0]) + 20.0f) : 0, 1, s_range);
+		meshDraw(mesh, model, 1.0f, glow, d < 600.0f ? renderShadowMask(centre, 0.5f * (c.max[0] - c.min[0]) + 20.0f) : 0, 1, s_range);
+		closeChunks += isClose;
 		++chunks;
 		drawn += int(c.ids.size());
 	}
@@ -695,7 +840,7 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 				--budget;
 			}
 		}
-	std::snprintf(s_stats, sizeof(s_stats), "buildings %d in %d chunks, %d far boxes in %d tiles, %zu colliders, glow %.2f", drawn, chunks, farBoxes, far, s_bodies.size(), glow);
+	std::snprintf(s_stats, sizeof(s_stats), "buildings %d in %d chunks (%d close), %d far boxes in %d tiles, %zu colliders, glow %.2f", drawn, chunks, closeChunks, farBoxes, far, s_bodies.size(), glow);
 }
 
 const char* buildingsStats()
