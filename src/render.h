@@ -143,6 +143,9 @@ constexpr float kRoadAlongWrap = 3240.0f; // m, a multiple of the dashes' period
 const bgfx::VertexLayout& terrainVertexLayout();
 // JPEG/PNG colour image from disk (sRGB), mipmapped. Invalid handle if it can't be read.
 bgfx::TextureHandle textureLoadFile(const char* path);
+// The buildings' materials (dir: assets/textures/buildings/, tools/prepare_building_textures.py), once after renderInit;
+// without them fs_lit draws the buildings in their plain colours.
+void renderLoadBuildingMaterials(const char* dir);
 // One terrain node, its vertices relative to corner (map coordinates). lod: eye xyz relative to the
 // corner, then morph start and 1 / morph length (m).
 void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib, const float corner[3],

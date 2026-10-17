@@ -249,6 +249,7 @@ int main(int argc, char** argv)
 		glfwTerminate();
 		return 1;
 	}
+	renderLoadBuildingMaterials(OFFROAD_TEXTURE_DIR "buildings/");
 
 	simInit();
 	glfwSetScrollCallback(window, onScroll);

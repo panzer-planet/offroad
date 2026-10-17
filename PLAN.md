@@ -870,9 +870,16 @@ Built:
   hitches (one bgfx stall). Load 0.9 s; roads 42 ms, buildings 90 ms. Cape and Sani unchanged (60 fps).
 
 Gaps:
-- Buildings: no textures; fs_lit gives the iron (vertex alpha 128: roofs, sheds, tanks) 76 mm corrugations from a
-  tilted normal, gone under ~4 px a ridge, and the plaster a soft mottle, with a dusty band up the walls' foot (vertex
-  colour). No window textures, no verandas (stoeps) or chimneys, footprints that aren't rectangles get a flat roof, a
+- Buildings: textured since 2026-10-17 (below); before, fs_lit gave the iron 76 mm corrugations from a tilted normal
+  (still so on the far boxes, gone under ~4 px a ridge) and the plaster a soft mottle (still on top), with a dusty band
+  up the walls' foot (vertex colour). Materials: the vertex alpha a code in steps of 32 (buildings.cpp Material: lit
+  window, plain glass and doors, face brick, iron, concrete block, roof tile, plaster) from the palette entry (the
+  Cape's suburbs' first four wall colours brick, the townships' greys block, the suburbs' tile roofs tile); a chunk
+  (meshDraw building 3) samples two texture arrays (render.cpp kBuildingMaterials: plaster, brick, block, tile, iron;
+  tools/prepare_building_textures.py from Poly Haven, 512 px detail and normal maps, 1 MB) projected in map metres
+  along the face and up it or the slope (1 m brick and iron, 2 m the rest: they divide the origin's 1024 m step), the
+  palette colour times twice the detail (mostly grey, its broad blotches filtered out so it doesn't checker), its
+  last mip the plain colour. No vertex data added. No window textures, no verandas (stoeps) or chimneys, footprints that aren't rectangles get a flat roof, a
   church's transepts are lost in its box, colliders are the minimum rectangle (an L-shaped house's yard is solid). Past
   7 km a far town: every building a plain whitewashed box (its rectangle a quarter bigger), merged per 2 km tile (349
   meshes, ~10 triangles a building, made at load), the chunks and boxes cross-fading by a per-pixel dither over

@@ -32,6 +32,17 @@ Ground and obstacle textures from [Poly Haven](https://polyhaven.com), [CC0](htt
 | concrete.jpg | [Concrete Floor 01](https://polyhaven.com/a/concrete_floor_01) (proving ground obstacles) | Rob Tuytel |
 | bark.jpg | [Bark Brown 02](https://polyhaven.com/a/bark_brown_02) (proving ground logs) | Rob Tuytel |
 
+Building materials, also Poly Haven CC0: the 1k diffuse and OpenGL normal maps made into 512 px detail and normal
+maps by `tools/prepare_building_textures.py`, in `assets/textures/buildings/`:
+
+| Material | Poly Haven asset | Author |
+|---|---|---|
+| brick | [Red Brick 03](https://polyhaven.com/a/red_brick_03) | Rob Tuytel |
+| plaster | [White Stucco](https://polyhaven.com/a/white_stucco) | Amal Kumar |
+| block | [Concrete Wall 002](https://polyhaven.com/a/t_concrete_wall_002) | Dimitrios Savva, Rico Cilliers |
+| tile | [Grey Roof Tiles](https://polyhaven.com/a/grey_roof_tiles) | Rob Tuytel |
+| iron | [Corrugated Iron](https://polyhaven.com/a/corrugated_iron) | Jenelle van Heerden, Dimitrios Savva |
+
 ## Scenery models
 
 From [Poly Haven](https://polyhaven.com), CC0, reduced for real time in Blender (leaf cards, decimation)

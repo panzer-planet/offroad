@@ -14,7 +14,7 @@ void main()
 	// A far box well inside the near buildings' range, where fs_lit would discard every pixel of it: behind the
 	// near plane, clipped before it rasterises (the boxes of the 2 km tiles round the eye, big on screen, were
 	// ~4 ms in a city). 250 m short of the fade, so a straddling box (up to 250 m across) loses no visible pixel.
-	if (u_opacity.z > 1.5) {
+	if (abs(u_opacity.z - 2.0) < 0.5) { // the far boxes
 		vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 		if (distance(eye, v_worldPos) < u_opacity.w - 750.0)
 			gl_Position = vec4(0.0, 0.0, -2.0, 1.0);

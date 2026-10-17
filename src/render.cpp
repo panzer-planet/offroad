@@ -236,6 +236,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <string>
 #include <utility>
 
 static const bgfx::EmbeddedShader kShaders[] = {
@@ -347,6 +348,12 @@ static float s_eye[3];
 constexpr float kOriginStep = 1024.0f;
 static float s_origin[3];
 static bgfx::UniformHandle s_originUniform;
+// The buildings' materials: a layer each in two texture arrays, the detail (fs_lit: the palette colour times twice it)
+// and the normal map, 512 px, mipped here by halving. The order is fs_lit's (its material codes, buildings.cpp's
+// vertex alpha); the sizes on the building are fs_lit's too.
+static const char* const kBuildingMaterials[] = {"plaster", "brick", "block", "tile", "iron"};
+static bgfx::TextureHandle s_buildingDetail = BGFX_INVALID_HANDLE, s_buildingNormal = BGFX_INVALID_HANDLE;
+static bgfx::UniformHandle s_buildingDetailSampler = BGFX_INVALID_HANDLE, s_buildingNormalSampler = BGFX_INVALID_HANDLE;
 static bgfx::ProgramHandle s_waterProgram;
 static bgfx::UniformHandle s_seaUniform;
 static float s_sea[4]; // level, on, half map size, time (fs_water, fs_terrain)
@@ -1153,6 +1160,12 @@ void renderShutdown()
 	bgfx::destroy(s_shadowProgram);
 	bgfx::destroy(s_material);
 	bgfx::destroy(s_albedo);
+	for (bgfx::TextureHandle t : {s_buildingDetail, s_buildingNormal})
+		if (bgfx::isValid(t))
+			bgfx::destroy(t);
+	for (bgfx::UniformHandle u : {s_buildingDetailSampler, s_buildingNormalSampler})
+		if (bgfx::isValid(u))
+			bgfx::destroy(u);
 	bgfx::destroy(s_texProgram);
 	bgfx::destroy(s_opacity);
 	bgfx::destroy(s_program);
@@ -2017,7 +2030,13 @@ void meshDraw(const Mesh& mesh, const float model[16], float opacity, float glow
 	if (indices != UINT32_MAX)
 		bgfx::setIndexBuffer(mesh.ib, 0, indices);
 	bindLighting();
-	const float uniform[4] = {opacity, glow, float(building), fadeEnd};
+	// A chunk with the materials loaded is 3 to fs_lit (textured), else as given: 1 plain, 2 the far boxes.
+	const bool materials = building == 1 && bgfx::isValid(s_buildingDetail);
+	if (materials) {
+		bgfx::setTexture(2, s_buildingDetailSampler, s_buildingDetail);
+		bgfx::setTexture(3, s_buildingNormalSampler, s_buildingNormal);
+	}
+	const float uniform[4] = {opacity, glow, materials ? 3.0f : float(building), fadeEnd};
 	bgfx::setUniform(s_opacity, uniform);
 	const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | kSceneDepthTest | BGFX_STATE_CULL_CW
 		| BGFX_STATE_MSAA;
@@ -2393,6 +2412,65 @@ void renderViewProj(float out[16])
 {
 	const float* viewProj = s_drawView != 0 ? s_probeViewProj : s_viewProj;
 	std::copy(viewProj, viewProj + 16, out);
+}
+
+static bgfx::TextureHandle loadMaterialArray(const char* dir, const char* suffix)
+{
+	constexpr int kSize = 512;
+	const uint16_t layers = uint16_t(std::size(kBuildingMaterials));
+	const bgfx::TextureHandle array = bgfx::createTexture2D(kSize, kSize, true, layers, bgfx::TextureFormat::RGBA8,
+		BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC);
+	static bx::DefaultAllocator allocator;
+	for (uint16_t layer = 0; layer < layers; ++layer) {
+		const std::string path = std::string(dir) + kBuildingMaterials[layer] + suffix;
+		std::vector<uint8_t> bytes;
+		if (FILE* f = std::fopen(path.c_str(), "rb")) {
+			uint8_t chunk[65536];
+			for (size_t n; (n = std::fread(chunk, 1, sizeof(chunk), f)) > 0;)
+				bytes.insert(bytes.end(), chunk, chunk + n);
+			std::fclose(f);
+		}
+		bimg::ImageContainer* image = bytes.empty() ? nullptr
+			: bimg::imageParse(&allocator, bytes.data(), uint32_t(bytes.size()), bimg::TextureFormat::RGBA8);
+		if (!image || image->m_width != kSize || image->m_height != kSize) {
+			std::fprintf(stderr, "can't load %s (512 x 512)\n", path.c_str());
+			if (image)
+				bimg::imageFree(image);
+			bgfx::destroy(array);
+			return BGFX_INVALID_HANDLE;
+		}
+		std::vector<uint8_t> level(static_cast<const uint8_t*>(image->m_data), static_cast<const uint8_t*>(image->m_data) + kSize * kSize * 4);
+		bimg::imageFree(image);
+		for (int mip = 0, size = kSize;; ++mip, size /= 2) {
+			bgfx::updateTexture2D(array, layer, uint8_t(mip), 0, 0, uint16_t(size), uint16_t(size), bgfx::copy(level.data(), uint32_t(size * size * 4)));
+			if (size == 1)
+				break;
+			const int half = size / 2;
+			for (int y = 0; y < half; ++y)
+				for (int x = 0; x < half; ++x)
+					for (int c = 0; c < 4; ++c) {
+						const int i = ((2 * y) * size + 2 * x) * 4 + c;
+						level[size_t((y * half + x) * 4 + c)] = uint8_t((level[size_t(i)] + level[size_t(i + 4)] + level[size_t(i + size * 4)] + level[size_t(i + size * 4 + 4)] + 2) / 4);
+					}
+		}
+	}
+	return array;
+}
+
+void renderLoadBuildingMaterials(const char* dir)
+{
+	if (bgfx::getCaps()->limits.maxTextureLayers < std::size(kBuildingMaterials))
+		return;
+	s_buildingDetail = loadMaterialArray(dir, "_detail.jpg");
+	s_buildingNormal = loadMaterialArray(dir, "_normal.jpg");
+	if (!bgfx::isValid(s_buildingDetail) || !bgfx::isValid(s_buildingNormal)) {
+		for (bgfx::TextureHandle* t : {&s_buildingDetail, &s_buildingNormal})
+			if (bgfx::isValid(*t))
+				bgfx::destroy(*t), *t = BGFX_INVALID_HANDLE;
+		return;
+	}
+	s_buildingDetailSampler = bgfx::createUniform("s_buildingDetail", bgfx::UniformType::Sampler);
+	s_buildingNormalSampler = bgfx::createUniform("s_buildingNormal", bgfx::UniformType::Sampler);
 }
 
 bgfx::TextureHandle textureLoadFile(const char* path)

@@ -130,8 +130,11 @@ namespace
 	float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
 	uint32_t abgr(int r, int g, int b, int a = 255) { return uint32_t(a) << 24 | uint32_t(b) << 16 | uint32_t(g) << 8 | uint32_t(r); }
-	// The vertex alpha is fs_lit's material for buildings: 0 a lit window, 128 corrugated iron, 255 plaster (and glass).
-	uint32_t iron(uint32_t colour) { return (colour & 0xffffffu) | 128u << 24; }
+	// The vertex alpha is fs_lit's material for buildings, in steps of 32: 0 a lit window, 32 plain (glass, doors),
+	// 96 face brick, 128 corrugated iron, 160 concrete block, 192 roof tile, 255 plaster.
+	enum Material : uint32_t { kLit = 0, kPlain = 32, kBrick = 96, kIron = 128, kBlock = 160, kTile = 192, kPlaster = 255 };
+	uint32_t material(uint32_t colour, Material m) { return (colour & 0xffffffu) | uint32_t(m) << 24; }
+	uint32_t iron(uint32_t colour) { return material(colour, kIron); }
 	// a's rgb t of the way to b's, a's alpha.
 	uint32_t blend(uint32_t a, uint32_t b, float t)
 	{
@@ -222,8 +225,11 @@ static uint32_t wallColour(uint32_t id, float area)
 			{212, 210, 202}, {222, 200, 162}};
 		static const int kTownship[][3] = {{150, 150, 146}, {168, 166, 160}, {128, 128, 126}, {214, 204, 170}, {168, 192, 186},
 			{214, 176, 160}, {220, 196, 128}, {206, 204, 196}};
-		const int* c = township(id, area) ? kTownship[hash(id, 11) % 8] : kSuburb[area > 250.0f ? 4 + hash(id, 11) % 4 : hash(id, 11) % 8];
-		return abgr(c[0], c[1], c[2]);
+		// The suburbs' first four are face brick, the rest plaster; the townships' first three grey block.
+		const bool small = township(id, area);
+		const uint32_t k = small ? hash(id, 11) % 8 : area > 250.0f ? 4 + hash(id, 11) % 4 : hash(id, 11) % 8;
+		const int* c = small ? kTownship[k] : kSuburb[k];
+		return material(abgr(c[0], c[1], c[2]), small ? (k < 3 ? kBlock : kPlaster) : (k < 4 ? kBrick : kPlaster));
 	}
 	static const int kWalls[][3] = {{238, 236, 228}, {240, 238, 232}, {232, 222, 196}, {236, 226, 186}, {224, 222, 214}, {220, 190, 150},
 		{226, 200, 190}, {244, 242, 236}};
@@ -231,7 +237,7 @@ static uint32_t wallColour(uint32_t id, float area)
 	return abgr(c[0], c[1], c[2]);
 }
 
-// The roof's colour and material: iron, or a Cape house's tile (fs_lit's plaster); the Cape's shops, big blocks
+// The roof's colour and material: iron, or a Cape house's tile; the Cape's shops, big blocks
 // and the rest galvanised and grey, as sheds.
 static uint32_t roofColour(uint32_t id, const Building& b, float area)
 {
@@ -245,7 +251,7 @@ static uint32_t roofColour(uint32_t id, const Building& b, float area)
 		if (township(id, area))
 			return iron(abgr(kTownship[k][0], kTownship[k][1], kTownship[k][2]));
 		const uint32_t c = abgr(kSuburb[k][0], kSuburb[k][1], kSuburb[k][2]);
-		return k >= 6 ? iron(c) : c;
+		return k >= 6 ? iron(c) : material(c, kTile);
 	}
 	static const int kRoofs[][3] = {{150, 154, 156}, {128, 132, 134}, {165, 168, 168}, {96, 100, 102}, {140, 62, 46}, {120, 58, 44},
 		{66, 98, 70}, {150, 154, 156}};
@@ -322,7 +328,7 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, bool detail
 				const float sill = b.base + float(s) * storey + (isDoor ? 0.05f : 0.9f), h = isDoor ? 2.1f : church ? 3.5f : 1.5f;
 				const V3 p = a + along * at + out * 0.04f;
 				const bool lit = !isDoor && random01(id * 64u + uint32_t(k * 8 + w), 14) < 0.45f;
-				const uint32_t colour = isDoor ? (random01(id, 15) < 0.5f ? abgr(92, 58, 36) : abgr(52, 78, 62)) : abgr(38, 44, 52, lit ? 0 : 255);
+				const uint32_t colour = material(isDoor ? (random01(id, 15) < 0.5f ? abgr(92, 58, 36) : abgr(52, 78, 62)) : abgr(38, 44, 52), lit ? kLit : kPlain);
 				const V3 p0 = p - along * halfW, p1 = p + along * halfW;
 				g.face({{p0.x, sill, p0.z}, {p1.x, sill, p1.z}, {p1.x, sill + h, p1.z}, {p0.x, sill + h, p0.z}}, out, colour);
 			}
