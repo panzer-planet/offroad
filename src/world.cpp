@@ -2869,7 +2869,9 @@ bool worldLoad(const char* name, const char* mapDir)
 				w[4].num() != 0.0f, w[7].num() != 0.0f, w[8].num() != 0.0f, w[9].num() != 0.0f, int(w[5].num()), int(w[6].num(60.0f)),
 				int(w[10].num())});
 		const size_t nodes = s_roads.nodes.size() / 2;
+		std::vector<int> kept; // the file's edge index to s_roads.edges' (-1: dropped), for the controls
 		for (const Json& e : roads["edges"].items) { // [a, b, way, the points between]: the ends are the nodes
+			kept.push_back(-1);
 			RoadEdge edge{int(e[0].num()), int(e[1].num()), int(e[2].num()), {}, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
 			if (size_t(edge.a) >= nodes || size_t(edge.b) >= nodes || size_t(edge.way) >= s_roads.ways.size())
 				continue; // the file is ours (and tested): a bad index only drops the edge
@@ -2877,10 +2879,22 @@ bool worldLoad(const char* name, const char* mapDir)
 			for (size_t i = 3; i < e.items.size(); ++i)
 				edge.xz.push_back(e[i].num());
 			edge.xz.insert(edge.xz.end(), {s_roads.nodes[size_t(edge.b) * 2], s_roads.nodes[size_t(edge.b) * 2 + 1]});
+			// A zero-length loop, a node to itself (the importer's leftover of a closed way, 7 on Swartberg): nothing to
+			// drive, and smoothRoads made it a one-point edge that buildShape read past, so the roads' heights round it
+			// (and the ground and buildings levelled on them) came from whatever lay after the buffer, a new value a load.
+			float length = 0.0f;
+			for (size_t i = 2; i + 1 < edge.xz.size(); i += 2)
+				length += std::hypot(edge.xz[i] - edge.xz[i - 2], edge.xz[i + 1] - edge.xz[i - 1]);
+			if (edge.a == edge.b && length < 0.01f)
+				continue;
+			kept.back() = int(s_roads.edges.size());
 			s_roads.edges.push_back(std::move(edge));
 		}
-		for (const Json& c : roads["controls"].items) // kind indexes RoadControl::Kind, as the tool's CONTROLS
-			s_roads.controls.push_back({RoadControl::Kind(std::clamp(int(c[0].num()), 0, 3)), c[1].num(), c[2].num(), int(c[3].num())});
+		for (const Json& c : roads["controls"].items) { // kind indexes RoadControl::Kind, as the tool's CONTROLS
+			const int edge = int(c[3].num());
+			s_roads.controls.push_back({RoadControl::Kind(std::clamp(int(c[0].num()), 0, 3)), c[1].num(), c[2].num(),
+				edge >= 0 && size_t(edge) < kept.size() ? kept[size_t(edge)] : -1});
+		}
 	}
 	s_levels = int(std::lround(std::log2(s_map.size / kLeafSize)));
 
