@@ -174,8 +174,14 @@ The ones that matter most; each area's full list is at the end of its NOTES sect
   the floor, gets the fallback); an optional download; grounded (no fact leaves the model that didn't enter it as
   game state); logged, capped and tested with seeded snapshots; Steam's AI disclosure and the models' licences
   checked. In order, each useful without AI:
-  1. **The photo editor's note:** the scorer's reasons (roadmap 3) in a magazine editor's voice. "Nice light, but
-     you cut off the horns." The scorer, never the model, sets the price.
+  1. **The photo editor's note: built** as **Marlene** (an engine codename, src/marlene.h): the scorer's facts as plain
+     observations to a local model through Embeddable Lemonade (ai/lemonade, git-ignored), a reply in the voice of
+     assets/marlene/persona.json (a stand-in picture editor: who speaks is undecided), checked (no numbers, other
+     animals or invented history; else the canned note) and read aloud by Kokoro. The scorer, never the model, sets
+     the price. On the EVO-X2's XDNA2 NPU Mistral 7B with example replies won the prompt experiments of 2026-10-18
+     (4 s and 17 words a reply, the closest to the facts), Llama 3.1 8B a close second; Gemma 3 4B copies examples,
+     Phi-4-mini rambles, gpt-oss 20B takes 50 s and ignores the moods; a sketch of the character turned models into
+     caricatures, and a second checking pass made replies worse. Windows only; a GPU/CPU model when there's no NPU.
   2. **The field journal:** an event log (crossings, recoveries, first sightings), which save and the exploration
      loop need anyway, written up as the trip's diary at the end of a journey, and at camp once there is one.
   3. **Commissions:** a client's brief ("a black-backed jackal, golden hour, near the pan") as JSON against a

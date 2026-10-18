@@ -1148,6 +1148,11 @@ void uiPhotoResult(const PhotoScore& score)
 	s_photoTime = ImGui::GetTime();
 }
 
+void uiPhotoKeep()
+{
+	s_photoTime = std::max(s_photoTime, ImGui::GetTime() - 5.0); // full for another 3 s whenever asked
+}
+
 // The last photo's score for 9 s, fading over the last: what the magazine would pay, the subject, the editor's note.
 static void photoCard()
 {
@@ -1157,7 +1162,9 @@ static void photoCard()
 	const ImVec2 display = ImGui::GetIO().DisplaySize;
 	const float width = std::min(560.0f, display.x - 48.0f), pad = 18.0f;
 	char head[96];
-	if (s_photo.species.empty())
+	if (s_photo.price < 0) // Marlene still looking at it: the price comes with her note
+		std::snprintf(head, sizeof head, "%s", s_photo.species.empty() ? "Photo" : s_photo.species.c_str());
+	else if (s_photo.species.empty())
 		std::snprintf(head, sizeof head, "R0");
 	else
 		std::snprintf(head, sizeof head, "R%d  %s", s_photo.price, s_photo.species.c_str());

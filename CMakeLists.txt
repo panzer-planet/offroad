@@ -94,7 +94,7 @@ foreach(SHADER vs_skin vs_shadow_skin)
   add_custom_command(OUTPUT ${SHADER_OUT}/spirv/${SHADER}.sc.bin.h APPEND DEPENDS ${CMAKE_SOURCE_DIR}/shaders/skin.sh)
 endforeach()
 
-add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/chassis.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp src/skinned.cpp src/animals.cpp src/photo.cpp src/control.cpp src/paths.cpp src/story.cpp src/departure.cpp src/walls.cpp
+add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/chassis.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp src/skinned.cpp src/animals.cpp src/photo.cpp src/marlene.cpp src/marlene_text.cpp src/control.cpp src/paths.cpp src/story.cpp src/departure.cpp src/walls.cpp
   src/roaddriver.cpp src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/title.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/fs_barrier.sc shaders/vs_sky.sc shaders/fs_sky.sc
@@ -132,6 +132,8 @@ add_executable(sky_test tests/sky_test.cpp src/sky.cpp)
 target_link_libraries(sky_test PRIVATE bgfx) # render.h's types only
 
 add_executable(photo_test tests/photo_test.cpp src/photo.cpp)
+add_executable(marlene_test tests/marlene_test.cpp src/marlene_text.cpp)
+target_compile_definitions(marlene_test PRIVATE OFFROAD_SOURCE_DIR="${CMAKE_SOURCE_DIR}/")
 
 enable_testing()
 # Writes a scratch params file into its working directory, so keep it in build/.
@@ -139,3 +141,4 @@ add_test(NAME vehicle_test COMMAND vehicle_test WORKING_DIRECTORY ${CMAKE_BINARY
 add_test(NAME scenery_test COMMAND scenery_test WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME sky_test COMMAND sky_test)
 add_test(NAME photo_test COMMAND photo_test)
+add_test(NAME marlene_test COMMAND marlene_test)

@@ -38,6 +38,8 @@ void uiFlash();
 // The photo just taken's score (photo.h): its price and the editor's note on a card for a few seconds.
 struct PhotoScore;
 void uiPhotoResult(const PhotoScore& score);
+// Holds the card up a frame longer (Marlene still reading it out).
+void uiPhotoKeep();
 // On foot: the dashboard gives way to a dot where the eyes point.
 // yaw: where the eyes look (rad, from +z towards +x), for the maps, which follow the person then.
 void uiSetOnFoot(bool onFoot, float yaw = 0.0f);

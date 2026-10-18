@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <vector>
+#include <mutex>
 
 namespace
 {
@@ -188,14 +190,35 @@ namespace
 	Synth g_synth;
 	ma_device g_device;
 	bool g_running = false;
+	// The voice clip (audioPlayVoice): its samples, where it's got to, and how far each output sample moves it. The
+	// callback only try_locks, so it never waits on the editor thread; a missed buffer is ~10 ms of silence.
+	std::mutex g_voiceMutex;
+	std::vector<float> g_voice;
+	double g_voicePos = 0.0, g_voiceStep = 1.0;
+	std::atomic<bool> g_voicePlaying{false};
 
 	void callback(ma_device* device, void* output, const void*, ma_uint32 frames)
 	{
 		float* out = static_cast<float*>(output);
 		const ma_uint32 channels = device->playback.channels;
 		g_synth.engine = g_engine.load(std::memory_order_acquire);
+		std::unique_lock<std::mutex> voice(g_voiceMutex, std::try_to_lock);
+		const bool speaking = voice.owns_lock() && !g_voice.empty();
+		const bool paused = g_paused.load(std::memory_order_relaxed);
+		const float voiceGain = g_muted.load(std::memory_order_relaxed) || paused ? 0.0f : 0.9f;
 		for (ma_uint32 f = 0; f < frames; ++f) {
-			const float s = g_synth.next();
+			float s = g_synth.next();
+			if (speaking && !paused) {
+				const size_t i = size_t(g_voicePos);
+				if (i + 1 < g_voice.size()) {
+					const float t = float(g_voicePos - double(i));
+					s = std::clamp(s + voiceGain * (g_voice[i] + (g_voice[i + 1] - g_voice[i]) * t), -1.0f, 1.0f);
+					g_voicePos += g_voiceStep;
+				} else {
+					g_voice.clear();
+					g_voicePlaying.store(false, std::memory_order_relaxed);
+				}
+			}
 			for (ma_uint32 c = 0; c < channels; ++c)
 				out[f * channels + c] = s;
 		}
@@ -267,4 +290,18 @@ void audioSetLevel(float level)
 void audioSetPaused(bool paused)
 {
 	g_paused.store(paused);
+}
+
+void audioPlayVoice(std::vector<float> samples, int sampleRate)
+{
+	std::lock_guard<std::mutex> lock(g_voiceMutex);
+	g_voice = std::move(samples);
+	g_voicePos = 0.0;
+	g_voiceStep = g_running ? double(sampleRate) / double(g_device.sampleRate) : 1.0;
+	g_voicePlaying.store(!g_voice.empty(), std::memory_order_relaxed);
+}
+
+bool audioVoicePlaying()
+{
+	return g_voicePlaying.load(std::memory_order_relaxed);
 }

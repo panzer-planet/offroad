@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 // The engine synth's voice, every number of it: "engine" in the vehicle's sound.json (sim.h has the paths).
 // Defaults are the Defender's 2.4 Puma, a four-cylinder common-rail diesel.
 struct EngineSound
@@ -59,3 +61,7 @@ void audioSetMuted(bool muted);
 void audioSetLevel(float level);
 // Silent while the game is paused, separate from the player's mute.
 void audioSetPaused(bool paused);
+// A voice clip (mono, any rate) over everything else, muted and paused with it; a new one replaces one still playing.
+// From any thread (editor.cpp's, Marlene's note read aloud).
+void audioPlayVoice(std::vector<float> samples, int sampleRate);
+bool audioVoicePlaying();

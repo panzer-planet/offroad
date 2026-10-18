@@ -5,6 +5,7 @@
 #include "course.h"
 #include "json.h"
 #include "dust.h"
+#include "marlene.h"
 #include "grass.h"
 #include "model.h"
 #include "paths.h"
@@ -263,6 +264,7 @@ int main(int argc, char** argv)
 	}
 	renderLoadBuildingMaterials((std::string(OFFROAD_TEXTURE_DIR) + "buildings/").c_str());
 	controlInit(); // OFFROAD_CONTROL=<port>: tools/ctl.py drives it
+	marleneInit(); // Marlene, the local-model voice, if ai/lemonade is there: lemond and its models warm up meanwhile
 
 	simInit();
 	glfwSetScrollCallback(window, onScroll);
@@ -568,6 +570,10 @@ int main(int argc, char** argv)
 		bool photoPending = false;
 		float photoQuality = 0.0f;
 		std::string photoPath, lastPhotoJson = "{}";
+		// The last photo while Marlene writes its reply (marlene.h): its score and file, to show and save the reply in.
+		PhotoScore replyScore;
+		std::string replyPath;
+		bool replyWaiting = false;
 		float photoRaise = 0.0f, photoZoom = 0.0f; // the camera up (0..1), and how far zoomed (0 wide .. 1 tele)
 		bool remoteRaise = false, remoteShoot = false; // tools/ctl.py's "raise", "shoot"
 		uiSetOverlay(storyStage() != StoryStage::None ? storyOverlay : nullptr);
@@ -1673,9 +1679,30 @@ int main(int argc, char** argv)
 				view.sunElevation = sky.sunElevation;
 				const PhotoScore score = photoScore(view, animalsPhotoSubjects(eye, 600.0f), [](float x, float z) { return worldHeight(x, z); });
 				lastPhotoJson = photoJson(score);
-				uiPhotoResult(score);
 				std::ofstream(photoPath.substr(0, photoPath.size() - 4) + ".json") << lastPhotoJson << "\n";
 				std::fprintf(stderr, "photo: %s\n", lastPhotoJson.c_str());
+				// Marlene's reply, if it's there: the price and the reply together when it comes (the canned note if it doesn't).
+				replyWaiting = marleneAsk(score);
+				PhotoScore shown = score;
+				if (replyWaiting) {
+					replyScore = score;
+					replyPath = photoPath.substr(0, photoPath.size() - 4) + ".json";
+					shown.note = marleneWaiting();
+					shown.price = -1; // the price with her note, not before
+				}
+				uiPhotoResult(shown);
+			}
+			if (audioVoicePlaying())
+				uiPhotoKeep();
+			if (std::string note, info; replyWaiting && marleneReply(note, info)) {
+				replyWaiting = false;
+				if (!note.empty())
+					replyScore.note = note;
+				uiPhotoResult(replyScore);
+				const std::string json = photoJson(replyScore);
+				lastPhotoJson = json.substr(0, json.size() - 1) + ", \"marlene\": " + info + "}";
+				std::ofstream(replyPath) << lastPhotoJson << "\n";
+				std::fprintf(stderr, "photo, Marlene's reply: %s\n", info.c_str());
 			}
 			Lighting lighting;
 			skyLighting(sky, eye[1] + map.altitude, lighting);
@@ -1920,6 +1947,7 @@ int main(int argc, char** argv)
 				bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
 				bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s  %s  %s", sceneryStats(), grassStats(), buildingsStats());
 				bgfx::dbgTextPrintf(1, 6, 0x08, "%s", animalsStats());
+				bgfx::dbgTextPrintf(1, 7, 0x08, "%s", marleneStatus());
 			}
 			// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal, and
 			// every spike with what the main thread was doing that frame.
@@ -2046,6 +2074,7 @@ int main(int argc, char** argv)
 	}
 
 	controlShutdown();
+	marleneShutdown();
 	audioShutdown();
 	uiShutdown();
 	renderShutdown();
