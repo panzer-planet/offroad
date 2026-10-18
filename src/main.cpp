@@ -562,6 +562,7 @@ int main(int argc, char** argv)
 		// On foot (F): the person walking (sim.h simWalker*), looking along lookYaw and lookPitch (rad); the truck stays
 		// as it was left, handbrake and gear and all, and rolls off if that's how it was left.
 		bool onFoot = false, prevExitKey = false, cursorCaptured = false;
+		glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); // the window outlives the map: free a cursor captured on foot in the last one
 		float lookYaw = 0.0f, lookPitch = 0.0f;
 		int remoteStance = 0; // tools/ctl.py's "stance": 0 walk, 1 run, 2 crouch
 		StoryOutput storyOut;  // last frame's (story.h): what the stage wants of the truck, the keys and the camera
