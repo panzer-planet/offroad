@@ -422,8 +422,8 @@ void grassDraw(const float eye[3], const float pushers[][4], int pusherCount, do
 	int clumps = 0, triangles = 0;
 	for (auto& [key, slot] : s_cells) {
 		Cell& c = *slot;
-		if (c.state.load(std::memory_order_relaxed) != 3 || c.count == 0)
-			continue;
+		if (c.state.load(std::memory_order_relaxed) != 3 || c.count == 0 || !bgfx::isValid(c.vb))
+			continue; // (invalid: bgfx out of buffers; as an instance buffer it would crash the draw)
 		const float d = cellDistance(c.cx, c.cz, eye[0], eye[2]);
 		const float density = s_density * std::clamp((s_range - d) / (s_range - fadeStart), 0.0f, 1.0f);
 		const uint32_t count = std::min(c.count, uint32_t(std::ceil(float(c.count) * (density + 0.1f))));

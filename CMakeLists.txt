@@ -63,6 +63,9 @@ FetchContent_Declare(miniaudio
   SOURCE_SUBDIR none)
 
 FetchContent_MakeAvailable(bgfx glfw jolt imgui implot miniaudio)
+# bgfx's 4096 vertex and index buffers ran out on the cape's N1 (a mesh per building chunk within 2.5 km, one per grass
+# and terrain cell), and a draw with the handle that failed crashed.
+target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_VERTEX_BUFFERS=16384 BGFX_CONFIG_MAX_INDEX_BUFFERS=16384)
 
 if(MSVC) # our targets only (the deps above set their own); render.cpp's embedded shaders want /bigobj
   add_compile_options(/bigobj /utf-8)
