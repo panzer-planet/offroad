@@ -17,30 +17,37 @@ struct EngineSound
 	float fireJitter = 0.002f;   // firing interval wander, fraction
 	float strikeJitter = 0.03f;  // pulse strength wander, fraction
 	float loadIdle = 0.35f, loadThrottle = 0.65f; // pulse strength: idle + throttle share
-	float pulseMs = 1.6f;        // each pulse's decay; shorter is brighter and harder
-	float pulseFraction = 0.3f;  // ...but at most this share of the firing interval, so they don't smear at high rpm
-	// Tone: the pulses straight through a low-pass that opens with rpm and throttle.
-	float toneHz = 500.0f, toneHzPerRpm = 0.3f, toneHzThrottle = 1500.0f, tone = 0.35f;
-	// Body: three resonances (Hz, Q, level), low to high.
-	float lowHz = 140.0f, lowQ = 1.5f, low = 1.0f;
-	float midHz = 550.0f, midQ = 2.0f, mid = 0.5f;
-	float highHz = 1700.0f, highQ = 2.5f, high = 0.25f;
+	float pulseFraction = 0.4f;  // each pulse: a half sine over this share of the firing interval
+	// The engine bay, heard under the exhaust: the pulses straight through a low-pass that opens with rpm and
+	// throttle, and three resonances (Hz, Q, level), low to high.
+	float toneHz = 500.0f, toneHzPerRpm = 0.3f, toneHzThrottle = 1500.0f, tone = 0.15f;
+	float lowHz = 140.0f, lowQ = 1.5f, low = 0.5f;
+	float midHz = 550.0f, midQ = 2.0f, mid = 0.15f;
+	float highHz = 1700.0f, highQ = 2.5f, high = 0.05f;
 	// Clatter: a short knock on each firing (diesel combustion), loudest at idle.
-	float clatterHz = 2400.0f, clatterQ = 1.5f, knockDecay = 0.0012f, clatter = 0.25f;
+	float clatterHz = 2400.0f, clatterQ = 1.5f, knockDecay = 0.0012f, clatter = 0.12f;
 	float revFrom = 750.0f, revSpan = 3250.0f, clatterRevFade = 0.7f; // rpm range the clatter fades over, and by how much
 	// Intake: breath through the air box, pulsing with the firings, mostly under throttle.
-	float intakeHz = 900.0f, intakeQ = 0.8f, intake = 0.15f;
+	float intakeHz = 900.0f, intakeQ = 0.8f, intake = 0.05f;
 	// Turbo: boost builds above turboFromRpm under throttle; a whistle and a whoosh.
 	float turboFromRpm = 1300.0f, turboSpanRpm = 1700.0f;
 	float spoolUp = 0.7f, spoolDown = 1.8f; // s
 	float whistleHz = 800.0f, whistleHzBoost = 2200.0f, whistle = 0.009f;
 	float whooshHz = 1200.0f, whoosh = 0.075f;
+	// Exhaust, the main voice: a pipe of exhaustLength (m) that sends back reflection of each pulse, inverted, where
+	// it opens into the silencer (resonances that swell at some revs); the silencer's four chambers around
+	// mufflerLength, each echoing mufflerFeedback of what reaches its ends, which smears the pulses into a drone;
+	// a tailpipe of outletLength; lossHz dulling every echo; the packing's low-pass; and the tailpipe's opening,
+	// too small to send out much below radiationHz.
+	float exhaustLength = 3.0f, reflection = 0.5f, lossHz = 1500.0f;
+	float mufflerLength = 0.5f, mufflerFeedback = 0.5f, outletLength = 0.3f;
+	float silencerHz = 250.0f, radiationHz = 30.0f, exhaust = 1.5f;
 	// Tyres ("tyres" in sound.json, beside "engine"): a low hum, and the tread blocks' whir, a tone at speed /
 	// blockPitch (m between blocks) that's loud on mud terrains and next to nothing on road tyres.
 	float humHz = 90.0f, humQ = 1.5f, hum = 0.5f;
 	float blockPitch = 0.11f, whir = 0.007f; // 0.11 m: ~250 Hz at 100 km/h
 	// Output: soft saturation (1 = barely, higher growls), then the level.
-	float drive = 1.5f, level = 1.2f;
+	float drive = 1.5f, level = 0.35f;
 
 	bool operator==(const EngineSound&) const = default;
 };

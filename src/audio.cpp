@@ -49,6 +49,23 @@ namespace
 		}
 	};
 
+	// A pipe or chamber: what went in comes back one round trip later, times g (negative off an opening, where
+	// the pipe widens) and dulled by the walls (damp, a one-pole low-pass coefficient).
+	struct Comb
+	{
+		std::array<float, 2048> buffer{};
+		int pos = 0;
+		float lp = 0.0f;
+		float run(float x, int delay, float g, float damp)
+		{
+			pos = (pos + 1) % delay;
+			lp += (buffer[pos] - lp) * damp;
+			const float y = x + g * lp;
+			buffer[pos] = y;
+			return y;
+		}
+	};
+
 	struct Synth
 	{
 		float sampleRate = 48000.0f;
@@ -61,6 +78,8 @@ namespace
 		float pulseAmp = 0.0f, pulseAge = 1.0f, lastAmp = 0.0f, lastAge = 1.0f;
 		float knock = 0.0f;       // decaying clatter burst after each firing
 		float toneLp = 0.0f, toneLp2 = 0.0f, dc = 0.0f;
+		Comb pipe, mufflers[4], outlet;
+		float silencerLp = 0.0f, silencerLp2 = 0.0f, tailpipe = 0.0f;
 		Bandpass low, mid, high, clack, breath, crunch;
 		float stone = 0.0f;       // decaying burst of the last stone flicked up
 		float boost = 0.0f;       // 0..1 turbo spool
@@ -105,8 +124,9 @@ namespace
 			const bool silent = g_muted.load(std::memory_order_relaxed) || g_paused.load(std::memory_order_relaxed);
 			volume += ((silent ? 0.0f : g_level.load(std::memory_order_relaxed)) - volume) * ease;
 
-			// Engine: a pulse per firing, a little different per cylinder and not quite on time. Each rises in
-			// ~0.15 ms (no click) and decays over pulseMs, or less when the firings come faster than that allows.
+			// Engine: a pulse per firing, a little different per cylinder and not quite on time. Each is one push of
+			// gas, a half sine over a share of the firing interval, so it keeps its shape as the revs rise (putts at
+			// idle, a hum higher up) and carries the firing rate itself: a whole sine cycle loses that, and sounds small.
 			const float fire = std::max(rpm, e.minRpm) / 60.0f * 0.5f * float(e.cylinders); // every cylinder fires every other turn
 			const float load = (e.loadIdle + e.loadThrottle * throttle) * firing; // cranking: compression thumps only
 			const float rev = std::clamp((rpm - e.revFrom) / e.revSpan, 0.0f, 1.0f);
@@ -122,8 +142,8 @@ namespace
 				pulseAge = 0.0f;
 				knock = firing;
 			}
-			const float decay = std::min(0.001f * e.pulseMs, e.pulseFraction / fire);
-			auto shape = [&](float age) { return (1.0f - std::exp(-age / 0.00015f)) * std::exp(-age / decay); };
+			const float width = e.pulseFraction / fire; // s
+			auto shape = [&](float age) { return age < width ? std::sin(kPi * age / width) : 0.0f; };
 			const float pulses = pulseAmp * shape(pulseAge) + lastAmp * shape(lastAge);
 
 			// The pulses straight through, darkened, and ringing the three resonances.
@@ -131,6 +151,25 @@ namespace
 			toneLp += (pulses - toneLp) * cutoff;
 			toneLp2 += (toneLp - toneLp2) * cutoff;
 			const float body = e.tone * toneLp2 + e.low * low.run(pulses) + e.mid * mid.run(pulses) + e.high * high.run(pulses);
+
+			// Exhaust, the main voice: the pulses down the pipe (hot gas, ~500 m/s), part of each sent back inverted
+			// where it opens into the silencer; the silencer's four chambers side by side, of different lengths
+			// (SDT's 0.7-1.3 x mufflerLength), each echoing between its ends so a pulse comes out smeared into a
+			// drone; the tailpipe, open at its end; the packing's low-pass; and the opening, too small to send out
+			// much below radiationHz.
+			const float damp = 1.0f - std::exp(-2.0f * kPi * e.lossHz / sampleRate);
+			auto trip = [&](float metres) { return std::clamp(int(2.0f * metres / 500.0f * sampleRate), 1, 2047); };
+			const float inPipe = pipe.run(pulses, trip(e.exhaustLength), -e.reflection, damp);
+			constexpr float kChambers[4] = {0.7f, 0.9f, 1.1f, 1.3f};
+			float muffled = 0.0f;
+			for (int i = 0; i < 4; ++i)
+				muffled += mufflers[i].run(0.25f * inPipe, trip(kChambers[i] * e.mufflerLength), e.mufflerFeedback, damp);
+			const float out = outlet.run(muffled, trip(e.outletLength), -0.5f, damp);
+			const float silence = 1.0f - std::exp(-2.0f * kPi * e.silencerHz / sampleRate);
+			silencerLp += (out - silencerLp) * silence;
+			silencerLp2 += (silencerLp - silencerLp2) * silence;
+			tailpipe += (silencerLp2 - tailpipe) * (1.0f - std::exp(-2.0f * kPi * e.radiationHz / sampleRate));
+			const float exhaust = e.exhaust * (silencerLp2 - tailpipe);
 
 			// Clatter: noise struck by each firing through a band around 2-3 kHz, fading with revs.
 			knock *= std::exp(-1.0f / (e.knockDecay * sampleRate));
@@ -151,7 +190,7 @@ namespace
 			const float turbo = boost * (e.whistle * std::sin(2.0f * kPi * turbinePhase) + e.whoosh * whooshLp * throttle);
 
 			// What radiates is the change in pressure, not the mean: block the DC, then saturate softly.
-			const float raw = body + clatter + intake;
+			const float raw = body + exhaust + clatter + intake;
 			dc += (raw - dc) * (1.0f - std::exp(-2.0f * kPi * 20.0f / sampleRate));
 			const float engine = e.level * std::tanh(e.drive * (raw - dc)) / e.drive + turbo;
 

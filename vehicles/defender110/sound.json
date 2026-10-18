@@ -7,31 +7,30 @@
       "strikeJitter": 0.03,
       "loadIdle": 0.35,
       "loadThrottle": 0.65,
-      "pulseMs": 1.6,
-      "pulseFraction": 0.3
+      "pulseFraction": 0.4
     },
     "tone": {
       "hz": 500,
       "hzPerRpm": 0.3,
       "hzThrottle": 1500,
-      "level": 0.35
+      "level": 0.15
     },
     "body": {
       "lowHz": 140,
       "lowQ": 1.5,
-      "low": 1,
+      "low": 0.5,
       "midHz": 550,
       "midQ": 2,
-      "mid": 0.5,
+      "mid": 0.15,
       "highHz": 1700,
       "highQ": 2.5,
-      "high": 0.25
+      "high": 0.05
     },
     "clatter": {
       "hz": 2400,
       "q": 1.5,
       "knockDecay": 0.0012,
-      "level": 0.25,
+      "level": 0.12,
       "revFrom": 750,
       "revSpan": 3250,
       "revFade": 0.7
@@ -39,7 +38,7 @@
     "intake": {
       "hz": 900,
       "q": 0.8,
-      "level": 0.15
+      "level": 0.05
     },
     "turbo": {
       "fromRpm": 1300,
@@ -52,9 +51,20 @@
       "whooshHz": 1200,
       "whoosh": 0.075
     },
+    "exhaust": {
+      "length": 3,
+      "reflection": 0.5,
+      "lossHz": 1500,
+      "mufflerLength": 0.5,
+      "mufflerFeedback": 0.5,
+      "outletLength": 0.3,
+      "silencerHz": 250,
+      "radiationHz": 30,
+      "level": 1.5
+    },
     "output": {
       "drive": 1.5,
-      "level": 1.2
+      "level": 0.35
     },
     "cylinders": [1, 0.96, 1.03, 0.98]
   },
