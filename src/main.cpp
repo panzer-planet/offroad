@@ -214,19 +214,24 @@ int main(int argc, char** argv)
 		glfwTerminate();
 		return 1;
 	}
+#if BX_PLATFORM_OSX
 	glfwSetWindowSizeLimits(window, 1280, 720, 1920, 1080);
+#endif // elsewhere the limits follow the graphics setting: renderSize below
 
 	// Never more than 1920 x 1080 pixels: the Vega 20 can't fill a 4K Retina backbuffer at 60 fps.
 	// GLFW's Retina hint only covers OpenGL views, so the backbuffer is sized here from the window's
 	// points (the window is capped at 1080p above) and Metal scales it onto the Retina layer.
 	// The graphics setting lowers the cap further (720p/900p), scaled to keep the window's shape.
 	settingsLoad(OFFROAD_SETTINGS_FILE); // missing file: defaults
-	// Full screen (the setting, or F11 anywhere): borderless on the window's monitor at its desktop mode, so no
-	// mode switch, and Alt-Tab doesn't minimise it; leaving puts the window back where it was. Measuring windows
-	// (OFFROAD_WINDOW) stay windowed.
+	// Full screen (the setting, or F11 anywhere): on the window's monitor, at its desktop mode or, when the render
+	// size cap is below that, switched to the render size: bgfx's D3D11 backbuffer is shown 1:1, not stretched, so
+	// a smaller render than the screen would sit in its corner. Leaving puts the window back where it was and the
+	// monitor back to its desktop mode. Measuring windows (OFFROAD_WINDOW) stay windowed.
 	glfwSetWindowAttrib(window, GLFW_AUTO_ICONIFY, GLFW_FALSE);
 	const bool placed = std::getenv("OFFROAD_WINDOW") != nullptr;
 	int windowed[4] = {windowX, windowY, windowSize[0], windowSize[1]};
+	int desktop[3] = {0, 0, 0}; // the monitor's desktop width, height and refresh rate: its video mode reads as the switched one
+	int fullscreenSize[2] = {0, 0};
 	bool fullscreenKey = false;
 	auto syncFullscreen = [&] {
 		const bool key = glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS;
@@ -234,23 +239,43 @@ int main(int argc, char** argv)
 			settings().fullscreen = !settings().fullscreen;
 		fullscreenKey = key;
 		const bool want = settings().fullscreen && !placed;
-		if (want == (glfwGetWindowMonitor(window) != nullptr))
+		GLFWmonitor* current = glfwGetWindowMonitor(window);
+		if (!want) {
+			if (current)
+				glfwSetWindowMonitor(window, nullptr, windowed[0], windowed[1], windowed[2], windowed[3], 0);
 			return;
-		if (want) {
+		}
+		GLFWmonitor* monitor = current;
+		if (!current) {
 			glfwGetWindowPos(window, &windowed[0], &windowed[1]);
 			glfwGetWindowSize(window, &windowed[2], &windowed[3]);
-			GLFWmonitor* monitor = monitorOf(window);
+			monitor = monitorOf(window);
 			const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-			glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
-		} else {
-			glfwSetWindowMonitor(window, nullptr, windowed[0], windowed[1], windowed[2], windowed[3], 0);
+			desktop[0] = mode->width, desktop[1] = mode->height, desktop[2] = mode->refreshRate;
 		}
-	};
-	auto renderSize = [&](int& w, int& h) {
-		syncFullscreen(); // first: going full screen changes the size
-		glfwGetWindowSize(window, &w, &h);
 		int maxW, maxH;
 		settingsRenderSize(maxW, maxH);
+		const float scale = std::min({1.0f, float(maxW) / float(desktop[0]), float(maxH) / float(desktop[1])});
+		const int w = int(float(desktop[0]) * scale), h = int(float(desktop[1]) * scale);
+		if (current && w == fullscreenSize[0] && h == fullscreenSize[1])
+			return;
+		fullscreenSize[0] = w, fullscreenSize[1] = h;
+		glfwSetWindowMonitor(window, monitor, 0, 0, w, h, desktop[2]);
+	};
+	int windowLimit[2] = {0, 0};
+	auto renderSize = [&](int& w, int& h) {
+		syncFullscreen(); // first: going full screen changes the size
+		int maxW, maxH;
+		settingsRenderSize(maxW, maxH);
+#if !BX_PLATFORM_OSX
+		// Only Metal scales a smaller render up to the window; elsewhere it would sit in the window's corner.
+		const int limitW = std::max(maxW, 1280), limitH = std::max(maxH, 720);
+		if (!glfwGetWindowMonitor(window) && (limitW != windowLimit[0] || limitH != windowLimit[1])) {
+			windowLimit[0] = limitW, windowLimit[1] = limitH;
+			glfwSetWindowSizeLimits(window, 1280, 720, limitW, limitH);
+		}
+#endif
+		glfwGetWindowSize(window, &w, &h);
 		const float scale = std::min({1.0f, float(maxW) / float(std::max(w, 1)), float(maxH) / float(std::max(h, 1))});
 		w = int(float(w) * scale);
 		h = int(float(h) * scale);
@@ -1204,7 +1229,7 @@ int main(int argc, char** argv)
 					const std::string k = key;
 					if (k == "cascades")
 						forcedCascades = i;
-					else if (k == "resolution") g.resolution = std::clamp(i, 0, 2);
+					else if (k == "resolution") g.resolution = std::clamp(i, 0, kResolutionLevels - 1);
 					else if (k == "antiAliasing") g.antiAliasing = std::clamp(i, 0, 4);
 					else if (k == "vsync") g.vsync = on;
 					else if (k == "frameCap") g.frameCap = std::clamp(i, 0, 2);

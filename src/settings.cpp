@@ -46,7 +46,7 @@ bool settingsLoad(const char* path)
 	const Json j = Json::parse(text.str());
 	GraphicsSettings& s = s_settings;
 	auto level = [&](const char* key, int value, int max) { return std::clamp(int(j[key].num(float(value))), 0, max); };
-	s.resolution = level("resolution", s.resolution, 2);
+	s.resolution = level("resolution", s.resolution, kResolutionLevels - 1);
 	s.fullscreen = j["fullscreen"].num(s.fullscreen) != 0.0f;
 	s.antiAliasing = level("antiAliasing", s.antiAliasing, 4);
 	s.vsync = j["vsync"].num(s.vsync) != 0.0f;
@@ -88,7 +88,7 @@ bool settingsSave(const char* path)
 
 void settingsRenderSize(int& maxWidth, int& maxHeight)
 {
-	static constexpr int kSizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}};
+	static constexpr int kSizes[kResolutionLevels][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
 	maxWidth = kSizes[s_settings.resolution][0];
 	maxHeight = kSizes[s_settings.resolution][1];
 }
