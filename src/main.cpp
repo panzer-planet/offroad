@@ -1901,7 +1901,7 @@ int main(int argc, char** argv)
 					gravel += w.surface == kGravel ? 0.25f : 0.0f;
 				}
 				const float firing = st.engineRunning ? 1.0f : st.engineOn ? 0.3f : 0.0f; // cranking: compression only
-				audioUpdate(st.rpm, st.throttle * firing, firing, st.speedKmh / 3.6f, scrub, gravel);
+				audioUpdate(st.rpm, st.throttle * firing, firing, st.speedKmh / 3.6f, scrub, gravel, simParams().dragArea);
 			}
 			terrainDrawWater(eye); // before the sea, which is hidden under the lakes below its level
 			renderSea();

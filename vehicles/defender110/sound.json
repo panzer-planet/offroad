@@ -3,37 +3,43 @@
     "type": "synth",
     "firing": {
       "minRpm": 300,
-      "jitter": 0.008,
-      "strikeJitter": 0.04,
-      "loadIdle": 0.3,
-      "loadThrottle": 0.7,
-      "revFrom": 750,
-      "revSpan": 3250,
-      "pilotKnock": 0.35,
-      "pilotLead": 0.001
+      "jitter": 0.002,
+      "strikeJitter": 0.03,
+      "loadIdle": 0.35,
+      "loadThrottle": 0.65,
+      "pulseMs": 1.6,
+      "pulseFraction": 0.3
     },
-    "block": {
-      "hz": 50,
-      "hzPerRpm": 0.015,
-      "bandwidth": 30,
-      "thump": 1.2,
-      "harmonics": 0.03,
-      "rumble": 0.5,
-      "toneHz": 180,
-      "toneHzPerRpm": 0.35,
-      "toneHzThrottle": 400
+    "tone": {
+      "hz": 500,
+      "hzPerRpm": 0.3,
+      "hzThrottle": 1500,
+      "level": 0.35
+    },
+    "body": {
+      "lowHz": 140,
+      "lowQ": 1.5,
+      "low": 1,
+      "midHz": 550,
+      "midQ": 2,
+      "mid": 0.5,
+      "highHz": 1700,
+      "highQ": 2.5,
+      "high": 0.25
     },
     "clatter": {
-      "knockDecay": 0.0015,
-      "lowHz": 1200,
-      "lowBandwidth": 600,
-      "highHz": 2400,
-      "highBandwidth": 1000,
-      "highLevel": 0.5,
-      "level": 0.8,
-      "revFade": 0.85,
-      "idle": 0.7,
-      "throttle": 0.3
+      "hz": 2400,
+      "q": 1.5,
+      "knockDecay": 0.0012,
+      "level": 0.25,
+      "revFrom": 750,
+      "revSpan": 3250,
+      "revFade": 0.7
+    },
+    "intake": {
+      "hz": 900,
+      "q": 0.8,
+      "level": 0.15
     },
     "turbo": {
       "fromRpm": 1300,
@@ -46,23 +52,17 @@
       "whooshHz": 1200,
       "whoosh": 0.075
     },
-    "exhaust": {
-      "blowDecay": 0.0013,
-      "blowLevel": 0.9,
-      "blowNoise": 0.2,
-      "pipeHz": 120,
-      "pipeLossHz": 900,
-      "pipeReflection": 0.25,
-      "silencerHz": 220,
-      "silencerHzPerRpm": 0.03,
-      "silencerHzThrottle": 150,
-      "tailDirect": 0.5,
-      "chamber": 0.01,
-      "chamberHz": 90,
-      "chamberBandwidth": 60,
-      "tailHighPassHz": 30,
-      "level": 0.3
+    "output": {
+      "drive": 1.5,
+      "level": 1.2
     },
     "cylinders": [1, 0.96, 1.03, 0.98]
+  },
+  "tyres": {
+    "humHz": 90,
+    "humQ": 1.5,
+    "hum": 0.5,
+    "blockPitch": 0.11,
+    "whir": 0.007
   }
 }

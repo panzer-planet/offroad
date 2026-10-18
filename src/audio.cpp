@@ -23,47 +23,51 @@ namespace
 
 	// Targets from the game thread; the audio thread eases towards them.
 	std::atomic<float> g_rpm{750.0f}, g_throttle{0.0f}, g_firing{1.0f}, g_speed{0.0f}, g_scrub{0.0f}, g_gravel{0.0f};
-	std::atomic<float> g_rush{0.0f}, g_splash{0.0f};
+	std::atomic<float> g_rush{0.0f}, g_splash{0.0f}, g_dragArea{1.8f};
 	std::atomic<bool> g_muted{false}, g_paused{false};
 	std::atomic<float> g_level{1.0f};
 	// The engine's voice: an immutable copy, swapped whole by audioSetEngine.
 	const EngineSound kDefaultEngine;
 	std::atomic<const EngineSound*> g_engine{&kDefaultEngine};
 
-	// Two-pole resonator: rings at frequency f with bandwidth bw (Hz) when struck.
-	struct Resonator
+	// Band-pass with a 0 dB peak at f (RBJ cookbook), so a resonance's level is just its gain.
+	struct Bandpass
 	{
-		float y1 = 0.0f, y2 = 0.0f;
-		float run(float x, float f, float bw, float sampleRate)
+		float b0 = 0.0f, a1 = 0.0f, a2 = 0.0f, x1 = 0.0f, x2 = 0.0f, y1 = 0.0f, y2 = 0.0f;
+		void set(float f, float q, float sampleRate)
 		{
-			const float r = std::exp(-kPi * bw / sampleRate);
-			const float y = 2.0f * r * std::cos(2.0f * kPi * f / sampleRate) * y1 - r * r * y2 + x;
-			y2 = y1;
-			y1 = y;
-			return y * (1.0f - r); // roughly level-independent of bandwidth
+			const float w = 2.0f * kPi * std::min(f, 0.45f * sampleRate) / sampleRate, alpha = std::sin(w) / (2.0f * q);
+			b0 = alpha / (1.0f + alpha);
+			a1 = -2.0f * std::cos(w) / (1.0f + alpha);
+			a2 = (1.0f - alpha) / (1.0f + alpha);
+		}
+		float run(float x)
+		{
+			const float y = b0 * (x - x2) - a1 * y1 - a2 * y2;
+			x2 = x1, x1 = x, y2 = y1, y1 = y;
+			return y;
 		}
 	};
 
 	struct Synth
 	{
 		float sampleRate = 48000.0f;
-		const EngineSound* engine = &kDefaultEngine; // set once per callback
+		const EngineSound* engine = nullptr; // swapped in by setEngine at the start of a callback
 		float rpm = 750.0f, throttle = 0.0f, firing = 1.0f, speed = 0.0f, scrub = 0.0f, gravel = 0.0f, volume = 0.0f;
 		float firePhase = 0.0f;   // 0..1 per firing (cylinders / 2 per revolution, four-stroke)
-		float halfPhase = 0.0f;   // once per revolution, for the uneven-firing rumble
-		float knock = 0.0f;       // decaying clatter burst after each firing
-		float pilot = 0.0f;       // phase at which this firing's pilot injection ticks
-		float blow = 0.0f;        // decaying exhaust blowdown after each firing
-		std::array<float, 2048> pipe{}; // exhaust pipe delay line
-		int pipePos = 0;
-		float pipeLp = 0.0f, mufflerLp = 0.0f, mufflerLp2 = 0.0f, tailDc = 0.0f;
-		float tone = 0.0f;        // low-passed engine body
-		int cylinder = 0;
 		float fireLength = 1.0f;  // this firing interval, jittered, in phase units
-		Resonator block, chamber, clackLow, clackHigh;
+		int cylinder = 0;
+		// The pulse sounding now and the one before it (it may not have died away yet): strength and age (s).
+		float pulseAmp = 0.0f, pulseAge = 1.0f, lastAmp = 0.0f, lastAge = 1.0f;
+		float knock = 0.0f;       // decaying clatter burst after each firing
+		float toneLp = 0.0f, toneLp2 = 0.0f, dc = 0.0f;
+		Bandpass low, mid, high, clack, breath, crunch;
+		float stone = 0.0f;       // decaying burst of the last stone flicked up
 		float boost = 0.0f;       // 0..1 turbo spool
 		float turbinePhase = 0.0f, whooshLp = 0.0f;
-		float roar = 0.0f, scrubLp = 0.0f, windLp = 0.0f, windLp2 = 0.0f;
+		Bandpass hum;
+		float whirPhase = 0.0f, wobble = 0.0f; // the tread's whir, and the slow wander of its pitch and level
+		float scrubLp = 0.0f, windLp = 0.0f, windLp2 = 0.0f;
 		float rush = 0.0f, washLp = 0.0f, washLp2 = 0.0f, gurgle = 0.0f, splash = 0.0f, splashLp = 0.0f;
 		uint32_t seed = 0x1234567u;
 
@@ -71,6 +75,20 @@ namespace
 		{
 			seed = seed * 1664525u + 1013904223u;
 			return float(int32_t(seed)) / 2147483648.0f;
+		}
+
+		void setEngine(const EngineSound* e)
+		{
+			if (e == engine)
+				return;
+			engine = e;
+			low.set(e->lowHz, e->lowQ, sampleRate);
+			mid.set(e->midHz, e->midQ, sampleRate);
+			high.set(e->highHz, e->highQ, sampleRate);
+			clack.set(e->clatterHz, e->clatterQ, sampleRate);
+			breath.set(e->intakeHz, e->intakeQ, sampleRate);
+			hum.set(e->humHz, e->humQ, sampleRate);
+			crunch.set(3000.0f, 1.2f, sampleRate); // not the vehicle's, but set with the rest once the rate is known
 		}
 
 		float next()
@@ -87,46 +105,39 @@ namespace
 			const bool silent = g_muted.load(std::memory_order_relaxed) || g_paused.load(std::memory_order_relaxed);
 			volume += ((silent ? 0.0f : g_level.load(std::memory_order_relaxed)) - volume) * ease;
 
-			// Engine, built like a diesel sounds: each firing stroke is a hard knock (compression ignition)
-			// that rings the block and exhaust, a little different per cylinder and not quite on time.
-			// A faint harmonic stack underneath keeps the pitch readable.
-			const float perRev = 0.5f * float(e.cylinders); // four-stroke: every cylinder fires every other turn
-			const float fire = std::max(rpm, e.minRpm) / 60.0f * perRev;
+			// Engine: a pulse per firing, a little different per cylinder and not quite on time. Each rises in
+			// ~0.15 ms (no click) and decays over pulseMs, or less when the firings come faster than that allows.
+			const float fire = std::max(rpm, e.minRpm) / 60.0f * 0.5f * float(e.cylinders); // every cylinder fires every other turn
 			const float load = (e.loadIdle + e.loadThrottle * throttle) * firing; // cranking: compression thumps only
 			const float rev = std::clamp((rpm - e.revFrom) / e.revSpan, 0.0f, 1.0f);
 			firePhase += fire / sampleRate;
-			halfPhase += fire / perRev / sampleRate;
-			halfPhase -= std::floor(halfPhase);
-			float strike = 0.0f;
-			// Common rail: a small pilot injection ~1 ms ahead of each main one softens the knock into a tick.
-			if (firePhase >= pilot && pilot > 0.0f) {
-				pilot = 0.0f;
-				knock = std::max(knock, e.pilotKnock * firing);
-			}
+			pulseAge += 1.0f / sampleRate;
+			lastAge += 1.0f / sampleRate;
 			if (firePhase >= fireLength) {
 				firePhase -= fireLength;
 				fireLength = 1.0f + e.fireJitter * noise();
 				cylinder = (cylinder + 1) % e.cylinders;
-				strike = e.cylinderLevels[cylinder] * (1.0f + e.strikeJitter * noise()) * load;
+				lastAmp = pulseAmp, lastAge = pulseAge;
+				pulseAmp = e.cylinderLevels[cylinder] * (1.0f + e.strikeJitter * noise()) * load;
+				pulseAge = 0.0f;
 				knock = firing;
-				pilot = fireLength - e.pilotLead * fire;
-				blow += strike;
 			}
-			const float thump = block.run(strike, e.blockHz + e.blockHzPerRpm * rpm, e.blockBandwidth, sampleRate);
-			float harmonics = e.rumble * std::sin(2.0f * kPi * halfPhase);
-			for (int k = 1; k <= 4; ++k)
-				harmonics += std::sin(2.0f * kPi * float(k) * firePhase) / float(k);
-			const float body = e.thump * thump + e.harmonics * harmonics * load;
-			const float cutoff = e.toneHz + e.toneHzPerRpm * rpm + e.toneHzThrottle * throttle; // a diesel is dark: mostly below ~1.8 kHz
-			tone += (body - tone) * (1.0f - std::exp(-2.0f * kPi * cutoff / sampleRate));
+			const float decay = std::min(0.001f * e.pulseMs, e.pulseFraction / fire);
+			auto shape = [&](float age) { return (1.0f - std::exp(-age / 0.00015f)) * std::exp(-age / decay); };
+			const float pulses = pulseAmp * shape(pulseAge) + lastAmp * shape(lastAge);
 
-			// The clatter: a short knock around 1-2.5 kHz, loudest at idle and low revs, kept out of the
-			// low-pass above so it stays distinct.
+			// The pulses straight through, darkened, and ringing the three resonances.
+			const float cutoff = 1.0f - std::exp(-2.0f * kPi * (e.toneHz + e.toneHzPerRpm * rpm + e.toneHzThrottle * throttle) / sampleRate);
+			toneLp += (pulses - toneLp) * cutoff;
+			toneLp2 += (toneLp - toneLp2) * cutoff;
+			const float body = e.tone * toneLp2 + e.low * low.run(pulses) + e.mid * mid.run(pulses) + e.high * high.run(pulses);
+
+			// Clatter: noise struck by each firing through a band around 2-3 kHz, fading with revs.
 			knock *= std::exp(-1.0f / (e.knockDecay * sampleRate));
-			const float crack = knock * noise();
-			const float clatter = (clackLow.run(crack, e.clatterLowHz, e.clatterLowBandwidth, sampleRate)
-				+ e.clatterHighLevel * clackHigh.run(crack, e.clatterHighHz, e.clatterHighBandwidth, sampleRate))
-				* e.clatter * (1.0f - e.clatterRevFade * rev) * (e.clatterIdle + e.clatterThrottle * throttle);
+			const float clatter = e.clatter * (1.0f - e.clatterRevFade * rev) * clack.run(knock * noise());
+
+			// Intake: noise breathed in time with the pulses, louder with throttle.
+			const float intake = e.intake * (0.3f + 0.7f * throttle) * breath.run(pulses * noise());
 
 			// Turbo: boost builds above ~1300 rpm under throttle, lags on the way up and spools down
 			// slower. A whistle that climbs with turbine speed, and a breathy whoosh.
@@ -139,38 +150,33 @@ namespace
 			whooshLp += (hiss - whooshLp) * (1.0f - std::exp(-2.0f * kPi * e.whooshHz / sampleRate));
 			const float turbo = boost * (e.whistle * std::sin(2.0f * kPi * turbinePhase) + e.whoosh * whooshLp * throttle);
 
-			// Exhaust, the main voice: each firing blows a few ms of hot gas into ~3 m of pipe. The pulse
-			// bounces between manifold and open tailpipe (inverting at the open end: a comb ringing at odd
-			// multiples of ~60 Hz), then the silencer swallows the top end and booms in its chamber.
-			blow *= std::exp(-1.0f / (e.blowDecay * sampleRate));
-			const float gas = blow * (e.blowLevel + e.blowNoise * noise());
-			const int pipeDelay = std::clamp(int(sampleRate / e.pipeHz), 1, int(pipe.size()));
-			pipePos = (pipePos + 1) % pipeDelay;
-			pipeLp += (pipe[pipePos] - pipeLp) * (1.0f - std::exp(-2.0f * kPi * e.pipeLossHz / sampleRate)); // wall losses
-			const float inPipe = gas - e.pipeReflection * pipeLp;
-			pipe[pipePos] = inPipe;
-			const float muffle = 1.0f - std::exp(-2.0f * kPi * (e.silencerHz + e.silencerHzPerRpm * rpm + e.silencerHzThrottle * throttle) / sampleRate);
-			mufflerLp += (inPipe - mufflerLp) * muffle;
-			mufflerLp2 += (mufflerLp - mufflerLp2) * muffle;
-			// What radiates from the tailpipe is the change in flow, not the mean: block the DC.
-			const float tail = e.tailDirect * mufflerLp + mufflerLp2 + e.chamber * chamber.run(mufflerLp, e.chamberHz, e.chamberBandwidth, sampleRate); // peak gain ~40 down here
-			tailDc += (tail - tailDc) * (1.0f - std::exp(-2.0f * kPi * e.tailHighPassHz / sampleRate));
-			const float exhaust = e.exhaust * (tail - tailDc);
+			// What radiates is the change in pressure, not the mean: block the DC, then saturate softly.
+			const float raw = body + clatter + intake;
+			dc += (raw - dc) * (1.0f - std::exp(-2.0f * kPi * 20.0f / sampleRate));
+			const float engine = e.level * std::tanh(e.drive * (raw - dc)) / e.drive + turbo;
 
-			const float engine = tone + exhaust + clatter + turbo;
-
-			// Tyres: low road roar with speed, a hiss with scrub, crunch on gravel.
+			// Tyres: a low hum with speed, the tread's whir (its pitch wandering a little, as the blocks aren't all
+			// the same size), a hiss with scrub, crunch on gravel.
 			const float n = noise();
-			roar += (n - roar) * (1.0f - std::exp(-2.0f * kPi * 180.0f / sampleRate));
+			wobble += (noise() - wobble) * (1.0f - std::exp(-2.0f * kPi * 3.0f / sampleRate));
+			const float wander = 60.0f * wobble; // noise this slow is tiny: ~0.5 RMS after this
+			whirPhase += speed / e.blockPitch * (1.0f + 0.04f * wander) / sampleRate;
+			whirPhase -= std::floor(whirPhase);
+			const float whir = std::sin(2.0f * kPi * whirPhase) * std::max(1.0f + 0.4f * wander, 0.0f);
 			scrubLp += (n - scrubLp) * (1.0f - std::exp(-2.0f * kPi * 1800.0f / sampleRate));
-			float tyres = roar * std::min(speed / 25.0f, 1.0f) * 0.25f + scrubLp * std::min(scrub / 8.0f, 1.0f) * 0.12f;
-			if (gravel > 0.01f && noise() > 0.995f - 0.01f * std::min(speed / 10.0f, 1.0f))
-				tyres += noise() * gravel * 0.35f; // stones popping
+			float tyres = std::min(speed / 25.0f, 1.0f) * (e.hum * hum.run(n) + e.whir * whir)
+				+ scrubLp * std::min(scrub / 8.0f, 1.0f) * 0.12f;
+			// Stones flicked by the tread, more with speed: each a few ms of noise through a band, not a lone
+			// sample (hundreds of those a second are crackle).
+			if (gravel > 0.01f && 0.5f + 0.5f * noise() < (20.0f + 15.0f * speed) * gravel / sampleRate)
+				stone = 0.5f + 0.5f * std::abs(noise());
+			stone *= std::exp(-1.0f / (0.003f * sampleRate));
+			tyres += crunch.run(stone * noise()) * gravel * 0.5f;
 
-			// Wind: band-limited noise rising with the square of speed.
+			// Wind: band-limited noise rising with the square of speed and with the drag area (tuned on the Defender's 1.8 m^2).
 			windLp += (n - windLp) * (1.0f - std::exp(-2.0f * kPi * 900.0f / sampleRate));
 			windLp2 += (windLp - windLp2) * (1.0f - std::exp(-2.0f * kPi * 250.0f / sampleRate));
-			const float wind = (windLp - windLp2) * std::min(speed * speed / 900.0f, 1.0f) * 0.5f;
+			const float wind = (windLp - windLp2) * std::min(speed * speed / 900.0f, 1.0f) * 0.1f * g_dragArea.load(std::memory_order_relaxed) / 1.8f;
 
 			// Water: a wash through the wheels that gurgles (band-passed noise, its level wandering a few
 			// times a second), and a slap of broadband noise dying away as a wheel hits the water.
@@ -201,7 +207,7 @@ namespace
 	{
 		float* out = static_cast<float*>(output);
 		const ma_uint32 channels = device->playback.channels;
-		g_synth.engine = g_engine.load(std::memory_order_acquire);
+		g_synth.setEngine(g_engine.load(std::memory_order_acquire));
 		std::unique_lock<std::mutex> voice(g_voiceMutex, std::try_to_lock);
 		const bool speaking = voice.owns_lock() && !g_voice.empty();
 		const bool paused = g_paused.load(std::memory_order_relaxed);
@@ -231,6 +237,7 @@ bool audioInit()
 	config.playback.format = ma_format_f32;
 	config.playback.channels = 2;
 	config.sampleRate = 48000;
+	config.periodSizeInMilliseconds = 30; // the default 10 ms underruns (crackles) when the game's threads crowd the audio one
 	config.dataCallback = callback;
 	if (ma_device_init(nullptr, &config, &g_device) != MA_SUCCESS)
 		return false;
@@ -248,8 +255,9 @@ void audioShutdown()
 	g_running = false;
 }
 
-void audioUpdate(float rpm, float throttle, float firing, float speed, float scrub, float gravel)
+void audioUpdate(float rpm, float throttle, float firing, float speed, float scrub, float gravel, float dragArea)
 {
+	g_dragArea.store(dragArea, std::memory_order_relaxed);
 	g_rpm.store(rpm, std::memory_order_relaxed);
 	g_firing.store(firing, std::memory_order_relaxed);
 	g_throttle.store(std::clamp(throttle, 0.0f, 1.0f), std::memory_order_relaxed);

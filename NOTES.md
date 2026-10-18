@@ -672,7 +672,8 @@ Gaps:
 - **M7 stage 6: the map in play** — default map `sani`, map select, soft wall or turn-back at the map
   edge (see M7 above). Minimap and Tab map done.
 - **M7 stage 7 (stretch):** real tracks from OpenStreetMap (the Sani Pass road as gravel), floating origin.
-- **Sample-based engine sound**: the synth has hit its realism ceiling ("unrealistic and unrefined").
+- **Sample-based engine sound**, if the rebuilt synth (2026-10-18: firing pulses through three fixed
+  resonances, replacing the noise-pulse exhaust model that "sounds like a fart") still falls short.
   Recorded loops (diesel at a few rpm, on/off load, freesound CC0/CC-BY) crossfaded and pitch-shifted
   by rpm, synth turbo and clatter layered on top; selected by `sound.engine.type` in the vehicle file.
 - ~~**Dashboard from the vehicle file:** tacho range and redline~~ (done 2026-10-13, from `engine.cutRpm`).
