@@ -521,6 +521,10 @@ int main(int argc, char** argv)
 			sceneryInit(OFFROAD_SCENERY_DIR, std::filesystem::exists(mapBiome) ? mapBiome.c_str() : OFFROAD_BIOME_FILE);
 		});
 		animalsInit(OFFROAD_ANIMAL_DIR, mapName.c_str());
+		if (mapName == "enclosure") { // the 30 x 30 m pen of hares and springbok, for trying the photo scorer
+			animalsPen("scrub hare", 10, -14.0f, -14.0f, 14.0f, 14.0f);
+			animalsPen("springbok", 5, -14.0f, -14.0f, 14.0f, 14.0f);
+		}
 		uiHidePanels();
 		loadingStep(0.35f);
 		MapInfo map = worldMap();

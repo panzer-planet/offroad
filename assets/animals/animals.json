@@ -3,7 +3,7 @@
     {
       "name": "scrub hare",
       "model": "hare.glb",
-      "maps": ["swartberg"],
+      "maps": ["swartberg", "enclosure"],
       "height": 0.5,
       "yaw": 0,
       "clips": {
@@ -37,7 +37,7 @@
     {
       "name": "springbok",
       "model": "springbok.glb",
-      "maps": ["swartberg"],
+      "maps": ["swartberg", "enclosure"],
       "height": 1.15,
       "yaw": 0,
       "clips": {

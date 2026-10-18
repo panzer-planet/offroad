@@ -1,0 +1,17 @@
+{
+ "_doc": [
+  "A 30 x 30 m hare pen (--map enclosure) for trying the photo scorer on foot: ten scrub hares penned inside the",
+  "fence (main.cpp animalsPen), nothing else. Flat gravel; the truck parked outside the south fence, facing
+  in, a 6 m gate in that fence to walk through."
+ ],
+ "spawn": [0, -25, 0], "gravel": [-40, -40, 40, 40],
+ "terrain": [],
+ "stations": [],
+ "obstacles": [
+  {"type": "box", "pos": [0, 15], "heading": 0, "size": [30.2, 1, 0.1]},
+  {"type": "box", "pos": [-9.05, -15], "heading": 0, "size": [12.1, 1, 0.1]},
+  {"type": "box", "pos": [9.05, -15], "heading": 0, "size": [12.1, 1, 0.1]},
+  {"type": "box", "pos": [15, 0], "heading": 0, "size": [0.1, 1, 30.2]},
+  {"type": "box", "pos": [-15, 0], "heading": 0, "size": [0.1, 1, 30.2]}
+ ]
+}

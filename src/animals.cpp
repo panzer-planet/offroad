@@ -84,6 +84,8 @@ namespace
 	std::unordered_set<int64_t> s_cells;
 	int s_groups = 0;
 	bool s_tame = false;
+	bool s_penned = false; // animalsPen: no cells spawned, and everything kept inside s_pen (x0, z0, x1, z1)
+	float s_pen[4];
 	char s_stats[512];
 
 	int64_t cellKey(int cx, int cz)
@@ -190,6 +192,8 @@ namespace
 
 	void spawnCell(int cx, int cz)
 	{
+		if (s_penned)
+			return;
 		const int64_t key = cellKey(cx, cz);
 		for (size_t si = 0; si < s_species.size(); ++si) {
 			const Species& s = s_species[si];
@@ -329,6 +333,12 @@ namespace
 		a.speed += std::clamp(targetSpeed - a.speed, -2.0f * s.accel * dt, s.accel * dt);
 		a.x += a.speed * dt * std::sin(a.heading);
 		a.z += a.speed * dt * std::cos(a.heading);
+		// In a pen (they collide with nothing): held inside the fence, turned back from it.
+		if (s_penned && (a.x < s_pen[0] || a.x > s_pen[2] || a.z < s_pen[1] || a.z > s_pen[3])) {
+			a.x = std::clamp(a.x, s_pen[0], s_pen[2]);
+			a.z = std::clamp(a.z, s_pen[1], s_pen[3]);
+			a.heading = wrapAngle(a.heading + kPi);
+		}
 		a.y = worldHeight(a.x, a.z);
 
 		// The clips: idle, graze or alert standing; walk into run by speed.
@@ -461,6 +471,7 @@ void animalsShutdown()
 	s_animals.clear();
 	s_cells.clear();
 	s_groups = 0;
+	s_penned = false;
 }
 
 void animalsUpdate(float dt, const float truck[3], float speed, bool onFoot)
@@ -624,4 +635,28 @@ std::vector<float> animalsPositions()
 	for (const Animal& a : s_animals)
 		xz.push_back(a.x), xz.push_back(a.z);
 	return xz;
+}
+
+void animalsPen(const char* species, int count, float x0, float z0, float x1, float z1)
+{
+	const auto it = std::find_if(s_species.begin(), s_species.end(), [&](const Species& s) { return s.name == species; });
+	if (it == s_species.end())
+		return;
+	if (!s_penned)
+		s_animals.clear();
+	s_penned = true;
+	s_pen[0] = x0, s_pen[1] = z0, s_pen[2] = x1, s_pen[3] = z1;
+	uint32_t rnd = 7 + uint32_t(s_animals.size());
+	for (int i = 0; i < count; ++i) {
+		const float x = x0 + (x1 - x0) * random01(rnd), z = z0 + (z1 - z0) * random01(rnd);
+		Animal a{int(it - s_species.begin()), cellKey(int(std::floor(x / kCell)), int(std::floor(z / kCell))), s_groups++, x, z,
+			worldHeight(x, z), random01(rnd) * 2.0f * kPi};
+		a.rnd = hash(rnd + uint32_t(i));
+		a.timer = 2.0f + 8.0f * random01(a.rnd);
+		a.state = random01(a.rnd) < 0.7f ? kStateGraze : kStateIdle;
+		for (float& t : a.clipTime)
+			t = 10.0f * random01(a.rnd);
+		a.weight[a.state == kStateGraze ? kGraze : kIdle] = 1.0f;
+		s_animals.push_back(std::move(a));
+	}
 }
