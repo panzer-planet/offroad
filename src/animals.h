@@ -21,8 +21,9 @@ void animalsDraw(const float eye[3]);
 // A group of each species round (x, z), 10 m apart (tools/ctl.py's "animals at").
 void animalsSpawnAt(float x, float z);
 // Count of a species penned in the box x0..x1, z0..z1 (the enclosure map): nothing else spawns, and they stay
-// inside it whatever scares them. Called again (same box) it adds another species to the pen.
-void animalsPen(const char* species, int count, float x0, float z0, float x1, float z1);
+// inside it whatever scares them, one herd of each species. wariness scales how near anything gets before they look
+// up or run (penned animals are used to people). Called again (same box) it adds another species to the pen.
+void animalsPen(const char* species, int count, float x0, float z0, float x1, float z1, float wariness = 1.0f);
 // Tame: nothing scares them (tools/ctl.py's "animals tame"), for looking at their clips.
 void animalsSetTame(bool tame);
 // The nearest count to (x, z), nearest first, as a JSON array of {species, x, y, z, distance, heading (deg), state}.

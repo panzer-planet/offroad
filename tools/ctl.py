@@ -10,10 +10,11 @@ launch starts build/offroad with OFFROAD_CONTROL set (its log in .cache/ctl/offr
 loaded, and prints the state. Every other argument is a command, sent in turn, each printing the game's answer.
 The game's commands:
 
-    state                                  JSON: map, loading, paused, fps, the truck, the camera, the nearest animals
+    state                                  JSON: map, loading, paused, fps, the truck, the person on foot (walker), the camera, the nearest
+                                           animals (to the person on foot, else the truck)
     orbit YAW PITCH DISTANCE [SPIN]        the chase camera's orbit (rad, rad, m, rad/s turning it round)
     look X H Z  TX TH TZ [FOV]             a fixed camera at (X, Z), H m over the ground, looking at (TX, TZ), TH m up
-    look animal [N] [DIST] [SIDE] [H] [FOV]  beside the Nth nearest animal to the truck, following it: DIST m off,
+    look animal [N] [DIST] [SIDE] [H] [FOV]  beside the Nth nearest animal (as state's), following it: DIST m off,
                                            SIDE degrees round from its heading (90 its left flank), H m over it
     follow                                 back to the chase camera
     drive THROTTLE [STEER]                 holds the pedals (-1..1; negative brakes, then reverses) until changed;

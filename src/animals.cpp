@@ -75,6 +75,8 @@ namespace
 		float weight[kClips] = {};
 		float jink = 0.0f;    // s to the next zigzag
 		float jinkTurn = 0.0f; // rad off the line away
+		float safe = 0.0f;    // s fleeing out of reach: long enough (or cornered there) and it stops to look back
+		float used = 0.0f;    // 0..1: used to a threat that keeps still (a parked truck, a person standing or creeping)
 		uint32_t rnd;
 		std::vector<float> bones;
 	};
@@ -86,6 +88,7 @@ namespace
 	bool s_tame = false;
 	bool s_penned = false; // animalsPen: no cells spawned, and everything kept inside s_pen (x0, z0, x1, z1)
 	float s_pen[4];
+	float s_wariness = 1.0f; // the pen's: its distances scaled by this
 	char s_stats[512];
 
 	int64_t cellKey(int cx, int cz)
@@ -152,6 +155,8 @@ namespace
 	// Can this species stand at (x, z): not too steep, dry, off the roads, clear of buildings, on its kind of land.
 	bool habitat(const Species& s, float x, float z)
 	{
+		if (s_penned && (x < s_pen[0] || x > s_pen[2] || z < s_pen[1] || z > s_pen[3]))
+			return false; // the fence: steered along it like any other edge
 		const float half = 0.5f * worldMap().size - 200.0f;
 		if (std::abs(x) > half || std::abs(z) > half || worldPlayEdge(x, z) < 50.0f)
 			return false;
@@ -251,13 +256,54 @@ namespace
 		}
 	}
 
+	// In a pen they collide with nothing, so held inside the fence (steering keeps them off it: this is for a turn too
+	// slow to make it, or a push from a neighbour).
+	void penKeep(Animal& a)
+	{
+		if (s_penned) {
+			a.x = std::clamp(a.x, s_pen[0], s_pen[2]);
+			a.z = std::clamp(a.z, s_pen[1], s_pen[3]);
+		}
+	}
+
+	// Pushed apart where two overlap: nothing else stops them walking into the same spot. A circle 0.3 of its length
+	// round each.
+	void separate()
+	{
+		for (size_t i = 0; i < s_animals.size(); ++i)
+			for (size_t j = i + 1; j < s_animals.size(); ++j) {
+				Animal& a = s_animals[i];
+				Animal& b = s_animals[j];
+				const float r = 0.3f * (s_species[size_t(a.species)].length + s_species[size_t(b.species)].length);
+				float dx = b.x - a.x, dz = b.z - a.z;
+				if (std::abs(dx) > r || std::abs(dz) > r)
+					continue;
+				const float d = std::sqrt(dx * dx + dz * dz);
+				if (d >= r)
+					continue;
+				if (d < 1e-3f)
+					dx = 1.0f, dz = 0.0f;
+				const float push = 0.5f * (r - d) / std::max(d, 1e-3f);
+				a.x -= push * dx, a.z -= push * dz;
+				b.x += push * dx, b.z += push * dz;
+				penKeep(a), penKeep(b);
+				a.y = worldHeight(a.x, a.z), b.y = worldHeight(b.x, b.z);
+			}
+	}
+
 	void update(Animal& a, const Species& s, float dt, const float truck[3], float truckSpeed, bool onFoot)
 	{
 		const float dx = a.x - truck[0], dz = a.z - truck[2];
 		const float d = std::sqrt(dx * dx + dz * dz);
 		// A parked truck is less of a worry than a moving one: it can creep up on them.
 		const float moving = std::clamp(truckSpeed / 2.0f, 0.0f, 1.0f);
-		const float fear = s_tame ? 0.0f : 1.0f;
+		// Used to a threat that keeps (nearly) still, down to a third of its distances in half a minute; moving again
+		// soon undoes that.
+		if (truckSpeed < 0.8f && a.state != kStateFlee)
+			a.used = std::min(1.0f, a.used + dt / 30.0f);
+		else if (truckSpeed >= 0.8f)
+			a.used = std::max(0.0f, a.used - dt / 4.0f);
+		const float fear = s_tame ? 0.0f : s_wariness * (1.0f - 0.65f * a.used);
 		// A person on foot is smaller and quieter than a truck: 70 % of its distances, walking or standing; and moving
 		// slowly (creeping, crouched) counts as standing still.
 		const float person = onFoot ? 0.7f : 1.0f;
@@ -307,11 +353,16 @@ namespace
 				}
 			}
 			want = away + a.jinkTurn;
+			a.safe = d > flee ? a.safe + dt : 0.0f;
 			if (d > s.calm && a.timer <= 0.0f) {
 				// Far enough: trot off a little, then settle.
 				a.state = kStateWalk;
 				a.tx = a.x + s.wander * std::sin(away), a.tz = a.z + s.wander * std::cos(away);
 				a.timer = 2.0f * s.wander / s.walkSpeed;
+			} else if (a.safe > 3.0f && a.timer <= 0.0f) {
+				// Out of reach a while (in a pen, or a threat that gave up): stops and looks back.
+				a.state = kStateAlert;
+				a.timer = 3.0f + 5.0f * random01(a.rnd);
 			}
 			break;
 		}
@@ -333,12 +384,7 @@ namespace
 		a.speed += std::clamp(targetSpeed - a.speed, -2.0f * s.accel * dt, s.accel * dt);
 		a.x += a.speed * dt * std::sin(a.heading);
 		a.z += a.speed * dt * std::cos(a.heading);
-		// In a pen (they collide with nothing): held inside the fence, turned back from it.
-		if (s_penned && (a.x < s_pen[0] || a.x > s_pen[2] || a.z < s_pen[1] || a.z > s_pen[3])) {
-			a.x = std::clamp(a.x, s_pen[0], s_pen[2]);
-			a.z = std::clamp(a.z, s_pen[1], s_pen[3]);
-			a.heading = wrapAngle(a.heading + kPi);
-		}
+		penKeep(a);
 		a.y = worldHeight(a.x, a.z);
 
 		// The clips: idle, graze or alert standing; walk into run by speed.
@@ -472,6 +518,7 @@ void animalsShutdown()
 	s_cells.clear();
 	s_groups = 0;
 	s_penned = false;
+	s_wariness = 1.0f;
 }
 
 void animalsUpdate(float dt, const float truck[3], float speed, bool onFoot)
@@ -497,6 +544,7 @@ void animalsUpdate(float dt, const float truck[3], float speed, bool onFoot)
 	}
 	for (Animal& a : s_animals)
 		update(a, s_species[size_t(a.species)], dt, truck, speed, onFoot);
+	separate();
 }
 
 void animalsDraw(const float eye[3])
@@ -637,7 +685,7 @@ std::vector<float> animalsPositions()
 	return xz;
 }
 
-void animalsPen(const char* species, int count, float x0, float z0, float x1, float z1)
+void animalsPen(const char* species, int count, float x0, float z0, float x1, float z1, float wariness)
 {
 	const auto it = std::find_if(s_species.begin(), s_species.end(), [&](const Species& s) { return s.name == species; });
 	if (it == s_species.end())
@@ -646,10 +694,12 @@ void animalsPen(const char* species, int count, float x0, float z0, float x1, fl
 		s_animals.clear();
 	s_penned = true;
 	s_pen[0] = x0, s_pen[1] = z0, s_pen[2] = x1, s_pen[3] = z1;
+	s_wariness = wariness;
 	uint32_t rnd = 7 + uint32_t(s_animals.size());
+	const int group = s_groups++; // one herd of each
 	for (int i = 0; i < count; ++i) {
 		const float x = x0 + (x1 - x0) * random01(rnd), z = z0 + (z1 - z0) * random01(rnd);
-		Animal a{int(it - s_species.begin()), cellKey(int(std::floor(x / kCell)), int(std::floor(z / kCell))), s_groups++, x, z,
+		Animal a{int(it - s_species.begin()), cellKey(int(std::floor(x / kCell)), int(std::floor(z / kCell))), group, x, z,
 			worldHeight(x, z), random01(rnd) * 2.0f * kPi};
 		a.rnd = hash(rnd + uint32_t(i));
 		a.timer = 2.0f + 8.0f * random01(a.rnd);

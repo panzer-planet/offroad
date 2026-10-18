@@ -524,8 +524,9 @@ int main(int argc, char** argv)
 		});
 		animalsInit(OFFROAD_ANIMAL_DIR, mapName.c_str());
 		if (mapName == "enclosure") { // the 30 x 30 m pen of hares and springbok, for trying the photo scorer
-			animalsPen("scrub hare", 10, -14.0f, -14.0f, 14.0f, 14.0f);
-			animalsPen("springbok", 5, -14.0f, -14.0f, 14.0f, 14.0f);
+			// Half as wary as in the wild: penned, they're used to people (and a springbok would run from anywhere in it).
+			animalsPen("scrub hare", 10, -14.0f, -14.0f, 14.0f, 14.0f, 0.5f);
+			animalsPen("springbok", 5, -14.0f, -14.0f, 14.0f, 14.0f, 0.5f);
 		}
 		uiHidePanels();
 		loadingStep(0.35f);
@@ -1117,16 +1118,23 @@ int main(int argc, char** argv)
 					const SimStatus st = simStatus();
 					float m[16];
 					simBodyTransform(m);
+					// On foot, the animals nearest the person, and where the person is.
+					float centre[3] = {m[12], m[13], m[14]};
+					if (onFoot)
+						simWalkerPosition(centre);
+					char walker[64] = "null";
+					if (onFoot)
+						std::snprintf(walker, sizeof walker, "[%.1f, %.1f, %.1f]", centre[0], centre[1], centre[2]);
 					char out[1024];
 					std::snprintf(out, sizeof out,
 						"{\"map\": \"%s\", \"loading\": %s, \"paused\": %s, \"title\": %s, \"fps\": %.0f, \"pos\": [%.1f, %.1f, %.1f], "
 						"\"heading\": %.0f, \"speedKmh\": %.1f, \"gear\": %d, \"rpm\": %.0f, \"engine\": %s, \"fuel\": %.1f, "
-						"\"onFoot\": %s, \"eye\": [%.1f, %.1f, %.1f], \"at\": [%.1f, %.1f, %.1f], \"animals\": ",
+						"\"onFoot\": %s, \"walker\": %s, \"eye\": [%.1f, %.1f, %.1f], \"at\": [%.1f, %.1f, %.1f], \"animals\": ",
 						mapName.c_str(), loading ? "true" : "false", paused ? "true" : "false", cinematic ? "true" : "false",
 						frameDt > 0.0f ? 1.0f / frameDt : 0.0f, m[12], m[13], m[14], std::atan2(m[8], m[10]) * 180.0f / 3.14159265f,
-						st.speedKmh, st.gear, st.rpm, st.engineRunning ? "true" : "false", st.fuel, onFoot ? "true" : "false", eye[0], eye[1], eye[2], lastAt[0],
+						st.speedKmh, st.gear, st.rpm, st.engineRunning ? "true" : "false", st.fuel, onFoot ? "true" : "false", walker, eye[0], eye[1], eye[2], lastAt[0],
 						lastAt[1], lastAt[2]);
-					return out + animalsJson(m[12], m[14], 8) + "}";
+					return out + animalsJson(centre[0], centre[2], 8) + "}";
 				}
 				if (v == "orbit" && count >= 3) {
 					camYaw = n[0], camPitch = n[1], camDistance = n[2], camSpin = count >= 4 ? n[3] : 0.0f;
@@ -1150,6 +1158,8 @@ int main(int argc, char** argv)
 					std::sscanf(args + 6, "%f %f %f %f %f", &which, &lookDistance, &lookSide, &lookHeight, &fov);
 					float m[16];
 					simBodyTransform(m);
+					if (onFoot)
+						simWalkerPosition(&m[12]);
 					if (!animalsNearest(m[12], m[14], int(which), lookAnimal, &heading))
 						return "error: no animal that near";
 					freeCam = 2;
