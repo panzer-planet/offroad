@@ -208,7 +208,7 @@ int main(int argc, char** argv)
 	}
 	glfwWindowHint(GLFW_POSITION_X, windowX);
 	glfwWindowHint(GLFW_POSITION_Y, windowY);
-	GLFWwindow* window = glfwCreateWindow(windowSize[0], windowSize[1], "Offroad", nullptr, nullptr);
+	GLFWwindow* window = glfwCreateWindow(windowSize[0], windowSize[1], "Bush Photographer", nullptr, nullptr);
 	if (!window) {
 		std::fprintf(stderr, "glfwCreateWindow failed\n");
 		glfwTerminate();

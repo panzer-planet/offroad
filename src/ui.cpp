@@ -1915,10 +1915,10 @@ UiAction uiTitle(std::string& map, std::string& vehicle, float black)
 		ImVec2(cinematic ? 0.0f : 0.5f, 0.5f));
 	if (cinematic)
 		ImGui::SetNextWindowBgAlpha(0.55f);
-	ImGui::SetNextWindowSize(ImVec2(s_choosing ? 560.0f : 300.0f, 0.0f));
+	ImGui::SetNextWindowSize(ImVec2(s_choosing ? 560.0f : 340.0f, 0.0f));
 	ImGui::Begin("##title", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 	ImGui::SetWindowFontScale(2.4f);
-	ImGui::TextUnformatted("OFFROAD");
+	ImGui::TextUnformatted("BUSH PHOTOGRAPHER");
 	ImGui::SetWindowFontScale(1.3f);
 	ImGui::Separator();
 	UiAction action = UiAction::None;
@@ -1977,7 +1977,7 @@ void uiLoading(const std::string& map, float progress)
 			| ImGuiWindowFlags_NoBackground);
 		ImGui::SetWindowFontScale(1.6f);
 		if (map.empty())
-			ImGui::TextUnformatted("OFFROAD");
+			ImGui::TextUnformatted("BUSH PHOTOGRAPHER");
 		else
 			ImGui::Text("Loading %s", name);
 		ImGui::ProgressBar(std::min(progress, 1.0f), ImVec2(-FLT_MIN, 0.0f), "");

@@ -469,7 +469,7 @@ void storyOverlay()
 	const ImGuiIO& io = ImGui::GetIO();
 	switch (s_stage) {
 	case StoryStage::Opening:
-		card("OFFROAD", "[ the opening cutscene goes here ]", "Space to continue");
+		card("BUSH PHOTOGRAPHER", "[ the opening cutscene goes here ]", "Space to continue");
 		break;
 	case StoryStage::Store: {
 		banner("##step", 20.0f, kStepText[s_step]);
@@ -508,12 +508,16 @@ void storyOverlay()
 			const float alpha = std::clamp((t - from) / 1.5f, 0.0f, 1.0f) * std::clamp((to - t) / 1.2f, 0.0f, 1.0f);
 			if (alpha <= 0.0f)
 				return;
-			const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+			ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+			if (extent.x > 0.86f * w) { // no wider than the screen, with a margin (a narrow window)
+				size *= 0.86f * w / extent.x;
+				extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+			}
 			const ImVec2 at(0.5f * (w - extent.x), y - 0.5f * extent.y);
 			dl->AddText(font, size, ImVec2(at.x + 2.0f, at.y + 2.0f), IM_COL32(0, 0, 0, int(110.0f * alpha)), text); // a soft lift
 			dl->AddText(font, size, at, IM_COL32(244, 236, 220, int(255.0f * alpha)), text);
 		};
-		title("O F F R O A D", 18.5f, 23.5f, 0.11f * h, 0.42f * h);
+		title("B U S H   P H O T O G R A P H E R", 18.5f, 23.5f, 0.11f * h, 0.42f * h);
 		title("The Adventure Begins", 40.5f, 46.0f, 0.065f * h, 0.36f * h);
 		break;
 	}
