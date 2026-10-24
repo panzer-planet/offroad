@@ -1,10 +1,12 @@
 #pragma once
 
+constexpr int kResolutionLevels = 5;
+
 // Player-facing graphics options, edited in the pause menu and kept in a small JSON file.
 struct GraphicsSettings
 {
-	int resolution = 2;    // render size cap: 0 1280x720, 1 1600x900, 2 1920x1080
-	bool fullscreen = false; // borderless on the window's monitor at its desktop mode (main.cpp; F11)
+	int resolution = 2;    // render size cap: 0 1280x720, 1 1600x900, 2 1920x1080, 3 2560x1440, 4 3840x2160
+	bool fullscreen = false; // on the window's monitor; below the desktop mode's size it switches the monitor to the render size (main.cpp; F11)
 	int antiAliasing = 4;  // 0 off, 1 MSAA 2x, 2 MSAA 4x, 3 MSAA 8x, 4 TAA (no MSAA)
 	bool vsync = true;
 	int frameCap = 1;      // 0 30 fps, 1 60 fps, 2 none
