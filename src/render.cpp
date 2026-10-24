@@ -1614,7 +1614,7 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 			s_clouds[0][k] = float(std::fmod(double(s_origin[2 * k]) - kWind[k] * double(s_time), double(kCloudWeatherSpan)));
 		s_clouds[0][2] = s_light.clouds;
 		s_clouds[0][3] = float(cloudMode);
-		const float clouds[2][4] = {{s_light.cloudBase, s_light.cloudBase + 1500.0f, 1.0f / kCloudWeatherSpan, s_time},
+		const float clouds[2][4] = {{s_light.cloudBase, s_light.cloudBase + 1200.0f, 1.0f / kCloudWeatherSpan, s_time},
 			{s_light.sunTop[0], s_light.sunTop[1], s_light.sunTop[2], float(s_cloudFrame++ % 1024)}};
 		std::copy(&clouds[0][0], &clouds[0][0] + 8, &s_clouds[1][0]);
 		const float fade = std::clamp((s_time - s_cloudsUp) / 1.5f, 0.0f, 1.0f);

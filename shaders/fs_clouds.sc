@@ -5,8 +5,8 @@ $input v_worldPos
 #include "atmosphere.sh"
 #include "clouds.sh"
 
-// The clouds into a float target fs_sky lays over the sky: the flat layer (Low, Medium) at a quarter of the
-// screen's size, or the volumetric clouds (High; Schneider 2015, Hillaire 2016) marched through the layer
+// The clouds into a float target fs_sky lays over the sky: the flat layer (Low) at a quarter of the
+// screen's size, or the volumetric clouds (Medium up; Schneider 2015, Hillaire 2016) marched through the layer
 // at half its size, each ray jittered a different way every frame and blended into last frame's (reprojected as if the clouds were infinitely far: they are km
 // away, so the truck's motion hardly moves them), which smooths the jitter's noise out.
 SAMPLER2D(s_cloudHistory, 3);
@@ -29,12 +29,13 @@ float cloudDensity(vec3 p, float h, bool fine)
 	vec4 map = texture2DLod(s_weather, (p.xz + u_clouds[0].xy) * u_clouds[1].z, 0.0);
 	float c = clamp((map.g - 1.0 + u_clouds[0].z) / max(u_clouds[0].z, 0.01), 0.0, 1.0);
 	// The top: a clump's core climbs higher than its fringe, flat puffs in some places, towers through
-	// the layer in others. The coverage narrows towards it (round, lumpy tops) and stops flat at the base.
+	// the layer in others. The coverage narrows towards it (round, lumpy tops) and, less, towards the base,
+	// rounding its underside (a 3 % shelf left them sliced flat).
 	float top = mix(0.1, 1.0, map.b) * c * sqrt(c);
 	if (h >= top)
 		return 0.0;
 	float x = h / top;
-	float cover = c * (1.0 - x * x) * smoothstep(0.0, 0.03, h);
+	float cover = c * (1.0 - x * x) * smoothstep(0.0, min(0.12, 0.4 * top), h);
 	vec3 q = (vec3(p.x + u_clouds[0].x, p.y, p.z + u_clouds[0].y) + vec3(0.4, 0.8, 0.2) * u_clouds[1].w) / kNoiseSpan;
 	vec4 n = texture3DLod(s_cloudNoise, q, 0.0);
 	float d = clamp((n.r - 0.9 + cover) * 1.5, 0.0, 1.0);
@@ -123,7 +124,7 @@ vec4 march(vec3 eye, vec3 dir, float jitter)
 	return cloudThroughAir(dir, light, transmittance, mean / weight);
 }
 
-// The flat cloud layer (Low and Medium): the weather map where the ray meets a level a third of the way up
+// The flat cloud layer (Low): the weather map where the ray meets a level a third of the way up
 // the volumetric clouds' layer, its cells worn ragged by a finer copy of it; lit through to the sun as
 // thick as the cells are there and towards it, silver-edged against it.
 vec4 flatClouds(vec3 eye, vec3 dir)

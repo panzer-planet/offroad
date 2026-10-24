@@ -621,8 +621,8 @@ const std::vector<unsigned char>& cloudWeather()
 	if (!map.empty())
 		return map;
 	// Each channel ranked so its values are evenly spread (coverage c is then a share c of the sky). R the
-	// flat layer's cells (Low, Medium): cumulus ~2 km apart (16 to the tile) with smaller ones between,
-	// clustered by a few km of value noise. G the volumetric clouds' (High): puffs of three sizes (1.4 km
+	// flat layer's cells (Low): cumulus ~2 km apart (16 to the tile) with smaller ones between,
+	// clustered by a few km of value noise. G the volumetric clouds' (Medium up): puffs of three sizes (1.4 km
 	// to 300 m) summed, so they run together into clumps and strings with gaps of every size, crowded
 	// where a few km of Perlin noise is high; the 3D noise then raises each clump's turrets. (One size of
 	// cell made a regular lattice of near-identical domes.) B how tall they grow: flat puffs in some

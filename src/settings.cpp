@@ -32,7 +32,7 @@ void settingsPreset(int level)
 	preset.shadows = preset.bloom = preset.ambientOcclusion = level > 0;
 	preset.motionBlur = preset.lensFlare = level > 0;
 	preset.depthOfField = level >= 2;
-	preset.clouds = level >= 2 ? 2 : 1;
+	preset.clouds = level >= 1 ? 2 : 1;
 	preset.reflections = std::min(level, 2);
 	preset.terrainDetail = preset.foliageDetail = level; // 3 is Ultra: the LOD distances pushed out again
 	preset.viewDistance = std::min(level, 2);
