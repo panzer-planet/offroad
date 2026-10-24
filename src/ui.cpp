@@ -1885,14 +1885,14 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 	return action;
 }
 
-// ponytail: the maps are a fixed list; scan assets/maps once maps carry their own title and blurb.
-static constexpr const char* kMaps[][3] = {
-	{"sani", "Sani Pass", "16 km of the Drakensberg from satellite heights: grassland, streams, the escarpment."},
-	{"swartberg", "Prince Albert and the Swartberg", "A Karoo town, every street of it, and the gravel Swartberg Pass over the mountains to Die Top; the road into Gamkaskloof (Die Hel). 64 km from satellite heights."},
-	{"cape", "Cape Peninsula", "64 km from Cape Point to Table Mountain and the Hottentots Holland. The sea wades, until the air intake goes under."},
-	{"proving", "Proving ground", "Nine obstacle stations: twisters, ramps, side slopes, steps, rocks, mud. Keys 1-9 jump."},
-	{"elk", "Elk test", "ISO 3888-2 obstacle avoidance: a cone-lined swerve on flat tarmac. Lift off at the first gate."},
-	{"testground", "Test ground", "The original 512 m test map, with the lap course and autopilot (P)."},
+// ponytail: the maps are a fixed list; scan assets/maps once maps carry their own title.
+static constexpr const char* kMaps[][2] = {
+	{"sani", "Sani Pass"},
+	{"swartberg", "Prince Albert and the Swartberg"},
+	{"cape", "Cape Peninsula"},
+	{"proving", "Proving ground"},
+	{"elk", "Elk test"},
+	{"testground", "Test ground"},
 };
 
 UiAction uiTitle(std::string& map, std::string& vehicle, float black)
@@ -1940,12 +1940,9 @@ UiAction uiTitle(std::string& map, std::string& vehicle, float black)
 			action = UiAction::Quit;
 	} else {
 		ImGui::TextDisabled("Map");
-		for (const auto& m : kMaps) {
+		for (const auto& m : kMaps)
 			if (ImGui::Selectable(m[1], map == m[0]))
 				map = m[0];
-			if (map == m[0])
-				ImGui::TextWrapped("%s", m[2]);
-		}
 		ImGui::Spacing();
 		ImGui::TextDisabled("Vehicle");
 		for (size_t i = 0; i < s_vehicles.size(); ++i)
