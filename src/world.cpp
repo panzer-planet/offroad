@@ -2603,6 +2603,13 @@ float worldAltitude(float x, float z)
 	return s_map.real ? s_demOffset + bilinear(s_dem, x, z) : syntheticHeight(x, z);
 }
 
+float worldGrassLine(float x, float z)
+{
+	if (s_map.grassLine > 1e8f)
+		return 1.0f;
+	return std::clamp((s_map.grassLine + 300.0f - worldAltitude(x, z)) / 300.0f, 0.0f, 1.0f);
+}
+
 float worldWetness(float x, float z)
 {
 	if (!s_map.real)
@@ -2924,6 +2931,7 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.lat = meta["lat"].num(s_map.lat);
 	s_map.lon = meta["lon"].num(s_map.lon);
 	s_map.winterRain = meta["rainfall"].is("winter");
+	s_map.evenRain = meta["rainfall"].is("even");
 	s_map.capePalette = meta["buildingPalette"].is("cape");
 	s_map.spawnX = meta["spawn"][0].num(0.0f);
 	s_map.spawnZ = meta["spawn"][1].num(0.0f);
@@ -2952,6 +2960,7 @@ bool worldLoad(const char* name, const char* mapDir)
 		for (int c = 0; c < 3; ++c)
 			s_map.soil[c] = std::pow(soil[c].num() / 255.0f, 2.2f);
 	s_map.bareGround = std::clamp(meta["bareGround"].num(0.0f), 0.0f, 1.0f);
+	s_map.grassLine = meta["grassLine"].num(1e9f);
 	s_map.clouds = std::clamp(meta["clouds"].num(0.35f), 0.0f, 1.0f);
 	s_map.cloudBase = meta["cloudBase"].num(1500.0f);
 	s_map.roughness = std::clamp(meta["roughness"].num(1.0f), 0.0f, 2.0f);

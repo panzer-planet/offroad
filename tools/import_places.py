@@ -35,6 +35,13 @@ KEEP = {
 		"Rondebosch": 3, "Newlands": 3, "Observatory": 3, "Macassar": 3, "Ocean View": 3, "Miller's Point": 3,
 		"Sir Lowry's Pass": 3, "Rooiels": 3,
 	},
+	"marion": {
+		"Marion Island": 0, "Prince Edward Island": 0, "Marion Base": 0, "Mascarin Peak": 1, "Jan Smuts Peak": 2,
+		"Van Zinderen Bakker Peak": 2, "Cape Davis": 2, "Cape Crozier": 2, "Cape Hooker": 2, "Transvaal Cove": 2,
+		"Ship's Cove": 3, "Storm Petrel Bay": 3, "Triegaardt Bay": 3, "Mixed Pickle Cove": 3, "Fur Seal Bay": 3,
+		"Sickle Cove": 3, "Swartkop Cove": 3, "Rook's Bay": 3, "Good Hope Bay": 3, "Crawford Bay": 3,
+		"Archway Bay": 3, "Macaroni Bay": 3, "Mc Nish Bay": 3, "Boot Rock": 3, "Ship Rock": 3, "Ross Rocks": 3,
+	},
 	"sani": {"Sani Pass": 0, "Hodgson's Peaks": 1, "Sani Flats": 2, "Sandleni Pass": 2, "Kotisephola Pass": 2},
 	"swartberg": {
 		"Prince Albert": 0, "Swartberg Pass": 0, "Die Top": 1, "Gamkaskloof": 1, "Oudtshoorn": 1, "Calitzdorp": 1,

@@ -116,7 +116,7 @@ GrassSample grassAt(float x, float z, float spacing)
 	const float patch = spacing < 16.0f ? valueNoise(x / 29.0f, z / 29.0f, 1) : 0.5f;
 	const float tuft = spacing < 2.0f ? valueNoise(x / 2.1f, z / 2.1f, 2) : 0.5f;
 	GrassSample g;
-	g.density = cover * flat * road * smoothstep(0.15f, 0.5f, patch + 0.35f * wet) * (0.45f + 0.55f * tuft);
+	g.density = cover * flat * road * worldGrassLine(x, z) * smoothstep(0.15f, 0.5f, patch + 0.35f * wet) * (0.45f + 0.55f * tuft);
 	// Grazed sward everywhere, knee-high tussocks where it's wetter (and the odd one anywhere).
 	g.tall = 0.03f + 0.6f * std::clamp((wet - 0.2f) * 2.5f, 0.0f, 1.0f) * (0.3f + 0.7f * tuft);
 	g.green = std::clamp(0.45f + 0.5f * wet + 0.3f * (patch - 0.5f) + 0.2f * (tuft - 0.5f), 0.0f, 1.0f);
@@ -140,6 +140,8 @@ float grassSeason()
 	// Winter rain (the Cape): green May-September, golden in February and March.
 	static constexpr float kSummer[12] = {0.9f, 0.9f, 0.8f, 0.55f, 0.3f, 0.12f, 0.05f, 0.05f, 0.2f, 0.45f, 0.7f, 0.85f};
 	static constexpr float kWinter[12] = {0.3f, 0.1f, 0.08f, 0.3f, 0.6f, 0.85f, 0.9f, 0.9f, 0.85f, 0.65f, 0.45f, 0.3f};
+	if (worldMap().evenRain)
+		return 0.6f; // sub-Antarctic: wet and cold all year, the tussock never cures to straw
 	const float* green = worldMap().winterRain ? kWinter : kSummer;
 	const float m = std::fmod(month - 0.5f + 12.0f, 12.0f);
 	const int a = int(m) % 12, b = (a + 1) % 12;

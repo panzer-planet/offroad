@@ -117,6 +117,9 @@ buildings.json is offered under the same licence.
   E018/E019); the seabed is made up from the distance to the shore by `tools/import_dem.py --sea`.
 - **Prince Albert and the Swartberg Pass** (`assets/maps/swartberg/`): the same source and terms, 64 km
   round (-33.30, 21.92).
+- **Prince Edward Islands** (`assets/maps/marion/`): the same source and terms, 64 km round (-46.78, 37.80),
+  Marion and Prince Edward Island (tiles S47 E037/E038; the bucket has no S48 tile, open ocean); seabed as the
+  Cape's. Its paths, tarns and the base's buildings are OpenStreetMap's (above).
 
 ## Fonts
 

@@ -19,6 +19,7 @@ struct MapInfo
 	bool real;                  // DEM map: no course, markers or scenery yet (stage 4/6)
 	float lat = -29.5856f, lon = 29.2871f; // centre, degrees (map.json), for the sun; the procedural maps borrow Sani's
 	bool winterRain = false;    // map.json "rainfall": "winter" (the Cape) greens in winter; else summer rain
+	bool evenRain = false;      // "rainfall": "even": rain all year (Marion), the same greenness in every month
 	bool sea = false;           // map.json "seaLevel": water up to that height, to the horizon
 	float seaLevel = 0.0f;      // m, the same scale as worldHeight
 	bool driveLeft = true;      // map.json "driveOn": "left" (the default) or "right"
@@ -32,7 +33,8 @@ struct MapInfo
 	// (map.json "bareGround", 0-1: the Karoo's 0.8; the grass field itself is the biome's "grass").
 	float soil[3] = {1.0f, 1.0f, 1.0f};
 	float bareGround = 0.0f;
-	float clouds = 0.35f;       // map.json "clouds": the share of the sky the cumulus cover (0..1)
+	float grassLine = 1e9f;     // map.json "grassLine": worldGrassLine
+	float clouds = 0.35f;      // map.json "clouds": the share of the sky the cumulus cover (0..1)
 	float cloudBase = 1500.0f;  // map.json "cloudBase": their base, m above sea level
 	// The drivable part (map.json "playArea": [[x0, z0, x1, z1], ...], boxes in the map's metres, x0 < x1): the edge
 	// wall (sim.cpp) holds the truck inside their union; the rest is scenery. Without it, the square 100 m inside the
@@ -199,6 +201,8 @@ float worldTopHeight(float x, float z);
 // 0 on ridges, ~0.5 at a small stream, 1 at a river; from the DEM flow accumulation.
 float worldAltitude(float x, float z);
 float worldWetness(float x, float z);
+// 1 where grass grows at (x, z), 0 bare: map.json "grassLine" (m above sea level) thins it out over the 300 m above.
+float worldGrassLine(float x, float z);
 // Quadtree over the map: level 0 nodes are kLeafSize m, each level doubles; the root is the map.
 int worldLevels();
 // Height bounds (with margin) of node (level, ix, iz), for culling and LOD distance.

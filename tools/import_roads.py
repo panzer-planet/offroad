@@ -3,7 +3,7 @@
 #
 # Which roads, per map in map.json "roads" (each key optional, the defaults here):
 #   "classes": OSM highway classes kept with their _link roads (CLASSES: motorway, trunk, primary, secondary),
-#              the rule that works anywhere on earth;
+#              the rule that works anywhere on earth; "path" and "footway" here are kept as tracks;
 #   "refs":    a regex; a way of any road class (ROADS: not tracks, residential or service) whose ref has a matching
 #              token ("N2;M3" splits on ';') is kept too: "^[NMRP][0-9]" for South Africa's numbered routes, which
 #              OSM often tags tertiary or unclassified (gravel P roads);
@@ -13,9 +13,8 @@
 #              they run on out of it: a small town and its farms (Prince Albert and the Swartberg Pass). Untagged,
 #              they are gravel (a Karoo town's side streets mostly are) and tracks are dirt whatever they say.
 # One Overpass query per map, cached in .cache/roads/<name>.json (gitignored; delete it to fetch again, also
-# after changing "roads"), and one for the streets box, cached in .cache/osm/core_roads.json (every highway way
-# in it; ponytail: one streets box per checkout, named per map once a second map has one). The projection and
-# the square are tools/import_places.py's.
+# after changing "roads"), and one for the streets box, cached in .cache/osm/<name>_streets.json (every highway way
+# in it). The projection and the square are tools/import_places.py's.
 #
 # roads.json, positions in the map's metres to 0.1 m (OSM's own accuracy is a few metres, but whole metres zigzag
 # the short segments of a bend by up to ~10 degrees, which the game's corner rounding would follow):
@@ -89,9 +88,9 @@ out;"""
 		return json.load(f)["elements"]
 
 
-def fetch_streets(box):
+def fetch_streets(name, box):
 	"""Every highway way in the streets box, with its whole geometry."""
-	path = os.path.join(ROOT, ".cache", "osm", "core_roads.json")
+	path = os.path.join(ROOT, ".cache", "osm", name + "_streets.json")
 	if not os.path.exists(path):
 		query = f"[out:json][timeout:180];way[highway]({','.join(f'{v:.4f}' for v in box)});out geom;"
 		request = urllib.request.Request(OVERPASS, urllib.parse.urlencode({"data": query}).encode(),
@@ -111,7 +110,7 @@ def kept(way, rule):
 	highway = tags.get("highway", "").removesuffix("_link")
 	if way.get("street") and highway in STREETS:
 		return tags.get("service") not in ("driveway", "parking_aisle", "drive-through")
-	if highway not in ROADS:
+	if highway not in ROADS and highway not in rule["classes"]:
 		return False
 	refs = [r.strip() for r in tags.get("ref", "").split(";")]
 	include = rule["include"]
@@ -120,11 +119,12 @@ def kept(way, rule):
 
 
 def attributes(tags, street=False):
-	highway = tags["highway"]
+	# Footpaths (a map's "classes" may keep them: Marion has no roads, only the paths between its huts) are driven as tracks.
+	highway = "track" if tags["highway"] in ("path", "footway") else tags["highway"]
 	# Numbered routes are sealed unless tagged (SA P roads often aren't); streets as the header says.
 	numbered = re.match(r"[NMRP][0-9]", tags.get("ref", ""))
 	minor = street and not numbered and highway.removesuffix("_link") not in CLASSES
-	surface = tags.get("surface", "gravel" if minor else "asphalt")
+	surface = tags.get("surface", "gravel" if minor else "dirt" if highway == "track" else "asphalt")
 	surface = "paved" if surface in PAVED else "gravel" if surface in GRAVEL else "dirt"
 	surface = "dirt" if highway == "track" and surface != "paved" else surface
 	speed = re.match(r"\s*(\d+)\s*(mph)?", tags.get("maxspeed", ""))
@@ -267,7 +267,7 @@ def main():
 	elements = fetch(name, bbox, rule)
 	if "streets" in rule:  # and the streets box's ways, each once (both queries have the main roads there)
 		seen = {e["id"] for e in elements if e["type"] == "way"}
-		elements += [e for e in fetch_streets(rule["streets"]) if e["type"] != "way" or e["id"] not in seen]
+		elements += [e for e in fetch_streets(name, rule["streets"]) if e["type"] != "way" or e["id"] not in seen]
 	nodes, ways, edges, controls = build(elements, lat0, lon0, size, rule)
 	path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(out_dir, "roads.json")
 	with open(path, "w") as f:

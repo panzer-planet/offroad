@@ -1890,6 +1890,7 @@ static constexpr const char* kMaps[][2] = {
 	{"sani", "Sani Pass"},
 	{"swartberg", "Prince Albert and the Swartberg"},
 	{"cape", "Cape Peninsula"},
+	{"marion", "Prince Edward Islands"},
 	{"proving", "Proving ground"},
 	{"elk", "Elk test"},
 	{"testground", "Test ground"},

@@ -2,7 +2,7 @@
 #   python3 -I tools/import_buildings.py swartberg [--fetch]
 #   python3 -I tools/import_buildings.py cape     (no streets box: Microsoft's alone, ~1.2 M, see NOTES.md)
 #
-# - OpenStreetMap buildings in the map.json "roads" "streets" box: .cache/osm/core_buildings.json, an Overpass
+# - OpenStreetMap buildings in the map.json "roads" "streets" box: .cache/osm/<name>_buildings.json, an Overpass
 #   `nwr[building](box); out geom;` (fetched only with --fetch), with their tags: type and name;
 # - Microsoft's Global ML Building Footprints over the whole map: .cache/buildings/<name>_ms.geojsonl, one GeoJSON
 #   polygon a line (cut from the dataset's quadkey CSVs; heights are -1, unknown, here). ODbL, see CREDITS.md.
@@ -35,8 +35,8 @@ SHEDS = {"shed", "barn", "farm_auxiliary", "industrial", "warehouse", "garage", 
 SHOPS = {"retail", "commercial", "hotel", "office", "public", "school", "hospital", "civic", "supermarket"}
 
 
-def fetch_osm(box):
-	path = os.path.join(ROOT, ".cache", "osm", "core_buildings.json")
+def fetch_osm(name, box):
+	path = os.path.join(ROOT, ".cache", "osm", name + "_buildings.json")
 	if not os.path.exists(path):
 		if "--fetch" not in sys.argv:
 			print(f"{path} missing: Microsoft's footprints alone (--fetch queries Overpass for it)")
@@ -96,7 +96,7 @@ def main():
 	box = meta["roads"].get("streets")  # no streets box (the cape): Microsoft's footprints alone
 
 	osm = []  # (kind, levels, name, poly)
-	for e in fetch_osm(box) if box else []:
+	for e in fetch_osm(name, box) if box else []:
 		tags = e.get("tags", {})
 		rings = [e.get("geometry")] if e["type"] == "way" else \
 			[m["geometry"] for m in e.get("members", []) if m.get("role") == "outer" and "geometry" in m]
@@ -116,7 +116,10 @@ def main():
 			osm.append([kind, levels, tags.get("name", ""), poly])
 
 	ms = []
-	with open(os.path.join(ROOT, ".cache", "buildings", name + "_ms.geojsonl")) as f:
+	ms_path = os.path.join(ROOT, ".cache", "buildings", name + "_ms.geojsonl")
+	if not os.path.exists(ms_path):  # Marion: Microsoft's dataset doesn't reach it, OSM has every building
+		print(f"{ms_path} missing: OSM's footprints alone")
+	with open(ms_path) if os.path.exists(ms_path) else open(os.devnull) as f:
 		for line in f:
 			ring = json.loads(line)["geometry"]["coordinates"][0]
 			poly = footprint(lat0, lon0, [(lat, lon) for lon, lat in ring])
@@ -154,8 +157,8 @@ def main():
 
 	# A few double-storey buildings on the main street: big ones within 30 m of Church Street, one in three.
 	street = []
-	if box and os.path.exists(os.path.join(ROOT, ".cache", "osm", "core_roads.json")):
-		with open(os.path.join(ROOT, ".cache", "osm", "core_roads.json")) as f:
+	if box and os.path.exists(os.path.join(ROOT, ".cache", "osm", name + "_streets.json")):
+		with open(os.path.join(ROOT, ".cache", "osm", name + "_streets.json")) as f:
 			street = [project(lat0, lon0, g["lat"], g["lon"]) for e in json.load(f)["elements"]
 				if e["type"] == "way" and e["tags"].get("name") in ("Church Street", "Kerkstraat") for g in e["geometry"]]
 	for i, b in enumerate(buildings):

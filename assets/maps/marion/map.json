@@ -1,0 +1,48 @@
+{
+ "name": "marion",
+ "lat": -46.78,
+ "lon": 37.8,
+ "size": 65536,
+ "spacing": 32.0,
+ "samples": 2049,
+ "heightOffset": -30.0,
+ "heightScale": 0.02,
+ "spawn": [
+  -4192.8,
+  -10686.7
+ ],
+ "heading": 270.0,
+ "seaLevel": 0.0,
+ "haze": 6.0,
+ "rock": [
+  52,
+  48,
+  46
+ ],
+ "strata": 0.15,
+ "soil": [
+  143,
+  127,
+  133
+ ],
+ "bareGround": 0.15,
+ "grassLine": 350,
+ "clouds": 0.95,
+ "cloudBase": 600,
+ "roughness": 1.5,
+ "rainfall": "even",
+ "attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
+ "driveOn": "left",
+ "roads": {
+  "classes": [
+   "path",
+   "footway"
+  ],
+  "streets": [
+   -47.0,
+   37.55,
+   -46.58,
+   38.02
+  ]
+ }
+}

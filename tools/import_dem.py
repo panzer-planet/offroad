@@ -34,7 +34,7 @@ parser.add_argument("lon", type=float)
 parser.add_argument("size_km", type=float)
 parser.add_argument("--spawn", nargs=3, type=float, metavar=("LAT", "LON", "HEADING"))
 parser.add_argument("--sea", action="store_true")
-parser.add_argument("--rainfall", choices=["summer", "winter"], help="map.json \"rainfall\": the grass's season curve")
+parser.add_argument("--rainfall", choices=["summer", "winter", "even"], help="map.json \"rainfall\": the grass's season curve")
 args = parser.parse_args()
 
 size = 64 * 2 ** math.ceil(math.log2(args.size_km * 1000.0 / 64.0))  # 16 km -> 16384 m
@@ -56,7 +56,13 @@ def load_tile(lat_floor, lon_floor):
 	if not os.path.exists(path):
 		os.makedirs(CACHE, exist_ok=True)
 		print("fetching", name)
-		urllib.request.urlretrieve(f"{BUCKET}/{name}/{name}.tif", path)
+		try:
+			urllib.request.urlretrieve(f"{BUCKET}/{name}/{name}.tif", path)
+		except urllib.error.HTTPError as e:
+			if e.code != 404:
+				raise
+			print("  no such tile (open ocean)")
+			return None
 	with tifffile.TiffFile(path) as tif:
 		page = tif.pages[0]
 		# Tie point is the tile's north-west corner; pixel scale is degrees per sample (1 arcsec here,
@@ -75,7 +81,10 @@ lon = args.lon - xs[None, :] / (EARTH_DEG * cos_lat) + 0 * zs[:, None]
 heights = np.full((n, n), np.nan, dtype=np.float32)
 for lat_floor in range(math.floor(args.lat - half_lat), math.floor(args.lat + half_lat) + 1):
 	for lon_floor in range(math.floor(args.lon - half_lon), math.floor(args.lon + half_lon) + 1):
-		data, lon0, lat0, dlon, dlat = load_tile(lat_floor, lon_floor)
+		tile = load_tile(lat_floor, lon_floor)
+		if tile is None:
+			continue
+		data, lon0, lat0, dlon, dlat = tile
 		rows, cols = data.shape
 		r = (lat0 - lat) / dlat
 		c = (lon - lon0) / dlon
@@ -88,6 +97,8 @@ for lat_floor in range(math.floor(args.lat - half_lat), math.floor(args.lat + ha
 		h = (data[r0, c0] * (1 - fr) * (1 - fc) + data[r0, c0 + 1] * (1 - fr) * fc
 			+ data[r0 + 1, c0] * fr * (1 - fc) + data[r0 + 1, c0 + 1] * fr * fc)
 		heights = np.where(inside & np.isnan(heights), h, heights)
+if args.sea:
+	heights = np.nan_to_num(heights, nan=0.0)  # a tile the bucket doesn't have is open ocean (Marion's south)
 if np.isnan(heights).any():
 	raise SystemExit("gaps in the DEM coverage")
 
