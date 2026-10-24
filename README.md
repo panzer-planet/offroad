@@ -97,7 +97,7 @@ offroad [--map <name>] [--vehicle <id>] [--spawn <x> <z>]
 ```
 
 `--spawn` places the truck at map coordinates in metres from the map's centre. Graphics settings (presets Low /
-Medium / High, anti-aliasing, shadows, clouds, reflections, full screen and so on) are in the pause menu (Esc)
+Medium / High / Ultra, anti-aliasing, shadows, clouds, reflections, full screen and so on) are in the pause menu (Esc)
 and saved in `params/settings.json`.
 
 Controls (keyboard; a gamepad works too, and the pause menu lists everything):

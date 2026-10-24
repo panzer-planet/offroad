@@ -359,11 +359,12 @@ int sceneryKinds()
 	return int(s_kinds.size());
 }
 
-static float s_detailScale = 1.0f; // graphics setting: > 1 is stricter everywhere
+static float s_detailScale = 1.0f, s_meshScale = 1.0f; // graphics setting: > 1 is stricter everywhere
 
-void scenerySetDetail(float scale)
+void scenerySetDetail(float scale, float meshScale)
 {
 	s_detailScale = scale;
+	s_meshScale = meshScale;
 }
 
 int sceneryLodFor(int k, float pixels, int current)
@@ -372,8 +373,13 @@ int sceneryLodFor(int k, float pixels, int current)
 	pixels /= kind.pixelScale;
 	// Detail below 1 extends only the last level's reach: the *Far meshes are near-invisible twigs where their
 	// impostors still read, so High drew barer ground than Medium.
+	const int last = int(kind.lods.size()) - 1;
 	auto threshold = [&](int l) {
-		return kind.lods[size_t(l)].minPixels * (l == int(kind.lods.size()) - 1 ? s_detailScale : std::max(s_detailScale, 1.0f));
+		if (l == last)
+			return kind.lods[size_t(l)].minPixels * s_detailScale;
+		// With three or more levels the one before the last is the *Far mesh: it keeps its own threshold.
+		const float mesh = last >= 2 && l == last - 1 ? 1.0f : s_meshScale;
+		return kind.lods[size_t(l)].minPixels * std::max(s_detailScale, 1.0f) * mesh;
 	};
 	// Finest level whose threshold the size clears; the current level holds on 10 % past its own
 	// thresholds, so a size sitting on a threshold doesn't flap.

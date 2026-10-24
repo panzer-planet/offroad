@@ -33,4 +33,4 @@ int sceneryKinds();
 int sceneryCellInstances(int cx, int cz, int kind, float* out, int max);
 int sceneryLodFor(int kind, float pixels, int current);
 // Graphics setting: multiplies every LOD threshold (> 1 drops detail sooner, < 1 keeps it longer).
-void scenerySetDetail(float scale);
+void scenerySetDetail(float scale, float meshScale = 1.0f); // meshScale < 1: the real mesh levels (not the *Far one before an impostor) hold out farther

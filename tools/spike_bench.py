@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Frame-spike and load-time benchmark: one scripted run of the game, summarised.
 
-    tools/spike_bench.py <binary> <scenario> <preset 0-2> [log]
+    tools/spike_bench.py <binary> <scenario> <preset 0-3> [log]
 
 Scenarios (cape unless noted):
   n2    spawn on the N2 across the Cape Flats, full throttle for 60 s

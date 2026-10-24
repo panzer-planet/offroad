@@ -276,7 +276,7 @@ int main(int argc, char** argv)
 	// The rest is tools/ctl.py's, live (OFFROAD_CONTROL). Settings changed either way aren't saved.
 	settingsUnsaved = std::getenv("OFFROAD_PRESET") != nullptr;
 	if (const char* preset = std::getenv("OFFROAD_PRESET")) {
-		settingsPreset(std::clamp(std::atoi(preset), 0, 2));
+		settingsPreset(std::clamp(std::atoi(preset), 0, 3));
 		if (const char* vsync = std::getenv("OFFROAD_VSYNC"); vsync && std::atoi(vsync) == 0) { // uncapped, for measuring
 			settings().vsync = false;
 			settings().frameCap = 2;
@@ -829,12 +829,12 @@ int main(int argc, char** argv)
 		auto applySettings = [&] {
 			const GraphicsSettings& gs = settings();
 			// Medium: two cascades to 150 m; High: three to 600 m (NOTES.md stage 5).
-			int cascades = gs.shadows ? (gs.terrainDetail == 2 ? 3 : 2) : 0;
+			int cascades = gs.shadows ? (gs.terrainDetail >= 2 ? 3 : 2) : 0;
 			if (forcedCascades >= 0) // for measuring
 				cascades = std::min(forcedCascades, kMaxCascades);
 			renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom, gs.clouds, gs.ambientOcclusion, gs.reflections);
 			worldSetRangeFactor(settingsTerrainRange());
-			scenerySetDetail(settingsFoliageScale());
+			scenerySetDetail(settingsFoliageScale(), settingsFoliageMeshScale());
 			float grassRange, grassDensity;
 			settingsGrass(grassRange, grassDensity);
 			grassSetDetail(grassRange, grassDensity);
@@ -1217,11 +1217,11 @@ int main(int argc, char** argv)
 					else if (k == "lensFlare") g.lensFlare = on;
 					else if (k == "clouds") g.clouds = std::clamp(i, 0, 2);
 					else if (k == "reflections") g.reflections = std::clamp(i, 0, 2);
-					else if (k == "terrainDetail") g.terrainDetail = std::clamp(i, 0, 2);
-					else if (k == "foliageDetail") g.foliageDetail = std::clamp(i, 0, 2);
+					else if (k == "terrainDetail") g.terrainDetail = std::clamp(i, 0, 3);
+					else if (k == "foliageDetail") g.foliageDetail = std::clamp(i, 0, 3);
 					else if (k == "viewDistance") g.viewDistance = std::clamp(i, 0, 2);
 					else if (k == "timeOfDay") g.timeOfDay = std::clamp(i, 0, 24);
-					else if (k == "preset") settingsPreset(std::clamp(i, 0, 2));
+					else if (k == "preset") settingsPreset(std::clamp(i, 0, 3));
 					else
 						return "error: no setting " + k;
 					settingsUnsaved = true;

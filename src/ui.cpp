@@ -734,7 +734,7 @@ static UiAction pauseMenu()
 		if (menuButton("Quit"))
 			action = UiAction::Quit;
 	} else if (s_page == 1) {
-		static const char* const kLevels[] = {"Low", "Medium", "High"};
+		static const char* const kLevels[] = {"Low", "Medium", "High", "Ultra"};
 		static const char* const kResolutions[] = {"1280 x 720", "1600 x 900", "1920 x 1080"};
 		static const char* const kAa[] = {"Off", "MSAA 2x", "MSAA 4x", "MSAA 8x", "TAA"};
 		static const char* const kDistances[] = {"Near", "Normal", "Far"};
@@ -744,7 +744,7 @@ static UiAction pauseMenu()
 		ImGui::Text("%3.0f fps", io.Framerate);
 		ImGui::Separator();
 		ImGui::TextUnformatted("Preset");
-		for (int level = 0; level < 3; ++level) {
+		for (int level = 0; level < 4; ++level) {
 			ImGui::SameLine();
 			if (ImGui::Button(kLevels[level]))
 				settingsPreset(level);
@@ -753,8 +753,8 @@ static UiAction pauseMenu()
 		ImGui::PushItemWidth(200.0f);
 		ImGui::Combo("Resolution", &s.resolution, kResolutions, 3);
 		ImGui::Combo("Anti-aliasing", &s.antiAliasing, kAa, 5);
-		ImGui::Combo("Terrain detail", &s.terrainDetail, kLevels, 3);
-		ImGui::Combo("Foliage detail", &s.foliageDetail, kLevels, 3);
+		ImGui::Combo("Terrain detail", &s.terrainDetail, kLevels, 4);
+		ImGui::Combo("Foliage detail", &s.foliageDetail, kLevels, 4);
 		ImGui::Combo("View distance", &s.viewDistance, kDistances, 3);
 		static const char* const kClouds[] = {"Off", "Flat", "Volumetric"};
 		ImGui::Combo("Clouds", &s.clouds, kClouds, 3);

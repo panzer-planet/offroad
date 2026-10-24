@@ -16,6 +16,7 @@ GraphicsSettings& settings()
 
 void settingsPreset(int level)
 {
+	level = std::clamp(level, 0, 3);
 	GraphicsSettings preset;
 	preset.showStats = s_settings.showStats;
 	preset.timeOfDay = s_settings.timeOfDay;
@@ -28,11 +29,12 @@ void settingsPreset(int level)
 	preset.antiAliasing = level == 0 ? 0 : 4;
 	preset.shadows = preset.bloom = preset.ambientOcclusion = level > 0;
 	preset.motionBlur = preset.lensFlare = level > 0;
-	preset.depthOfField = level == 2;
-	preset.clouds = level == 2 ? 2 : 1;
-	preset.reflections = level;
-	preset.terrainDetail = preset.foliageDetail = preset.viewDistance = level;
-	preset.frameCap = level == 2 ? 0 : 1;
+	preset.depthOfField = level >= 2;
+	preset.clouds = level >= 2 ? 2 : 1;
+	preset.reflections = std::min(level, 2);
+	preset.terrainDetail = preset.foliageDetail = level; // 3 is Ultra: the LOD distances pushed out again
+	preset.viewDistance = std::min(level, 2);
+	preset.frameCap = level >= 2 ? 0 : 1;
 	s_settings = preset;
 }
 
@@ -59,8 +61,8 @@ bool settingsLoad(const char* path)
 	s.lensFlare = j["lensFlare"].num(s.lensFlare) != 0.0f;
 	s.clouds = level("clouds", s.clouds, 2);
 	s.reflections = level("reflections", s.reflections, 2);
-	s.terrainDetail = level("terrainDetail", s.terrainDetail, 2);
-	s.foliageDetail = level("foliageDetail", s.foliageDetail, 2);
+	s.terrainDetail = level("terrainDetail", s.terrainDetail, 3);
+	s.foliageDetail = level("foliageDetail", s.foliageDetail, 3);
 	s.viewDistance = level("viewDistance", s.viewDistance, 2);
 	s.showStats = j["showStats"].num(s.showStats) != 0.0f;
 	s.timeOfDay = level("timeOfDay", s.timeOfDay, 24);
@@ -95,25 +97,31 @@ void settingsRenderSize(int& maxWidth, int& maxHeight)
 
 float settingsTerrainRange()
 {
-	static constexpr float kRanges[] = {1.5f, 2.0f, 4.0f};
+	static constexpr float kRanges[] = {1.5f, 2.0f, 4.0f, 6.0f};
 	return kRanges[s_settings.terrainDetail];
+}
+
+float settingsFoliageMeshScale()
+{
+	static constexpr float kScales[] = {1.0f, 1.0f, 1.0f, 0.6f};
+	return kScales[s_settings.foliageDetail];
 }
 
 float settingsBuildingScale()
 {
-	static constexpr float kScales[] = {1.0f, 1.0f, 2.5f};
+	static constexpr float kScales[] = {1.0f, 1.0f, 2.5f, 4.0f};
 	return kScales[s_settings.foliageDetail];
 }
 
 float settingsFoliageScale()
 {
-	static constexpr float kScales[] = {1.6f, 1.0f, 0.3f};
+	static constexpr float kScales[] = {1.6f, 1.0f, 0.3f, 0.15f};
 	return kScales[s_settings.foliageDetail];
 }
 
 void settingsGrass(float& range, float& density)
 {
-	static constexpr float kRanges[] = {25.0f, 40.0f, 65.0f}, kDensities[] = {0.5f, 0.7f, 1.0f};
+	static constexpr float kRanges[] = {25.0f, 40.0f, 65.0f, 110.0f}, kDensities[] = {0.5f, 0.7f, 1.0f, 1.0f};
 	range = kRanges[s_settings.foliageDetail];
 	density = kDensities[s_settings.foliageDetail];
 }
