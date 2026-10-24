@@ -126,6 +126,11 @@ Controls (keyboard; a gamepad works too, and the pause menu lists everything):
 | E | in Story: buy what you're looking at |
 | Esc | pause |
 
+On foot, the mouse cursor is captured for looking around. It is released in the pause menu, main menu and map,
+and when switching to another window.
+Double-clicking a location on the full map fast-travels with the vehicle. On foot, you arrive beside its driver's
+door and remain in first-person mode.
+
 ## Tests
 
 ```
