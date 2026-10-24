@@ -17,8 +17,8 @@ namespace
 {
 	constexpr float kPi = 3.14159265f;
 	constexpr float kChunk = 256.0f;     // m: buildings merge into one mesh per chunk (by their centre)
-	constexpr float kDetail = 450.0f;    // m: the detailed mesh (windows, doors, eaves' undersides) within this
-	constexpr float kClose = 150.0f;     // m: the close mesh (frames, sills, fascias, gutters) within this of a chunk
+	constexpr float kDetailBase = 450.0f; // m: the detailed mesh (windows, doors, eaves' undersides) within this, times the preset's scale
+	constexpr float kCloseBase = 150.0f;  // m: the close mesh (frames, sills, fascias, gutters) within this of a chunk, times the scale
 	constexpr float kColliders = 120.0f; // m: buildings with colliders round the truck
 	constexpr int kUploadsPerFrame = 6;  // chunk meshes made a frame (a teleport would otherwise make hundreds)
 	constexpr int kCollidersPerFrame = 32;
@@ -688,6 +688,7 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 	renderViewProj(viewProj);
 	worldFrustumPlanes(viewProj, planes);
 	int uploads = s_loading ? INT32_MAX : kUploadsPerFrame, drawn = 0, chunks = 0, closeChunks = 0;
+	const float kDetail = kDetailBase * settingsBuildingScale(), kClose = kCloseBase * settingsBuildingScale();
 	s_pending = 0;
 	for (auto& [key, slot] : s_chunks) {
 		Chunk& c = *slot;

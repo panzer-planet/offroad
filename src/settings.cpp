@@ -99,6 +99,12 @@ float settingsTerrainRange()
 	return kRanges[s_settings.terrainDetail];
 }
 
+float settingsBuildingScale()
+{
+	static constexpr float kScales[] = {1.0f, 1.0f, 2.5f};
+	return kScales[s_settings.foliageDetail];
+}
+
 float settingsFoliageScale()
 {
 	static constexpr float kScales[] = {1.6f, 1.0f, 0.3f};

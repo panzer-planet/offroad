@@ -37,6 +37,7 @@ bool settingsSave(const char* path);
 // What the levels mean to the systems that use them.
 void settingsRenderSize(int& maxWidth, int& maxHeight);
 float settingsTerrainRange();   // LOD range in node sizes
+float settingsBuildingScale();  // x the buildings' detailed and close mesh distances
 float settingsFoliageScale();   // > 1 makes every foliage LOD threshold stricter
 float settingsFarPlane();       // m, the view distance
 void settingsGrass(float& range, float& density); // grass field reach (m) and density (0..1)
