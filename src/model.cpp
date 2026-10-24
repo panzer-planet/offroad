@@ -43,21 +43,6 @@ bgfx::TextureHandle modelLoadTexture(const cgltf_image* image, bool srgb)
 		if (!decoded)
 			return BGFX_INVALID_HANDLE;
 	}
-	// Cut-out atlases with black under their clear texels (Searsia, rooibos, the island tree's leaves) darken in the
-	// box-filtered mips, so a leaf seen from afar is dimmer than up close: give the clear texels the leaves' mean colour.
-	if (srgb) {
-		uint8_t* px = static_cast<uint8_t*>(decoded->m_data);
-		const size_t count = size_t(decoded->m_width) * decoded->m_height;
-		uint64_t sum[3] = {}, n = 0;
-		for (size_t i = 0; i < count; ++i)
-			if (px[4 * i + 3] >= 128)
-				sum[0] += px[4 * i], sum[1] += px[4 * i + 1], sum[2] += px[4 * i + 2], ++n;
-		if (n && n < count)
-			for (size_t i = 0; i < count; ++i)
-				if (px[4 * i + 3] < 8)
-					for (int c = 0; c < 3; ++c)
-						px[4 * i + c] = uint8_t(sum[c] / n);
-	}
 	const bgfx::TextureHandle texture = textureCreateRgba8(int(decoded->m_width), int(decoded->m_height), decoded->m_data, srgb);
 	bimg::imageFree(decoded);
 	return texture;
