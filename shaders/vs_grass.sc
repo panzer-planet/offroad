@@ -6,7 +6,8 @@ $output v_normal, v_worldPos, v_color0
 #include "grass.sh"
 
 uniform vec4 u_push[8]; // spheres (xyz, radius) the blades lean away from: wheels, body, its trail
-uniform vec4 u_lod[2];  // [0]: morph start (m), 1 / morph length (m), the next LOD's width over this one's
+uniform vec4 u_lod[2];  // [0]: morph start (m), 1 / morph length (m), the next LOD's width over this one's,
+                        // this LOD's blade width (m, grass.cpp kWidth)
 
 // A clump of crossed blades (grass.cpp: unit height, a_position.y 0 at the root .. 1 at the tips,
 // a_texcoord0.x a random per blade, + 1 if the next LOD drops the blade, a_texcoord0.y the vertex's
@@ -20,13 +21,20 @@ void main()
 	// Distance thinning: past the full-density range the clumps whose rnd is over the density there
 	// shrink into the ground (the draw already stops at the cell's densest), over a short band so
 	// none pops. The terrain under them has the same colour, so the field just gets shorter.
-	float density = clamp((u_grass.y - length(base.xz - eye.xz)) * u_grass.z + 1.0, 0.0, 1.0) * u_grass.w;
-	float grow = clamp((density - rnd) * 12.0, 0.0, 1.0);
-	h *= grow;
+	float dist = length(base.xz - eye.xz);
+	float density = clamp((u_grass.y - dist) * u_grass.z + 1.0, 0.0, 1.0) * u_grass.w;
 	// Morph into the next LOD before the cell switches to it (grass.cpp grassClump): the blades it drops
 	// thin to nothing, the rest widen to its width, so the switch changes nothing on screen.
-	float morph = clamp((length(base.xz - eye.xz) - u_lod[0].x) * u_lod[0].y, 0.0, 1.0);
-	float width = a_texcoord0.x >= 1.0 ? 1.0 - morph : 1.0 + (u_lod[0].z - 1.0) * morph;
+	float morph = clamp((dist - u_lod[0].x) * u_lod[0].y, 0.0, 1.0);
+	float kept = 1.0 + (u_lod[0].z - 1.0) * morph;
+	// No blade under 3 pixels wide at its root (~1.5 on average, it tapers): thinner ones flicker in and out
+	// of the pixels whatever the AA (halves the far field's shimmer).
+	// Wider by as much as that takes, and fewer clumps by the same, so the field covers as much ground.
+	float pixel = dist * 2.0 / (u_proj[1][1] * u_viewRect.w); // m per pixel there
+	float widen = max(3.0 * pixel / (u_lod[0].w * kept * i_data1.y), 1.0);
+	float grow = clamp((density / widen - rnd) * 12.0, 0.0, 1.0);
+	h *= grow;
+	float width = (a_texcoord0.x >= 1.0 ? 1.0 - morph : kept) * widen;
 	vec2 across = normalize(vec2(a_normal.z, -a_normal.x));
 	float c = cos(i_data0.w), s = sin(i_data0.w);
 	vec2 local = (a_position.xz + across * a_texcoord0.y * (width - 1.0)) * i_data1.y;

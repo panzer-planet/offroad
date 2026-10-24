@@ -438,7 +438,7 @@ void grassDraw(const float eye[3], const float pushers[][4], int pusherCount, do
 		// Morphed fully into the next LOD by its switch: every clump is at least as far as its cell.
 		const float end = lod == 0 ? kLod0 : kLod1;
 		const float morph[4] = {lod < 2 ? end - kMorph[lod] : 1e9f, 1.0f / kMorph[std::min(lod, 1)],
-			lod < 2 ? kWidth[lod + 1] / kWidth[lod] : 1.0f, 0.0f};
+			lod < 2 ? kWidth[lod + 1] / kWidth[lod] : 1.0f, kWidth[lod]};
 		meshDrawGrass(s_lods[lod], c.vb, count, corner, morph);
 		clumps += int(count);
 		triangles += int(count) * s_lodTriangles[lod];
