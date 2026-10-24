@@ -1577,11 +1577,17 @@ static void mapOverlay(bool paused)
 			if (std::abs(in) > 0.05f)
 				zoom(std::exp(1.5f * in * io.DeltaTime), middle);
 		}
-		// Double-click: drop the truck there, facing the way it faces now, and close the map to drive.
+		// Double-click: take the truck there; on foot, arrive beside its driver's door.
 		// ponytail: anywhere in the play area (simPlace keeps it inside), sea and cliffs included; the sea floods it as wading in would.
 		if (over && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
 			const ImVec2 w = toWorld(mouse);
 			simPlace(w.x, w.y, std::atan2(fx, fz) * 57.29578f);
+			if (s_onFoot && simWalkerActive()) {
+				simBodyTransform(m);
+				const float len = std::max(std::hypot(m[0], m[2]), 1e-3f);
+				const float side = 0.5f * simParams().track + 1.0f;
+				simWalkerStart(m[12] - side * m[0] / len, m[14] - side * m[2] / len);
+			}
 			s_fullMap = false;
 			return;
 		}
