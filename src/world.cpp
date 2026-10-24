@@ -2961,7 +2961,7 @@ bool worldLoad(const char* name, const char* mapDir)
 			s_map.soil[c] = std::pow(soil[c].num() / 255.0f, 2.2f);
 	s_map.bareGround = std::clamp(meta["bareGround"].num(0.0f), 0.0f, 1.0f);
 	s_map.grassLine = meta["grassLine"].num(1e9f);
-	s_map.clouds = std::clamp(meta["clouds"].num(0.35f), 0.0f, 1.0f);
+	s_map.clouds = std::clamp(meta["clouds"].num(0.35f), 0.0f, 2.0f);
 	s_map.cloudBase = meta["cloudBase"].num(1500.0f);
 	s_map.roughness = std::clamp(meta["roughness"].num(1.0f), 0.0f, 2.0f);
 	s_map.buildingRange = std::clamp(meta["buildingRange"].num(7000.0f), 1000.0f, 7000.0f);

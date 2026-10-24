@@ -27,7 +27,7 @@
  ],
  "bareGround": 0.15,
  "grassLine": 350,
- "clouds": 0.95,
+ "clouds": 1.8,
  "cloudBase": 600,
  "roughness": 1.5,
  "rainfall": "even",

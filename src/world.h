@@ -34,7 +34,8 @@ struct MapInfo
 	float soil[3] = {1.0f, 1.0f, 1.0f};
 	float bareGround = 0.0f;
 	float grassLine = 1e9f;     // map.json "grassLine": worldGrassLine
-	float clouds = 0.35f;      // map.json "clouds": the share of the sky the cumulus cover (0..1)
+	float clouds = 0.35f;      // map.json "clouds": the share of the sky the cumulus cover (0..1); past 1 overcast,
+	                           // the thinnest of it (c - 1) / c thick (Marion's 1.8: grey, a break now and then)
 	float cloudBase = 1500.0f;  // map.json "cloudBase": their base, m above sea level
 	// The drivable part (map.json "playArea": [[x0, z0, x1, z1], ...], boxes in the map's metres, x0 < x1): the edge
 	// wall (sim.cpp) holds the truck inside their union; the rest is scenery. Without it, the square 100 m inside the
