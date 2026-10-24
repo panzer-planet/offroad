@@ -21,7 +21,7 @@
   {"name": "shrub", "file": "shrub_rooibos.glb", "lods": [["Shrub", 120], ["ShrubFar", 30]], "height": 0.9,
    "impostor": "../../scenery/shrub_rooibos_impostor.png", "impostorPixels": 3, "impostorSize": 0.98, "impostorBase": -0.045,
    "scale": [1.0, 2.0], "cell": 6, "chance": 0.55, "surfaces": ["dirt", "gravel", "rock"], "slope": 1.2, "altitude": [2, 9000],
-   "far": true, "thin": true, "keepClear": 5, "cutoff": 0.25, "tint": [2.3, 2.9, 2.6]},
+   "far": true, "thin": true, "keepClear": 5, "cutoff": 0.1, "tint": [3.1, 3.9, 3.5]},
   {"name": "searsia", "file": "shrub_searsia.glb", "lods": [["Searsia", 50]], "height": 2.0,
    "impostor": "../../scenery/shrub_searsia_impostor.png", "impostorPixels": 3, "impostorSize": 2.1, "impostorBase": -0.05,
    "scale": [0.5, 1.1], "cell": 9, "chance": 0.3, "surfaces": ["dirt", "gravel"], "slope": 0.8, "altitude": [2, 9000],
