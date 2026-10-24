@@ -408,13 +408,21 @@ Requested: "a contrived obstacle course ... the classic axle twister tests etc."
   garden, 8 V-gully, 9 mud and sand troughs.
 - Headline: RTI ~500 at 3 km/h (published 110 figures are high 400s); severe twister needs TC or
   lockers; with the vehicle body shapes, crests 20 deg clear, 30 grounds.
+- 2026-10-24: the map is 8192 m (proving and elk), its edge wall 100 m in as on a real map. A `hill` terrain
+  feature (cosine bell, radius 300, 80 m high at (0, 550), 23 deg at its steepest: the 110 in low range stalls
+  about 48 m up the fall line) and a river: `water.json` in a real map's format, loaded and carved like one
+  (loadWater reads worldDemHeight; worldHeight carves the procedural ground). 30 m wide, 2 m deep, north-south at
+  x ~-300; level -1.3 m. Its ford at z -283 is a concrete drift deck 0.4 m under the water, ramps 10-13 deg over the
+  1:1 banks; `tools/proving_river.py` writes water.json and prints the deck from the replicated heights.
 
 Gaps:
 - Station 10 (see-saw, tilting platform, timed lap of all stations via `course.cpp` gates) not started.
 - The twister is sized for the Defender's 2.79 m wheelbase: the LC79 (3.03 m) rolls across on open diffs,
   so its test puts ice on the diagonal pair instead.
 - The axle housing box is fatter than a real tube and touches the RTI ramp edge just after the score.
-- The handbrake (4 x 700 Nm) can't hold 30 deg, so the hill start is on the 20 deg ramp. No water.
+- The handbrake (4 x 700 Nm) can't hold 30 deg, so the hill start is on the 20 deg ramp.
+- The river's carve has one depth along its length (only roads are exempt), so the ford is a deck, not a gravel
+  shallows; the HUD's water depth reads the ground under the deck, not the deck.
 
 ### Elk test map (`--map elk`, ISO 3888-2)
 

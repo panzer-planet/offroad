@@ -7,6 +7,9 @@
   "  spawn: [x, z, heading]. gravel: [x0, z0, x1, z1] compacted gravel; grass and veld outside.",
   "  terrain: carved into the ground. trough: length x width, depth, edge (m of slope in), surface.",
   "    ditch: a V across its heading, depth, slope (deg), length; ends eased out.",
+  "    hill: a round mound of veld, radius and height (m); steepest halfway out, atan(pi/2 x height / radius).",
+  "  The river is water.json (a real map's format, loadWater); its ford deck, 0.4 m under the water at x -325,",
+  "    z -283, comes from its level there: tools/proving_river.py writes the one and prints the other.",
   "  stations: from -> to is the lane (start and end gates), width; readout picks the HUD lines",
   "    (twister, rti, slope, climb, crest, steps, rocks, gully, trough); rampDeg for rti; hint (| breaks the line);",
   "    start: where keys 1-9 put the truck (default 8 m before the start gate), facing in.",
@@ -21,7 +24,8 @@
  "terrain": [
   {"type": "ditch", "pos": [-50, -31], "heading": 45, "length": 46, "depth": 1.4, "slope": 22, "surface": "dirt"},
   {"type": "trough", "pos": [-54.5, -86], "heading": 0, "length": 36, "width": 8, "depth": 0.5, "edge": 2, "surface": "mud"},
-  {"type": "trough", "pos": [-45.5, -86], "heading": 0, "length": 36, "width": 8, "depth": 0.35, "edge": 2, "surface": "sand"}
+  {"type": "trough", "pos": [-45.5, -86], "heading": 0, "length": 36, "width": 8, "depth": 0.35, "edge": 2, "surface": "sand"},
+  {"type": "hill", "pos": [0, 550], "radius": 300, "height": 80}
  ],
  "stations": [
   {"name": "AXLE TWISTER", "from": [53.5, -202], "to": [53.5, -168], "width": 18, "readout": "twister", "hint": "Low range (L), walk it. Turn traction control off (T) and a lifted wheel just spins: open diffs."},
@@ -85,6 +89,7 @@
   {"type": "rock", "pos": [-50.85, 6], "heading": 165, "scale": 0.34, "sink": 0.225},
   {"type": "rock", "pos": [-49.15, 4], "heading": 355, "scale": 0.3, "sink": 0.198},
   {"type": "depth", "pos": [-57.3, -80], "depth": 0.48},
-  {"type": "depth", "pos": [-42.7, -80], "depth": 0.33}
+  {"type": "depth", "pos": [-42.7, -80], "depth": 0.33},
+  {"type": "deck", "pos": [-305.99, -283.0], "heading": 270, "width": 4.5, "label": "FORD 400 mm", "base": 1.626, "profile": [[-12.553, 15.0], [0, 8.0], [9.726, 15.0]]}
  ]
 }

@@ -183,6 +183,7 @@ namespace
 	struct Feature
 	{
 		bool ditch;               // else a trough
+		bool hill;                // a mound raised on the ground: length is its radius, depth its height
 		float x, z, fx, fz;       // centre, unit heading
 		float length, width, depth, edge, tanSlope;
 		Surface surface;
@@ -194,6 +195,11 @@ namespace
 	float featureDepth(const Feature& f, float x, float z, bool& inside)
 	{
 		const float dx = x - f.x, dz = z - f.z;
+		if (f.hill) { // a cosine bell: steepest halfway out, pi/2 x height / radius; its ground the veld's
+			inside = false;
+			const float r = std::sqrt(dx * dx + dz * dz) / f.length;
+			return r < 1.0f ? -0.5f * f.depth * (1.0f + std::cos(kPi * r)) : 0.0f;
+		}
 		const float v = std::abs(dx * f.fx + dz * f.fz), u = std::abs(dx * f.fz - dz * f.fx);
 		if (v > 0.5f * f.length || u > 0.5f * f.width) {
 			inside = false;
@@ -2229,7 +2235,7 @@ static void loadWater(const std::string& path)
 				const float ax = ring[p].num(), az = ring[p + 1].num(), bx = ring[p + 2].num(), bz = ring[p + 3].num();
 				const int steps = std::max(1, int(std::hypot(bx - ax, bz - az) / kWaterNode));
 				for (int s = 0; s < steps; ++s)
-					shore.push_back(bicubic(s_dem, ax + (bx - ax) * float(s) / float(steps), az + (bz - az) * float(s) / float(steps)));
+					shore.push_back(worldDemHeight(ax + (bx - ax) * float(s) / float(steps), az + (bz - az) * float(s) / float(steps)));
 				x0 = std::min(x0, ax), x1 = std::max(x1, ax), z0 = std::min(z0, az), z1 = std::max(z1, az);
 			}
 		const int i0 = std::max(0, int(std::floor((x0 - kBedReach + half) / kWaterNode))), i1 = std::min(nodes - 1, int(std::ceil((x1 + kBedReach + half) / kWaterNode)));
@@ -2327,7 +2333,7 @@ static void loadWater(const std::string& path)
 		if (r.items.size() >= 6)
 			rivers.push_back(&r);
 	std::sort(rivers.begin(), rivers.end(), [](const Json* a, const Json* b) {
-		return bicubic(s_dem, (*a)[2].num(), (*a)[3].num()) > bicubic(s_dem, (*b)[2].num(), (*b)[3].num());
+		return worldDemHeight((*a)[2].num(), (*a)[3].num()) > worldDemHeight((*b)[2].num(), (*b)[3].num());
 	});
 	std::map<std::pair<long, long>, float> ends; // at a river's last point (dm), its lowest
 	auto key = [](float x, float z) { return std::make_pair(std::lround(x * 10.0f), std::lround(z * 10.0f)); };
@@ -2344,9 +2350,9 @@ static void loadWater(const std::string& path)
 				const float ax = river[p - 2].num(), az = river[p - 1].num();
 				const int steps = std::max(1, int(std::hypot(bx - ax, bz - az) / 8.0f));
 				for (int s = 1; s < steps; ++s)
-					low = std::min(low, bicubic(s_dem, ax + (bx - ax) * float(s) / float(steps), az + (bz - az) * float(s) / float(steps)));
+					low = std::min(low, worldDemHeight(ax + (bx - ax) * float(s) / float(steps), az + (bz - az) * float(s) / float(steps)));
 			}
-			low = std::min(low, bicubic(s_dem, bx, bz));
+			low = std::min(low, worldDemHeight(bx, bz));
 			if (p > 2)
 				s_riverSegs.push_back({river[p - 2].num(), river[p - 1].num(), bx, bz, last - under, low - under, 0.5f * width, depth, int(r)});
 			last = low;
@@ -2499,8 +2505,11 @@ float worldDemHeight(float x, float z)
 
 float worldHeight(float x, float z, float spacing)
 {
-	if (!s_map.real)
-		return syntheticHeight(x, z);
+	if (!s_map.real) { // a proving-style map's river (its water.json) carved in, as below
+		const float h = syntheticHeight(x, z);
+		const WaterSample w = waterSample(x, z);
+		return w.d < kBankReach ? waterCarve(w, h) : h;
+	}
 	const float ground = bicubic(s_dem, x, z);
 	// Rougher where it's steep; valley floors stay drivable at speed.
 	const float rough = 0.25f + 0.75f * smoothstep(0.05f, 0.35f, bilinear(s_demSlope, x, z));
@@ -2780,6 +2789,8 @@ static void buildBounds()
 						lo = std::min(lo, h);
 						hi = std::max(hi, h);
 					}
+				if (!s_lakeTile.empty())
+					waterBounds(size_t(iz) * n0 + ix, lo, hi);
 			}
 			const float margin = kNoiseMargin + (s_map.real ? 1.2f * kMicroMax * s_map.roughness : 0.0f);
 			s_boundsLo[0][size_t(iz) * n0 + ix] = lo - margin;
@@ -2881,8 +2892,8 @@ bool worldLoad(const char* name, const char* mapDir)
 			return false;
 		}
 		s_proving = true;
-		s_map.size = 1024.0f; // room round the course before the edge wall
-		s_levels = 4;
+		s_map.size = 8192.0f; // room round the course (the hill, the river) before the edge wall
+		s_levels = 7;
 		s_map.spawnX = json["spawn"][0].num();
 		s_map.spawnZ = json["spawn"][1].num();
 		s_map.spawnHeading = json["spawn"][2].num();
@@ -2892,13 +2903,14 @@ bool worldLoad(const char* name, const char* mapDir)
 		for (const Json& j : json["terrain"].items) {
 			Feature f;
 			f.ditch = j["type"].is("ditch");
+			f.hill = j["type"].is("hill");
 			f.x = j["pos"][0].num();
 			f.z = j["pos"][1].num();
 			const float heading = j["heading"].num() * kPi / 180.0f;
 			f.fx = std::sin(heading);
 			f.fz = std::cos(heading);
-			f.length = j["length"].num(10.0f);
-			f.depth = j["depth"].num(0.5f);
+			f.length = f.hill ? j["radius"].num(100.0f) : j["length"].num(10.0f);
+			f.depth = f.hill ? j["height"].num(20.0f) : j["depth"].num(0.5f);
 			f.edge = j["edge"].num(2.0f);
 			f.tanSlope = std::tan(j["slope"].num(30.0f) * kPi / 180.0f);
 			f.width = f.ditch ? 2.0f * f.depth / f.tanSlope : j["width"].num(5.0f);
@@ -2912,6 +2924,7 @@ bool worldLoad(const char* name, const char* mapDir)
 		const float edge = 0.5f * s_map.size - 100.0f;
 		s_map.playArea = {-edge, -edge, edge, edge};
 		playEdges();
+		loadWater(dir + "water.json"); // none: no water
 		buildBounds();
 		return true;
 	}
