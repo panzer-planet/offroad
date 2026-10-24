@@ -1820,10 +1820,106 @@ The photo camera (main.cpp, on foot): raising it narrows the view to the camera'
 wheel zooms, the mouse slows with the zoom, and the shutter writes the frame (the HUD hidden for it) to
 photos/photo-<date>-<time>.tga; a flash after. Free roam has the store's compact. No scoring or album yet.
 
+## Ruts: deformable soft ground (plan, 2026-10-24)
+
+Owner: "not going for full on SnowRunner." Tyres leave ruts in mud and sand. The ruts last for the session (not
+saved), the next pass feels them, and the eye sees them.
+
+Not in scope:
+- mud pushed around as material, spoil heaps, water pooling in ruts, snow
+- ruts on other surfaces (wet dirt included)
+- the bodies feeling the ruts (the hump between them is real)
+- saving them
+
+**What others do.**
+- *Spintires/MudRunner:* a high-res heightmap per terrain block where a body has pressed in, pushed down along Y
+  and drawn in place with its own shader (the developer's description).
+- *Batman: Arkham Origins* (GDC 2014): an ankle-high orthographic capture of what touches the snow, accumulated
+  into a heightmap per surface (about 2 MB, under 1 ms of GPU). On consoles relief mapping fakes the depth; on PC
+  tessellation moves vertices.
+- *Rise of the Tomb Raider:* "deferred deformation", the dent rebuilt in the snow's own pass.
+- *Terramechanics:* the multi-pass effect matters on soft soil. Reloading follows a stiff line,
+  p = p_u - k_u (z_u - z), back up to the pressure the soil last carried (RecurDyn's form of Wong's repetitive
+  loading). It only sinks further past that, so a second pass sinks less and rolls easier.
+
+**What's here already.**
+- *Tyres:* they aren't bodies. Each collides a cylinder with the ground and builds its own contact (sim.cpp
+  tyreForces).
+- *Sinkage:* Bekker with n = 1, `z = fz / (width x patch x k)`. It's only used for the compaction cost, b k z^2 / 2
+  of thrust, and the HUD. The wheel isn't lowered and nothing is remembered.
+- *Soft ground:* only mud and sand have a soilStiffness.
+- *Ground:* 64 m Jolt heightfield tiles at 1 m, and a terrain mesh at 1 m.
+
+**Design.**
+1. *Rut field* (new rut.cpp/h):
+   - Sparse 2 m x 2 m chunks of 5 cm cells (40 x 40, 3.2 KB), created only where a tyre has pressed.
+   - One value per cell: sinkage below the original ground, uint16 in 0.1 mm. With n = 1 the pressure the soil
+     last carried is k x depth, so it needs no separate store. (A hole dug by wheelspin then counts as compacted,
+     which is fine.)
+   - A km of two-track is a few MB, so no memory cap. Cleared on map load.
+   - The physics thread owns it. Changed chunks go into a dirty list that the renderer copies at the frame
+     boundary.
+2. *Tyre contact* (tyreForces). One state, so it can't dig itself in:
+   - **Read.** The cells' depth under the patch: its mean, and its left half against its right half. Where the
+     patch straddles a mud/grass border, only the soft cells count.
+   - **Contact.** The cylinder hits the undented ground as now, and its penetration grows by the mean depth, so
+     the contact sits that much lower.
+   - **Sink.** The soil yields only where this load's Bekker sinkage z_b = fz / (width x patch x k) exceeds the
+     cell's: new depth = max(old, z_b). The load doesn't grow as the wheel sits lower, so it can't run away. The
+     compaction cost is paid only on the increment, which gives the multi-pass effect: pass 2 sinks less and
+     needs less thrust.
+   - **Digging.** Wheelspin adds depth (slip ratio x a per-surface rate per second), so a spun wheel digs in
+     where it stands.
+   - **Cap.** Depth is capped at 0.4 x the wheel radius.
+   - **Order.** Reads come before writes; a tyre never reads what it wrote that step.
+   - **Tramlining.** An explicit sideways force, not a tilted normal: the patch's left-half minus right-half mean
+     depth, low-pass filtered (~50 ms), x fz x a gain, clamped. A wheel in a rut is held, and it climbs out with
+     steering and grip. (A normal taken from a 5 cm max-written grid at 1 kHz would shimmy.)
+3. *Drawing:*
+   - **Texture.** An R16 texture of rut depth, 2048 x 2048 at 5 cm (about 100 m across), scrolled toroidally with
+     the camera. Dirty chunks upload as rectangles (split in up to 4 where the wrap cuts them), with a full upload
+     after a respawn or teleport.
+   - **Shader.** fs_terrain: a normal from the depth gradient, and a darker, wetter, smoother tint in the rut floor,
+     faded past ~50 m. No vertex displacement on a 1 m mesh.
+   - **Parallax.** Screenshot from the real chase camera before adding any. At a grazing angle it can't draw the
+     rut's edges, and the wheel bottom will look sunk into flat ground either way, so it's probably not worth it.
+4. *Telemetry and tests:*
+   - **Telemetry.** ctl state gets each wheel's rut depth and this step's new sinkage.
+   - **New checks, on the proving ground's mud and sand troughs:**
+     - Pass 2 sinks less and needs less thrust than pass 1.
+     - A wheel spinning in place digs in over 5 s and stops at the cap.
+     - Steered gently across a rut, the truck is held, then climbs out, with no oscillation in the steering
+       telemetry.
+     - A static rut matches Bekker's depth for the load.
+   - **Regression.** Every existing check off mud and sand stays bit-identical, deterministic replay included.
+
+**Steps** (each lands with its checks):
+
+| # | Step | Est. |
+|---|---|---|
+| 1 | Rut field, tyre read and write with the max() state, cap, increment-only compaction, telemetry, debug lines (F3 view) | 1.5 d |
+| 2 | Slip digging and the tramlining force; their checks | 0.5-1 d |
+| 3 | Drawing: the scrolled texture, frame-boundary copy, fs_terrain normal and tint | 1-1.5 d |
+
+Risks:
+- **Rut steering feel.** A gain too high makes mud twitchy; tune it on the checks and by driving.
+- **Shifting numbers.** The existing mud/sand numbers (the Bekker sink, the troughs) will move, and get
+  re-baselined with the reason.
+
+Reviewed by Fable (2026-10-24): one sinkage state with max() rather than lower-then-sink-again, a sideways force
+rather than a normal tilt, no parallax until it's been looked at from the chase camera, depth-only cells, 2 m chunks,
+no collision changes, the threading and toroidal-upload details.
+
+Sources: [Spintires dev on deformation (DSOGaming)](https://www.dsogaming.com/?p=49549), [rendering and simulation
+in an off-road driving game (GameDev.net)](https://gamedev.net/tutorials/programming/general-and-gameplay-programming/rendering-and-simulation-in-an-off-road-driving-game-r3216),
+[Deformable Snow Rendering in Batman: Arkham Origins, GDC 2014](https://www.slideshare.net/colinbb/gdc2014-deformable-snow-rendering-in-batman-arkham-origins),
+[Rendering Techniques in Rise of the Tomb Raider, SIGGRAPH 2015](https://history.siggraph.org/learning/labs-rd-rendering-techniques-in-rise-of-the-tomb-raider),
+[RecurDyn: soil unloading/reloading](https://functionbay.com/documentation/onlinehelp/Documents/contactparameterbetweensoilgroundandshoe.htm),
+[multi-pass effect on soft soil (Shibly)](https://yadda.icm.edu.pl/baztech/element/bwmeta1.element.baztech-03087d5e-2c1d-4101-ae8f-6919123aa1fd/c/shibly_Analysis_of_the_effect_of_soft.pdf).
+
 ## Deliberately deferred
 
-- Deformable terrain / mud ruts — big job (GPU heightfield edits + collision rebuild). Add
-  after M5 if mud feels flat.
+- Deformable terrain / mud ruts — planned above (ruts only, not a soil sim).
 - Winch, tire flex/visual deformation, damage, multiple vehicles, multiplayer, menus.
 - Full terramechanics (Bekker-Wong with shear) — only if simple sinkage drag feels wrong.
 
