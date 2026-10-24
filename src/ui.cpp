@@ -756,6 +756,8 @@ static UiAction pauseMenu()
 		ImGui::Combo("Terrain detail", &s.terrainDetail, kLevels, 4);
 		ImGui::Combo("Foliage detail", &s.foliageDetail, kLevels, 4);
 		ImGui::Combo("View distance", &s.viewDistance, kDistances, 3);
+		static const char* const kTextures[] = {"Normal", "High"};
+		ImGui::Combo("Textures", &s.textures, kTextures, 2);
 		static const char* const kClouds[] = {"Off", "Flat", "Volumetric"};
 		ImGui::Combo("Clouds", &s.clouds, kClouds, 3);
 		static const char* const kReflections[] = {"Sky", "World", "World, faster"};
@@ -770,6 +772,7 @@ static UiAction pauseMenu()
 		ImGui::Checkbox("Depth of field (TAA or AA off)", &s.depthOfField);
 		ImGui::EndDisabled();
 		ImGui::Checkbox("Lens flare", &s.lensFlare);
+		ImGui::Checkbox("Anisotropic filtering", &s.anisotropy);
 		ImGui::Checkbox("VSync", &s.vsync);
 		static const char* const kCaps[] = {"30 fps", "60 fps", "Off"};
 		ImGui::PushItemWidth(200.0f);
@@ -963,7 +966,7 @@ static void provingFootprints(int n, uint32_t* abgr)
 static float s_mapSeason;
 static uint32_t mapDirt(float x, float z, float spacing)
 {
-	const float green = std::clamp(s_mapSeason + 1.2f * (grassAt(x, z, std::max(spacing, 16.0f)).green - 0.5f), 0.0f, 1.0f);
+	const float green = std::clamp(s_mapSeason + 0.6f * (grassAt(x, z, std::max(spacing, 16.0f)).green - 0.5f), 0.0f, 1.0f);
 	const float t = std::clamp((green - 0.3f) / 0.3f, 0.0f, 1.0f); // ponytail: by eye; half green already reads green from above
 	const uint32_t straw = 0xff3c6a82, lush = kSurfaces[kDirt].abgr;
 	uint32_t c = 0xff000000u;

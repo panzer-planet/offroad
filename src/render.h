@@ -41,8 +41,9 @@ void renderResize(int width, int height);
 // Graphics settings: msaa 0 off, 1 2x, 2 4x, 3 8x, 4 TAA (temporal, without MSAA); farPlane (m): the view distance, the scene fading
 // into the sky over its last quarter; bloom: the glow round bright light; clouds 0 none, 1 a flat layer,
 // 2 volumetric; ao: ambient occlusion, under TAA or without anti-aliasing only (it needs the scene's depth);
-// reflections: the probe's faces redrawn a frame (renderProbeFace), 0 none (the glossy draws reflect the sky only).
-void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds, bool ao, int reflections);
+// reflections: the probe's faces redrawn a frame (renderProbeFace), 0 none (the glossy draws reflect the sky only);
+// anisotropy: the samplers' anisotropic filtering at the device's most (bgfx ignores their flags without it).
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds, bool ao, int reflections, bool anisotropy);
 // The reflection probe the glossy draws (meshDrawTextured) reflect: a cube round centre (map coordinates, the truck's),
 // one face or two redrawn a frame in turn. After renderBeginFrame: for k = 0, 1, ... while it returns true, draw the
 // probe's share of the world (terrain, buildings, the big scenery: renderViewProj is the face's while it lasts, and

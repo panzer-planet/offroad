@@ -6,7 +6,7 @@ uniform vec4 u_grass; // x: season greenness (0 straw .. 1 green), y: full densi
 // How green a place is: the season plus its bias (wet ground greener), 0 straw .. 1 green.
 float grassGreen(float bias)
 {
-	return clamp(u_grass.x + 1.2 * (bias - 0.5), 0.0, 1.0);
+	return clamp(u_grass.x + 0.6 * (bias - 0.5), 0.0, 1.0);
 }
 
 // Linear: sRGB (0.50, 0.42, 0.24) straw and (0.16, 0.28, 0.06) green.

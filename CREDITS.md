@@ -31,7 +31,8 @@ From [Sketchfab](https://sketchfab.com), licensed under [CC BY 4.0](https://crea
 ## Textures
 
 Ground and obstacle textures from [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/)
-(no attribution required; credited anyway), 1k diffuse maps in `assets/textures/`:
+(no attribution required; credited anyway), 1k diffuse maps in `assets/textures/` (the ground's six also at 2k in
+`assets/textures/2k/`, for the Textures setting's High):
 
 | File | Poly Haven asset | Author |
 |---|---|---|

@@ -20,6 +20,8 @@ struct GraphicsSettings
 	int reflections = 1;   // 0 the sky only, 1 the world round the truck (a probe, a face a frame), 2 two faces a frame
 	int terrainDetail = 1; // 0 low, 1 medium, 2 high (high is for the 30 fps target), 3 ultra (LOD distances pushed out again)
 	int foliageDetail = 1; // 0 low, 1 medium, 2 high, 3 ultra
+	int textures = 0;      // the ground's: 0 normal (1K), 1 high (2K, assets/textures/2k/)
+	bool anisotropy = false; // anisotropic filtering at the GPU's most (bgfx has no levels): sharp ground far off, ~15% fps
 	int viewDistance = 1;  // 0 near, 1 normal, 2 far
 	bool showStats = true; // the debug view: the text lines at the top of the screen, the animals on the map
 	int timeOfDay = 0;     // 0 real time, 1-24 a fixed hour (00:00-23:00) on today's date
@@ -30,9 +32,9 @@ struct GraphicsSettings
 };
 
 GraphicsSettings& settings();
-// 0 low, 1 medium (both 60 fps at 1080p on this Mac), 2 high (30 fps, capped there), 3 ultra (High with every LOD
+// 0 low, 1 medium (both 60 fps at 1080p on this Mac), 2 high (the 30 fps target), 3 ultra (High with every LOD
 // distance pushed out, for the big cards); keeps showStats,
-// the time of day, sound, the minimap and full screen.
+// the time of day, sound, the minimap, full screen, VSync and the frame rate cap.
 void settingsPreset(int level);
 bool settingsLoad(const char* path);
 bool settingsSave(const char* path);

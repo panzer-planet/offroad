@@ -118,7 +118,13 @@ void main()
 	// Where the grass field grows, the grass texture takes the field's colour (its root mat, darker
 	// than the lit blades), keeping the texture's detail: the far field reads as the same grass.
 	float detail = dot(grass, vec3(0.3, 0.59, 0.11)) * 5.66; // over its mean, about
-	grass = mix(grass, grassColor(grassGreen(w1.w)) * 0.33 * detail, w1.z * 0.85);
+	vec3 field = grassColor(grassGreen(w1.w));
+	float lum = dot(mix(grass, field * 0.33 * detail, w1.z * 0.85), vec3(0.3, 0.59, 0.11));
+	// The blades' hue, not half the texture's: low down the blades cover the ground and set the field's
+	// colour, so any other hue under them shows as a ring where they thin out (even a sparse field covers
+	// the ground seen low down). Brighter seen low down too, where it's the blades' lit sides, not the mat.
+	float low = smoothstep(0.7, 1.0, 1.0 - abs(dot(normalize(mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz - v_worldPos), n)));
+	grass = mix(grass, field * lum * (1.0 + 0.15 * low) / dot(field, vec3(0.3, 0.59, 0.11)), min(w1.z * 4.0, 1.0));
 	// The mountains' rock on the steep faces.
 	vec3 rock = w0.z > 0.0 ? mountainRock(mapPos, n, grass) : vec3_splat(0.0);
 	// Scree is the same rock broken up: the gravel's grain in the rock's colour. Not on the

@@ -1261,7 +1261,7 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 	std::copy(&spot[0][0], &spot[0][0] + 24, &s_spot[0][0]);
 }
 
-void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds, bool ao, int reflections)
+void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool bloom, int clouds, bool ao, int reflections, bool anisotropy)
 {
 	reflections = std::clamp(reflections, 0, kProbeViews);
 	if (reflections != s_probeRate)
@@ -1270,7 +1270,7 @@ void renderSetOptions(bool vsync, int msaa, int cascades, float farPlane, bool b
 	s_farPlane = farPlane;
 	s_cloudMode = clouds;
 	s_bloom = bloom ? kMaxBloom : 0;
-	const uint32_t reset = vsync ? BGFX_RESET_VSYNC : 0;
+	const uint32_t reset = (vsync ? BGFX_RESET_VSYNC : 0) | (anisotropy ? BGFX_RESET_MAXANISOTROPY : 0);
 	msaa = std::clamp(msaa, 0, kTaa);
 	if (reset != s_reset || msaa != s_msaa || ao != s_ao) {
 		if (reset != s_reset)

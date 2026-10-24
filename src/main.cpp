@@ -321,7 +321,7 @@ int main(int argc, char** argv)
 	// The title's backdrop, set up and begun for one frame: the sky over Sani right now, looking east.
 	auto titleSky = [&] {
 		renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom, settings().clouds,
-			settings().ambientOcclusion, 0);
+			settings().ambientOcclusion, 0, settings().anisotropy);
 		Lighting lighting;
 		skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), 2000.0f,
 			lighting);
@@ -535,10 +535,16 @@ int main(int argc, char** argv)
 			return modelLoad(path.c_str(), truck);
 		});
 		static const char* const kGroundNames[kGroundTextures] = {"grass", "earth", "rock", "sand", "mud", "gravel"};
+		// The Textures setting's High: the 2K copies, where there are.
+		auto groundPath = [](int i, int textures) {
+			const std::string high = std::string(OFFROAD_TEXTURE_DIR) + "2k/" + kGroundNames[i] + ".jpg";
+			return textures && std::filesystem::exists(high) ? high : std::string(OFFROAD_TEXTURE_DIR) + kGroundNames[i] + ".jpg";
+		};
+		int groundTextures = settings().textures;
 		std::future<bgfx::TextureHandle> groundLoading[kGroundTextures];
 		for (int i = 0; i < kGroundTextures; ++i)
-			groundLoading[i] = std::async(std::launch::async, [i] {
-				return textureLoadFile((std::string(OFFROAD_TEXTURE_DIR) + kGroundNames[i] + ".jpg").c_str());
+			groundLoading[i] = std::async(std::launch::async, [i, path = groundPath(i, groundTextures)] {
+				return textureLoadFile(path.c_str());
 			});
 		if (!worldLoad(mapName.c_str(), OFFROAD_MAP_DIR))
 			return 1;
@@ -574,7 +580,7 @@ int main(int argc, char** argv)
 		for (int i = 0; i < kGroundTextures; ++i) {
 			ground[i] = groundLoading[i].get();
 			if (!bgfx::isValid(ground[i])) {
-				std::fprintf(stderr, "can't load %s%s.jpg\n", OFFROAD_TEXTURE_DIR, kGroundNames[i]);
+				std::fprintf(stderr, "can't load %s\n", groundPath(i, groundTextures).c_str());
 				const uint32_t grey = 0xff808080;
 				ground[i] = textureCreateRgba8(1, 1, &grey);
 			}
@@ -857,12 +863,20 @@ int main(int argc, char** argv)
 			int cascades = gs.shadows ? (gs.terrainDetail >= 2 ? 3 : 2) : 0;
 			if (forcedCascades >= 0) // for measuring
 				cascades = std::min(forcedCascades, kMaxCascades);
-			renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom, gs.clouds, gs.ambientOcclusion, gs.reflections);
+			renderSetOptions(gs.vsync, gs.antiAliasing, cascades, settingsFarPlane(), gs.bloom, gs.clouds, gs.ambientOcclusion, gs.reflections, gs.anisotropy);
 			worldSetRangeFactor(settingsTerrainRange());
 			scenerySetDetail(settingsFoliageScale(), settingsFoliageMeshScale());
 			float grassRange, grassDensity;
 			settingsGrass(grassRange, grassDensity);
 			grassSetDetail(grassRange, grassDensity);
+			if (gs.textures != groundTextures) { // reloaded in place: a short hitch, from the menu
+				groundTextures = gs.textures;
+				for (int i = 0; i < kGroundTextures; ++i)
+					if (const bgfx::TextureHandle t = textureLoadFile(groundPath(i, groundTextures).c_str()); bgfx::isValid(t)) {
+						bgfx::destroy(ground[i]);
+						ground[i] = t;
+					}
+			}
 			applied = gs;
 		};
 		applySettings();
@@ -1245,6 +1259,8 @@ int main(int argc, char** argv)
 					else if (k == "terrainDetail") g.terrainDetail = std::clamp(i, 0, 3);
 					else if (k == "foliageDetail") g.foliageDetail = std::clamp(i, 0, 3);
 					else if (k == "viewDistance") g.viewDistance = std::clamp(i, 0, 2);
+					else if (k == "textures") g.textures = std::clamp(i, 0, 1);
+					else if (k == "anisotropy") g.anisotropy = on;
 					else if (k == "timeOfDay") g.timeOfDay = std::clamp(i, 0, 24);
 					else if (k == "preset") settingsPreset(std::clamp(i, 0, 3));
 					else

@@ -23,6 +23,8 @@ void settingsPreset(int level)
 	preset.sound = s_settings.sound;
 	preset.minimap = s_settings.minimap;
 	preset.fullscreen = s_settings.fullscreen;
+	preset.vsync = s_settings.vsync; // the frame rate is the player's alone
+	preset.frameCap = s_settings.frameCap;
 	preset.resolution = level == 0 ? 0 : 2;
 	// TAA on Medium and High (no dearer than MSAA 4x, calmer grass), which the ambient occlusion needs: its depth.
 	// Medium's AO costs ~0.25 ms at Prince Albert. 8x is menu-only: ~+9 ms GPU on High in the valley.
@@ -34,7 +36,7 @@ void settingsPreset(int level)
 	preset.reflections = std::min(level, 2);
 	preset.terrainDetail = preset.foliageDetail = level; // 3 is Ultra: the LOD distances pushed out again
 	preset.viewDistance = std::min(level, 2);
-	preset.frameCap = level >= 2 ? 0 : 1;
+	preset.textures = preset.anisotropy = level >= 2;
 	s_settings = preset;
 }
 
@@ -64,6 +66,8 @@ bool settingsLoad(const char* path)
 	s.terrainDetail = level("terrainDetail", s.terrainDetail, 3);
 	s.foliageDetail = level("foliageDetail", s.foliageDetail, 3);
 	s.viewDistance = level("viewDistance", s.viewDistance, 2);
+	s.textures = level("textures", s.textures, 1);
+	s.anisotropy = j["anisotropy"].num(s.anisotropy) != 0.0f;
 	s.showStats = j["showStats"].num(s.showStats) != 0.0f;
 	s.timeOfDay = level("timeOfDay", s.timeOfDay, 24);
 	s.sound = j["sound"].num(s.sound) != 0.0f;
@@ -81,10 +85,10 @@ bool settingsSave(const char* path)
 	const GraphicsSettings& s = s_settings;
 	std::fprintf(f,
 		"{\n  \"resolution\": %d,\n  \"fullscreen\": %s,\n  \"antiAliasing\": %d,\n  \"vsync\": %s,\n  \"frameCap\": %d,\n  \"shadows\": %s,\n  \"bloom\": %s,\n  \"ambientOcclusion\": %s,\n  \"motionBlur\": %s,\n  \"depthOfField\": %s,\n  \"lensFlare\": %s,\n  \"clouds\": %d,\n  \"reflections\": %d,\n"
-		"  \"terrainDetail\": %d,\n  \"foliageDetail\": %d,\n  \"viewDistance\": %d,\n  \"showStats\": %s,\n  \"timeOfDay\": %d,\n  \"sound\": %s,\n  \"minimap\": %d\n}\n",
+		"  \"terrainDetail\": %d,\n  \"foliageDetail\": %d,\n  \"viewDistance\": %d,\n  \"textures\": %d,\n  \"anisotropy\": %s,\n  \"showStats\": %s,\n  \"timeOfDay\": %d,\n  \"sound\": %s,\n  \"minimap\": %d\n}\n",
 		s.resolution, s.fullscreen ? "true" : "false", s.antiAliasing, s.vsync ? "true" : "false", s.frameCap, s.shadows ? "true" : "false", s.bloom ? "true" : "false", s.ambientOcclusion ? "true" : "false", s.motionBlur ? "true" : "false",
 		s.depthOfField ? "true" : "false", s.lensFlare ? "true" : "false", s.clouds, s.reflections, s.terrainDetail,
-		s.foliageDetail, s.viewDistance, s.showStats ? "true" : "false", s.timeOfDay, s.sound ? "true" : "false", s.minimap);
+		s.foliageDetail, s.viewDistance, s.textures, s.anisotropy ? "true" : "false", s.showStats ? "true" : "false", s.timeOfDay, s.sound ? "true" : "false", s.minimap);
 	return std::fclose(f) == 0;
 }
 
@@ -121,7 +125,7 @@ float settingsFoliageScale()
 
 void settingsGrass(float& range, float& density)
 {
-	static constexpr float kRanges[] = {25.0f, 45.0f, 100.0f, 150.0f}, kDensities[] = {0.5f, 0.7f, 1.0f, 1.0f};
+	static constexpr float kRanges[] = {25.0f, 45.0f, 200.0f, 300.0f}, kDensities[] = {0.5f, 0.7f, 1.0f, 1.0f};
 	range = kRanges[s_settings.foliageDetail];
 	density = kDensities[s_settings.foliageDetail];
 }
