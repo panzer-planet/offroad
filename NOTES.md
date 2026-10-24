@@ -409,8 +409,8 @@ Requested: "a contrived obstacle course ... the classic axle twister tests etc."
 - Headline: RTI ~500 at 3 km/h (published 110 figures are high 400s); severe twister needs TC or
   lockers; with the vehicle body shapes, crests 20 deg clear, 30 grounds.
 - 2026-10-24: the map is 8192 m (proving and elk), its edge wall 100 m in as on a real map. A `hill` terrain
-  feature (cosine bell, radius 300, 80 m high at (0, 550), 23 deg at its steepest: the 110 in low range stalls
-  about 48 m up the fall line) and a river: `water.json` in a real map's format, loaded and carved like one
+  feature (cosine bell, radius 300, 80 m high at (0, 550), 23 deg at its steepest: the 110 in low range drives
+  up the fall line in 3rd, if no tree is in the way) and a river: `water.json` in a real map's format, loaded and carved like one
   (loadWater reads worldDemHeight; worldHeight carves the procedural ground). 30 m wide, 2 m deep, north-south at
   x ~-300; level -1.3 m. Its ford at z -283 is a concrete drift deck 0.4 m under the water, ramps 10-13 deg over the
   1:1 banks; `tools/proving_river.py` writes water.json and prints the deck from the replicated heights.
