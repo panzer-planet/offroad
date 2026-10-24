@@ -2457,6 +2457,30 @@ void renderBillboards(const Billboard* billboards, int count, BillboardShape sha
 	bgfx::submit(kWaterView, s_billboardProgram); // after the water
 }
 
+void renderLines(const float* xyz, int points, uint32_t abgr)
+{
+	struct LineVertex
+	{
+		float x, y, z, u, v;
+		uint32_t abgr;
+	};
+	points = int(availVerts(uint32_t(points), s_billboardLayout)) & ~1;
+	if (points == 0)
+		return;
+	bgfx::TransientVertexBuffer tvb;
+	bgfx::allocTransientVertexBuffer(&tvb, uint32_t(points), s_billboardLayout);
+	auto* verts = reinterpret_cast<LineVertex*>(tvb.data);
+	for (int i = 0; i < points; ++i)
+		verts[i] = {xyz[3 * i] - s_origin[0], xyz[3 * i + 1], xyz[3 * i + 2] - s_origin[2], 0.0f, 0.0f, abgr};
+	bgfx::setVertexBuffer(0, &tvb);
+	bindLighting();
+	const float look[4] = {float(kLines), 0.0f, 0.0f, 0.0f}; // fs_dust's
+	bgfx::setUniform(s_material, look);
+	// Not depth-tested: a collider inside or behind the mesh it stands for is the point of looking.
+	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_PT_LINES);
+	bgfx::submit(kWaterView, s_billboardProgram);
+}
+
 void renderBarrier(const float* columns, int count, float height, const float centre[3], float radius, float fade, float push)
 {
 	struct BarrierVertex

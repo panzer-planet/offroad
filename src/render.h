@@ -212,7 +212,9 @@ void renderWater(const Mesh& mesh, const float corner[3]);
 
 // Sprites blended over the scene, drawn after everything solid. kPuff soft and round, facing the camera
 // (dust); kFoam a broken ring lying level (foam on the water); kDrops a tight bright core (water spray).
-enum BillboardShape { kPuff, kFoam, kDrops };
+enum BillboardShape { kPuff, kFoam, kDrops, kLines };
+// Lines (x, y, z pairs, world space) in one colour over everything: the F3 view's collider wireframe.
+void renderLines(const float* xyz, int points, uint32_t abgr);
 void renderBillboards(const Billboard* billboards, int count, BillboardShape shape = kPuff);
 // The play area's edge as a faint curtain (main.cpp drawBarrier, fs_barrier), blended like the billboards: one strip of
 // count columns along the line, each [x, ground y, z, m along it] (map metres), standing height m; centre the point on

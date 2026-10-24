@@ -3,10 +3,14 @@ $input v_color0, v_texcoord0, v_worldPos
 #include <bgfx_shader.sh>
 #include "lighting.sh"
 
-uniform vec4 u_material; // x: the shape, render.h BillboardShape: 0 dust, 1 foam, 2 water drops
+uniform vec4 u_material; // x: the shape, render.h BillboardShape: 0 dust, 1 foam, 2 water drops, 3 lines
 
 void main()
 {
+	if (u_material.x == 3.0) { // renderLines: flat, lit by the sky so it reads at any time of day
+		gl_FragColor = vec4(toLinear(v_color0.rgb) * (ambientLight(vec3(0.0, 1.0, 0.0)) + u_sunColor), v_color0.a);
+		return;
+	}
 	// Soft round puff: alpha falls off from the centre of the quad. Foam: a ring spreading out (the
 	// billboard grows), broken up round it by a phase from the puff's shade, with a thin fill, so the
 	// rings overlap as lacy foam and ripples rather than fog. Drops: a tight core, lit by the sun more.

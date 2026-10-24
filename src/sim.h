@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 struct DriverInput
 {
@@ -469,6 +470,9 @@ uint32_t simAddTrunk(float x, float z, float radius, float height);
 uint32_t simAddBoulder(float x, float z, float yawDeg, float scale, float sink, const float* points, int count);
 // A building: a box hx x hz m about (x, z), turned yawDeg about +Y, from base up height m.
 uint32_t simAddBox(float x, float z, float yawDeg, float hx, float hz, float base, float height);
+// The F3 view's wireframe: the edges (x, y, z pairs, world space) of every collider's triangles within
+// radius m of centre, the ground's heightfield tiles left out. lines is cleared first.
+void simColliderLines(const float centre[3], float radius, std::vector<float>& lines);
 // A static triangle mesh in world space (counter-clockwise seen from outside), e.g. concrete obstacles.
 uint32_t simAddMesh(const float* xyz, int vertices, const uint32_t* indices, int triangles, Surface surface);
 // A loose traffic cone (dynamic, on its own layer: the body and axles knock it over, the tyres

@@ -1503,6 +1503,30 @@ uint32_t simAddBox(float x, float z, float yawDeg, float hx, float hz, float bas
 		Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(yawDeg)));
 }
 
+void simColliderLines(const float centre[3], float radius, std::vector<float>& lines)
+{
+	lines.clear();
+	const AABox box(Vec3(centre[0] - radius, centre[1] - radius, centre[2] - radius), Vec3(centre[0] + radius, centre[1] + radius, centre[2] + radius));
+	AllHitCollisionCollector<CollideShapeBodyCollector> found;
+	s_physics->GetBroadPhaseQuery().CollideAABox(box, found);
+	for (const BodyID id : found.mHits) {
+		BodyLockRead lock(s_physics->GetBodyLockInterfaceNoLock(), id);
+		if (!lock.Succeeded() || lock.GetBody().GetShape()->GetSubType() == EShapeSubType::HeightField)
+			continue;
+		const Body& body = lock.GetBody();
+		Shape::GetTrianglesContext context;
+		body.GetShape()->GetTrianglesStart(context, box, Vec3(body.GetCenterOfMassPosition()), body.GetRotation(), Vec3::sOne());
+		Float3 tris[3 * 64];
+		for (int n; (n = body.GetShape()->GetTrianglesNext(context, 64, tris)) > 0;)
+			for (int t = 0; t < n; ++t)
+				for (int e = 0; e < 3; ++e) {
+					const Float3& a = tris[3 * t + e];
+					const Float3& b = tris[3 * t + (e + 1) % 3];
+					lines.insert(lines.end(), {a.x, a.y, a.z, b.x, b.y, b.z});
+				}
+	}
+}
+
 uint32_t simAddMesh(const float* xyz, int vertices, const uint32_t* indices, int triangles, Surface surface)
 {
 	VertexList verts;

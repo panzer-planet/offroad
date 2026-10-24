@@ -837,7 +837,22 @@ void buildingsDraw(const float eye[3], const float focus[3], float glow)
 				}
 				const Building& bd = all[id];
 				const float height = bd.kind == Building::kChurch ? 34.0f : 3.8f * float(bd.levels) + b.halfW;
-				s_bodies[id] = simAddBox(b.cx, b.cz, std::atan2(-b.uz, b.ux) * 180.0f / kPi, b.halfL, b.halfW, bd.base - 1.0f, height + 1.0f);
+				// As buildOne draws it: its rectangle, or else walls along the footprint itself (an L, a wing, a
+				// courtyard), so the truck isn't stopped by the rectangle's empty corner.
+				if ((b.fill > 0.8f || bd.kind == Building::kChurch) && bd.kind != Building::kTank) {
+					s_bodies[id] = simAddBox(b.cx, b.cz, std::atan2(-b.uz, b.ux) * 180.0f / kPi, b.halfL, b.halfW, bd.base - 1.0f, height + 1.0f);
+				} else {
+					const uint32_t n = uint32_t(bd.xz.size() / 2);
+					const float top = bd.base + 3.8f * float(bd.levels) + 1.0f; // a flat roof: no ridge over the walls
+					std::vector<float> xyz;
+					std::vector<uint32_t> tris;
+					for (uint32_t i = 0; i < n; ++i) {
+						xyz.insert(xyz.end(), {bd.xz[2 * i], bd.base - 1.0f, bd.xz[2 * i + 1], bd.xz[2 * i], top, bd.xz[2 * i + 1]});
+						const uint32_t j = (i + 1) % n;
+						tris.insert(tris.end(), {2 * i, 2 * j, 2 * j + 1, 2 * i, 2 * j + 1, 2 * i + 1}); // one side is enough (walls.cpp)
+					}
+					s_bodies[id] = simAddMesh(xyz.data(), int(2 * n), tris.data(), int(tris.size() / 3), kRock);
+				}
 				--budget;
 			}
 		}

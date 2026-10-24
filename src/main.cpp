@@ -990,6 +990,8 @@ int main(int argc, char** argv)
 				tcKey |= has("t"), autoKey |= has("p"), lightsKey |= has("h"), mapKey |= has("tab"), engineKey |= has("i");
 				handBrakeKey |= has("space"), airDownKey |= has("["), airUpKey |= has("]"), muteKey |= has("n");
 				tapExit = has("f");
+				if (has("f3") && !truck.names.empty())
+					physicsView = !physicsView;
 				tapKeys.clear();
 			}
 
@@ -1923,6 +1925,10 @@ int main(int argc, char** argv)
 					bx::mtxMul(mtx, shapeMtx[i], bodyMtx);
 					meshDraw(body[i], mtx, 0.35f); // see-through, so the axles and wheels show
 				}
+				// And every collider round it in faint green: buildings, rocks, trunks, walls, bridges (not the ground).
+				static std::vector<float> colliderLines;
+				simColliderLines(pos, 80.0f, colliderLines);
+				renderLines(colliderLines.data(), int(colliderLines.size() / 3), 0x6040ff40);
 			}
 			else if (!storyOut.hideVehicle) {
 				modelDraw(truck, "Body", bodyMtx, truckShadow);
