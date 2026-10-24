@@ -2114,9 +2114,7 @@ int main()
 		// Traction control can only hold a lifted wheel back with its capped brake (aids.tcMaxTorque),
 		// so the grounded wheel gets no more than that. Owner: "a little momentum will have the
 		// traction control carry you through, but if you stop dead in an axle twister and try to take
-		// off, it struggles a bit." The ladder frame's twist (chassis.torsionStiffness) keeps the lifting
-		// wheels loaded for longer, so creeping, it gets across in the end; without the frame it stuck at -185.
-		float frameTwist = 0.0f; // most seen in the last run, deg
+		// off, it struggles a bit."
 		// And the front axle's sideways drift under the body, m: its wheels' mean, so their swing in as it rolls cancels.
 		// The housing on one SixDOF joint drifted 1.5-2.4 cm here (a slider and a hinge hold it).
 		float axleDrift = 0.0f;
@@ -2126,7 +2124,7 @@ int main()
 				step({});
 			DriverInput in;
 			mostOff = 0;
-			frameTwist = axleDrift = 0.0f;
+			axleDrift = 0.0f;
 			for (int i = 0; i < int(seconds / kSimStep); ++i) {
 				in.forward = simStatus().speedKmh < holdKmh ? pedal : 0.0f;
 				step(in);
@@ -2134,7 +2132,6 @@ int main()
 				for (int w = 0; w < kNumWheels; ++w)
 					off += !simWheelTelemetry(w).contact;
 				mostOff = std::max(mostOff, off);
-				frameTwist = std::max(frameTwist, std::abs(simStatus().frameTwistDeg));
 				axleDrift = std::max(axleDrift, 0.5f * std::abs(simWheelTelemetry(0).offset[0] + simWheelTelemetry(1).offset[0]));
 			}
 			simBodyTransform(m);
@@ -2146,7 +2143,6 @@ int main()
 		const float stuck = twister(40.0f, off);
 		check(stuck < -180.0f, "proving: twister, no TC, centre locked: stuck at (z)", stuck);
 		check(off >= 1, "  ...wheels in the air at once", float(off));
-		check(frameTwist > 1.0f && frameTwist < 6.0f, "  ...the frame twists a few degrees (deg)", frameTwist);
 		simToggleTractionControl();
 		simToggleCentreDiffLock();
 		const float creep = twister(45.0f, off);

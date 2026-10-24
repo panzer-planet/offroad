@@ -7,8 +7,6 @@
     "cogHeight": 0.8,
     "inertiaHalfExtents": [0.895, 0.75, 2.22],
     "dragArea": 1.8,
-    "torsionStiffness": 4000,
-    "torsionDamping": 0.2,
     "shapes": [
       {"centre": [0, 0.07, 0], "halfExtents": [0.895, 0.68, 2.22]},
       {"centre": [0, -0.78, 0.123], "halfExtents": [0.5, 0.15, 0.947]},

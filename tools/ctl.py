@@ -11,7 +11,7 @@ loaded, and prints the state. Every other argument is a command, sent in turn, e
 The game's commands:
 
     state                                  JSON: map, loading, paused, fps, bgfx vertex buffers in use, the truck, the person on foot (walker), the camera, the nearest
-                                           animals (to the person on foot, else the truck), frameTwistDeg, and wheels (FL FR RL RR):
+                                           animals (to the person on foot, else the truck), and wheels (FL FR RL RR):
                                            offset of each centre from its mount in the body's drawn frame (m: x left, y travel,
                                            z forward) and peakLateral, the largest |x| since the previous state
     orbit YAW PITCH DISTANCE [SPIN]        the chase camera's orbit (rad, rad, m, rad/s turning it round)

@@ -1176,7 +1176,7 @@ int main(int argc, char** argv)
 						lastAt[1], lastAt[2]);
 					// FL FR RL RR: centre from its mount in the body's frame (m, x left, y travel, z forward), and the
 					// largest sideways offset since the last state.
-					std::string wheels = ", \"frameTwistDeg\": " + std::to_string(st.frameTwistDeg) + ", \"wheels\": [";
+					std::string wheels = ", \"wheels\": [";
 					for (int i = 0; i < kNumWheels; ++i) {
 						const WheelTelemetry w = simWheelTelemetry(i);
 						char one[128];

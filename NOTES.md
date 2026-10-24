@@ -38,7 +38,7 @@ cheap for one truck. Accumulator loop, at most 50 ms of simulation per frame on 
 No render interpolation: at 1 kHz the truck moves ~1 mm between steps.
 
 **Chassis.** One Jolt rigid body. Mass, CoG height and inertia tensor from the reference
-truck below. Ladder frames (the trucks) are two, front and rear, on a torsion spring: see Chassis flex.
+truck below. (The ladder-frame twist tried in Chassis flex is gone again.)
 
 ### Reference truck: Land Rover Defender 110 Puma (2007–2016, 2.2/2.4 TDCi)
 
@@ -628,7 +628,10 @@ the ground: the LC79's fronts in 2H (and the counter-rotating side of any open d
 lifted, engine off and handbrake or not. A lifted wheel now stops in a few seconds from first's limiter. On the
 ground the tuned rolling resistance already holds this drag, so it isn't applied there and driving is unchanged.
 
-## Chassis flex ✅ (2026-10-15)
+## Chassis flex ✅ (2026-10-15), removed 2026-10-24
+
+**2026-10-24: removed — one rigid chassis again; not worth the depth.** Every vehicle has the single body; the
+section below is history only (`torsionStiffness`, `frameTwistDeg` and the split are gone).
 
 Agreed instead of soft body (which would have cost the tyre model and every validated test). A ladder frame's
 chassis is two Jolt bodies split mid-wheelbase, on a SixDOF joint that leaves only roll about the truck's length

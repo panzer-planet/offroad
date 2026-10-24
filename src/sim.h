@@ -45,7 +45,6 @@ struct SimStatus
 	float waterDepth;              // m of water over the ground at the truck (0 on dry land)
 	float fuel, fuelRate;          // litres in the tank (VehicleParams::fuelTank full), and burning now in L/h
 	bool crawl;                    // the ECU's crawl is holding VehicleParams::crawlRpm
-	float frameTwistDeg;           // ladder frame: rear half's roll on the front's (0 when rigid)
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.
@@ -112,14 +111,6 @@ struct VehicleParams
 	// The chassis' inertia is a solid box this size around its CoG (mass and cogHeight above), whatever
 	// the collider's shape.
 	float halfExtents[3] = {0.895f, 0.75f, 2.22f};
-	// Ladder frame twist: the chassis is two bodies split mid-wheelbase, the front (engine, cab: what the
-	// camera, HUD and engine follow) and the rear, on a torsion spring about the truck's length. 0 = one
-	// rigid body (a monocoque), as when the file leaves it out. No figure is published for either truck: a bare
-	// light-truck ladder frame is ~2,700-4,100 Nm/deg (an engineer's estimate), JLR puts body-on-frame at about a
-	// third of the new Defender's 29,000. The old 110's frame is the bendy one; the bolted-on body stiffens it a
-	// little, and 3000 lifted the RTI from 507 to 553 against the high 400s published (verify).
-	float torsionStiffness = 4000.0f; // Nm/deg, the twist between the halves
-	float torsionDamping = 0.2f;      // of critical on the halves' relative roll: steel, rubber body mounts (verify)
 	// The collider, so the truck grounds where the real one does: approach ~49 deg, breakover ~25 deg,
 	// departure ~34 deg (Land Rover's figures for the 110 Station Wagon on 235/85R16; verify the
 	// heights against a real chassis). Heights below are above the ground at ride height.
@@ -278,8 +269,6 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("chassis.frontWeightShare", frontWeightShare, 0.3f, 0.7f, "frontWeightShare"),
 	VEHICLE_PARAM("chassis.cogHeight", cogHeight, 0.5f, 1.4f, "cogHeight"),
 	VEHICLE_PARAM("chassis.dragArea", dragArea, 0.0f, 4.0f, "dragArea"),
-	VEHICLE_PARAM("chassis.torsionStiffness", torsionStiffness, 0.0f, 50000.0f),
-	VEHICLE_PARAM("chassis.torsionDamping", torsionDamping, 0.0f, 2.0f),
 	VEHICLE_PARAM("dimensions.wheelbase", wheelbase, 1.5f, 4.5f),
 	VEHICLE_PARAM("dimensions.track", track, 1.0f, 2.2f),
 	VEHICLE_PARAM("dimensions.frontAxleOffset", frontAxleOffset, -1.0f, 3.0f),
@@ -526,8 +515,6 @@ SimStatus simStatus();
 WheelTelemetry simWheelTelemetry(int wheel);
 void simResetWheelPeaks();
 // Column-major 4x4 matrices, ready for bgfx.
-// With a flexing frame, the front half's. ponytail: the whole body is drawn on it, so the rear doesn't
-// visibly rack (a few degrees at most); a split body mesh on the rear half's transform would show it.
 void simBodyTransform(float out[16]);
 void simBodyVelocity(float out[3]); // m/s, world frame
 void simWheelTransform(int wheel, float out[16]);

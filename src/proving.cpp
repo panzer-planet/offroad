@@ -63,7 +63,7 @@ namespace
 	// What the truck did in the current station, reset on entering it.
 	struct Readout
 	{
-		float maxArticulation[2], maxTwist, maxFrameTwist, maxRoll, maxPitch, maxSinkage;
+		float maxArticulation[2], maxTwist, maxRoll, maxPitch, maxSinkage;
 		int maxOff, chassisTouches, axleTouches;
 		float rti, rtiBest, rtiScore; // live, best with four wheels down, frozen when a wheel lifted
 		bool rtiLocked;
@@ -739,9 +739,8 @@ void provingUpdate(double simTime)
 	}
 	for (int a = 0; a < 2; ++a)
 		s_r.maxArticulation[a] = std::max(s_r.maxArticulation[a], std::abs(status.articulationDeg[a]));
-	// Axle against axle: each one's articulation on its half of the frame, and the frame's own twist.
-	s_r.maxTwist = std::max(s_r.maxTwist, std::abs(status.articulationDeg[0] - status.articulationDeg[1] - status.frameTwistDeg));
-	s_r.maxFrameTwist = std::max(s_r.maxFrameTwist, std::abs(status.frameTwistDeg));
+	// Axle against axle.
+	s_r.maxTwist = std::max(s_r.maxTwist, std::abs(status.articulationDeg[0] - status.articulationDeg[1]));
 	int off = 0;
 	bool all = true;
 	for (int i = 0; i < kNumWheels; ++i) {
@@ -841,9 +840,8 @@ const std::string& provingPanel()
 			off += std::string(off.empty() ? "" : " ") + kWheels[i];
 	const std::string& r = st.readout;
 	if (r == "twister" || r == "gully" || r == "rocks" || r == "steps")
-		add("articulation  front %+5.1f  rear %+5.1f  frame %+4.1f deg   max %.1f / %.1f / %.1f   twist max %.1f",
-			status.articulationDeg[0], status.articulationDeg[1], status.frameTwistDeg, s_r.maxArticulation[0],
-			s_r.maxArticulation[1], s_r.maxFrameTwist, s_r.maxTwist);
+		add("articulation  front %+5.1f  rear %+5.1f deg   max %.1f / %.1f   twist max %.1f",
+			status.articulationDeg[0], status.articulationDeg[1], s_r.maxArticulation[0], s_r.maxArticulation[1], s_r.maxTwist);
 	if (r == "twister" || r == "gully" || r == "rocks" || r == "steps" || r == "crest" || r == "rti")
 		add("wheels in the air  %-11s  most at once %d", off.empty() ? "none" : off.c_str(), s_r.maxOff);
 	if (r == "rti")
