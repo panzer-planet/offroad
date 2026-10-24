@@ -26,6 +26,8 @@
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
+#include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -56,13 +58,15 @@ namespace Layers
 	static constexpr ObjectLayer kAxle = 2; // hits the ground, not the chassis it hangs from
 	static constexpr ObjectLayer kCone = 3; // loose things the truck knocks over (the elk test's cones)
 	static constexpr ObjectLayer kWalker = 4; // the person on foot: the ground, the scenery, the truck
-	static constexpr uint kCount = 5;
+	static constexpr ObjectLayer kCarrier = 5; // a solid axle's carrier (createVehicle): touches nothing
+	static constexpr uint kCount = 6;
 }
 
 struct Axle
 {
 	Body* body;        // solid: the housing with both wheels; independent: none
-	Ref<Constraint> joint;
+	Body* carrier;     // solid: slides on the chassis (joint), the housing rolls on it (rollJoint)
+	Ref<Constraint> joint, rollJoint;
 	bool independent;  // VehicleParams::independent
 	Body* hubs[2];     // independent: left and right hub, each carrying its wheel
 	Ref<Constraint> hubJoints[2];
@@ -86,6 +90,7 @@ struct WheelState
 	float sinkage;
 	float hubSpeed; // m/s along the wheel's heading, contact or not
 	float tcLevel;  // 0..1 of traction control's brake pressure, built up while the wheel overspins
+	float offset[3], peakLateral; // see WheelTelemetry
 };
 
 static std::unique_ptr<TempAllocatorImpl> s_tempAllocator;
@@ -314,15 +319,15 @@ static void createHubs(Axle& axle)
 		axle.hubs[side] = bodies.CreateBody(hub);
 		bodies.AddBody(axle.hubs[side]->GetID(), EActivation::Activate);
 
-		SixDOFConstraintSettings joint;
-		joint.mPosition1 = joint.mPosition2 = RVec3(centre);
-		joint.mAxisX1 = joint.mAxisX2 = Vec3::sAxisZ();
-		joint.mAxisY1 = joint.mAxisY2 = Vec3::sAxisY(); // travel along chassis up
-		for (auto axis : {SixDOFConstraintSettings::TranslationX, SixDOFConstraintSettings::TranslationZ,
-				SixDOFConstraintSettings::RotationX, SixDOFConstraintSettings::RotationY, SixDOFConstraintSettings::RotationZ})
-			joint.MakeFixedAxis(axis);
+		// A slider, not a SixDOF with one limited axis: that one let the hub drift sideways with travel, 1-4 cm on
+		// a 20 deg bank and tens of cm in a roll, its lateral error never corrected (cause inside Jolt not found).
+		SliderConstraintSettings joint;
+		joint.mAutoDetectPoint = false;
+		joint.mPoint1 = joint.mPoint2 = RVec3(centre);
+		joint.SetSliderAxis(Vec3::sAxisY()); // travel along chassis up
 		// Hard backstops just past the bump stops and the strut's full droop, which are springs below.
-		joint.SetLimitedAxis(SixDOFConstraintSettings::TranslationY, -axle.droop - 0.05f, axle.bump + 0.05f);
+		joint.mLimitsMin = -axle.droop - 0.05f;
+		joint.mLimitsMax = axle.bump + 0.05f;
 		axle.hubJoints[side] = joint.Create(*axle.chassis, *axle.hubs[side]);
 		s_physics->AddConstraint(axle.hubJoints[side]);
 	}
@@ -461,7 +466,8 @@ static void createVehicle()
 		housing.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
 		housing.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(
 			Vec3(p.track + p.wheelWidth, 2.0f * p.wheelRadius, 2.0f * p.wheelRadius), 1.0f);
-		housing.mMassPropertiesOverride.ScaleToMass(p.axleMass);
+		constexpr float kCarrierMass = 10.0f; // kg of the axle's, so the truck weighs the same
+		housing.mMassPropertiesOverride.ScaleToMass(p.axleMass - kCarrierMass);
 		housing.mAllowSleeping = false;
 		housing.mLinearDamping = housing.mAngularDamping = 0.0f;
 		axle.body = bodies.CreateBody(housing);
@@ -469,19 +475,39 @@ static void createVehicle()
 
 		// ponytail: radius arms / trailing links / panhard reduced to their result, axle heave + roll
 		// on the chassis. Link geometry (caster change, roll steer, anti-squat) needs the real links.
-		SixDOFConstraintSettings joint;
-		joint.mPosition1 = joint.mPosition2 = RVec3(centre);
-		joint.mAxisX1 = joint.mAxisX2 = Vec3::sAxisZ(); // roll about the truck's length
-		joint.mAxisY1 = joint.mAxisY2 = Vec3::sAxisY(); // heave along chassis up
-		joint.MakeFixedAxis(SixDOFConstraintSettings::TranslationX);
-		joint.MakeFixedAxis(SixDOFConstraintSettings::TranslationZ);
-		joint.MakeFixedAxis(SixDOFConstraintSettings::RotationY);
-		joint.MakeFixedAxis(SixDOFConstraintSettings::RotationZ);
+		// Heave and roll are two joints through a carrier: a slider for the heave, a hinge for the roll. One SixDOF
+		// with both let the axle drift sideways with its travel, as it did the Corolla's hubs (createHubs).
+		BodyCreationSettings carrier(new BoxShape(Vec3::sReplicate(0.05f)), RVec3(centre), Quat::sIdentity(),
+			EMotionType::Dynamic, Layers::kCarrier);
+		carrier.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+		// The housing's inertia shape: the axle's torques (drive, brake, uneven tyres) pass through the carrier, and a
+		// small one turns under them, letting the axle steer and wind up.
+		carrier.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(
+			Vec3(p.track + p.wheelWidth, 2.0f * p.wheelRadius, 2.0f * p.wheelRadius), 1.0f);
+		carrier.mMassPropertiesOverride.ScaleToMass(kCarrierMass);
+		carrier.mAllowSleeping = false;
+		carrier.mLinearDamping = carrier.mAngularDamping = 0.0f;
+		axle.carrier = bodies.CreateBody(carrier);
+		bodies.AddBody(axle.carrier->GetID(), EActivation::Activate);
+
+		SliderConstraintSettings heave;
+		heave.mAutoDetectPoint = false;
+		heave.mPoint1 = heave.mPoint2 = RVec3(centre);
+		heave.SetSliderAxis(Vec3::sAxisY()); // along chassis up
 		// Hard backstops just past the bump stops and straps, which are springs below.
-		joint.SetLimitedAxis(SixDOFConstraintSettings::TranslationY, -axle.droop - 0.05f, axle.bump + 0.05f);
-		joint.SetLimitedAxis(SixDOFConstraintSettings::RotationX, -DegreesToRadians(30.0f), DegreesToRadians(30.0f));
-		axle.joint = joint.Create(*axle.chassis, *axle.body);
+		heave.mLimitsMin = -axle.droop - 0.05f;
+		heave.mLimitsMax = axle.bump + 0.05f;
+		axle.joint = heave.Create(*axle.chassis, *axle.carrier);
 		s_physics->AddConstraint(axle.joint);
+
+		HingeConstraintSettings roll;
+		roll.mPoint1 = roll.mPoint2 = RVec3(centre);
+		roll.mHingeAxis1 = roll.mHingeAxis2 = Vec3::sAxisZ(); // about the truck's length
+		roll.mNormalAxis1 = roll.mNormalAxis2 = Vec3::sAxisY();
+		roll.mLimitsMin = -DegreesToRadians(30.0f);
+		roll.mLimitsMax = DegreesToRadians(30.0f);
+		axle.rollJoint = roll.Create(*axle.carrier, *axle.body);
+		s_physics->AddConstraint(axle.rollJoint);
 	}
 
 	s_wheelShape = new CylinderShape(0.5f * p.wheelWidth, p.wheelRadius);
@@ -502,10 +528,13 @@ static void destroyVehicle()
 			}
 			continue;
 		}
+		s_physics->RemoveConstraint(axle.rollJoint);
 		s_physics->RemoveConstraint(axle.joint);
-		axle.joint = nullptr;
-		bodies.RemoveBody(axle.body->GetID());
-		bodies.DestroyBody(axle.body->GetID());
+		axle.joint = axle.rollJoint = nullptr;
+		for (Body* body : {axle.body, axle.carrier}) {
+			bodies.RemoveBody(body->GetID());
+			bodies.DestroyBody(body->GetID());
+		}
 	}
 	if (s_rear) {
 		s_physics->RemoveConstraint(s_flexJoint);
@@ -1152,6 +1181,7 @@ void simInit()
 	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kAxle, BroadPhaseLayer(1));
 	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kCone, BroadPhaseLayer(1));
 	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kWalker, BroadPhaseLayer(1));
+	s_broadPhaseLayers->MapObjectToBroadPhaseLayer(Layers::kCarrier, BroadPhaseLayer(1));
 	s_objectLayerFilter = std::make_unique<ObjectLayerPairFilterTable>(Layers::kCount);
 	s_objectLayerFilter->EnableCollision(Layers::kChassis, Layers::kStatic);
 	s_objectLayerFilter->EnableCollision(Layers::kAxle, Layers::kStatic);
@@ -1267,16 +1297,13 @@ static void flexFrame()
 	s_chassis->AddTorque(torque);
 }
 
-// The map's edge (M7 stage 6): an invisible soft wall 100 m inside it on a real map, so the land cut at
-// the edge isn't a cliff to fall off, or round its play area (map.json "playArea": the Swartberg's town, pass
+// The map's edge (M7 stage 6): an invisible soft wall 100 m inside it on a real or proving-style map (none on
+// the testground), so the land cut at the edge isn't a cliff to fall off, or round its play area (map.json "playArea": the Swartberg's town, pass
 // and Gamkaskloof road; past it is scenery). A spring that stops 140 km/h in ~10 m, critically damped, towards
 // the nearest point inside, its damping on the speed that way. Over the last 150 m ui.cpp says "turn back" and a
 // faint curtain fades in on the line (render.cpp renderBarrier).
 static void edgeWall()
 {
-	const MapInfo& map = worldMap();
-	if (!map.real)
-		return;
 	const float k = 20000.0f, c = 2.0f * std::sqrt(k * s_params.mass);
 	const RVec3 pos = s_chassis->GetCenterOfMassPosition();
 	const float px = float(pos.GetX()), pz = float(pos.GetZ());
@@ -1363,6 +1390,22 @@ void simStep(const DriverInput& input)
 	s_physics->Update(kSimStep, 1, s_tempAllocator.get(), s_jobSystem.get());
 	s_chassisContacts += s_chassisTouch;
 	s_axleContacts += s_axleTouch;
+	// Each wheel centre from its mount at ride height, in the front half's frame (the one the body is drawn on),
+	// so a frame twist shows here as it does on screen. The peak catches a one-step jolt between telemetry reads.
+	const RMat44 body = s_chassis->GetWorldTransform().InversedRotationTranslation();
+	for (int i = 0; i < kNumWheels; ++i) {
+		WheelState& w = s_wheels[i];
+		const Vec3 mount((i % 2 == 0 ? 0.5f : -0.5f) * s_params.track, s_axles[i / 2].rideY, s_axles[i / 2].z);
+		const Vec3 offset = Vec3(body * wheelFrame(i).GetTranslation()) - mount;
+		offset.StoreFloat3(reinterpret_cast<Float3*>(w.offset));
+		w.peakLateral = std::max(w.peakLateral, std::abs(w.offset[0]));
+	}
+}
+
+void simResetWheelPeaks()
+{
+	for (WheelState& w : s_wheels)
+		w.peakLateral = 0.0f;
 }
 
 void simToggleLowRange()
@@ -1649,9 +1692,10 @@ static void place(float x, float z, float yawDeg, float below)
 			}
 			continue;
 		}
-		bodies.SetPositionAndRotation(axle.body->GetID(), frame * Vec3(0.0f, axle.rideY, axle.z), rot,
-			EActivation::Activate);
-		bodies.SetLinearAndAngularVelocity(axle.body->GetID(), Vec3::sZero(), Vec3::sZero());
+		for (const Body* body : {axle.body, axle.carrier}) {
+			bodies.SetPositionAndRotation(body->GetID(), frame * Vec3(0.0f, axle.rideY, axle.z), rot, EActivation::Activate);
+			bodies.SetLinearAndAngularVelocity(body->GetID(), Vec3::sZero(), Vec3::sZero());
+		}
 	}
 	// Stop the drivetrain too, or spinning wheels drive the truck off after the reset.
 	for (WheelState& w : s_wheels)
@@ -1695,6 +1739,7 @@ void simLaunch(float speed)
 				bodies.SetLinearAndAngularVelocity(axle.hubs[side]->GetID(), velocity, Vec3::sZero());
 		} else {
 			bodies.SetLinearAndAngularVelocity(axle.body->GetID(), velocity, Vec3::sZero());
+			bodies.SetLinearAndAngularVelocity(axle.carrier->GetID(), velocity, Vec3::sZero());
 		}
 	}
 	for (WheelState& w : s_wheels)
@@ -2277,7 +2322,7 @@ WheelTelemetry simWheelTelemetry(int wheel)
 {
 	const WheelState& w = s_wheels[wheel];
 	return {w.contact, w.fz, w.kappa, RadiansToDegrees(w.alpha), w.fx * s_params.wheelRadius, w.travel,
-		w.omega * s_params.wheelRadius, w.hubSpeed, w.surface, w.sinkage};
+		w.omega * s_params.wheelRadius, w.hubSpeed, w.surface, w.sinkage, {w.offset[0], w.offset[1], w.offset[2]}, w.peakLateral};
 }
 
 // Float out: 1-2 mm steps at 30 km from the centre, below a pixel; the renderer draws relative to the eye.

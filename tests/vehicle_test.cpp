@@ -2117,13 +2117,16 @@ int main()
 		// off, it struggles a bit." The ladder frame's twist (chassis.torsionStiffness) keeps the lifting
 		// wheels loaded for longer, so creeping, it gets across in the end; without the frame it stuck at -185.
 		float frameTwist = 0.0f; // most seen in the last run, deg
+		// And the front axle's sideways drift under the body, m: its wheels' mean, so their swing in as it rolls cancels.
+		// The housing on one SixDOF joint drifted 1.5-2.4 cm here (a slider and a hinge hold it).
+		float axleDrift = 0.0f;
 		auto twister = [&](float seconds, int& mostOff, float holdKmh = 3.0f, float pedal = 0.6f) {
 			simPlace(46.5f, -203.0f, 0.0f);
 			for (int i = 0; i < 1000; ++i)
 				step({});
 			DriverInput in;
 			mostOff = 0;
-			frameTwist = 0.0f;
+			frameTwist = axleDrift = 0.0f;
 			for (int i = 0; i < int(seconds / kSimStep); ++i) {
 				in.forward = simStatus().speedKmh < holdKmh ? pedal : 0.0f;
 				step(in);
@@ -2132,6 +2135,7 @@ int main()
 					off += !simWheelTelemetry(w).contact;
 				mostOff = std::max(mostOff, off);
 				frameTwist = std::max(frameTwist, std::abs(simStatus().frameTwistDeg));
+				axleDrift = std::max(axleDrift, 0.5f * std::abs(simWheelTelemetry(0).offset[0] + simWheelTelemetry(1).offset[0]));
 			}
 			simBodyTransform(m);
 			return m[14];
@@ -2149,6 +2153,7 @@ int main()
 		check(creep > -170.0f && creep < -160.0f, "proving: twister with TC, creeping: across, slowly (z)", creep);
 		const float across = twister(30.0f, off, 6.0f, 1.0f);
 		check(across > -170.0f && m[5] > 0.9f, "  ...with momentum: across (z)", across);
+		check(axleDrift < 0.005f, "  ...the front axle stays under the body (m)", axleDrift);
 		{ // Stopped dead at the worst spot (diagonal wheels up on the second hump), then floored.
 			simPlace(46.5f, -203.0f, 0.0f);
 			for (int i = 0; i < 1000; ++i)
@@ -2260,6 +2265,20 @@ int main()
 		const float corollaClear = crest(12.0f), corollaBeached = crest(20.0f);
 		check(corollaClear == 0.0f, "proving: Corolla over a 12 deg crest, body contacts (steps)", corollaClear);
 		check(corollaBeached > 0.0f, "proving: Corolla on the 20 deg crest grounds (steps)", corollaBeached);
+
+		// Up the 20 deg side slope at ~18 km/h: the wheels work, but stay under the body. The hubs on a SixDOF
+		// joint drifted sideways with their travel here, 1.5-4 cm (a slider holds them).
+		simPlace(60.5f, -140.0f, 0.0f);
+		simResetWheelPeaks();
+		float drift = 0.0f, worked = 0.0f;
+		for (int i = 0; i < int(8.0f / kSimStep); ++i) {
+			simStep({0.5f});
+			for (int w = 0; w < kNumWheels; ++w)
+				worked = std::max(worked, std::abs(simWheelTelemetry(w).travel));
+		}
+		for (int w = 0; w < kNumWheels; ++w)
+			drift = std::max(drift, simWheelTelemetry(w).peakLateral);
+		check(worked > 0.03f && drift < 0.005f, "proving: Corolla side slope, wheels' sideways drift (m)", drift);
 		provingShutdown();
 		simShutdown();
 	} else {

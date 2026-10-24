@@ -1713,7 +1713,7 @@ static void mapOverlay(bool paused)
 // rounded panel and amber.
 static void edgeMessage()
 {
-	if (!worldMap().real || s_fullMap)
+	if (s_fullMap)
 		return;
 	float m[16];
 	simBodyTransform(m);

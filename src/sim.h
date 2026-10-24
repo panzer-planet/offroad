@@ -418,6 +418,8 @@ struct WheelTelemetry
 	float groundSpeed;     // m/s, hub speed along the wheel's heading; differs from wheelSpeed = slip
 	int surface;           // Surface under the tyre
 	float sinkage;         // m into soft ground
+	float offset[3];       // m, wheel centre from its mount at ride height in the body's drawn frame (x left, y up = travel, z forward)
+	float peakLateral;     // m, largest |offset[0]| since simResetWheelPeaks
 };
 
 constexpr int kNumWheels = 4;
@@ -522,6 +524,7 @@ float simWalkerSpeed();
 float simTerrainHeight(float x, float z);
 SimStatus simStatus();
 WheelTelemetry simWheelTelemetry(int wheel);
+void simResetWheelPeaks();
 // Column-major 4x4 matrices, ready for bgfx.
 // With a flexing frame, the front half's. ponytail: the whole body is drawn on it, so the rear doesn't
 // visibly rack (a few degrees at most); a split body mesh on the rear half's transform would show it.

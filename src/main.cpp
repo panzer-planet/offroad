@@ -60,8 +60,6 @@
 // the ground (or the water), the falloff round that point widening with the distance (renderBarrier, fs_barrier).
 static void drawBarrier()
 {
-	if (!worldMap().real)
-		return;
 	float m[16];
 	simBodyTransform(m);
 	float cx, cz;
@@ -1176,7 +1174,18 @@ int main(int argc, char** argv)
 						frameDt > 0.0f ? 1.0f / frameDt : 0.0f, m[12], m[13], m[14], std::atan2(m[8], m[10]) * 180.0f / 3.14159265f,
 						st.speedKmh, st.gear, st.rpm, st.engineRunning ? "true" : "false", st.fuel, int(bgfx::getStats()->numVertexBuffers), onFoot ? "true" : "false", walker, eye[0], eye[1], eye[2], lastAt[0],
 						lastAt[1], lastAt[2]);
-					return out + animalsJson(centre[0], centre[2], 8) + "}";
+					// FL FR RL RR: centre from its mount in the body's frame (m, x left, y travel, z forward), and the
+					// largest sideways offset since the last state.
+					std::string wheels = ", \"frameTwistDeg\": " + std::to_string(st.frameTwistDeg) + ", \"wheels\": [";
+					for (int i = 0; i < kNumWheels; ++i) {
+						const WheelTelemetry w = simWheelTelemetry(i);
+						char one[128];
+						std::snprintf(one, sizeof one, "%s{\"offset\": [%.3f, %.3f, %.3f], \"peakLateral\": %.3f}", i ? ", " : "",
+							w.offset[0], w.offset[1], w.offset[2], w.peakLateral);
+						wheels += one;
+					}
+					simResetWheelPeaks();
+					return out + animalsJson(centre[0], centre[2], 8) + wheels + "]}";
 				}
 				if (v == "orbit" && count >= 3) {
 					camYaw = n[0], camPitch = n[1], camDistance = n[2], camSpin = count >= 4 ? n[3] : 0.0f;

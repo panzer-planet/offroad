@@ -39,7 +39,7 @@ struct MapInfo
 	float cloudBase = 1500.0f;  // map.json "cloudBase": their base, m above sea level
 	// The drivable part (map.json "playArea": [[x0, z0, x1, z1], ...], boxes in the map's metres, x0 < x1): the edge
 	// wall (sim.cpp) holds the truck inside their union; the rest is scenery. Without it, the square 100 m inside the
-	// map's edge; empty on a procedural map. playEdges: the union's outline, the stretches of the boxes' sides no other
+	// map's edge (proving-style maps too); empty on the testground (its road tests run past the edge). playEdges: the union's outline, the stretches of the boxes' sides no other
 	// box covers, as [x0, z0, x1, z1] (worldPlayEdge: the edge wall, the "turn back" message, the barrier curtain).
 	std::vector<float> playArea, playEdges;
 	float roughness = 1.0f;     // map.json "roughness": the off-road ditches and hummocks, 0 none .. 2 (world.cpp microRelief)

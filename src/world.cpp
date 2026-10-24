@@ -2881,8 +2881,8 @@ bool worldLoad(const char* name, const char* mapDir)
 			return false;
 		}
 		s_proving = true;
-		s_map.size = 512.0f;
-		s_levels = 3;
+		s_map.size = 1024.0f; // room round the course before the edge wall
+		s_levels = 4;
 		s_map.spawnX = json["spawn"][0].num();
 		s_map.spawnZ = json["spawn"][1].num();
 		s_map.spawnHeading = json["spawn"][2].num();
@@ -2908,6 +2908,10 @@ bool worldLoad(const char* name, const char* mapDir)
 					f.surface = Surface(k);
 			s_features.push_back(f);
 		}
+		// The edge wall, as on a real map without a playArea, so nothing drives off the end of the world.
+		const float edge = 0.5f * s_map.size - 100.0f;
+		s_map.playArea = {-edge, -edge, edge, edge};
+		playEdges();
 		buildBounds();
 		return true;
 	}
