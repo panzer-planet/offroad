@@ -1495,9 +1495,9 @@ int main(int argc, char** argv)
 			prevExitKey = exitKey;
 			uiSetOnFoot(onFoot, lookYaw);
 			renderSetNear(onFoot ? 0.1f : 0.5f);
-			// The cursor is the eyes on foot: captured (hidden, unbounded) while walking, free in the menu, the map and
+			// The cursor is the eyes on foot: captured (hidden, unbounded) while walking, free in the title, pause menu, map and
 			// when the window isn't in front.
-			const bool capture = onFoot && !paused && !loading && !uiMapOpen() && glfwGetWindowAttrib(window, GLFW_FOCUSED);
+			const bool capture = onFoot && !cinematic && !paused && !loading && !uiMapOpen() && glfwGetWindowAttrib(window, GLFW_FOCUSED);
 			if (capture != cursorCaptured) {
 				glfwSetInputMode(window, GLFW_CURSOR, capture ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
 				cursorCaptured = capture;
