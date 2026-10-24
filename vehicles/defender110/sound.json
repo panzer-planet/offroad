@@ -47,7 +47,7 @@
       "spoolDown": 1.8,
       "whistleHz": 800,
       "whistleHzBoost": 2200,
-      "whistle": 0.009,
+      "whistle": 0.0045,
       "whooshHz": 1200,
       "whoosh": 0.075
     },

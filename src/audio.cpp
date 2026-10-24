@@ -211,6 +211,7 @@ namespace
 				stone = 0.5f + 0.5f * std::abs(noise());
 			stone *= std::exp(-1.0f / (0.003f * sampleRate));
 			tyres += crunch.run(stone * noise()) * gravel * 0.5f;
+			tyres *= 0.5f; // the whole tyre bed, half what it was tuned to: it sat too far forward
 
 			// Wind: band-limited noise rising with the square of speed and with the drag area (tuned on the Defender's 1.8 m^2).
 			windLp += (n - windLp) * (1.0f - std::exp(-2.0f * kPi * 900.0f / sampleRate));
