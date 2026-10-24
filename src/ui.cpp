@@ -709,7 +709,7 @@ static UiAction pauseMenu()
 	const ImGuiIO& io = ImGui::GetIO();
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 110));
 	ImGui::SetNextWindowPos(ImVec2(0.5f * io.DisplaySize.x, 0.45f * io.DisplaySize.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-	ImGui::SetNextWindowSize(ImVec2(s_page == 0 ? 300.0f : 460.0f, 0.0f));
+	ImGui::SetNextWindowSize(ImVec2(s_page == 0 ? 300.0f : s_page == 1 ? 900.0f : 460.0f, 0.0f));
 	ImGui::Begin("##pause", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 	ImGui::SetWindowFontScale(1.3f);
 	UiAction action = UiAction::None;
@@ -749,8 +749,15 @@ static UiAction pauseMenu()
 			if (ImGui::Button(kLevels[level]))
 				settingsPreset(level);
 		}
+		ImGui::Separator();
+		// Two columns: display and detail on the left, effects and HUD on the right.
+		ImGui::BeginTable("##graphics", 2);
+		ImGui::TableNextColumn();
 		ImGui::Checkbox("Full screen (F11)", &s.fullscreen);
+		ImGui::Checkbox("VSync", &s.vsync);
 		ImGui::PushItemWidth(200.0f);
+		static const char* const kCaps[] = {"30 fps", "60 fps", "Off"};
+		ImGui::Combo("Frame rate cap", &s.frameCap, kCaps, 3);
 		ImGui::Combo("Resolution", &s.resolution, kResolutions, kResolutionLevels);
 		ImGui::Combo("Anti-aliasing", &s.antiAliasing, kAa, 5);
 		ImGui::Combo("Terrain detail", &s.terrainDetail, kLevels, 4);
@@ -763,6 +770,7 @@ static UiAction pauseMenu()
 		static const char* const kReflections[] = {"Sky", "World", "World, faster"};
 		ImGui::Combo("Reflections", &s.reflections, kReflections, 3);
 		ImGui::PopItemWidth();
+		ImGui::TableNextColumn();
 		ImGui::Checkbox("Shadows", &s.shadows);
 		ImGui::Checkbox("Bloom", &s.bloom);
 		// It needs the scene's depth, which the MSAA modes can't give it.
@@ -773,12 +781,6 @@ static UiAction pauseMenu()
 		ImGui::EndDisabled();
 		ImGui::Checkbox("Lens flare", &s.lensFlare);
 		ImGui::Checkbox("Anisotropic filtering", &s.anisotropy);
-		ImGui::Checkbox("VSync", &s.vsync);
-		static const char* const kCaps[] = {"30 fps", "60 fps", "Off"};
-		ImGui::PushItemWidth(200.0f);
-		ImGui::Combo("Frame rate cap", &s.frameCap, kCaps, 3);
-		ImGui::PopItemWidth();
-		ImGui::Checkbox("Debug view (status, keys, stats, animals on the map)", &s.showStats);
 		static const char* const kMinimap[] = {"Off", "2.4 km", "8 km", "25 km", "Whole map"};
 		ImGui::PushItemWidth(200.0f);
 		ImGui::Combo("Minimap", &s.minimap, kMinimap, 5);
@@ -790,6 +792,8 @@ static UiAction pauseMenu()
 		ImGui::PushItemWidth(200.0f);
 		ImGui::Combo("Time of day", &s.timeOfDay, kHours, 25);
 		ImGui::PopItemWidth();
+		ImGui::EndTable();
+		ImGui::Checkbox("Debug view (status, keys, stats, animals on the map)", &s.showStats);
 		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 		ImGui::TextWrapped("Changes apply now and are saved when you leave the menu.");
 		ImGui::PopStyleColor();
