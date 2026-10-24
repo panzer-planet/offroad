@@ -16,6 +16,7 @@
   "  collider: trunk (cylinder radius x height, model scale) | hull (convex hull of the first LOD) | none.",
   "  shadow: the first LOD casts into the sun's shadow map. tint: [r, g, b] on the base colour.",
   "  keepClear: metres from the course line and the spawn to leave empty.",
+  "  cutoff: the alpha cut-off of the model's cut-out parts (default its own, 0.5 for blended): lower keeps thin leaves at distance.",
   "A map's own assets/maps/<name>/biome.json replaces this file (the Cape's fynbos). grass: the",
   "share of open grass, 0..1 times the Drakensberg's (default 1)."
  ],

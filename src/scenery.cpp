@@ -58,6 +58,7 @@ namespace
 		float trunkRadius, trunkHeight, sink;
 		uint32_t surfaces; // bit per Surface
 		float tint[3];     // multiplies the model's base colour
+		float cutoff = 0.0f; // > 0: the alpha cut-off of the model's cut-out parts, in place of its own (thin leaves lose coverage to the mips at 0.5)
 		bgfx::TextureHandle atlas = BGFX_INVALID_HANDLE; // impostor views, the last Lod when valid
 		float impostorSize, impostorBase; // card size (m) and where its bottom sits relative to the base
 		std::vector<std::array<float, 4>> exclude; // x0, z0, x1, z1 rectangles
@@ -368,21 +369,25 @@ void scenerySetDetail(float scale)
 int sceneryLodFor(int k, float pixels, int current)
 {
 	const Kind& kind = s_kinds[size_t(k)];
-	pixels /= kind.pixelScale * s_detailScale;
+	pixels /= kind.pixelScale;
+	// Detail below 1 extends only the last level's reach: the *Far meshes are near-invisible twigs where their
+	// impostors still read, so High drew barer ground than Medium.
+	auto threshold = [&](int l) {
+		return kind.lods[size_t(l)].minPixels * (l == int(kind.lods.size()) - 1 ? s_detailScale : std::max(s_detailScale, 1.0f));
+	};
 	// Finest level whose threshold the size clears; the current level holds on 10 % past its own
 	// thresholds, so a size sitting on a threshold doesn't flap.
 	int target = -1;
 	for (int l = int(kind.lods.size()) - 1; l >= 0; --l)
-		if (pixels >= kind.lods[size_t(l)].minPixels)
+		if (pixels >= threshold(l))
 			target = l;
 	if (current < -1 || target == current)
 		return target;
 	if (target < current || current == -1) { // finer: needs the extra margin
-		const float threshold = target >= 0 ? kind.lods[size_t(target)].minPixels : 0.0f;
-		return pixels >= threshold * kHysteresis ? target : current;
+		return pixels >= (target >= 0 ? threshold(target) : 0.0f) * kHysteresis ? target : current;
 	}
 	// coarser (or nothing): the current level hangs on a little under its threshold
-	return pixels < kind.lods[size_t(current)].minPixels / kHysteresis ? target : current;
+	return pixels < threshold(current) / kHysteresis ? target : current;
 }
 
 static float frustumPlanes[6][4];
@@ -581,7 +586,7 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 				}
 				for (const ModelPart& part : kind.model.nodes[size_t(lod.index)]) {
 					const float material[4] = {part.material[0] * kind.tint[0], part.material[1] * kind.tint[1],
-						part.material[2] * kind.tint[2], part.material[3]};
+						part.material[2] * kind.tint[2], part.material[3] > 0.0f && kind.cutoff > 0.0f ? kind.cutoff : part.material[3]};
 					meshDrawInstanced(part.mesh, part.texture, material, list->data(), int(list->size()), mask);
 				}
 			}
@@ -684,6 +689,7 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 			if (j["landuse"].contains(kLanduse[u]))
 				kind.landuse |= 1u << u;
 		kind.nearBuildings = j["nearBuildings"].num(0.0f);
+		kind.cutoff = j["cutoff"].num(0.0f);
 		kind.rows = j["rows"].num(0.0f) != 0.0f;
 		kind.thin = j["thin"].num(0.0f) != 0.0f;
 		kind.far = j["far"].num(0.0f) != 0.0f;
