@@ -63,6 +63,7 @@ and exported to `assets/models/foliage/`:
 | File | Poly Haven asset | Author |
 |---|---|---|
 | tree_syringa.glb | [Tree Small 02](https://polyhaven.com/a/tree_small_02) (*Burkea africana*, wild syringa) | Rico Cilliers |
+| tree_island.glb | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (leaves reduced to quads per level, trunk and branches decimated: `tools/prepare_tree.py`; the Cape's trees) | Rob Tuytel, Rico Cilliers |
 | boulder_karoo.glb | [Namaqualand Boulder 03](https://polyhaven.com/a/namaqualand_boulder_03) | Dario Barresi, Jenelle van Heerden |
 | grass_tuft.glb | [Grass Medium 02](https://polyhaven.com/a/grass_medium_02) (one tuft) | Rico Cilliers |
 | shrub_rooibos.glb | [Wild Rooibos Bush](https://polyhaven.com/a/wild_rooibos_bush) (variant c, plus a decimated far version) | James Ray Cock, Jenelle van Heerden |
@@ -84,7 +85,7 @@ reworked in Blender and exported to `assets/models/foliage/`:
   leaf-clump cards (2.2k triangles, and a 0.5k far version), plus a 92-triangle knee-high mound of the same
   cards for the fynbos scrub.
 
-Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb, shrub_rooibos.glb,
+Impostor atlases in `assets/scenery/` are 8 azimuth renders of tree_syringa.glb, tree_island.glb, shrub_rooibos.glb,
 shrub_searsia.glb, restio.glb and protea_coastal.glb (the bush and the scrub mound).
 
 ## Map data
