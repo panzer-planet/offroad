@@ -13,7 +13,8 @@ The game's commands:
     state                                  JSON: map, loading, paused, fps, bgfx vertex buffers in use, the truck, the person on foot (walker), the camera, the nearest
                                            animals (to the person on foot, else the truck), and wheels (FL FR RL RR):
                                            offset of each centre from its mount in the body's drawn frame (m: x left, y travel,
-                                           z forward) and peakLateral, the largest |x| since the previous state
+                                           z forward), peakLateral, the largest |x| since the previous state, rut (m already pressed
+                                           under the tyre) and newSinkage (m this step added to it)
     orbit YAW PITCH DISTANCE [SPIN]        the chase camera's orbit (rad, rad, m, rad/s turning it round)
     look X H Z  TX TH TZ [FOV]             a fixed camera at (X, Z), H m over the ground, looking at (TX, TZ), TH m up
     look animal [N] [DIST] [SIDE] [H] [FOV]  beside the Nth nearest animal (as state's), following it: DIST m off,

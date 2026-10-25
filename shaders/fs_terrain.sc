@@ -13,6 +13,8 @@ SAMPLER2D(s_sand, 3);
 SAMPLER2D(s_mud, 4);
 SAMPLER2D(s_gravel, 5);
 SAMPLER2D(s_noise, 6); // tiling value noise (render.cpp): r, g, b at 1/8, 1/32 and 1/64 of its width, a at 1/32
+SAMPLER2D(s_rut, 15);  // rut depth, R16 unorm = 6.5535 m, 5 cm a texel, 2000 wide, wrapping (render.cpp rutUpload)
+uniform vec4 u_rut;    // xy: the rut window's centre (map m), z: where it starts to fade, w: where it ends (0: no ruts)
 uniform vec4 u_origin; // the floating origin (render.cpp): v_worldPos is relative to it
 uniform vec4 u_sea;    // x: sea level (worldHeight's scale), y: 1 with a sea, z: half map size, w: time (s)
 uniform vec4 u_rock;   // rgb: the mountains' rock seen whole, linear; w: its strata 0-1 (map.json, world.h WorldMap::rock)
@@ -252,6 +254,22 @@ void main()
 	float patches = valueNoise(xz * 0.03) * 0.6 + valueNoise(xz * 0.11) * 0.4;
 	float vary = mix(0.8 + 0.4 * patches, 0.9 + 0.2 * patches, roadMask);
 	albedo *= vary * vary;
+
+	// Ruts (rut.h): a normal from the depth's gradient at one texel, and the floor darker and wetter with depth.
+	if (u_rut.w > 0.0) {
+		float fade = 1.0 - smoothstep(u_rut.z, u_rut.w, max(abs(xz.x - u_rut.x), abs(xz.y - u_rut.y)));
+		if (fade > 0.0) {
+			vec2 uv = (xz - u_rut.xy) / 100.0 + fract(u_rut.xy / 100.0), texel = vec2(0.0005, 0.0005); // 2000 texels of 5 cm; small near the window
+			// Four bilinear taps a texel off diagonally: a tent over 4 x 4 cells, so the cells' staircase on a
+			// diagonal rut edge blurs out; the gradient from the same taps.
+			float a = texture2D(s_rut, uv - texel).r, b = texture2D(s_rut, uv + vec2(texel.x, -texel.y)).r;
+			float c = texture2D(s_rut, uv + vec2(-texel.x, texel.y)).r, e = texture2D(s_rut, uv + texel).r;
+			float d = (a + b + c + e) * 0.25 * 6.5535;
+			vec2 grad = vec2(b + e - a - c, c + e - a - b) * (0.5 * 6.5535 / 0.1);
+			n = normalize(n + fade * vec3(grad.x, 0.0, grad.y));
+			albedo *= mix(1.0, 0.45, fade * smoothstep(0.02, 0.15, d));
+		}
+	}
 
 	// The shore (sea.sh): wet sand darker up to the swash's highest, the swash's sheet of water running up it
 	// and draining back, its foam at the front. Without the scene's copies (MSAA: the water drawn over it is

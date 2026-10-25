@@ -12,6 +12,7 @@
 #include "photo.h"
 #include "proving.h"
 #include "render.h"
+#include "rut.h"
 #include "roaddriver.h"
 #include "buildings.h"
 #include "scenery.h"
@@ -1179,9 +1180,9 @@ int main(int argc, char** argv)
 					std::string wheels = ", \"wheels\": [";
 					for (int i = 0; i < kNumWheels; ++i) {
 						const WheelTelemetry w = simWheelTelemetry(i);
-						char one[128];
-						std::snprintf(one, sizeof one, "%s{\"offset\": [%.3f, %.3f, %.3f], \"peakLateral\": %.3f}", i ? ", " : "",
-							w.offset[0], w.offset[1], w.offset[2], w.peakLateral);
+						char one[192];
+						std::snprintf(one, sizeof one, "%s{\"offset\": [%.3f, %.3f, %.3f], \"peakLateral\": %.3f, \"rut\": %.4f, \"newSinkage\": %.4f}",
+							i ? ", " : "", w.offset[0], w.offset[1], w.offset[2], w.peakLateral, w.rut, w.newSinkage);
 						wheels += one;
 					}
 					simResetWheelPeaks();
@@ -1467,14 +1468,15 @@ int main(int argc, char** argv)
 
 			float bodyMtx[16];
 			simBodyTransform(bodyMtx);
-			// The physics keeps the tyres on top of soft ground and models the sinkage as drag; drawn,
-			// the truck settles into mud and sand by the average sinkage, smoothed so it doesn't bob.
+			// The physics lowers the tyres by the rut already pressed under them (and models the sinkage as drag);
+			// drawn, the truck settles further by what the physics doesn't yet (a first pass over untouched soft
+			// ground), averaged and smoothed so it doesn't bob.
 			{
 				float sink = 0.0f;
 				int touching = 0;
 				for (int i = 0; i < kNumWheels; ++i) {
 					const WheelTelemetry w = simWheelTelemetry(i);
-					sink += w.contact ? w.sinkage : 0.0f;
+					sink += w.contact ? std::max(0.0f, w.sinkage - w.rut) : 0.0f;
 					touching += w.contact;
 				}
 				drawnSink += ((touching ? sink / float(touching) : 0.0f) - drawnSink) * (1.0f - std::exp(-5.0f * frameDt));
@@ -1938,6 +1940,19 @@ int main(int argc, char** argv)
 				static std::vector<float> colliderLines;
 				simColliderLines(pos, 80.0f, colliderLines);
 				renderLines(colliderLines.data(), int(colliderLines.size() / 3), 0x6040ff40);
+				// Ruts deeper than 1 cm within 40 m, a line from the original ground down to the cell's floor, in orange.
+				static std::vector<float> rutCellList, rutLineList;
+				rutCells(pos[0], pos[2], 40.0f, 0.01f, rutCellList);
+				rutLineList.clear();
+				for (size_t k = 0; k + 2 < rutCellList.size(); k += 3) {
+					const float ground = worldHeight(rutCellList[k], rutCellList[k + 2]);
+					for (const float y : {ground, ground - rutCellList[k + 1]}) {
+						rutLineList.push_back(rutCellList[k]);
+						rutLineList.push_back(y);
+						rutLineList.push_back(rutCellList[k + 2]);
+					}
+				}
+				renderLines(rutLineList.data(), int(rutLineList.size() / 3), 0xff2080ff);
 			}
 			else if (!storyOut.hideVehicle) {
 				modelDraw(truck, "Body", bodyMtx, truckShadow);

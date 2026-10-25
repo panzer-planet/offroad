@@ -98,7 +98,7 @@ foreach(SHADER vs_skin vs_shadow_skin)
 endforeach()
 
 add_executable(offroad src/main.cpp src/audio.cpp src/buildings.cpp src/chassis.cpp src/course.cpp src/dust.cpp src/grass.cpp src/model.cpp src/proving.cpp src/render.cpp src/skinned.cpp src/animals.cpp src/photo.cpp src/marlene.cpp src/marlene_text.cpp src/control.cpp src/paths.cpp src/story.cpp src/departure.cpp src/walls.cpp
-  src/roaddriver.cpp src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/title.cpp src/ui.cpp src/world.cpp
+  src/roaddriver.cpp src/rut.cpp src/scenery.cpp src/settings.cpp src/sim.cpp src/sky.cpp src/terrain.cpp src/title.cpp src/ui.cpp src/world.cpp
   shaders/vs_lit.sc shaders/fs_lit.sc shaders/vs_tex.sc shaders/fs_tex.sc
   shaders/vs_shadow.sc shaders/fs_shadow.sc shaders/vs_dust.sc shaders/fs_dust.sc shaders/fs_barrier.sc shaders/vs_sky.sc shaders/fs_sky.sc
   shaders/vs_terrain.sc shaders/fs_terrain.sc shaders/vs_foliage.sc shaders/fs_foliage.sc shaders/vs_shadow_inst.sc
@@ -116,14 +116,14 @@ if(WIN32)
   target_link_libraries(offroad PRIVATE ws2_32) # control.cpp's socket
 endif()
 
-add_executable(vehicle_test tests/vehicle_test.cpp src/proving.cpp src/roaddriver.cpp src/sim.cpp src/sky.cpp src/title.cpp src/world.cpp)
+add_executable(vehicle_test tests/vehicle_test.cpp src/proving.cpp src/roaddriver.cpp src/rut.cpp src/sim.cpp src/sky.cpp src/title.cpp src/world.cpp)
 target_compile_definitions(vehicle_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"
   OFFROAD_VEHICLE_DIR="${CMAKE_SOURCE_DIR}/vehicles/" OFFROAD_BUILD_DIR="${CMAKE_BINARY_DIR}/")
 target_link_libraries(vehicle_test PRIVATE Jolt bgfx) # bgfx: sky.cpp (the title's golden hour) uses render.h's types
 
 # Scenery checks need the models' loader and the renderer's types but never touch the GPU.
 add_executable(scenery_test tests/scenery_test.cpp src/scenery.cpp src/course.cpp src/grass.cpp src/model.cpp src/render.cpp
-  src/sim.cpp src/sky.cpp src/world.cpp) # sky.cpp: render.cpp's clouds (MSVC's linker wants them; Apple's got by)
+  src/rut.cpp src/sim.cpp src/sky.cpp src/world.cpp) # sky.cpp: render.cpp's clouds (MSVC's linker wants them; Apple's got by)
 target_include_directories(scenery_test PRIVATE ${CMAKE_BINARY_DIR}/include ${bgfx_SOURCE_DIR}/bgfx/examples/common
   ${bgfx_SOURCE_DIR}/bgfx/3rdparty)
 target_compile_definitions(scenery_test PRIVATE OFFROAD_MAP_DIR="${CMAKE_SOURCE_DIR}/assets/maps/"

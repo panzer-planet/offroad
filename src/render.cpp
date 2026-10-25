@@ -1,5 +1,6 @@
 #include "render.h"
 #include "paths.h"
+#include "rut.h"
 #include "sky.h"
 
 #include <bimg/bimg.h>
@@ -376,6 +377,16 @@ static bgfx::ProgramHandle s_waterProgram;
 static bgfx::UniformHandle s_seaUniform;
 static float s_sea[4]; // level, on, half map size, time (fs_water, fs_terrain)
 static bgfx::UniformHandle s_rockUniform, s_soilUniform;
+// Ruts (NOTES.md "Ruts"): an R16 texture of rut depth, 5 cm a texel, 50 x 50 chunks of 2 m, toroidal: chunk (cx, cz)
+// lives at texel rect (cx mod 50, cz mod 50) x 40. s_rutParams (u_rut): xy the window's centre (m), z the fade's
+// start, w its end (0: no ruts, the shader skips them).
+constexpr int kRutWindow = 50;
+static bgfx::UniformHandle s_rutUniform, s_rutSampler;
+static bgfx::TextureHandle s_rutTexture;
+static int s_rutWindow[2]; // the window's first chunk
+static bool s_rutValid;
+static int s_rutGeneration; // rutGeneration() last frame: a change means rutClear()
+static float s_rutParams[4];
 static float s_rock[4], s_soil[4] = {1.0f, 1.0f, 1.0f, 0.0f};
 static bgfx::UniformHandle s_noiseSampler;
 static bgfx::TextureHandle s_noise;
@@ -1022,6 +1033,9 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_rockUniform = bgfx::createUniform("u_rock", bgfx::UniformType::Vec4);
 	s_soilUniform = bgfx::createUniform("u_soil", bgfx::UniformType::Vec4);
 	s_noiseSampler = bgfx::createUniform("s_noise", bgfx::UniformType::Sampler);
+	s_rutSampler = bgfx::createUniform("s_rut", bgfx::UniformType::Sampler);
+	s_rutUniform = bgfx::createUniform("u_rut", bgfx::UniformType::Vec4);
+	s_rutTexture = bgfx::createTexture2D(kRutWindow * kRutChunkCells, kRutWindow * kRutChunkCells, false, 1, bgfx::TextureFormat::R16, BGFX_SAMPLER_NONE);
 	{
 		// Tiling value noise for fs_terrain's mountains, so its octaves are texture taps whose mips fade
 		// them to their mean far off: r, g, b at cells of 32, 8 and 4 texels, a another at 8.
@@ -1121,6 +1135,9 @@ void renderShutdown()
 	bgfx::destroy(s_rockUniform);
 	bgfx::destroy(s_soilUniform);
 	bgfx::destroy(s_noiseSampler);
+	bgfx::destroy(s_rutSampler);
+	bgfx::destroy(s_rutUniform);
+	bgfx::destroy(s_rutTexture);
 	bgfx::destroy(s_noise);
 	bgfx::destroy(s_waterProgram);
 	meshDestroy(s_waterGrid);
@@ -1391,8 +1408,58 @@ void renderSetFov(float degrees)
 	s_fov = degrees;
 }
 
+// Copies the chunks the window holds into the rut texture, at the frame boundary (bgfx applies it before the frame's draws).
+static void rutUpload(const float eye[3])
+{
+	auto modPos = [](int a) { return ((a % kRutWindow) + kRutWindow) % kRutWindow; };
+	auto put = [&](int cx, int cz) {
+		const RutChunk* chunk = rutChunkAt(cx, cz);
+		const bgfx::Memory* mem = bgfx::alloc(kRutChunkCells * kRutChunkCells * 2);
+		if (chunk)
+			std::memcpy(mem->data, chunk->depth, mem->size);
+		else
+			std::memset(mem->data, 0, mem->size);
+		bgfx::updateTexture2D(s_rutTexture, 0, 0, uint16_t(modPos(cx) * kRutChunkCells), uint16_t(modPos(cz) * kRutChunkCells),
+			kRutChunkCells, kRutChunkCells, mem, kRutChunkCells * 2);
+	};
+	const int count = rutChunkCount();
+	if (rutGeneration() != s_rutGeneration)
+		s_rutValid = false; // rutClear(): a map load or reset; the next ruts upload everything afresh
+	s_rutGeneration = rutGeneration();
+	s_rutParams[3] = 0.0f;
+	if (count == 0) {
+		rutDirty().clear();
+		return;
+	}
+	const float chunkM = kRutCell * kRutChunkCells;
+	const int camera[2] = {int(std::floor(eye[0] / chunkM)), int(std::floor(eye[2] / chunkM))};
+	if (!s_rutValid || std::abs(camera[0] - (s_rutWindow[0] + kRutWindow / 2)) > 3 || std::abs(camera[1] - (s_rutWindow[1] + kRutWindow / 2)) > 3) {
+		const int next[2] = {camera[0] - kRutWindow / 2, camera[1] - kRutWindow / 2};
+		for (int cz = next[1]; cz < next[1] + kRutWindow; ++cz)
+			for (int cx = next[0]; cx < next[0] + kRutWindow; ++cx) {
+				const bool old = s_rutValid && cx >= s_rutWindow[0] && cx < s_rutWindow[0] + kRutWindow && cz >= s_rutWindow[1] && cz < s_rutWindow[1] + kRutWindow;
+				if (!old)
+					put(cx, cz); // shortcut: a teleport reuploads all 2500 chunks (a few ms, once)
+			}
+		s_rutWindow[0] = next[0];
+		s_rutWindow[1] = next[1];
+		s_rutValid = true;
+	}
+	for (RutChunk* chunk : rutDirty()) {
+		chunk->dirty = false;
+		if (chunk->cx >= s_rutWindow[0] && chunk->cx < s_rutWindow[0] + kRutWindow && chunk->cz >= s_rutWindow[1] && chunk->cz < s_rutWindow[1] + kRutWindow)
+			put(chunk->cx, chunk->cz);
+	}
+	rutDirty().clear();
+	s_rutParams[0] = (s_rutWindow[0] + kRutWindow / 2) * chunkM;
+	s_rutParams[1] = (s_rutWindow[1] + kRutWindow / 2) * chunkM;
+	s_rutParams[2] = 40.0f;
+	s_rutParams[3] = 0.5f * kRutWindow * chunkM; // 50 m
+}
+
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3])
 {
+	rutUpload(eye);
 	static const auto start = std::chrono::steady_clock::now(); // wind clock, real seconds
 	s_time = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 	// Sun cascades: each an orthographic camera down the sun's rays, sized to the bounding sphere
@@ -2626,6 +2693,8 @@ void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib
 	bgfx::setUniform(s_rockUniform, s_rock);
 	bgfx::setUniform(s_soilUniform, s_soil);
 	bgfx::setTexture(6, s_noiseSampler, s_noise);
+	bgfx::setTexture(15, s_rutSampler, s_rutTexture);
+	bgfx::setUniform(s_rutUniform, s_rutParams);
 	for (int i = 0; i < kGroundTextures; ++i)
 		bgfx::setTexture(uint8_t(i), s_groundSamplers[i], textures[i]);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest

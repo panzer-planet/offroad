@@ -1,6 +1,7 @@
 // Headless physics checks. Plain checks instead of assert(), which Release builds compile out.
 #include "../src/proving.h"
 #include "../src/roaddriver.h"
+#include "../src/rut.h"
 #include "../src/sim.h"
 #include "../src/title.h"
 #include "../src/world.h"
@@ -396,6 +397,11 @@ static void corolla()
 	// on one driven axle dig in on sand and mud and it goes nowhere (the 110 makes 32 and 17 there, the
 	// LC79 in 2H is as stuck), but a gravel road is fine.
 	auto launchOn = [&](Surface s) {
+		if (simStatus().stalled) { // a stall in the mud (the ruts now hold the wheels) outlasts the run
+			simToggleEngine();
+			simToggleEngine();
+		}
+		rutClear();
 		simOverrideSurface(s);
 		simPlace(0.0f, -240.0f, 0.0f);
 		run(1.0f, {});
@@ -882,6 +888,7 @@ int main()
 	simToggleLowRange();
 	simToggleCentreDiffLock();
 	auto climb = [&](Surface surface, float bar) {
+		rutClear(); // each climb on untouched soil: a second pass in the same ruts would sail up
 		simOverrideSurface(surface);
 		simSetTyrePressure(bar);
 		simPlace(surfaceX, 45.0f, 90.0f);
@@ -895,8 +902,17 @@ int main()
 	check(climb(kRock, simParams().nominalPressure) > 10.0f, "15 deg rock climb (m)", climb(kRock, simParams().nominalPressure));
 	check(climb(kMud, simParams().nominalPressure) < 1.0f, "15 deg mud climb (m)", climb(kMud, simParams().nominalPressure));
 	const float sandFull = climb(kSand, simParams().nominalPressure), sandAired = climb(kSand, 1.2f);
-	check(sandFull < 4.0f, "15 deg sand climb, 2.4 bar (m)", sandFull);
-	check(sandAired > 2.0f * sandFull, "15 deg sand climb, aired down to 1.2 bar (m)", sandAired);
+	// A rut under the patch spares the compaction work (only soil past it is paid for): both climb further than before ruts (2.7 / 7.9 m).
+	check(sandFull < 10.0f, "15 deg sand climb, 2.4 bar (m)", sandFull);
+	check(sandAired > 1.2f * sandFull, "15 deg sand climb, aired down to 1.2 bar (m)", sandAired);
+	// Stuck in the mud (aired down to 1.2 bar, Bekker's z alone ~105 mm of the 161 mm cap), the spinning wheels dig in past it.
+	simToggleTractionControl(); // it would hold the wheels from spinning
+	climb(kMud, 1.2f);
+	simToggleTractionControl();
+	float stuck = 0.0f;
+	for (int w = 0; w < kNumWheels; ++w)
+		stuck += 0.25f * simWheelTelemetry(w).rut;
+	check(stuck > 0.13f && rutMaxDepth() <= 0.4f * simParams().wheelRadius + 1e-4f, "ruts: wheels spinning in mud dig in past Bekker's z, within the cap (mean rut, m)", stuck);
 	simOverrideSurface(-1);
 	simSetTyrePressure(simParams().nominalPressure);
 	simToggleCentreDiffLock();
@@ -2275,6 +2291,100 @@ int main()
 		for (int w = 0; w < kNumWheels; ++w)
 			drift = std::max(drift, simWheelTelemetry(w).peakLateral);
 		check(worked > 0.03f && drift < 0.005f, "proving: Corolla side slope, wheels' sideways drift (m)", drift);
+
+		// Ruts (NOTES.md "Ruts: deformable soft ground"), the Defender 110 in the mud trough. Parked on untouched
+		// mud, a tyre sinks to Bekker's z = fz / (width x patch x k) for its load. Then it crawls the trough twice in
+		// the same tracks (4 km/h, low range, locked): the second pass presses in less new soil and needs less thrust.
+		simParams() = VehicleParams{};
+		simLoadParams(OFFROAD_VEHICLE_DIR "defender110/vehicle.json");
+		simApplyParams();
+		if (!simStatus().lowRange)
+			simToggleLowRange();
+		if (!simStatus().centreDiffLocked)
+			simToggleCentreDiffLock();
+		const VehicleParams& tp = simParams();
+		simPlace(-54.5f, -86.0f, 0.0f); // the trough centre: the edges slope
+		DriverInput hold;
+		hold.brake = 1.0f;
+		for (int i = 0; i < 6000; ++i)
+			step(hold);
+		float bekkerErr = 0.0f, parked = 0.0f;
+		for (int w = 0; w < kNumWheels; ++w) {
+			const WheelTelemetry wt = simWheelTelemetry(w);
+			const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * tp.wheelRadius * std::min(wt.loadN / tp.tyreStiffness, tp.wheelRadius)));
+			const float bekker = wt.loadN / (tp.wheelWidth * patch * kSurfaces[kMud].soilStiffness);
+			bekkerErr = std::max(bekkerErr, std::abs(wt.rut - bekker) / bekker);
+			parked += 0.25f * wt.rut;
+			std::printf("     wheel %d: load %.0f N, rut %.1f mm, Bekker %.1f mm\n", w, wt.loadN, 1000.0f * wt.rut, 1000.0f * bekker);
+		}
+		check(bekkerErr < 0.15f && parked > 0.05f, "ruts: parked in mud, rut depth vs Bekker z = fz / (b l k), worst wheel (fraction off)", bekkerErr);
+		std::printf("     parked rut %.1f mm mean\n", 1000.0f * parked);
+
+		// Thrust is the four tyres' longitudinal force, N, and new sinkage the wheels' mean of what each step added
+		// to the rut (m), both averaged over the middle of the trough where the speed is steady.
+		auto crawl = [&](float& thrust, float& fresh, float& reached) {
+			simPlace(-54.5f, -112.0f, 0.0f);
+			for (int i = 0; i < 1000; ++i)
+				step({});
+			thrust = fresh = 0.0f;
+			int n = 0;
+			DriverInput in;
+			for (int i = 0; i < int(150.0f / kSimStep); ++i) {
+				in.forward = simStatus().speedKmh < 4.0f ? 0.6f : 0.0f;
+				step(in);
+				simBodyTransform(m);
+				reached = m[14];
+				if (m[14] > -62.0f)
+					break;
+				if (m[14] > -98.0f && m[14] < -74.0f) {
+					for (int w = 0; w < kNumWheels; ++w) {
+						thrust += simWheelTelemetry(w).groundTorqueNm / tp.wheelRadius;
+						fresh += 0.25f * simWheelTelemetry(w).newSinkage;
+					}
+					++n;
+				}
+			}
+			thrust /= float(std::max(n, 1));
+			fresh /= float(std::max(n, 1));
+		};
+		float thrust1, fresh1, reached1, thrust2, fresh2, reached2;
+		rutClear(); // the parked truck's rut stays out of the crawl
+		crawl(thrust1, fresh1, reached1);
+		crawl(thrust2, fresh2, reached2);
+		std::printf("     pass 1: thrust %.0f N, new sinkage %.3f mm/step, ended z %.1f; pass 2: %.0f N, %.3f mm/step, z %.1f\n",
+			thrust1, 1000.0f * fresh1, reached1, thrust2, 1000.0f * fresh2, reached2);
+		check(reached1 > -80.0f && reached2 > -80.0f && fresh2 < 0.5f * fresh1, "ruts: second pass in the same tracks presses in less new soil (fraction of pass 1)", fresh2 / std::max(fresh1, 1e-9f));
+		check(thrust2 < 0.8f * thrust1, "ruts: ...and needs less thrust (fraction of pass 1)", thrust2 / std::max(thrust1, 1.0f));
+		check(rutMaxDepth() > 0.05f && rutMaxDepth() <= 0.4f * tp.wheelRadius + 1e-4f, "ruts: no cell deeper than 0.4 wheel radii (m)", rutMaxDepth());
+
+		// Tramlining: at 7 km/h with the wheel held slightly off, a truck in its own tracks (the crawls' line, x = -54.5)
+		// is held in them; on fresh mud the same steer walks it off.
+		auto wander = [&](float steer) {
+			simPlace(-54.5f, -101.0f, 0.0f);
+			for (int i = 0; i < 300; ++i)
+				step({});
+			float worst = 0.0f;
+			DriverInput in;
+			in.steer = steer;
+			for (int i = 0; i < int(8.0f / kSimStep); ++i) {
+				in.forward = simStatus().speedKmh < 7.0f ? 0.6f : 0.0f;
+				step(in);
+				simBodyTransform(m);
+				worst = std::max(worst, std::abs(m[12] + 54.5f));
+			}
+			return worst;
+		};
+		rutClear();
+		wander(0.0f); // lays the tracks
+		const float inRut = wander(0.04f);
+		rutClear();
+		const float onFresh = wander(0.04f);
+		rutClear();
+		wander(0.0f);
+		const float climbs = wander(0.3f);
+		std::printf("     steer 0.04 over 8 s: in the rut %.2f m off, on fresh mud %.2f m\n", inRut, onFresh);
+		check(inRut < 0.3f && onFresh > inRut + 0.1f, "ruts: steered slightly off, a truck holds its tracks (m off; fresh mud further)", inRut);
+		check(climbs > 0.8f, "ruts: ...but a deliberate steer climbs out of them (m off)", climbs);
 		provingShutdown();
 		simShutdown();
 	} else {

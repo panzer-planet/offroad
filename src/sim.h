@@ -406,7 +406,9 @@ struct WheelTelemetry
 	float wheelSpeed;      // m/s, tread speed (omega x radius)
 	float groundSpeed;     // m/s, hub speed along the wheel's heading; differs from wheelSpeed = slip
 	int surface;           // Surface under the tyre
-	float sinkage;         // m into soft ground
+	float sinkage;         // m into soft ground (Bekker, for this load)
+	float rut;             // m, mean depth already pressed under the patch
+	float newSinkage;      // m, mean depth this step added to it
 	float offset[3];       // m, wheel centre from its mount at ride height in the body's drawn frame (x left, y up = travel, z forward)
 	float peakLateral;     // m, largest |offset[0]| since simResetWheelPeaks
 };

@@ -1,5 +1,6 @@
 #include "sim.h"
 #include "json.h"
+#include "rut.h"
 #include "world.h"
 
 #include <Jolt/Jolt.h>
@@ -87,7 +88,11 @@ struct WheelState
 	bool contact;
 	float fz, kappa, alpha, fx;
 	int surface;
-	float sinkage;
+	float sinkage;      // Bekker z for this load, m
+	float rut;          // m, mean depth already pressed under the patch
+	float newSinkage;   // m, mean depth added to the rut this step
+	float rutSide;      // m, left half's rut depth minus the right's, low-passed (tramlining)
+	float digCarry;     // m of slip digging not yet deep enough to write
 	float hubSpeed; // m/s along the wheel's heading, contact or not
 	float tcLevel;  // 0..1 of traction control's brake pressure, built up while the wheel overspins
 	float offset[3], peakLateral; // see WheelTelemetry
@@ -618,10 +623,13 @@ static float tyreForces(int i)
 	const Vec3 vel = axle.GetPointVelocity(frame.GetTranslation());
 	w.hubSpeed = vel.Dot(heading);
 	w.contact = hit.HadHit() && hit.mHit.mPenetrationDepth > 0.0f;
-	if (!w.contact) {
-		w.u = w.v = w.fz = w.kappa = w.alpha = w.fx = w.sinkage = 0.0f;
+	const auto lift = [&] {
+		w.contact = false;
+		w.u = w.v = w.fz = w.kappa = w.alpha = w.fx = w.sinkage = w.rut = w.newSinkage = w.rutSide = w.digCarry = 0.0f;
 		return 0.0f;
-	}
+	};
+	if (!w.contact)
+		return lift();
 	const Vec3 n = -hit.mHit.mPenetrationAxis.Normalized();
 	const Vec3 lon = (heading - n * heading.Dot(n)).NormalizedOr(heading);
 	const Vec3 lat = n.Cross(lon); // left
@@ -630,14 +638,78 @@ static float tyreForces(int i)
 	// squashes further, so its contact patch (the chord at that deflection) gets longer.
 	const float inflation = s_tyrePressure / p.nominalPressure;
 	const float stiffness = p.tyreStiffness * (0.3f + 0.7f * inflation);
-	const float depth = hit.mHit.mPenetrationDepth;
-	const float fz = std::max(0.0f, stiffness * depth - p.verticalDamping * vel.Dot(n));
-	const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * p.wheelRadius * std::min(depth, p.wheelRadius)));
-	const RVec3 contact = frame.GetTranslation() + hit.mHit.mContactPointOn2;
+	const auto patchAt = [&](float deflection) { return std::max(0.05f, 2.0f * std::sqrt(2.0f * p.wheelRadius * std::min(deflection, p.wheelRadius))); };
+	float depth = hit.mHit.mPenetrationDepth;
+	RVec3 contact = frame.GetTranslation() + hit.mHit.mContactPointOn2;
 	// Static scenery carries its surface in the user data (see addStatic); ground tiles have none.
 	const uint64 tag = s_physics->GetBodyInterfaceNoLock().GetUserData(hit.mHit.mBodyID2);
 	w.surface = tag && s_surfaceOverride < 0 ? int(tag - 1) : simSurfaceAt(float(contact.GetX()), float(contact.GetZ()));
 	const SurfaceInfo& ground = kSurfaces[w.surface];
+
+	// Ruts, read before anything is written: the soft cells under the patch (the geometric one: the contact
+	// isn't lowered yet), as sample points a cell apart in the wheel's heading. A border between soft and firm
+	// ground is found by the patch's four corners; only then is each sample's surface looked up.
+	constexpr int kPatchSamples = 22;
+	float sampleX[kPatchSamples * kPatchSamples], sampleZ[kPatchSamples * kPatchSamples];
+	int samples = 0;
+	float rutMean = 0.0f, rutAhead = 0.0f; // mean under the patch, and under its leading row
+	float rutSide = 0.0f; // left half's mean minus the right's
+	int ahead = 0;
+	const auto rutting = [](int surface) { return surface == kMud || surface == kSand; }; // not gravel: roads keep no ruts
+	if (rutting(w.surface)) {
+		const float length = patchAt(depth);
+		const int nl = std::clamp(int(std::lround(length / kRutCell)), 1, kPatchSamples);
+		const int nw = std::clamp(int(std::lround(p.wheelWidth / kRutCell)), 1, kPatchSamples);
+		const float cx = float(contact.GetX()), cz = float(contact.GetZ());
+		const float ax = lon.GetX(), az = lon.GetZ(), norm = std::max(std::hypot(ax, az), 1e-6f);
+		const float lx = ax / norm, lz = az / norm; // heading on the ground; its left is (lz, -lx)
+		const auto softAt = [&](float x, float z) { return rutting(simSurfaceAt(x, z)); };
+		const auto point = [&](float along, float across, float& x, float& z) {
+			x = cx + along * length * lx + across * p.wheelWidth * lz;
+			z = cz + along * length * lz - across * p.wheelWidth * lx;
+		};
+		const int lead = vx >= 0.0f ? nl - 1 : 0;
+		bool corner[4];
+		for (int c = 0; c < 4; ++c) {
+			float x, z;
+			point(c & 1 ? 0.5f : -0.5f, c & 2 ? 0.5f : -0.5f, x, z);
+			corner[c] = softAt(x, z);
+		}
+		float left = 0.0f, right = 0.0f;
+		int nLeft = 0, nRight = 0;
+		const bool border = tag == 0 && !(corner[0] && corner[1] && corner[2] && corner[3]);
+		for (int a = 0; a < nl; ++a)
+			for (int b = 0; b < nw; ++b) {
+				float x, z;
+				point((float(a) + 0.5f) / float(nl) - 0.5f, (float(b) + 0.5f) / float(nw) - 0.5f, x, z);
+				if (border && !softAt(x, z))
+					continue;
+				sampleX[samples] = x;
+				sampleZ[samples++] = z;
+				const float d = rutDepth(x, z);
+				rutMean += d;
+				if (2 * b + 1 > nw) { left += d; ++nLeft; }
+				else if (2 * b + 1 < nw) { right += d; ++nRight; }
+				if (a == lead) {
+					rutAhead += d;
+					++ahead;
+				}
+			}
+		if (samples)
+			rutMean /= float(samples);
+		if (ahead)
+			rutAhead /= float(ahead);
+		if (nLeft && nRight)
+			rutSide = left / float(nLeft) - right / float(nRight);
+	}
+	// The ground is rutMean lower than the collider says: the tyre sits that much lower, and is
+	// clear of it if the rut is deeper than it was pressed in.
+	depth -= rutMean;
+	if (depth <= 0.0f)
+		return lift();
+	contact -= n * rutMean;
+	const float fz = std::max(0.0f, stiffness * depth - p.verticalDamping * vel.Dot(n));
+	const float patch = patchAt(depth);
 	const float vsx = w.omega * p.wheelRadius - vx;
 
 	// Carcass deflection lags slip by the relaxation length. At speed it settles to the usual
@@ -666,6 +738,11 @@ static float tyreForces(int i)
 	mu *= std::clamp(1.0f - kLoadSensitivity * (fz / fz0 - 1.0f), 0.6f, 1.0f); // no gain unloaded: it carried the TC creep over the twister
 	const float peak = mu * s_grip[i] * fz;
 	float fx = 0.0f, fy = 0.0f;
+	// Tramlining: the tyre is pulled toward the deeper side of its patch, as a wheel in a rut is held by its wall.
+	// A force, not a tilted normal; low-passed, and counted against the tyre's peak.
+	constexpr float kTramGain = 2.0f, kTramMax = 0.3f; // x fz per (depth difference / tyre width); share of fz
+	w.rutSide += (rutSide - w.rutSide) * std::min(1.0f, kSimStep / 0.05f);
+	const float tram = std::clamp(kTramGain * w.rutSide / p.wheelWidth, -kTramMax, kTramMax) * fz;
 	if (slip > 1e-6f) {
 		fx = peak * magicFormula(slip, p.bx, p.cx, ground.drop) * kappa / slip;
 		fy = peak * magicFormula(slip, p.by, p.cy, ground.drop) * tanAlpha / slip;
@@ -683,15 +760,45 @@ static float tyreForces(int i)
 			fy *= peak / f;
 		}
 	}
-	// Soft ground, Bekker-style with n = 1: the tyre sinks until soil pressure k z matches the patch
-	// pressure, and compacting that rut costs b k z^2 / 2. A longer patch (aired down) sinks less.
-	// It pushes back on the truck at the patch, so the tyre's grip has to cover it on top of the hill.
+	// Soft ground, Bekker-style with n = 1: the soil yields where this load's sinkage z = fz / (b l k) is
+	// deeper than what is already pressed, and compacting that costs b k z^2 / 2 of thrust. A longer patch
+	// (aired down) sinks less. Only the increment past the rut already there is paid (a second pass in the same
+	// track sinks less and rolls easier). The patch's own rut from the step before is most of what it reads
+	// (1 mm of travel per step), so the increment is against the leading row, the soil the tyre is just
+	// entering; the mean would make the first pass free. It pushes back on the truck at the patch, so the
+	// tyre's grip has to cover it on top of the hill.
 	float compaction = 0.0f;
-	w.sinkage = 0.0f;
+	w.sinkage = w.rut = w.newSinkage = 0.0f;
 	if (ground.soilStiffness > 0.0f) {
 		w.sinkage = fz / (p.wheelWidth * patch * ground.soilStiffness);
-		compaction = 0.5f * p.wheelWidth * ground.soilStiffness * w.sinkage * w.sinkage
+		w.rut = rutMean;
+		const float increment = std::max(0.0f, w.sinkage * w.sinkage - rutAhead * rutAhead);
+		compaction = 0.5f * p.wheelWidth * ground.soilStiffness * increment
 			* std::clamp(vx / 0.3f, -1.0f, 1.0f); // faded in so a parked truck isn't pushed
+		// The soil yields toward that depth over kSoilYield, not in one step: at once, the ground fell away under
+		// the tyre, it dropped in, and the landing's load spike ratcheted the rut to the cap. A tyre at speed is
+		// over a cell for less time, so it sinks less, as in real mud.
+		constexpr float kSoilYield = 0.08f; // s
+		const float rate = std::min(1.0f, kSimStep / kSoilYield);
+		// A spinning wheel throws soil out and digs in, past what its load alone presses: m/s at full slip
+		// (kDigFull m/s of tread over the ground), nothing under kDigFree. Mud gives way faster than sand.
+		constexpr float kDigFree = 0.15f, kDigFull = 1.0f; // m/s
+		w.digCarry += (w.surface == kMud ? 0.04f : 0.02f) * kSimStep
+			* std::clamp((std::abs(vsx) - kDigFree) / (kDigFull - kDigFree), 0.0f, 1.0f);
+		float dig = 0.0f; // a step's worth is under the field's 0.1 mm count, so it is carried until it isn't
+		if (w.digCarry >= kRutUnit)
+			std::swap(dig, w.digCarry);
+		for (int k = 0; k < samples; ++k) {
+			const float d = rutDepth(sampleX[k], sampleZ[k]);
+			w.newSinkage += rutDeepen(sampleX[k], sampleZ[k], d + std::max(0.0f, w.sinkage - d) * rate + dig, 0.4f * p.wheelRadius);
+		}
+		if (samples)
+			w.newSinkage /= float(samples);
+	}
+	if (tram != 0.0f) {
+		fy += tram;
+		const float room = std::sqrt(std::max(0.0f, peak * peak - fx * fx));
+		fy = std::clamp(fy, -room, room);
 	}
 	axle.AddForce(n * fz + lon * (fx - compaction) + lat * fy, contact);
 
@@ -1093,6 +1200,7 @@ void simInit()
 	resetControls();
 	s_tyrePressure = s_params.nominalPressure;
 	s_surfaceOverride = -1;
+	rutClear();
 	std::fill(std::begin(s_grip), std::end(s_grip), 1.0f);
 
 	RegisterDefaultAllocator();
@@ -2207,7 +2315,7 @@ WheelTelemetry simWheelTelemetry(int wheel)
 {
 	const WheelState& w = s_wheels[wheel];
 	return {w.contact, w.fz, w.kappa, RadiansToDegrees(w.alpha), w.fx * s_params.wheelRadius, w.travel,
-		w.omega * s_params.wheelRadius, w.hubSpeed, w.surface, w.sinkage, {w.offset[0], w.offset[1], w.offset[2]}, w.peakLateral};
+		w.omega * s_params.wheelRadius, w.hubSpeed, w.surface, w.sinkage, w.rut, w.newSinkage, {w.offset[0], w.offset[1], w.offset[2]}, w.peakLateral};
 }
 
 // Float out: 1-2 mm steps at 30 km from the centre, below a pixel; the renderer draws relative to the eye.
