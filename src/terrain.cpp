@@ -10,6 +10,7 @@
 #include <memory>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -517,6 +518,30 @@ TerrainStats terrainDraw(const float eye[3], const float focus[3], const bgfx::T
 		const float lod[8] = {eye[0] - corner[0], eye[1], eye[2] - corner[2], 0.0f, start, 1.0f / (range - start), 0.0f, 0.0f};
 		meshDrawTerrainNode(n.vb, s_ib, corner, textures, lod, renderTerrainShadowMask(min, max));
 		++stats.drawn;
+	}
+	// Ground the view leaves out still shades what's in it: a hill behind or beside the camera. Its low-sun shadow came
+	// and went as the camera turned. The resident nodes at the view's LOD, frustum or not, into the cascades they reach.
+	static std::vector<WorldNode> casters;
+	casters.clear();
+	worldSelect(eye, nullptr, [](const WorldNode& id, float) {
+		const auto it = s_nodes.find(nodeKey(id));
+		return it != s_nodes.end() && it->second->state.load(std::memory_order_acquire) == 3;
+	}, casters);
+	static std::unordered_set<uint64_t> drawn;
+	drawn.clear();
+	for (const WorldNode& id : draw)
+		drawn.insert(nodeKey(id));
+	for (const WorldNode& id : casters) {
+		const auto it = s_nodes.find(nodeKey(id));
+		if (drawn.count(nodeKey(id)) || it == s_nodes.end() || it->second->state.load(std::memory_order_relaxed) != 3)
+			continue;
+		float min[3], max[3];
+		worldNodeBox(id, min, max);
+		if (const int mask = renderTerrainShadowMask(min, max)) {
+			it->second->lastUsed = s_frame;
+			const float corner[3] = {min[0], 0.0f, min[2]};
+			meshCastTerrainNode(it->second->vb, s_ib, corner, mask);
+		}
 	}
 	float planes[6][4];
 	worldFrustumPlanes(viewProj, planes);

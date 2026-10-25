@@ -164,6 +164,8 @@ void renderLoadBuildingMaterials(const char* dir);
 // corner, then morph start and 1 / morph length (m).
 void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib, const float corner[3],
 	const bgfx::TextureHandle textures[kGroundTextures], const float lod[8], int shadowMask);
+// The same node into the shadow cascades in the mask only, not drawn: ground outside the view that shades it.
+void meshCastTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib, const float corner[3], int shadowMask);
 // This frame's view-projection (column-major), for culling.
 void renderViewProj(float out[16]);
 

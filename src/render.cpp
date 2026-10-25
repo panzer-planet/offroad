@@ -340,7 +340,9 @@ constexpr uint16_t kSkyViewW = 192, kSkyViewH = 108, kAerialW = 1024, kAerialH =
 constexpr uint16_t kShadowSize = 2048;  // texels per cascade
 // Cascade ends (m from the eye) per cascade count; each blends into the next over its last 10 %.
 constexpr float kSplits[kMaxCascades + 1][kMaxCascades] = {{}, {150.0f}, {30.0f, 150.0f}, {25.0f, 120.0f, 600.0f}};
-constexpr float kCasterReach = 300.0f;  // m up-sun of a cascade's sphere that can still cast into it (hills)
+// m up-sun of a cascade's sphere that can still cast into it (hills): at 5 deg of sun a 90 m rise shades 1 km off.
+// D16 over the range: ~2 cm a step, under the 3 cm bias.
+constexpr float kCasterReach = 1000.0f;
 
 static bgfx::VertexLayout s_layout;
 static bgfx::ProgramHandle s_program;
@@ -2700,6 +2702,13 @@ void meshDrawTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest
 		| BGFX_STATE_CULL_CW | BGFX_STATE_MSAA);
 	bgfx::submit(s_drawView, s_terrainProgram);
+}
+
+void meshCastTerrainNode(bgfx::VertexBufferHandle vb, bgfx::IndexBufferHandle ib, const float corner[3], int shadowMask)
+{
+	const float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, corner[0], corner[1], corner[2], 1};
+	castShadow({vb, ib}, model, shadowMask);
+	bgfx::discard(); // castShadow leaves the buffers bound for a main draw there isn't
 }
 
 const bgfx::VertexLayout& grassInstanceLayout()
