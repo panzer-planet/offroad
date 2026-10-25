@@ -103,9 +103,9 @@ int main()
 	}
 	// OFFROAD_TIME is the map's local (standard) time: SAST, UTC+2, at Sani.
 	{
-		const double t = skyTime("2026-06-21 12:00", -1, lon);
+		const double t = skyTime("2026-06-21 12:00", -1, 2.0);
 		check(t == utc(2026, 6, 21, 10, 0), "OFFROAD_TIME read as UTC+2 at Sani (h off)", float((t - utc(2026, 6, 21, 10, 0)) / 3600.0));
-		const double fixed = skyTime(nullptr, 7, lon);
+		const double fixed = skyTime(nullptr, 7, 2.0);
 		std::time_t local = std::time_t(fixed + 7200.0);
 		std::tm tm{};
 		gmtime_r(&local, &tm);

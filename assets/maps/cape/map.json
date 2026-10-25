@@ -2,6 +2,7 @@
  "name": "cape",
  "lat": -34.07,
  "lon": 18.65,
+ "utcOffset": 2,
  "size": 65536,
  "spacing": 32.0,
  "samples": 2049,

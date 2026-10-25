@@ -10,7 +10,7 @@
 // After worldLoad: finds Chapman's Peak Drive in the roads and the stretch of it to drive. False without it.
 bool titleInit();
 // Golden hour today on this map, as skyTime gives the moment: the sun a few degrees over the sea.
-double titleSkyTime(double latDeg, double lonDeg);
+double titleSkyTime(double latDeg, double lonDeg, double utcOffset);
 // Segment n's vehicle id (vehicles/<id>), its turn in the rotation.
 const char* titleVehicle(int segment);
 // Starts segment n with its vehicle already loaded: places it on the road, behind black that fades in.

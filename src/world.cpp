@@ -2947,6 +2947,7 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.spawnHeading = meta["heading"].num(0.0f);
 	s_map.lat = meta["lat"].num(s_map.lat);
 	s_map.lon = meta["lon"].num(s_map.lon);
+	s_map.utcOffset = meta["utcOffset"].num(std::round(s_map.lon / 15.0f));
 	s_map.winterRain = meta["rainfall"].is("winter");
 	s_map.evenRain = meta["rainfall"].is("even");
 	s_map.capePalette = meta["buildingPalette"].is("cape");

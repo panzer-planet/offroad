@@ -2,6 +2,7 @@
  "name": "sani",
  "lat": -29.5856,
  "lon": 29.2871,
+ "utcOffset": 2,
  "size": 16384,
  "spacing": 32.0,
  "samples": 513,

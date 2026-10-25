@@ -18,6 +18,7 @@ struct MapInfo
 	float spawnX, spawnZ, spawnHeading; // heading in degrees from +Z towards +X
 	bool real;                  // DEM map: no course, markers or scenery yet (stage 4/6)
 	float lat = -29.5856f, lon = 29.2871f; // centre, degrees (map.json), for the sun; the procedural maps borrow Sani's
+	float utcOffset = 2.0f;     // map.json "utcOffset": its clock, hours ahead of UTC (SAST); else round(lon / 15)
 	bool winterRain = false;    // map.json "rainfall": "winter" (the Cape) greens in winter; else summer rain
 	bool evenRain = false;      // "rainfall": "even": rain all year (Marion), the same greenness in every month
 	bool sea = false;           // map.json "seaLevel": water up to that height, to the horizon

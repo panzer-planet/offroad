@@ -97,9 +97,9 @@ SkyBodies skyBodies(double unixSeconds, double lat, double lon)
 	return b;
 }
 
-double skyTime(const char* override, int fixedHour, double lon)
+double skyTime(const char* override, int fixedHour, double utcOffset)
 {
-	const double offset = std::round(lon / 15.0) * 3600.0; // map local standard time - UTC
+	const double offset = utcOffset * 3600.0; // map local time - UTC
 	std::tm tm{};
 	int year, month, day, hour, minute;
 	if (override && std::sscanf(override, "%d-%d-%d %d:%d", &year, &month, &day, &hour, &minute) == 5) {

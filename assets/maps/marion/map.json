@@ -2,6 +2,7 @@
  "name": "marion",
  "lat": -46.78,
  "lon": 37.8,
+ "utcOffset": 2,
  "size": 65536,
  "spacing": 32.0,
  "samples": 2049,

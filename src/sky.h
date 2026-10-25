@@ -14,8 +14,8 @@ SkyBodies skyBodies(double unixSeconds, double latDeg, double lonDeg);
 
 // The moment to light the scene at, in Unix seconds. override: "YYYY-MM-DD HH:MM" (OFFROAD_TIME) in
 // the map's local time, frozen; else fixedHour (0-23) today, frozen; else (fixedHour < 0) the clock.
-// The map's local time is its time zone's standard time, UTC + round(lon / 15) hours.
-double skyTime(const char* override, int fixedHour, double lonDeg);
+// The map's local time is its clock's: UTC + utcOffset hours (MapInfo::utcOffset).
+double skyTime(const char* override, int fixedHour, double utcOffset);
 
 // The atmosphere (NOTES.md graphics 1; Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere
 // Rendering Technique"): Earth's air with haze x its aerosols (1 = a clear day; map.json "haze"). The two

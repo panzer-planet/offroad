@@ -2,6 +2,7 @@
  "name": "swartberg",
  "lat": -33.3,
  "lon": 21.92,
+ "utcOffset": 2,
  "size": 65536,
  "spacing": 32.0,
  "samples": 2049,

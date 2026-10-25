@@ -483,10 +483,10 @@ bool titleInit()
 	return true;
 }
 
-double titleSkyTime(double lat, double lon)
+double titleSkyTime(double lat, double lon, double utcOffset)
 {
 	// The sun 5 degrees up: ~25 minutes before it sets into the sea, the cliffs lit orange, the clouds warm.
-	const double noon = skyTime(nullptr, 12, lon);
+	const double noon = skyTime(nullptr, 12, utcOffset);
 	for (int minute = 0; minute < 10 * 60; ++minute)
 		if (skyBodies(noon + 60.0 * minute, lat, lon).sunElevation < 5.0f)
 			return noon + 60.0 * minute;

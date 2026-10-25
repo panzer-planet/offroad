@@ -322,7 +322,7 @@ int main(int argc, char** argv)
 		renderSetOptions(settings().vsync, settings().antiAliasing, 0, settingsFarPlane(), settings().bloom, settings().clouds,
 			settings().ambientOcclusion, 0, settings().anisotropy);
 		Lighting lighting;
-		skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 29.2871f), -29.5856f, 29.2871f), 2000.0f,
+		skyLighting(skyBodies(skyTime(std::getenv("OFFROAD_TIME"), settings().timeOfDay - 1, 2.0), -29.5856f, 29.2871f), 2000.0f,
 			lighting);
 		renderSetLighting(lighting);
 		const float eye[3] = {0.0f, 0.0f, 0.0f}, at[3] = {1.0f, 0.25f, 0.0f};
@@ -881,7 +881,7 @@ int main(int argc, char** argv)
 		applySettings();
 		// The cinematic: on the cape, Chapman's Peak's stretch found (else the sky-only title), the time fixed at golden hour.
 		const bool titleReady = mapName == "cape" && !skyTitle && titleInit();
-		const double titleTime = titleReady ? titleSkyTime(map.lat, map.lon) : 0.0;
+		const double titleTime = titleReady ? titleSkyTime(map.lat, map.lon, map.utcOffset) : 0.0;
 		if (cinematic && !titleReady) {
 			skyTitle = true;
 			backToTitle = true;
@@ -1736,7 +1736,7 @@ int main(int argc, char** argv)
 			// The sun and moon over the map now (or at the pause menu's fixed hour, or OFFROAD_TIME="YYYY-MM-DD
 			// HH:MM" in the map's local time, for screenshots).
 			const int hour = storyHour() >= 0 ? storyHour() : settings().timeOfDay - 1; // a story stage's own, else the setting's
-			const SkyBodies sky = skyBodies(cinematic ? titleTime : skyTime(std::getenv("OFFROAD_TIME"), hour, map.lon), map.lat, map.lon);
+			const SkyBodies sky = skyBodies(cinematic ? titleTime : skyTime(std::getenv("OFFROAD_TIME"), hour, map.utcOffset), map.lat, map.lon);
 			// The photo just taken, scored against this frame's camera and sun (photo.h): its card, and its facts in a .json
 			// beside the picture, for the album to come.
 			if (photoPending) {
