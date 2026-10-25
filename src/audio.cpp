@@ -87,6 +87,7 @@ namespace
 		Bandpass hum;
 		float whirPhase = 0.0f, wobble = 0.0f; // the tread's whir, and the slow wander of its pitch and level
 		float scrubLp = 0.0f, windLp = 0.0f, windLp2 = 0.0f;
+		float humLp = 0.0f, humLp2 = 0.0f; // the hum's band-pass leaks a hiss above it: two more poles at 250 Hz
 		float rush = 0.0f, washLp = 0.0f, washLp2 = 0.0f, gurgle = 0.0f, splash = 0.0f, splashLp = 0.0f;
 		uint32_t seed = 0x1234567u;
 
@@ -107,7 +108,7 @@ namespace
 			clack.set(e->clatterHz, e->clatterQ, sampleRate);
 			breath.set(e->intakeHz, e->intakeQ, sampleRate);
 			hum.set(e->humHz, e->humQ, sampleRate);
-			crunch.set(3000.0f, 1.2f, sampleRate); // not the vehicle's, but set with the rest once the rate is known
+			crunch.set(1600.0f, 0.9f, sampleRate); // not the vehicle's, but set with the rest once the rate is known
 		}
 
 		float next()
@@ -202,21 +203,31 @@ namespace
 			whirPhase += speed / e.blockPitch * (1.0f + 0.04f * wander) / sampleRate;
 			whirPhase -= std::floor(whirPhase);
 			const float whir = std::sin(2.0f * kPi * whirPhase) * std::max(1.0f + 0.4f * wander, 0.0f);
-			scrubLp += (n - scrubLp) * (1.0f - std::exp(-2.0f * kPi * 1800.0f / sampleRate));
-			float tyres = std::min(speed / 25.0f, 1.0f) * (e.hum * hum.run(n) + e.whir * whir)
-				+ scrubLp * std::min(scrub / 8.0f, 1.0f) * 0.12f;
+			// The scrub's hiss: noise under 600 Hz, a dull roar (at 1.8 kHz it whooshed too high and loud).
+			scrubLp += (n - scrubLp) * (1.0f - std::exp(-2.0f * kPi * 600.0f / sampleRate));
+			const float humPole = 1.0f - std::exp(-2.0f * kPi * 250.0f / sampleRate);
+			humLp += (hum.run(n) - humLp) * humPole;
+			humLp2 += (humLp - humLp2) * humPole;
+			float tyres = std::min(speed / 25.0f, 1.0f) * (e.hum * humLp2 + e.whir * whir)
+				+ scrubLp * std::min(scrub / 8.0f, 1.0f) * 0.07f;
 			// Stones flicked by the tread, more with speed: each a few ms of noise through a band, not a lone
-			// sample (hundreds of those a second are crackle).
-			if (gravel > 0.01f && 0.5f + 0.5f * noise() < (20.0f + 15.0f * speed) * gravel / sampleRate)
+			// sample (hundreds of those a second are crackle). 270 a second of 3 ms at 3 kHz at 60 km/h crackled, 110 at
+			// 1.6 kHz still came too thick and loud: 1.5 per metre driven, ~25 a second at 60, a few ms each.
+			if (gravel > 0.01f && 0.5f + 0.5f * noise() < 1.5f * std::abs(speed) * gravel / sampleRate)
 				stone = 0.5f + 0.5f * std::abs(noise());
-			stone *= std::exp(-1.0f / (0.003f * sampleRate));
-			tyres += crunch.run(stone * noise()) * gravel * 0.5f;
-			tyres *= 0.5f; // the whole tyre bed, half what it was tuned to: it sat too far forward
+			stone *= std::exp(-1.0f / (0.006f * sampleRate));
+			// None under 8 km/h, in by 12: crawling, the stones just get pressed into the road.
+			tyres += crunch.run(stone * noise()) * gravel * 0.144f * std::clamp((std::abs(speed) * 3.6f - 8.0f) / 4.0f, 0.0f, 1.0f);
+			tyres *= 0.2625f; // the whole tyre bed, turned down by ear: half what it was tuned to still sat too far forward
+			// Silent under 1 km/h (standing, creeping: the scrub hiss and gravel ticked on), fading in to 4 km/h.
+			tyres *= std::clamp((std::abs(speed) * 3.6f - 1.0f) / 3.0f, 0.0f, 1.0f);
 
-			// Wind: band-limited noise rising with the square of speed and with the drag area (tuned on the Defender's 1.8 m^2).
+			// Wind: band-limited noise, none under 70 km/h, rising linearly to full at 120 (the freeway limit), and with the
+			// drag area (tuned on the Defender's 1.8 m^2).
 			windLp += (n - windLp) * (1.0f - std::exp(-2.0f * kPi * 900.0f / sampleRate));
 			windLp2 += (windLp - windLp2) * (1.0f - std::exp(-2.0f * kPi * 250.0f / sampleRate));
-			const float wind = (windLp - windLp2) * std::min(speed * speed / 900.0f, 1.0f) * 0.1f * g_dragArea.load(std::memory_order_relaxed) / 1.8f;
+			const float wind = (windLp - windLp2) * std::clamp((std::abs(speed) * 3.6f - 70.0f) / 50.0f, 0.0f, 1.0f) * 0.0225f
+				* g_dragArea.load(std::memory_order_relaxed) / 1.8f;
 
 			// Water: a wash through the wheels that gurgles (band-passed noise, its level wandering a few
 			// times a second), and a slap of broadband noise dying away as a wheel hits the water.

@@ -47,9 +47,9 @@
       "spoolDown": 1.8,
       "whistleHz": 800,
       "whistleHzBoost": 2200,
-      "whistle": 0.0045,
-      "whooshHz": 1200,
-      "whoosh": 0.075
+      "whistle": 0.0005625,
+      "whooshHz": 600,
+      "whoosh": 0.015
     },
     "exhaust": {
       "length": 3,
