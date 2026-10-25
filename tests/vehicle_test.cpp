@@ -808,8 +808,9 @@ int main()
 		return (0.5f * v * v + 9.81f * drop) / (9.81f * std::hypot(b[12] - a[12], b[14] - a[14]));
 	};
 	const float decel = brakeFrom80();
-	// Drag, rolling resistance, engine braking and drivetrain friction add ~0.05 g on top of the tyres.
-	check(decel > 0.65f && decel < simParams().surfaceMu + 0.06f, "80-0 km/h braking, ABS (g)", decel);
+	// Drag, rolling resistance, engine braking and drivetrain friction add ~0.05 g on top of the tyres, and sim.cpp's
+	// kGripScale (1.05) puts their peak a few hundredths over mu.
+	check(decel > 0.65f && decel < simParams().surfaceMu + 0.07f, "80-0 km/h braking, ABS (g)", decel);
 	// Without ABS the wheels lock and slide, which stops shorter than nothing but longer than ABS.
 	simToggleAbs();
 	const float locked = brakeFrom80();
@@ -2306,16 +2307,21 @@ int main()
 		simPlace(-54.5f, -86.0f, 0.0f); // the trough centre: the edges slope
 		DriverInput hold;
 		hold.brake = 1.0f;
-		for (int i = 0; i < 6000; ++i)
+		// Each wheel's load over the last second: it still rocks a little in the mud, so one step's load isn't its share.
+		float load[kNumWheels] = {};
+		for (int i = 0; i < 6000; ++i) {
 			step(hold);
+			for (int w = 0; i >= 5000 && w < kNumWheels; ++w)
+				load[w] += simWheelTelemetry(w).loadN / 1000.0f;
+		}
 		float bekkerErr = 0.0f, parked = 0.0f;
 		for (int w = 0; w < kNumWheels; ++w) {
 			const WheelTelemetry wt = simWheelTelemetry(w);
-			const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * tp.wheelRadius * std::min(wt.loadN / tp.tyreStiffness, tp.wheelRadius)));
-			const float bekker = wt.loadN / (tp.wheelWidth * patch * kSurfaces[kMud].soilStiffness);
+			const float patch = std::max(0.05f, 2.0f * std::sqrt(2.0f * tp.wheelRadius * std::min(load[w] / tp.tyreStiffness, tp.wheelRadius)));
+			const float bekker = load[w] / (tp.wheelWidth * patch * kSurfaces[kMud].soilStiffness);
 			bekkerErr = std::max(bekkerErr, std::abs(wt.rut - bekker) / bekker);
 			parked += 0.25f * wt.rut;
-			std::printf("     wheel %d: load %.0f N, rut %.1f mm, Bekker %.1f mm\n", w, wt.loadN, 1000.0f * wt.rut, 1000.0f * bekker);
+			std::printf("     wheel %d: load %.0f N, rut %.1f mm, Bekker %.1f mm\n", w, load[w], 1000.0f * wt.rut, 1000.0f * bekker);
 		}
 		check(bekkerErr < 0.15f && parked > 0.05f, "ruts: parked in mud, rut depth vs Bekker z = fz / (b l k), worst wheel (fraction off)", bekkerErr);
 		std::printf("     parked rut %.1f mm mean\n", 1000.0f * parked);

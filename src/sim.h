@@ -123,7 +123,7 @@ struct VehicleParams
 	int shapeCount = 3;
 	// suspension
 	float rideFrequency = 1.3f;     // Hz (verify)
-	float dampingRatio = 0.5f;      // symmetric; 0.35 floated: three pitch swings after a dip (2026-10-15)
+	float dampingRatio = 0.67f;     // symmetric; 0.35 floated: three pitch swings after a dip (2026-10-15), 0.5 rolled on a 40 km/h flick
 	float coilSpacing = 1.0f;       // m between the coils on one axle (verify)
 	float frontBump = 0.085f, frontDroop = 0.105f; // m, ~190 mm total (verify)
 	float rearBump = 0.096f, rearDroop = 0.120f;   // m, ~216 mm total (verify)
@@ -211,7 +211,7 @@ struct VehicleParams
 	bool frontLocker = false, rearLocker = false; // axle diff locks fitted
 	// brakes
 	float frontBrakeTorque = 2500.0f, rearBrakeTorque = 1700.0f; // Nm
-	float handBrakeTorque = 700.0f; // Nm per wheel equivalent, x4 on the transfer box rear output drum
+	float handBrakeTorque = 1050.0f; // Nm per wheel equivalent, x4 on the transfer box rear output drum
 	// Puma driver aids. ABS keeps braked wheels near peak grip; traction control (Land Rover's ETC)
 	// brakes a spinning wheel. Thresholds are guesses at the real system's (verify).
 	float absSlip = 0.07f;          // target slip under ABS, a little short of the tyre's peak (~96% of it)
@@ -221,7 +221,7 @@ struct VehicleParams
 	// ETC brakes through the ABS modulator's pump, not the pedal: the pressure builds over tcRampTime
 	// and tops out well short of a full stop, so a lifted wheel in a twister is held back only so far
 	// (owner's report: "far less effective in axle twisters", verify).
-	float tcMaxTorque = 900.0f;     // Nm a wheel at most
+	float tcMaxTorque = 1000.0f;    // Nm a wheel at most
 	float tcRampTime = 0.7f;        // s from nothing to tcMaxTorque (and back, when the spin stops)
 	// Fitted or not, and on at the start: "on", "off" or "none" in the file (aids.abs.mode, aids.tractionControl.mode).
 	enum Aid : uint8_t { kAidNone, kAidOff, kAidOn };

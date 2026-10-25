@@ -21,7 +21,7 @@
   },
   "suspension": {
     "rideFrequency": 1.3,
-    "dampingRatio": 0.5,
+    "dampingRatio": 0.67,
     "coilSpacing": 1,
     "front": {
       "bump": 0.085,
@@ -135,7 +135,7 @@
   "brakes": {
     "front": 2500,
     "rear": 1700,
-    "handBrake": 700
+    "handBrake": 1050
   },
   "aids": {
     "abs": {
@@ -147,7 +147,7 @@
       "mode": "on",
       "slip": 0.15,
       "minSlip": 1,
-      "maxTorque": 900,
+      "maxTorque": 1000,
       "rampTime": 0.7
     }
   }

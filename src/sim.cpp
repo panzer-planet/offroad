@@ -530,8 +530,9 @@ static void suspension(int a)
 		const float sign = side == 0 ? 1.0f : -1.0f; // left, right
 		float d, rate;
 		RVec3 point = travel(axle, body, axle.independent ? 0.0f : sign * 0.5f * p.coilSpacing, d, rate);
-		// Coils sit in seats: they push, never pull.
-		push(point, std::max(0.0f, axle.coilPreload + axle.coilRate * d + axle.coilDamping * rate));
+		// Coils sit in seats: they push, never pull. The damper is bolted at both ends, so it pulls in rebound
+		// even when the coil has gone slack (clamped together, fast rebound lost its damping).
+		push(point, std::max(0.0f, axle.coilPreload + axle.coilRate * d) + axle.coilDamping * rate);
 
 		if (axle.independent) // the spring is at the wheel, so the stops see the same travel
 			push(point, sign * bar);
