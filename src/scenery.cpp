@@ -21,6 +21,8 @@
 #include <unordered_map>
 #include <vector>
 
+static float s_clearing[3]; // sceneryKeepClear: x, z, radius
+
 namespace
 {
 	constexpr float kPi = 3.14159265f;
@@ -158,6 +160,8 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 		if (kind.wet > 0 && cellRandom(sx, sz, salt + 7u) > std::clamp((wet - 0.25f) / 0.4f, 0.0f, 1.0f))
 			return;
 		if (kind.wet < 0 && cellRandom(sx, sz, salt + 7u) > std::clamp((0.75f - wet) / 0.4f, 0.0f, 1.0f))
+			return;
+		if ((x - s_clearing[0]) * (x - s_clearing[0]) + (z - s_clearing[1]) * (z - s_clearing[1]) < s_clearing[2] * s_clearing[2])
 			return;
 		const float dsx = x - map.spawnX, dsz = z - map.spawnZ;
 		if (dsx * dsx + dsz * dsz < std::max(8.0f, kind.keepClear) * std::max(8.0f, kind.keepClear))
@@ -640,8 +644,14 @@ int sceneryCellInstances(int cx, int cz, int kind, float* out, int max)
 	return n / 4;
 }
 
+void sceneryKeepClear(float x, float z, float radius)
+{
+	s_clearing[0] = x, s_clearing[1] = z, s_clearing[2] = radius;
+}
+
 void sceneryInit(const char* modelDir, const char* biomeFile)
 {
+	s_clearing[2] = 0.0f;
 	std::ifstream file(biomeFile);
 	std::stringstream buffer;
 	buffer << file.rdbuf();

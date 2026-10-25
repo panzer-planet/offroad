@@ -32,8 +32,8 @@ struct EngineSound
 	// Turbo: boost builds above turboFromRpm under throttle; a whistle and a whoosh.
 	float turboFromRpm = 1300.0f, turboSpanRpm = 1700.0f;
 	float spoolUp = 0.7f, spoolDown = 1.8f; // s
-	float whistleHz = 800.0f, whistleHzBoost = 2200.0f, whistle = 0.0045f;
-	float whooshHz = 1200.0f, whoosh = 0.075f;
+	float whistleHz = 800.0f, whistleHzBoost = 2200.0f, whistle = 0.0005625f;
+	float whooshHz = 600.0f, whoosh = 0.015f;
 	// Exhaust, the main voice: a pipe of exhaustLength (m) that sends back reflection of each pulse, inverted, where
 	// it opens into the silencer (resonances that swell at some revs); the silencer's four chambers around
 	// mufflerLength, each echoing mufflerFeedback of what reaches its ends, which smears the pulses into a drone;

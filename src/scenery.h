@@ -8,6 +8,9 @@
 // modelDir null loads the biome table only (no models or atlases, no bgfx): for the tests.
 void sceneryInit(const char* modelDir, const char* biomeFile);
 void sceneryShutdown();
+// A clearing besides the spawn's, nothing growing within radius m of (x, z): the title's parking spot and its camera.
+// Before the scenery round it is laid out (sceneryInit clears it).
+void sceneryKeepClear(float x, float z, float radius);
 // Streams cells around focus (the truck) and draws what the camera at eye sees; now is wall time.
 void sceneryDraw(const float eye[3], const float focus[3], double now);
 // The reflection probe's face (render.h renderProbeFace) from eye: the big kinds' impostors (2 m and up: trees, the

@@ -2,13 +2,19 @@
 
 #include "sim.h"
 
-// The title screen's cinematic (NOTES.md "Cinematic title screen"): Chapman's Peak Drive at golden hour, the
-// vehicles taking turns along it on a road driver, and a camera director cutting between shots, behind the menu.
-// A segment is one vehicle's run: placed on the road, driven ~50 s or until it stops, leaves the road or rolls,
-// then a fade through black to the next.
+// The title screen's scene behind the menu, on the cape at golden hour. Table View: the Defender parked on the beach,
+// one locked-off shot past it across Table Bay at the mountain (later: the vehicle the story has the player in). OFFROAD_TITLE=chapmans,
+// the old one (NOTES.md "Cinematic title screen"): Chapman's Peak Drive, the vehicles taking turns along it on a road
+// driver, and a camera director cutting between shots. A segment is one vehicle's run: placed on the road, driven
+// ~50 s or until it stops, leaves the road or rolls, then a fade through black to the next.
 
-// After worldLoad: finds Chapman's Peak Drive in the roads and the stretch of it to drive. False without it.
+// Chapman's Peak (main: OFFROAD_TITLE=chapmans) instead of Table View, before titleInit.
+void titleUseChapmans(bool on);
+// After worldLoad: Chapman's Peak, finds the drive in the roads and the stretch of it to drive. False without it.
 bool titleInit();
+// Table View: the clearing round the parked vehicle and the camera behind it (scenery.h sceneryKeepClear). False on
+// Chapman's Peak.
+bool titleClearing(float& x, float& z, float& radius);
 // Golden hour today on this map, as skyTime gives the moment: the sun a few degrees over the sea.
 double titleSkyTime(double latDeg, double lonDeg, double utcOffset);
 // Segment n's vehicle id (vehicles/<id>), its turn in the rotation.

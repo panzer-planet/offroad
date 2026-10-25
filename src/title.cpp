@@ -69,6 +69,17 @@ namespace
 	float s_sinceBurst;
 	bool s_opened;         // this run's wide shot is done
 
+	// Table View beach: where the vehicle parks (x, z, heading from +z towards +x, map metres and degrees: +x is west), and
+	// the shot: back and to the right of it (m), up from its middle, turned from its heading and tilted (deg), the lens.
+	// OFFROAD_TITLESHOT="x z heading back side up yaw pitch fov" in place of them, for framing it.
+	struct Parked
+	{
+		float x = 15064.0f, z = 25000.0f, heading = 10.0f; // on the sand at the water, across Table Bay from the mountain
+		float back = -9.2f, side = 6.0f, up = 2.0f, yaw = 155.0f, pitch = -5.0f, fov = 45.0f; // ahead, landward, looking back past it at the mountain
+	};
+	Parked s_parked;
+	bool s_chapmans; // titleUseChapmans
+
 	float rnd(float a, float b)
 	{
 		return std::uniform_real_distribution<float>(a, b)(s_rng);
@@ -402,8 +413,20 @@ namespace
 	}
 }
 
+void titleUseChapmans(bool on)
+{
+	s_chapmans = on;
+}
+
 bool titleInit()
 {
+	if (!s_chapmans) {
+		if (const char* shot = std::getenv("OFFROAD_TITLESHOT")) {
+			Parked& p = s_parked;
+			std::sscanf(shot, "%f %f %f %f %f %f %f %f %f", &p.x, &p.z, &p.heading, &p.back, &p.side, &p.up, &p.yaw, &p.pitch, &p.fov);
+		}
+		return true;
+	}
 	const Roads& r = worldRoads();
 	auto drivable = [&](int e) {
 		const RoadWay& w = r.ways[size_t(r.edges[size_t(e)].way)];
@@ -483,6 +506,16 @@ bool titleInit()
 	return true;
 }
 
+bool titleClearing(float& x, float& z, float& radius)
+{
+	const Parked& p = s_parked;
+	const float h = p.heading * kPi / 180.0f;
+	x = p.x - 0.5f * p.back * std::sin(h); // midway from the car to the camera
+	z = p.z - 0.5f * p.back * std::cos(h);
+	radius = 0.5f * std::abs(p.back) + std::abs(p.side) + 6.0f;
+	return !s_chapmans;
+}
+
 double titleSkyTime(double lat, double lon, double utcOffset)
 {
 	// The sun 5 degrees up: ~25 minutes before it sets into the sea, the cliffs lit orange, the clouds warm.
@@ -495,12 +528,27 @@ double titleSkyTime(double lat, double lon, double utcOffset)
 
 const char* titleVehicle(int segment)
 {
+	if (!s_chapmans)
+		return "defender110"; // later: the story's vehicle
 	static const char* const kVehicles[] = {"defender110", "landcruiser70", "corolla"};
 	return kVehicles[segment % 3];
 }
 
 void titleStart(int segment)
 {
+	if (!s_chapmans) { // parked: handbrake on (titleDrive), engine off, the view to itself
+		simPlace(s_parked.x, s_parked.z, s_parked.heading);
+		simSetFuel(simParams().fuelTank);
+		if (simStatus().engineOn)
+			simToggleEngine();
+		s_phase = kHold;
+		s_phaseTime = s_segmentTime = 0.0f;
+		float m[16];
+		simBodyTransform(m);
+		const float h = s_parked.heading * kPi / 180.0f;
+		s_car = {{m[12], m[13], m[14]}, std::sin(h), std::cos(h)};
+		return;
+	}
 	// Back and forth along the drive, starting somewhere new each time, in the left lane.
 	const int n = int(s_line.size() / 2);
 	const bool back = segment % 2 == 1;
@@ -547,6 +595,12 @@ void titleStart(int segment)
 
 DriverInput titleDrive()
 {
+	if (!s_chapmans) {
+		DriverInput parked;
+		parked.handBrake = 1.0f;
+		parked.brake = 1.0f; // and a foot on the pedal: the handbrake, on the rear alone, let it slide on a slope
+		return parked;
+	}
 	float m[16];
 	simBodyTransform(m);
 	const SimStatus st = simStatus();
@@ -585,6 +639,32 @@ DriverInput titleDrive()
 
 TitleView titleFrame(float dt)
 {
+	if (!s_chapmans) { // black while it settles on its springs, a fade in, then the one shot for as long as the menu's up
+		float m[16];
+		simBodyTransform(m);
+		TitleView view{};
+		s_phaseTime += dt;
+		if (s_phase == kHold && s_phaseTime > kHoldSeconds)
+			s_phase = kIn, s_phaseTime = 0.0f;
+		else if (s_phase == kIn && s_phaseTime > 2.0f * kFadeIn)
+			s_phase = kRun, s_phaseTime = 0.0f;
+		view.black = s_phase == kHold ? 1.0f : s_phase == kIn ? 1.0f - s_phaseTime / (2.0f * kFadeIn) : 0.0f;
+		const Parked& p = s_parked;
+		const float rx = -s_car.fz, rz = s_car.fx; // the car's right
+		view.eye[0] = m[12] - p.back * s_car.fx + p.side * rx;
+		view.eye[2] = m[14] - p.back * s_car.fz + p.side * rz;
+		// Up from the car's middle, not the ground, which can be metres higher or lower where it parks on a slope.
+		view.eye[1] = std::max(m[13] + p.up, worldHeight(view.eye[0], view.eye[2]) + 0.5f);
+		const float yaw = (p.heading + p.yaw) * kPi / 180.0f, pitch = p.pitch * kPi / 180.0f;
+		view.at[0] = view.eye[0] + 100.0f * std::cos(pitch) * std::sin(yaw);
+		view.at[1] = view.eye[1] + 100.0f * std::sin(pitch);
+		view.at[2] = view.eye[2] + 100.0f * std::cos(pitch) * std::cos(yaw);
+		view.fov = p.fov;
+		view.focus = std::hypot(m[12] - view.eye[0], m[13] - view.eye[1], m[14] - view.eye[2]);
+		view.blur = 0.002f; // the car sharp, the city below a little soft
+		view.level = 0.5f;  // the wind and the bush; the engine is off
+		return view;
+	}
 	float m[16];
 	simBodyTransform(m);
 	float vel[3];

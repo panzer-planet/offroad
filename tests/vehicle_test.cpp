@@ -1891,6 +1891,29 @@ int main()
 			}
 			// The title's cinematic (title.cpp): each vehicle 45 s along Chapman's Peak on the road driver, its director
 			// running at 60 fps, without the segment ending early (off its lane, stopped or rolled ends it).
+			// The title on Table View beach: the Defender parked on the sand, brakes on, 30 s: where it settled, as tilted.
+			titleUseChapmans(false);
+			check(titleInit() && std::string(titleVehicle(1)) == "defender110", "title: Table View beach, the Defender", 0.0f);
+			{
+				simInit();
+				simLoadParams(OFFROAD_VEHICLE_DIR "defender110/vehicle.json");
+				simApplyParams();
+				titleStart(0);
+				float start[16];
+				for (int i = 0; i < 1000; ++i)
+					simStep(titleDrive()); // settled on its springs
+				simBodyTransform(start);
+				for (int i = 0; i < 30000; ++i) {
+					simStep(titleDrive());
+					if (i % 17 == 0)
+						titleFrame(17.0f * kSimStep);
+				}
+				simBodyTransform(m);
+				const float moved = std::hypot(m[12] - start[12], m[14] - start[14]);
+				check(moved < 0.05f && std::abs(m[5] - start[5]) < 0.01f && !simStatus().engineOn, "title: parked on the beach 30 s, engine off, moved (m)", moved);
+				simShutdown();
+			}
+			titleUseChapmans(true);
 			check(titleInit(), "title: Chapman's Peak's stretch found", 0.0f);
 			for (int seg = 0; seg < 3; ++seg) {
 				simInit();

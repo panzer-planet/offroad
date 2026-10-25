@@ -365,8 +365,9 @@ int main(int argc, char** argv)
 	}
 
 	// The title is a cinematic on the cape (title.h): it loads like a map behind the splash's name and bar, and
-	// runs in the drive loop below with the director's camera and the menu instead of the dashboard. Without the
-	// cape or Chapman's Peak in its roads, the sky-only title.
+	// runs in the drive loop below with its camera and the menu instead of the dashboard. Table View beach, or
+	// OFFROAD_TITLE=chapmans for Chapman's Peak. Without the cape (or Chapman's Peak in its roads), the sky-only title.
+	titleUseChapmans(std::getenv("OFFROAD_TITLE") && std::string(std::getenv("OFFROAD_TITLE")) == "chapmans");
 	bool skyTitle = !std::filesystem::exists(std::string(OFFROAD_MAP_DIR) + "cape/roads.json")
 		|| !std::filesystem::exists(std::string(OFFROAD_MAP_DIR) + "cape/height.r16");
 	std::string menuMap, menuVehicle; // the menu's picks over the cinematic, whose own vehicle changes every segment
@@ -881,6 +882,8 @@ int main(int argc, char** argv)
 		applySettings();
 		// The cinematic: on the cape, Chapman's Peak's stretch found (else the sky-only title), the time fixed at golden hour.
 		const bool titleReady = mapName == "cape" && !skyTitle && titleInit();
+		if (float x, z, radius; titleReady && titleClearing(x, z, radius))
+			sceneryKeepClear(x, z, radius);
 		const double titleTime = titleReady ? titleSkyTime(map.lat, map.lon, map.utcOffset) : 0.0;
 		if (cinematic && !titleReady) {
 			skyTitle = true;
