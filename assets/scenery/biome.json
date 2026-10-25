@@ -17,6 +17,7 @@
   "  shadow: the first LOD casts into the sun's shadow map. tint: [r, g, b] on the base colour.",
   "  keepClear: metres from the course line and the spawn to leave empty.",
   "  cutoff: the alpha cut-off of the model's cut-out parts (default its own, 0.5 for blended): lower keeps thin leaves at distance.",
+  "  impostorGain: x the tint on the impostor alone (default 1), to match its brightness to the mesh level before it.",
   "A map's own assets/maps/<name>/biome.json replaces this file (the Cape's fynbos). grass: the",
   "share of open grass, 0..1 times the Drakensberg's (default 1)."
  ],

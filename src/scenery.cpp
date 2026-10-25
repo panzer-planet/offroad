@@ -58,6 +58,7 @@ namespace
 		float trunkRadius, trunkHeight, sink;
 		uint32_t surfaces; // bit per Surface
 		float tint[3];     // multiplies the model's base colour
+		float impostorTint[3]; // the impostor's: tint x impostorGain (biome.json), its level matched to the meshes'
 		float cutoff = 0.0f; // > 0: the alpha cut-off of the model's cut-out parts, in place of its own (thin leaves lose coverage to the mips at 0.5)
 		bgfx::TextureHandle atlas = BGFX_INVALID_HANDLE; // impostor views, the last Lod when valid
 		float impostorSize, impostorBase; // card size (m) and where its bottom sits relative to the base
@@ -387,6 +388,9 @@ int sceneryLodFor(int k, float pixels, int current)
 	for (int l = int(kind.lods.size()) - 1; l >= 0; --l)
 		if (pixels >= threshold(l))
 			target = l;
+	// OFFROAD_FORCELOD=n: every drawn plant at level n (or its last), for matching the levels' brightness (impostorGain).
+	if (static const char* force = std::getenv("OFFROAD_FORCELOD"); force && target >= 0)
+		return std::min(std::atoi(force), last);
 	if (current < -1 || target == current)
 		return target;
 	if (target < current || current == -1) { // finer: needs the extra margin
@@ -459,7 +463,7 @@ void sceneryDrawProbe(const float eye[3])
 	}
 	for (size_t k = 0; k < s_kinds.size(); ++k)
 		if (!lists[k].empty())
-			meshDrawImpostors(s_kinds[k].atlas, s_kinds[k].tint, lists[k].data(), int(lists[k].size()), eye);
+			meshDrawImpostors(s_kinds[k].atlas, s_kinds[k].impostorTint, lists[k].data(), int(lists[k].size()), eye);
 }
 
 void sceneryDraw(const float eye[3], const float focus[3], double now)
@@ -587,7 +591,7 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 				kind.instances += int(list->size());
 				kind.triangles += int(list->size()) * lod.triangles;
 				if (lod.index < 0) {
-					meshDrawImpostors(kind.atlas, kind.tint, list->data(), int(list->size()), eye);
+					meshDrawImpostors(kind.atlas, kind.impostorTint, list->data(), int(list->size()), eye);
 					continue;
 				}
 				for (const ModelPart& part : kind.model.nodes[size_t(lod.index)]) {
@@ -706,8 +710,10 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 		kind.trunkHeight = j["trunk"][1].num(2.0f);
 		kind.sink = j["sink"].num(0.0f);
 		kind.budgetTriangles = int(j["budget"].num(400000.0f));
-		for (int c = 0; c < 3; ++c) // authored by eye on sRGB colours: to linear light
+		for (int c = 0; c < 3; ++c) { // authored by eye on sRGB colours: to linear light
 			kind.tint[c] = std::pow(j["tint"][c].num(1.0f), 2.2f);
+			kind.impostorTint[c] = kind.tint[c] * j["impostorGain"].num(1.0f);
+		}
 		kind.surfaces = 0;
 		for (int s = 0; s < kSurfaceCount; ++s)
 			if (j["surfaces"].contains(kSurfaceNames[s]))
