@@ -1186,6 +1186,14 @@ int main(int argc, char** argv)
 						wheels += one;
 					}
 					simResetWheelPeaks();
+					// The elk test's run so far (proving.h ProvingElk): a script reads how each preset went.
+					if (const ProvingElk* elk = provingElk()) {
+						char run[256];
+						std::snprintf(run, sizeof run, ", \"elk\": {\"driverKmh\": %.0f, \"entryKmh\": %.1f, \"maxRoll\": %.1f, \"maxLatG\": %.2f, \"cones\": %d, \"lanesMissed\": %d, \"finished\": %s, \"passed\": %s}",
+							elkKmh, elk->entryKmh, elk->maxRoll, elk->maxLatG, elk->conesHit, elk->lanesMissed, elk->finished ? "true" : "false", elk->passed ? "true" : "false");
+						wheels += std::string("]") + run;
+						return out + animalsJson(centre[0], centre[2], 8) + wheels + "}";
+					}
 					return out + animalsJson(centre[0], centre[2], 8) + wheels + "]}";
 				}
 				if (v == "orbit" && count >= 3) {

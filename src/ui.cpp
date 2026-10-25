@@ -677,6 +677,58 @@ static void dashboard(float t, bool autopilot, int headlights)
 	lamp(dl, ImVec2(rx, y), lampSize, "MAIN BEAM", headlights == 2, IM_COL32(40, 110, 255, 255));
 }
 
+// Inclinometer, bottom left apart from the dash: roll (the truck from behind) and pitch (from the side), each a
+// silhouette tilting against a fixed level scale. Amber from 30 deg, red from 40: the 110 tips at ~45.
+// shortcut: always fitted; gate it on the upgrade once there's a shop.
+static void inclinometer()
+{
+	float m[16];
+	simBodyTransform(m); // column-major: m[0..2] left, m[4..6] up, m[8..10] forward
+	const float rollDeg = std::atan2(m[1], m[5]) * 57.2958f; // + left side up
+	const float pitchDeg = std::asin(std::clamp(m[9], -1.0f, 1.0f)) * 57.2958f; // + nose up
+	const ImVec2 display = ImGui::GetIO().DisplaySize;
+	const float r = 44.0f, th = ImGui::GetFontSize();
+	const ImVec2 size(4.0f * r + 36.0f, 2.0f * r + th + 26.0f);
+	const ImVec2 origin(10.0f, display.y - size.y - 10.0f);
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(10, 11, 14, 225), 16.0f);
+	// Body and wheels as boxes in the dial's units (r = 1), x right, y up; rear: track wide, side: wheelbase long.
+	struct Box { float x0, y0, x1, y1; };
+	const Box rear[] = {{-0.55f, -0.05f, 0.55f, 0.55f}, {-0.62f, -0.35f, -0.36f, 0.0f}, {0.36f, -0.35f, 0.62f, 0.0f}};
+	const Box side[] = {{-0.7f, -0.05f, 0.7f, 0.3f}, {-0.7f, 0.3f, 0.35f, 0.58f}, {-0.6f, -0.35f, -0.32f, -0.07f},
+		{0.32f, -0.35f, 0.6f, -0.07f}};
+	auto dial = [&](ImVec2 c, float deg, const Box* boxes, int count, const char* title) {
+		const float a = std::abs(deg);
+		const ImU32 colour = a >= 40.0f ? IM_COL32(225, 45, 35, 255) : a >= 30.0f ? IM_COL32(245, 165, 20, 255) : IM_COL32(230, 230, 230, 255);
+		dl->AddCircleFilled(c, r, IM_COL32(18, 20, 24, 255), 40);
+		dl->AddCircle(c, r, IM_COL32(90, 95, 105, 255), 40, 2.0f);
+		// The level scale: ticks every 15 deg over the top, and the ground line.
+		for (int k = -3; k <= 3; ++k) {
+			const float t = (90.0f + 15.0f * k) / 57.2958f;
+			const float inner = k == 0 ? 0.74f : 0.82f;
+			dl->AddLine(ImVec2(c.x + std::cos(t) * r * inner, c.y - std::sin(t) * r * inner),
+				ImVec2(c.x + std::cos(t) * r * 0.94f, c.y - std::sin(t) * r * 0.94f),
+				std::abs(k) == 3 ? IM_COL32(225, 45, 35, 255) : IM_COL32(150, 155, 165, 255), k == 0 ? 2.0f : 1.0f);
+		}
+		dl->AddLine(ImVec2(c.x - 0.9f * r, c.y + 0.35f * r), ImVec2(c.x + 0.9f * r, c.y + 0.35f * r), IM_COL32(70, 74, 82, 255), 1.0f);
+		// The truck, turned about the dial's centre by the angle (+ = anticlockwise on screen).
+		const float s = std::sin(deg / 57.2958f), co = std::cos(deg / 57.2958f);
+		auto at = [&](float x, float y) { return ImVec2(c.x + 0.62f * r * (x * co - y * s), c.y - 0.62f * r * (x * s + y * co)); };
+		for (int i = 0; i < count; ++i) {
+			const Box& b = boxes[i];
+			dl->AddQuadFilled(at(b.x0, b.y0), at(b.x1, b.y0), at(b.x1, b.y1), at(b.x0, b.y1), colour);
+		}
+		char text[16];
+		std::snprintf(text, sizeof(text), "%s %.0f deg", title, a);
+		const ImVec2 ts = ImGui::CalcTextSize(text);
+		dl->AddText(ImVec2(c.x - 0.5f * ts.x, c.y + r + 6.0f), colour, text);
+	};
+	// From behind, the left side is on the left, so left side up turns it clockwise; the side view faces right,
+	// nose up anticlockwise.
+	dial(ImVec2(origin.x + 12.0f + r, origin.y + 10.0f + r), -rollDeg, rear, 3, "ROLL");
+	dial(ImVec2(origin.x + size.x - 12.0f - r, origin.y + 10.0f + r), pitchDeg, side, 4, "PITCH");
+}
+
 // Pause menu: a main page plus graphics and controls pages.
 static int s_page; // 0 main, 1 graphics, 2 controls
 static bool s_choosing; // the title's Play pressed: the map and vehicle picker
@@ -1869,6 +1921,7 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 			dl->AddCircleFilled(c, 1.8f, IM_COL32(255, 255, 255, 200));
 		} else {
 			dashboard(t, autopilot, headlights);
+			inclinometer();
 		}
 		if (!paused)
 			edgeMessage();
