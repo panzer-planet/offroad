@@ -122,13 +122,13 @@ struct VehicleParams
 	};
 	int shapeCount = 3;
 	// suspension
-	float rideFrequency = 1.3f;     // Hz (verify)
+	float rideFrequency = 1.45f;    // Hz (verify)
 	float dampingRatio = 0.67f;     // symmetric; 0.35 floated: three pitch swings after a dip (2026-10-15), 0.5 rolled on a 40 km/h flick
 	float coilSpacing = 1.0f;       // m between the coils on one axle (verify)
 	float frontBump = 0.085f, frontDroop = 0.105f; // m, ~190 mm total (verify)
 	float rearBump = 0.096f, rearDroop = 0.120f;   // m, ~216 mm total (verify)
-	float frontAntiRoll = 10000.0f; // Nm/rad, Station Wagon anti-roll bars; ~9 deg/g of body roll (verify)
-	float rearAntiRoll = 8000.0f;   // Nm/rad (verify)
+	float frontAntiRoll = 10500.0f; // Nm/rad, Station Wagon anti-roll bars; ~9 deg/g of body roll (verify)
+	float rearAntiRoll = 7500.0f;   // Nm/rad (verify)
 	float axleMass = 180.0f;        // kg per axle incl. wheels and tyres (verify); independent: both corners' unsprung mass
 	float axleHalfExtents[3] = {0.6f, 0.11f, 0.11f}; // axle housing box, centred between the wheels
 	// Bump stop rubbers and limit straps: rate builds over the first few cm, and they soak up energy
@@ -150,7 +150,7 @@ struct VehicleParams
 	float surfaceMu = 0.75f;        // peak grip on dry dirt; the other surfaces are in kSurfaces
 	// This tyre on the other surfaces, x kSurfaces' mu (an all-terrain's): a road tyre grips more on tarmac
 	// and far less in mud and sand. Dirt has none: surfaceMu above is this tyre's own.
-	float surfaceGrip[kSurfaceCount - 1] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f}; // [surface - 1]
+	float surfaceGrip[kSurfaceCount - 1] = {1.0f, 1.0f, 1.0f, 1.0f, 0.97f}; // [surface - 1]; tarmac 0.97: the 110's narrow 235s
 	// Magic Formula shape for an all-terrain tyre, no E term (verify against test data). Peak at ~10% slip
 	// ratio, 77% of it at full spin (71% spinning flat out) on firm ground; peak at ~12 degrees slip angle.
 	float bx = 17.0f, cx = 1.5f, by = 12.0f, cy = 1.3f;
@@ -446,6 +446,8 @@ void simSetFuel(float litres);
 void simShift(int direction); // +1 up, -1 down
 // Scales one tyre's grip, e.g. 0 to put a wheel on ice. Stand-in until M5 surface materials.
 void simSetWheelGrip(int wheel, float scale);
+// m/s^2, world frame; (0, -9.81, 0) by default. Tests: a tilt table is gravity tilted, the truck on the flat.
+void simSetGravity(float x, float y, float z);
 // Tyre pressure, all four. Airing down lengthens the contact patch: less sinkage on sand and mud,
 // a little more grip on rock, more rolling resistance on hard ground.
 void simSetTyrePressure(float bar);

@@ -1494,6 +1494,11 @@ void simSetWheelGrip(int wheel, float scale)
 	s_grip[wheel] = scale;
 }
 
+void simSetGravity(float x, float y, float z)
+{
+	s_physics->SetGravity(Vec3(x, y, z));
+}
+
 void simSetTyrePressure(float bar)
 {
 	s_tyrePressure = std::clamp(bar, 0.8f, 3.5f);

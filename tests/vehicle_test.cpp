@@ -878,6 +878,28 @@ int main()
 	simOverrideSurface(-1);
 	check(minUp > 0.9f, "tarmac flick at 40 km/h: stays upright (up.y)", minUp);
 
+	// Tilt table: Land Rover's 45 deg side tilt before tipping. Gravity tilts, the truck stays on the flat; grip x3
+	// stands in for the table's lip. The cylinder tyres pivot on their outer edge, so it tips past atan(SSF) (42.9).
+	simOverrideSurface(kTarmac);
+	for (int w = 0; w < kNumWheels; ++w)
+		simSetWheelGrip(w, 3.0f);
+	simPlace(0.0f, -150.0f, 0.0f);
+	DriverInput parkedOnTable;
+	parkedOnTable.brake = 1.0f;
+	run(2.0f, parkedOnTable);
+	float tipDeg = 0.0f;
+	for (float deg = 20.0f; deg <= 55.0f && !tipDeg; deg += 0.5f) { // slowly, as a table tilts: a step to 40 rocks it over
+		simSetGravity(-9.81f * std::sin(deg / 57.2958f), -9.81f * std::cos(deg / 57.2958f), 0.0f);
+		run(1.5f, parkedOnTable);
+		simBodyTransform(m);
+		tipDeg = m[5] < 0.5f ? deg : 0.0f;
+	}
+	simSetGravity(0.0f, -9.81f, 0.0f);
+	for (int w = 0; w < kNumWheels; ++w)
+		simSetWheelGrip(w, 1.0f);
+	simOverrideSurface(-1);
+	check(tipDeg >= 44.0f && tipDeg <= 48.0f, "tilt table: tips at (deg), Land Rover 45", tipDeg);
+
 	// Surfaces and tyre pressure (M5 done-when): the same ~15 degree slope, low range, centre locked,
 	// flat out for 12 s. Easy on rock, hopeless in mud, and in sand airing down gets you much further.
 	float surfaceX = 0, surfaceErr = 90;
@@ -2457,8 +2479,9 @@ int main()
 		const ElkRun d50 = elkRun(50.0f, 1.7f, 0.6f);
 		print("110 ", 1.7f, 0.6f, d50);
 		check(d50.passed && d50.entry > 47.0f, "elk: Defender 110 at 50 km/h, gamepad steering: clean, upright", d50.maxRoll);
-		// A hard driver at 65 tips it onto its side, as AMS's did at 60 (it goes from ~59 here). With the CoG at
-		// 0.72 m (SSF 1.03, over the tyres' grip) no driver rolled it to 80.
+		// A hard driver at 65 tips it onto its side, as AMS's did at 60. Tuned by feel (springs 1.45 Hz, roll stiffness
+		// forward, 0.97 grip on tarmac): at 0.95 it came down at 65 and rolled from ~74. With the CoG at 0.72 m
+		// (SSF 1.03, over the tyres' grip) no driver rolled it to 80.
 		const ElkRun d65 = elkRun(65.0f, 3.0f, 0.4f);
 		print("110 ", 3.0f, 0.4f, d65);
 		check(d65.rolled, "elk: Defender 110 at 65 km/h, hard driver: rolls", d65.maxRoll);

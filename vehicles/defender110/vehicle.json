@@ -20,18 +20,18 @@
     "bodyCentreHeight": 1.25
   },
   "suspension": {
-    "rideFrequency": 1.3,
+    "rideFrequency": 1.45,
     "dampingRatio": 0.67,
     "coilSpacing": 1,
     "front": {
       "bump": 0.085,
       "droop": 0.105,
-      "antiRoll": 10000
+      "antiRoll": 10500
     },
     "rear": {
       "bump": 0.096,
       "droop": 0.12,
-      "antiRoll": 8000
+      "antiRoll": 7500
     },
     "bumpStops": {
       "rate": 300000,
@@ -61,7 +61,7 @@
         "gravel": 1,
         "mud": 1,
         "sand": 1,
-        "tarmac": 1
+        "tarmac": 0.97
       },
       "longitudinal": {
         "b": 17,
