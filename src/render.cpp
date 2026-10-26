@@ -752,6 +752,9 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	init.reset = s_reset;
 	init.swapChain.flags = 0; // MSAA lives on the scene's float target (createTargets), not the screen
 	init.callback = &s_callback;
+	// The frame's transient vertex memory, which the scenery's instance data shares with the UI (drawn last): bgfx's 6 MB
+	// filled up on the cape and the HUD's tail was dropped, flickering. tools/ctl.py state's transientVbKb says how much.
+	init.limits.maxTransientVbSize = 32 << 20;
 	// OFFROAD_RENDERER=d3d11|d3d12|vulkan|metal|opengl: another backend than bgfx's pick, for comparing them.
 	if (const char* forced = std::getenv("OFFROAD_RENDERER")) {
 		static const std::pair<const char*, bgfx::RendererType::Enum> kNames[] = {{"d3d11", bgfx::RendererType::Direct3D11},

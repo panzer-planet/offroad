@@ -1179,10 +1179,10 @@ int main(int argc, char** argv)
 					std::snprintf(out, sizeof out,
 						"{\"map\": \"%s\", \"loading\": %s, \"paused\": %s, \"title\": %s, \"fps\": %.0f, \"pos\": [%.1f, %.1f, %.1f], "
 						"\"heading\": %.0f, \"speedKmh\": %.1f, \"gear\": %d, \"rpm\": %.0f, \"engine\": %s, \"fuel\": %.1f, "
-						"\"vertexBuffers\": %d, \"onFoot\": %s, \"walker\": %s, \"eye\": [%.1f, %.1f, %.1f], \"at\": [%.1f, %.1f, %.1f], \"animals\": ",
+						"\"vertexBuffers\": %d, \"transientVbKb\": %d, \"onFoot\": %s, \"walker\": %s, \"eye\": [%.1f, %.1f, %.1f], \"at\": [%.1f, %.1f, %.1f], \"animals\": ",
 						mapName.c_str(), loading ? "true" : "false", paused ? "true" : "false", cinematic ? "true" : "false",
 						frameDt > 0.0f ? 1.0f / frameDt : 0.0f, m[12], m[13], m[14], std::atan2(m[8], m[10]) * 180.0f / 3.14159265f,
-						st.speedKmh, st.gear, st.rpm, st.engineRunning ? "true" : "false", st.fuel, int(bgfx::getStats()->numVertexBuffers), onFoot ? "true" : "false", walker, eye[0], eye[1], eye[2], lastAt[0],
+						st.speedKmh, st.gear, st.rpm, st.engineRunning ? "true" : "false", st.fuel, int(bgfx::getStats()->numVertexBuffers), bgfx::getStats()->transientVbUsed / 1024, onFoot ? "true" : "false", walker, eye[0], eye[1], eye[2], lastAt[0],
 						lastAt[1], lastAt[2]);
 					// FL FR RL RR: centre from its mount in the body's frame (m, x left, y travel, z forward), and the
 					// largest sideways offset since the last state.
