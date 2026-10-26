@@ -149,6 +149,7 @@ void uiLoadVehicle(const char* path)
 {
 	s_paramsPath = path;
 	loadParams("switched to");
+	simResetTyres(); // a new set with each vehicle (nothing is saved yet)
 }
 
 // Map: the whole map as one texture built at load (worldMapImage), a corner minimap turning with
@@ -633,12 +634,16 @@ static void dashboard(float t, bool autopilot, int headlights)
 	const char* mode = st.manual ? "MANUAL" : "AUTO";
 	const ImVec2 modeSize = ImGui::CalcTextSize(mode);
 	dl->AddText(ImVec2(cx - modeSize.x * 0.5f, origin.y + 14.0f + big), IM_COL32(150, 155, 165, 255), mode);
-	// Tyre pressure, amber once aired down.
+	// The pressure the compressor set, amber once aired down; flashing TYRE LEAK while one loses air or is ruined.
+	bool leaking = false;
+	for (int i = 0; i < kNumWheels; ++i)
+		leaking |= simWheelTelemetry(i).leak > 0.0f || simWheelTelemetry(i).ruined;
 	char tyres[24];
-	std::snprintf(tyres, sizeof(tyres), "TYRES %.1f bar", st.tyrePressure);
+	std::snprintf(tyres, sizeof(tyres), leaking ? "TYRE LEAK" : "TYRES %.1f bar", st.tyrePressure);
 	const ImVec2 tyreSize = ImGui::CalcTextSize(tyres);
-	dl->AddText(ImVec2(cx - tyreSize.x * 0.5f, origin.y + 18.0f + big + modeSize.y),
-		st.tyrePressure < simParams().nominalPressure - 0.1f ? IM_COL32(245, 165, 20, 255) : IM_COL32(150, 155, 165, 255), tyres);
+	const ImU32 tyreColour = leaking ? (std::fmod(t, 0.5f) < 0.25f ? IM_COL32(225, 45, 35, 255) : IM_COL32(85, 88, 96, 255))
+		: st.tyrePressure < simParams().nominalPressure - 0.1f ? IM_COL32(245, 165, 20, 255) : IM_COL32(150, 155, 165, 255);
+	dl->AddText(ImVec2(cx - tyreSize.x * 0.5f, origin.y + 18.0f + big + modeSize.y), tyreColour, tyres);
 	// Water in the air intake, or a dry tank: it stalled and won't start until it's out, or fuelled (R). Else
 	// stalled by the load, or switched off: say how to start it.
 	if (const char* dead = st.flooded ? "ENGINE FLOODED" : st.fuel <= 0.0f ? "OUT OF FUEL" : st.stalled ? "STALLED - I TO START" : !st.engineOn ? "ENGINE OFF - I TO START" : nullptr) {
@@ -727,6 +732,38 @@ static void inclinometer()
 	// nose up anticlockwise.
 	dial(ImVec2(origin.x + 12.0f + r, origin.y + 10.0f + r), -rollDeg, rear, 3, "ROLL");
 	dial(ImVec2(origin.x + size.x - 12.0f - r, origin.y + 10.0f + r), pitchDeg, side, 4, "PITCH");
+}
+
+// The tyres from above, right of the inclinometer: each one's pressure (amber aired down, red flat, flashing while it
+// leaks) and its tread, the wheel filled to how much is left (amber near the legal limit, red past it).
+static void tyrePanel(float t)
+{
+	const ImVec2 display = ImGui::GetIO().DisplaySize;
+	const float th = ImGui::GetFontSize(), height = 88.0f + th + 26.0f; // the inclinometer's
+	const ImVec2 size(150.0f, height), origin(10.0f + 212.0f + 10.0f, display.y - height - 10.0f);
+	ImDrawList* dl = ImGui::GetForegroundDrawList();
+	dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(10, 11, 14, 225), 16.0f);
+	const ImVec2 c(origin.x + 0.5f * size.x, origin.y + 0.5f * size.y);
+	dl->AddRectFilled(ImVec2(c.x - 14.0f, c.y - 38.0f), ImVec2(c.x + 14.0f, c.y + 38.0f), IM_COL32(60, 64, 72, 255), 5.0f);
+	const ImU32 grey = IM_COL32(150, 155, 165, 255), amber = IM_COL32(245, 165, 20, 255), red = IM_COL32(225, 45, 35, 255);
+	const bool flash = std::fmod(t, 0.5f) < 0.25f;
+	for (int i = 0; i < kNumWheels; ++i) { // FL FR RL RR: front up, the truck's left on the left
+		const WheelTelemetry w = simWheelTelemetry(i);
+		const bool left = i % 2 == 0;
+		const ImVec2 w0(c.x + (left ? -24.0f : 14.0f), c.y + (i < 2 ? -36.0f : 12.0f)), w1(w0.x + 10.0f, w0.y + 24.0f);
+		dl->AddRectFilled(w0, w1, IM_COL32(25, 27, 31, 255), 2.0f);
+		const float tread = std::clamp(w.tread / 12.0f, 0.0f, 1.0f);
+		dl->AddRectFilled(ImVec2(w0.x, w1.y - 24.0f * tread), w1, w.tread < 1.6f ? red : w.tread < 4.0f ? amber : IM_COL32(60, 200, 80, 255), 2.0f);
+		const bool flat = w.ruined || w.pressure < 0.4f;
+		const ImU32 colour = flat || (w.leak > 0.0f && flash) ? red : w.pressure < simParams().nominalPressure - 0.1f ? amber : grey;
+		char bar[16], mm[16];
+		std::snprintf(bar, sizeof(bar), w.ruined ? "FLAT" : "%.1f", w.pressure);
+		std::snprintf(mm, sizeof(mm), "%.0f mm", w.tread);
+		const float bx = left ? w0.x - 6.0f - ImGui::CalcTextSize(bar).x : w1.x + 6.0f;
+		const float mx = left ? w0.x - 6.0f - ImGui::CalcTextSize(mm).x : w1.x + 6.0f;
+		dl->AddText(ImVec2(bx, w0.y - 1.0f), colour, bar);
+		dl->AddText(ImVec2(mx, w0.y + th), grey, mm);
+	}
 }
 
 // Pause menu: a main page plus graphics and controls pages.
@@ -1928,6 +1965,7 @@ UiAction uiFrame(double simTime, const FrameStats& stats, bool autopilot, bool p
 		} else {
 			dashboard(t, autopilot, headlights);
 			inclinometer();
+			tyrePanel(t);
 		}
 		if (!paused)
 			edgeMessage();

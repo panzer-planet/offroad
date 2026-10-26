@@ -30,7 +30,7 @@ struct SimStatus
 	bool abs, tractionControl;     // enabled
 	bool absActive, tcActive;      // intervening this step
 	float handBrake; // last applied handbrake input, 0..1
-	float tyrePressure; // bar, all four
+	float tyrePressure; // bar, what the compressor last set all four to (each tyre's own: WheelTelemetry)
 	float throttle;     // last applied throttle, 0..1, whoever was driving
 	int tiles;          // ground tiles resident (M7 streaming)
 	int tileStalls;     // tiles the main thread had to build itself, total
@@ -411,6 +411,12 @@ struct WheelTelemetry
 	float newSinkage;      // m, mean depth this step added to it
 	float offset[3];       // m, wheel centre from its mount at ride height in the body's drawn frame (x left, y up = travel, z forward)
 	float peakLateral;     // m, largest |offset[0]| since simResetWheelPeaks
+	float pressure;        // bar, this tyre's own: below the set one while it leaks
+	float tread;           // mm left (12 new, 1.6 the legal limit)
+	float worn;            // mm worn off since new, exact while tread still reads 12.0
+	float leak;            // bar/min it's losing at nominal pressure, 0 sealed
+	bool sidewall;         // the hole is in the sidewall
+	bool ruined;           // run flat: holds no air
 };
 
 constexpr int kNumWheels = 4;
@@ -448,7 +454,13 @@ void simShift(int direction); // +1 up, -1 down
 void simSetWheelGrip(int wheel, float scale);
 // m/s^2, world frame; (0, -9.81, 0) by default. Tests: a tilt table is gravity tilted, the truck on the flat.
 void simSetGravity(float x, float y, float z);
-// Tyre pressure, all four. Airing down lengthens the contact patch: less sinkage on sand and mud,
+// Tyres, per session: worn by sliding (kWearPerJoule), cut on rock and gravel, pinched by hard hits, ruined run flat.
+// simResetTyres: a new set at nominal pressure (simInit, a vehicle loaded). simPuncture: a hole now (tools/ctl.py
+// "puncture"). simSetPunctures: the random cuts and pinches on or off (tests).
+void simResetTyres();
+void simPuncture(int wheel, bool sidewall);
+void simSetPunctures(bool on);
+// Tyre pressure, all four (the onboard compressor: a leaking one too). Airing down lengthens the contact patch: less sinkage on sand and mud,
 // a little more grip on rock, more rolling resistance on hard ground.
 void simSetTyrePressure(float bar);
 Surface simSurfaceAt(float x, float z);
@@ -481,6 +493,8 @@ void simRecover();
 // Drops the truck on its wheels at (x, z), heading yawDeg from +Z towards +X, settled to the slope: on a bridge's
 // deck where one spans it (world.h worldTopHeight).
 void simPlace(float x, float z, float yawDeg);
+// simPlace calls so far: main.cpp parks the truck after each one (engine off, handbrake on).
+int simPlacements();
 // Sets the vehicle rolling straight ahead at speed m/s, as if it had been driving (a film's opening shot): every body
 // moving, the wheels turning, the automatic box in the gear that speed wants and the engine at its revs. After simPlace.
 void simLaunch(float speed);

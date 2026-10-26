@@ -499,6 +499,7 @@ static void corollaOnTheFlat()
 int main()
 {
 	worldLoad("testground", nullptr);
+	simSetPunctures(false); // no dice: the same run every time (the tyre checks make their own holes)
 	simInit();
 	float m[16];
 
@@ -912,6 +913,7 @@ int main()
 	simToggleCentreDiffLock();
 	auto climb = [&](Surface surface, float bar) {
 		rutClear(); // each climb on untouched soil: a second pass in the same ruts would sail up
+		simResetTyres(); // and new tyres: what the earlier checks wore off would lose it grip in the mud and sand
 		simOverrideSurface(surface);
 		simSetTyrePressure(bar);
 		simPlace(surfaceX, 45.0f, 90.0f);
@@ -940,6 +942,51 @@ int main()
 	simSetTyrePressure(simParams().nominalPressure);
 	simToggleCentreDiffLock();
 	simToggleLowRange();
+
+	// Tyres: wheelspin on gravel wears the tread far faster a metre than pulling away gently; a puncture leaks, the
+	// compressor pumps it back up, a sidewall cut goes flat in seconds, and run flat a kilometre the tyre is ruined.
+	auto treadPerMetre = [&](float throttle) {
+		simResetTyres();
+		simOverrideSurface(kGravel);
+		simPlace(0.0f, -240.0f, 0.0f);
+		run(1.0f, {});
+		simBodyTransform(m);
+		const float x0 = m[12], z0 = m[14];
+		DriverInput in;
+		in.forward = throttle;
+		run(6.0f, in);
+		simBodyTransform(m);
+		simOverrideSurface(-1);
+		float lost = 0.0f;
+		for (int w = 0; w < kNumWheels; ++w)
+			lost += simWheelTelemetry(w).worn;
+		return lost / std::max(std::hypot(m[12] - x0, m[14] - z0), 1.0f);
+	};
+	simToggleTractionControl(); // off: let them spin
+	const float spinWear = treadPerMetre(1.0f);
+	simToggleTractionControl();
+	const float gentleWear = treadPerMetre(0.15f);
+	check(spinWear > 3.0f * gentleWear, "tyres: wheelspin on gravel wears x gentle, a metre", spinWear / std::max(gentleWear, 1e-12f));
+	simResetTyres();
+	simPlace(0.0f, -240.0f, 0.0f);
+	run(1.0f, hold);
+	simPuncture(0, false);
+	run(60.0f, hold);
+	const float leaked = simParams().nominalPressure - simWheelTelemetry(0).pressure;
+	check(leaked > 0.02f && leaked < 0.3f, "tyres: a tread puncture's loss in a minute (bar)", leaked);
+	simSetTyrePressure(simParams().nominalPressure);
+	check(simWheelTelemetry(0).pressure == simParams().nominalPressure && simWheelTelemetry(0).leak > 0.0f,
+		"tyres: the compressor pumps it back up, still leaking (bar)", simWheelTelemetry(0).pressure);
+	simPuncture(1, true);
+	run(20.0f, hold);
+	check(simWheelTelemetry(1).pressure < 0.4f, "tyres: a sidewall cut, 20 s on (bar)", simWheelTelemetry(1).pressure);
+	DriverInput roundFlat; // round and round on the flat FR, ~1.5 km
+	roundFlat.forward = 0.35f;
+	roundFlat.steer = 0.5f;
+	run(180.0f, roundFlat);
+	check(simWheelTelemetry(1).ruined && !simWheelTelemetry(0).ruined, "tyres: run flat ~1.5 km, ruined (km/h at the end)", simStatus().speedKmh);
+	simResetTyres();
+
 	simToggleTractionControl(); // off
 	const Launch def = launchOnDirt();
 	check(def.kmh > 45.0f && def.yawDeg < 5.0f, "launch on dirt, TC off: km/h after 6 s", def.kmh);

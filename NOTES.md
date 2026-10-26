@@ -1917,6 +1917,34 @@ in an off-road driving game (GameDev.net)](https://gamedev.net/tutorials/program
 [RecurDyn: soil unloading/reloading](https://functionbay.com/documentation/onlinehelp/Documents/contactparameterbetweensoilgroundandshoe.htm),
 [multi-pass effect on soft soil (Shibly)](https://yadda.icm.edu.pl/baztech/element/bwmeta1.element.baztech-03087d5e-2c1d-4101-ae8f-6919123aa1fd/c/shibly_Analysis_of_the_effect_of_soft.pdf).
 
+## Tyres (damage, first slice, 2026-10-26)
+
+Damage starts with the tyres (user's call). Each tyre has its own pressure, tread (12 mm new, 1.6 the legal limit),
+leak and ruin; per session, nothing saved yet (`simResetTyres` on `uiLoadVehicle` and R, a debug reset).
+- *Wear:* the patch's sliding work (|fx x slip speed| + |fy x lateral speed|) x the ground's abrasion (rock 3, gravel 2,
+  dirt and tarmac 1, sand 0.5, mud 0.3), more aired down at speed. `kWearPerJoule` 2e-7 mm/J: the road autopilot on the
+  cape's roads measured 0.9-1.8 mm per 1,000 km a tyre, ~6,000 km a set: 10x a real A/T, the user's choice. Tread in
+  double: a step's wear is under a float's resolution at 12 mm.
+- *Grip:* bald loses kBaldGripLoss of the surface's mu (mud 40 %, sand 25 %, dirt 20 %, gravel 15 %, rock 10 %), a touch
+  more on dry tarmac; ruined, 60 % of it.
+- *Cuts:* a chance a metre on firm ground (`kCutsPerMetre`: rock ~1/150 km briskly, gravel ~1/1,500, tarmac ~1/20,000) x
+  load^2 (capped at 4), speed, pressure^2 and worn tread. A slow leak, 0.0005-0.003 bar/s.
+- *Pinches:* from the tyre's deflection, not its load (the damping term spikes on a road seam that hardly squashes it),
+  on rock, gravel and dirt only: past 0.4 x the radius (the rim box's strike), up to 30 % by 0.6 x, scaled from nothing at
+  4 m/s to full at 14 (crawling doesn't pinch). A sidewall cut, 0.15-0.4 bar/s: flat in 7-19 s (flow ~ root of the
+  pressure). Both log to stderr with where and how hard. First tuned from 0.25 x on any ground at up to 50 %: a leak every
+  few km on the Swartberg's tar (the user). The world has no potholes or kerbs, so a squash that deep on tarmac is the
+  road's profile, not a hazard.
+- *Flat:* under 0.4 bar for 1 km ruins it. `[ ]` is the onboard compressor, pumping a leaking tyre back up too;
+  shortcut: always fitted, an unlockable upgrade later (the user).
+- *HUD:* the four tyres from above beside the inclinometer; the dash's TYRES line flashes TYRE LEAK.
+- *Spawns:* every drop (a spawn, R, the map's double-click, an event) and a vehicle switch leave it parked, engine off
+  and handbrake on (main.cpp `park`, on `simPlacements` changing); the automated drivers start it themselves, the road
+  autopilot waiting on the brakes while it cranks.
+- *Gaps:* no spare or plug kit yet (next). The cut rates are targets, not yet driven on rock. The road autopilot jumps a
+  crest where an on-ramp at (15665, 17056) near the cape spawn meets the road (airborne at 29 km/h, landing squashes the fronts 0.63 x
+  the radius; a pinch most runs before tarmac was left out): the road profile there wants fixing.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — planned above (ruts only, not a soil sim).

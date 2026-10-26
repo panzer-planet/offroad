@@ -374,8 +374,10 @@ DriverInput roadDriverStep(RoadDriver& d, const char*& handBack)
 		handBack = "Off the road: take over";
 	else if (status.fuel < 0.1f * simParams().fuelTank)
 		handBack = "Low fuel: take over";
-	else if (!status.engineRunning || status.flooded)
+	else if ((!status.engineRunning && (!status.engineOn || status.stalled)) || status.flooded)
 		handBack = "Engine stopped: take over";
+	else if (!status.engineRunning) // cranking (main.cpp starts a parked truck for it): wait on the brakes
+		return {0.0f, 0.0f, 1.0f, 0.0f};
 	else if (status.waterDepth > 0.3f)
 		handBack = "Water on the road: take over";
 	else if (d.stuckSteps > int(5.0f / kSimStep))

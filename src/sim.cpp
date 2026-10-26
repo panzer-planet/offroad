@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -561,7 +562,65 @@ static RMat44 wheelFrame(int i)
 }
 
 static int s_surfaceOverride = -1;
-static float s_tyrePressure = VehicleParams{}.nominalPressure;
+static float s_tyrePressure = VehicleParams{}.nominalPressure; // what the compressor ([ ]) last pumped them all to
+
+// Each tyre's air, tread and damage, for the session (nothing is saved yet). NOTES.md "Tyres".
+struct TyreState
+{
+	float pressure; // bar
+	double tread;   // mm left (a step's wear is under a float's resolution at 12 mm)
+	float leak;     // bar/s lost at nominal pressure (less as it empties); 0 sealed
+	bool sidewall;  // the hole is in the sidewall: fast, and no plug would hold it
+	float flatRun;  // m driven under kFlatBar; kRuinDistance of it ruins the tyre
+	bool ruined;    // holds no air, grips like a rag
+	float hitPeak;  // the deflection (x the wheel's radius) in the hit going on now, 0 between hits
+};
+static TyreState s_tyres[kNumWheels];
+static std::mt19937 s_tyreRng{std::random_device{}()};
+static bool s_punctures = true;
+constexpr float kNewTread = 12.0f, kLegalTread = 1.6f; // mm: a new all-terrain, the legal limit
+constexpr float kFlatBar = 0.4f, kRuinDistance = 1000.0f;
+// mm of tread per J slid at the patch, x the ground's abrasion: ~6,000 km of normal driving takes a set from new to the
+// legal limit, 10x faster than a real A/T's ~60,000 km, so wear shows within the game (the user's call).
+constexpr float kWearPerJoule = 2.0e-7f;
+constexpr float kAbrasion[kSurfaceCount] = {1.0f, 3.0f, 2.0f, 0.3f, 0.5f, 1.0f}; // dirt rock gravel mud sand tarmac
+// Grip lost bald, x the surface's: tread bites loose ground; on dry tarmac a bald tyre has a touch more rubber down.
+constexpr float kBaldGripLoss[kSurfaceCount] = {0.2f, 0.1f, 0.15f, 0.4f, 0.25f, -0.03f};
+// Cuts a metre on each ground at its share of the weight, 15 m/s, nominal pressure and new tread: rock one in
+// ~150 km driven briskly, graded gravel one in ~1,500 km, a nail on tarmac one in ~20,000.
+constexpr float kCutsPerMetre[kSurfaceCount] = {1.0f / 3.0e6f, 1.0f / 1.5e5f, 1.0f / 1.5e6f, 0.0f, 0.0f, 1.0f / 2.0e7f};
+// A hit squashing the tyre to the rim (kPinchFrom x the wheel's radius: the rim box's strike, ~16 cm on the 110's) can
+// pinch it or cut the sidewall, at most kPinchMost, by kPinchFrom + kPinchSpan and kPinchFast m/s; nothing crawling
+// (under kPinchSlow). Its deflection, not its load: the load's damping term spikes on a seam in the road that hardly
+// squashes it. Off road only: the world has no potholes or kerbs, so a squash that deep on tarmac is the road's profile
+// (a crest at a junction), not a hazard; 0.25 x on any ground leaked a tyre every few km on the Swartberg's tar.
+constexpr float kPinchFrom = 0.4f, kPinchSpan = 0.2f, kPinchMost = 0.3f, kPinchSlow = 4.0f, kPinchFast = 14.0f;
+
+static void puncture(TyreState& t, bool sidewall)
+{
+	if (t.ruined || (t.leak > 0.0f && !sidewall))
+		return;
+	t.sidewall |= sidewall;
+	t.leak = sidewall ? std::uniform_real_distribution<float>(0.15f, 0.4f)(s_tyreRng) // flat in seconds
+		: std::max(t.leak, std::uniform_real_distribution<float>(0.0005f, 0.003f)(s_tyreRng)); // 0.3-1.8 bar in 10 minutes
+}
+
+void simResetTyres()
+{
+	for (TyreState& t : s_tyres)
+		t = {s_params.nominalPressure, kNewTread, 0.0f, false, 0.0f, false, 0.0f};
+	s_tyrePressure = s_params.nominalPressure;
+}
+
+void simPuncture(int wheel, bool sidewall)
+{
+	puncture(s_tyres[wheel], sidewall);
+}
+
+void simSetPunctures(bool on)
+{
+	s_punctures = on;
+}
 
 Surface simSurfaceAt(float x, float z)
 {
@@ -613,6 +672,9 @@ static float tyreForces(int i)
 	WheelState& w = s_wheels[i];
 	Body& axle = wheelBody(i);
 	const RMat44 frame = wheelFrame(i);
+	TyreState& tyre = s_tyres[i];
+	// Air out of a hole slows as the pressure behind it falls (flow ~ the root of it): a sidewall cut is flat in 7-19 s.
+	tyre.pressure = tyre.ruined ? 0.0f : std::max(0.0f, tyre.pressure - tyre.leak * kSimStep * std::sqrt(tyre.pressure / p.nominalPressure));
 
 	// Cylinder, not a ray: a ray drops the wheel into gaps between rocks. Hits come back relative to
 	// the hub, so the contact maths is float-exact however far out on the map.
@@ -637,7 +699,7 @@ static float tyreForces(int i)
 	const float vx = vel.Dot(lon), vy = vel.Dot(lat);
 	// Tyre pressure: carcass stiffness is part construction, mostly inflation. A softer tyre
 	// squashes further, so its contact patch (the chord at that deflection) gets longer.
-	const float inflation = s_tyrePressure / p.nominalPressure;
+	const float inflation = tyre.pressure / p.nominalPressure;
 	const float stiffness = p.tyreStiffness * (0.3f + 0.7f * inflation);
 	const auto patchAt = [&](float deflection) { return std::max(0.05f, 2.0f * std::sqrt(2.0f * p.wheelRadius * std::min(deflection, p.wheelRadius))); };
 	float depth = hit.mHit.mPenetrationDepth;
@@ -732,6 +794,7 @@ static float tyreForces(int i)
 	float mu = kGripScale * (w.surface == kDirt ? p.surfaceMu : ground.mu * p.surfaceGrip[w.surface - 1]);
 	if (w.surface == kRock)
 		mu *= 1.0f + 0.25f * std::max(0.0f, 1.0f - inflation); // aired down, the tread wraps over edges
+	mu *= tyre.ruined ? 0.6f : 1.0f - kBaldGripLoss[w.surface] * (1.0f - float(tyre.tread) / kNewTread);
 	// Load sensitivity: a tyre pressed harder grips less per newton (~10 % less at twice its share of the
 	// weight), so the outside pair in a hard turn gives less than mu x their load and the truck slides
 	// before it tips. Without it the 110 rolled from a flick of the wheel at 40 km/h on tarmac.
@@ -803,13 +866,44 @@ static float tyreForces(int i)
 	}
 	axle.AddForce(n * fz + lon * (fx - compaction) + lat * fy, contact);
 
+	// Wear: the work the patch does sliding (force x slip speed, along and across), x the ground's abrasion; aired
+	// down at speed the shoulders scrub and heat. Then the dice for a cut, and for a pinch at the end of a hard hit.
+	const float speed = std::abs(vx);
+	const float slid = (std::abs(fx * vsx) + std::abs(fy * vy)) * kSimStep;
+	tyre.tread = std::max(0.0, tyre.tread - double(kWearPerJoule * kAbrasion[w.surface] * slid
+		* (1.0f + 2.0f * std::max(0.0f, 0.85f - inflation) * std::min(speed / 20.0f, 1.0f))));
+	const float worn = 1.0f - float(tyre.tread) / kNewTread;
+	if (s_punctures && kCutsPerMetre[w.surface] > 0.0f) {
+		const float chance = kCutsPerMetre[w.surface] * speed * kSimStep * std::min((fz / fz0) * (fz / fz0), 4.0f) * std::max(0.2f, speed / 15.0f)
+			* inflation * inflation * (1.0f + 3.0f * worn * worn);
+		if (std::uniform_real_distribution<float>(0.0f, 1.0f)(s_tyreRng) < chance) {
+			std::fprintf(stderr, "tyres: wheel %d cut on %s at %.0f km/h\n", i, ground.name, speed * 3.6f);
+			puncture(tyre, false);
+		}
+	}
+	const bool firm = w.surface == kRock || w.surface == kGravel || w.surface == kDirt; // sand and mud give; tarmac: above
+	if (firm && depth > kPinchFrom * p.wheelRadius)
+		tyre.hitPeak = std::max(tyre.hitPeak, depth / p.wheelRadius);
+	else if (tyre.hitPeak > 0.0f) {
+		const float chance = kPinchMost * std::clamp((tyre.hitPeak - kPinchFrom) / kPinchSpan, 0.0f, 1.0f)
+			* std::clamp((speed - kPinchSlow) / (kPinchFast - kPinchSlow), 0.0f, 1.0f);
+		std::fprintf(stderr, "tyres: wheel %d squashed %.2fx its radius on %s at %.0f km/h at (%.0f, %.0f), %.0f%% to pinch\n", i, tyre.hitPeak, ground.name,
+			speed * 3.6f, float(contact.GetX()), float(contact.GetZ()),
+			100.0f * std::min(chance, 1.0f));
+		if (s_punctures && std::uniform_real_distribution<float>(0.0f, 1.0f)(s_tyreRng) < chance)
+			puncture(tyre, true);
+		tyre.hitPeak = 0.0f;
+	}
+	if (tyre.pressure < kFlatBar && !tyre.ruined && (tyre.flatRun += speed * kSimStep) > kRuinDistance)
+		tyre.ruined = true, tyre.pressure = 0.0f; // run flat: the carcass chewed through
+
 	w.fz = fz;
 	w.kappa = kappa;
 	w.alpha = std::atan(tanAlpha);
 	w.fx = fx;
 	// Rolling resistance (tyre hysteresis; more for a soft tyre) resists the wheel's spin, faded in over
 	// the first 0.1 m/s so it can't chatter.
-	const float rolling = ground.rollingResistance / std::sqrt(inflation) * fz * p.wheelRadius
+	const float rolling = ground.rollingResistance / std::sqrt(std::max(inflation, 0.15f)) * fz * p.wheelRadius
 		* std::clamp(w.omega * p.wheelRadius / 0.1f, -1.0f, 1.0f);
 	return fx * p.wheelRadius + rolling;
 }
@@ -1199,7 +1293,7 @@ void simInit()
 	s_manual = false;
 	s_engineOn = s_engineRunning = true;
 	resetControls();
-	s_tyrePressure = s_params.nominalPressure;
+	simResetTyres();
 	s_surfaceOverride = -1;
 	rutClear();
 	std::fill(std::begin(s_grip), std::end(s_grip), 1.0f);
@@ -1502,6 +1596,9 @@ void simSetGravity(float x, float y, float z)
 void simSetTyrePressure(float bar)
 {
 	s_tyrePressure = std::clamp(bar, 0.8f, 3.5f);
+	for (TyreState& t : s_tyres) // a leaking one too: it keeps leaking, the pump buys time
+		if (!t.ruined)
+			t.pressure = s_tyrePressure;
 }
 
 void simOverrideSurface(int surface)
@@ -1716,8 +1813,16 @@ static void place(float x, float z, float yawDeg, float below)
 	s_lastShift = 0;
 }
 
+static int s_placements;
+
+int simPlacements()
+{
+	return s_placements;
+}
+
 void simPlace(float x, float z, float yawDeg)
 {
+	++s_placements;
 	// Every drop (the map's double-click, OFFROAD_EVENTS, a respawn) lands inside the play area: from outside, 20 m in
 	// past the nearest point of its edge.
 	if (float nx, nz, d = worldPlayEdge(x, z, &nx, &nz); d < 0.0f) {
@@ -2321,7 +2426,8 @@ WheelTelemetry simWheelTelemetry(int wheel)
 {
 	const WheelState& w = s_wheels[wheel];
 	return {w.contact, w.fz, w.kappa, RadiansToDegrees(w.alpha), w.fx * s_params.wheelRadius, w.travel,
-		w.omega * s_params.wheelRadius, w.hubSpeed, w.surface, w.sinkage, w.rut, w.newSinkage, {w.offset[0], w.offset[1], w.offset[2]}, w.peakLateral};
+		w.omega * s_params.wheelRadius, w.hubSpeed, w.surface, w.sinkage, w.rut, w.newSinkage, {w.offset[0], w.offset[1], w.offset[2]}, w.peakLateral,
+		s_tyres[wheel].pressure, float(s_tyres[wheel].tread), float(kNewTread - s_tyres[wheel].tread), s_tyres[wheel].leak * 60.0f, s_tyres[wheel].sidewall, s_tyres[wheel].ruined};
 }
 
 // Float out: 1-2 mm steps at 30 km from the centre, below a pixel; the renderer draws relative to the eye.

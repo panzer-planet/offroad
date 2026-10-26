@@ -613,12 +613,22 @@ int main(int argc, char** argv)
 		float photoRaise = 0.0f, photoZoom = 0.0f; // the camera up (0..1), and how far zoomed (0 wide .. 1 tele)
 		bool remoteRaise = false, remoteShoot = false; // tools/ctl.py's "raise", "shoot"
 		uiSetOverlay(storyStage() != StoryStage::None ? storyOverlay : nullptr);
-		auto respawn = [&] { // a restart, so with a full tank (shift-R recovers as it is)
+		bool handBrakeOn = false; // the lever stays where it's put
+		// Every drop (a spawn, R, the map's double-click, a station, an event) or another vehicle leaves it parked: engine
+		// off, handbrake on (I and Space). The automated drivers start it themselves (below).
+		auto park = [&] {
+			if (simStatus().engineOn)
+				simToggleEngine();
+			handBrakeOn = true;
+		};
+		int placementsSeen = simPlacements();
+		auto respawn = [&] { // a restart, so with a full tank and new tyres (shift-R recovers as it is)
 			if (onFoot) {
 				simWalkerStop();
 				onFoot = false;
 			}
 			simSetFuel(simParams().fuelTank);
+			simResetTyres(); // a debug reset: a new set too
 			if (course)
 				courseRestart(); // on the run-up to the line, facing down the course
 			else
@@ -818,7 +828,6 @@ int main(int argc, char** argv)
 			prevAbs = false, prevTc = false, prevAuto = false,
 			prevAirDown = false, prevAirUp = false, prevMute = false, prevLights = false, prevHandBrake = false, prevEngine = false,
 			prevMap = false;
-		bool handBrakeOn = false; // the lever stays where it's put
 		bool prevStation[9] = {};
 		bool autopilot = false;
 		bool roadPilot = false;  // the road autopilot (P on the real maps) drives roadAutopilot()'s route
@@ -1140,8 +1149,10 @@ int main(int argc, char** argv)
 					elkInput = {};
 					respawn();
 				}
-				else if (char id[64]; what == 'v' && std::sscanf(args, "%63[^ ]", id) == 1)
+				else if (char id[64]; what == 'v' && std::sscanf(args, "%63[^ ]", id) == 1) {
 					uiLoadVehicle((OFFROAD_VEHICLE_DIR + std::string(id) + "/vehicle.json").c_str());
+					park();
+				}
 				else if (float heading = 0.0f; std::sscanf(e, "%f,%f,%f", &a, &b, &heading) >= 2)
 					simPlace(a, b, heading);
 				else
@@ -1189,9 +1200,11 @@ int main(int argc, char** argv)
 					std::string wheels = ", \"wheels\": [";
 					for (int i = 0; i < kNumWheels; ++i) {
 						const WheelTelemetry w = simWheelTelemetry(i);
-						char one[192];
-						std::snprintf(one, sizeof one, "%s{\"offset\": [%.3f, %.3f, %.3f], \"peakLateral\": %.3f, \"rut\": %.4f, \"newSinkage\": %.4f}",
-							i ? ", " : "", w.offset[0], w.offset[1], w.offset[2], w.peakLateral, w.rut, w.newSinkage);
+						char one[320];
+						std::snprintf(one, sizeof one, "%s{\"offset\": [%.3f, %.3f, %.3f], \"peakLateral\": %.3f, \"rut\": %.4f, \"newSinkage\": %.4f, "
+							"\"pressure\": %.2f, \"tread\": %.3f, \"worn\": %.3e, \"leak\": %.3f, \"sidewall\": %s, \"ruined\": %s}",
+							i ? ", " : "", w.offset[0], w.offset[1], w.offset[2], w.peakLateral, w.rut, w.newSinkage,
+							w.pressure, w.tread, w.worn, w.leak, w.sidewall ? "true" : "false", w.ruined ? "true" : "false");
 						wheels += one;
 					}
 					simResetWheelPeaks();
@@ -1214,6 +1227,10 @@ int main(int argc, char** argv)
 						aimHeight = 0.8f, minPitch = 0.05f, eyeClearance = 1.5f;
 					freeCam = 0;
 					renderSetFov(60.0f);
+					return "ok";
+				}
+				if (v == "puncture" && count >= 1 && n[0] >= 0.0f && n[0] < kNumWheels) { // puncture WHEEL [sidewall]: FL FR RL RR = 0-3
+					simPuncture(int(n[0]), std::strstr(args, "sidewall") != nullptr);
 					return "ok";
 				}
 				if (v == "titlesun" && count >= 1) {
@@ -1409,7 +1426,8 @@ int main(int argc, char** argv)
 				}
 			}
 			prevAuto = autoKey;
-			// ponytail: pressure changes instantly; real airing down takes a gauge and ten minutes.
+			// ponytail: pressure changes instantly; real airing down takes a gauge and ten minutes. It's the onboard compressor
+			// (a leaking tyre pumped back up too); shortcut: always fitted, an unlockable upgrade once there's a shop.
 			if (airDownKey && !prevAirDown)
 				simSetTyrePressure(simStatus().tyrePressure - 0.2f);
 			if (airUpKey && !prevAirUp)
@@ -1442,6 +1460,18 @@ int main(int argc, char** argv)
 			stats.droppedMs = float(1000.0 * std::max(0.0, now - 0.05 - simTime));
 			droppedTotalMs += stats.droppedMs;
 			simTime = std::max(simTime, now - 0.05);
+			if (simPlacements() != placementsSeen) { // dropped somewhere since the last frame (the title parks its own)
+				placementsSeen = simPlacements();
+				if (!cinematic)
+					park();
+			}
+			// The automated drivers (the course, road and elk autopilots, tools/ctl.py's drive) start a parked truck themselves.
+			if (autopilot || roadPilot || elkKmh > 0.0f || drive) {
+				if (!simStatus().engineOn && !simStatus().flooded && simStatus().fuel > 0.0f)
+					simToggleEngine();
+				handBrakeOn = false;
+				input.handBrake = 0.0f;
+			}
 			// Any pedal, the wheel or the handbrake takes the road autopilot's place.
 			if (roadPilot && (input.forward != 0.0f || std::abs(input.steer) > 0.02f || handBrakeKey || handBrakeOn)) {
 				roadPilot = false;
