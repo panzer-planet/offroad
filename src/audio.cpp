@@ -2,7 +2,8 @@
 
 #define MINIAUDIO_IMPLEMENTATION
 #define MA_NO_ENCODING
-#define MA_NO_DECODING
+#define MA_NO_WAV // decoding just for the music's MP3s
+#define MA_NO_FLAC
 #define MA_NO_RESOURCE_MANAGER
 #define MA_NO_ENGINE
 #define MA_NO_GENERATION
@@ -253,6 +254,16 @@ namespace
 	std::vector<float> g_voice;
 	double g_voicePos = 0.0, g_voiceStep = 1.0;
 	std::atomic<bool> g_voicePlaying{false};
+	// The music (audioPlayMusic): streamed from its file, looping, locked like the voice. audioSetMusic turning it up starts
+	// it from the top at full (the track fades in itself); turning it down fades it out over ~1.5 s.
+	constexpr ma_uint32 kSampleRate = 48000;
+	constexpr float kMusicLevel = 0.35f; // a mastered track is loud next to the synth
+	std::mutex g_musicMutex;
+	ma_decoder g_music;
+	bool g_musicOpen = false;
+	std::atomic<float> g_musicTarget{0.0f};
+	std::atomic<bool> g_musicRestart{false};
+	float g_musicGain = 0.0f; // the audio thread's
 
 	void callback(ma_device* device, void* output, const void*, ma_uint32 frames)
 	{
@@ -263,6 +274,16 @@ namespace
 		const bool speaking = voice.owns_lock() && !g_voice.empty();
 		const bool paused = g_paused.load(std::memory_order_relaxed);
 		const float voiceGain = g_muted.load(std::memory_order_relaxed) || paused ? 0.0f : 0.9f;
+		std::unique_lock<std::mutex> music(g_musicMutex, std::try_to_lock);
+		const bool musicOpen = music.owns_lock() && g_musicOpen;
+		const float musicTarget = voiceGain > 0.0f ? kMusicLevel * g_musicTarget.load(std::memory_order_relaxed) : 0.0f;
+		const float musicEase = 1.0f - std::exp(-1.0f / (1.5f * float(device->sampleRate)));
+		static float chunk[2 * 512]; // decoded, kept across buffers: what one doesn't use the next plays
+		static ma_uint64 have = 0, at = 0;
+		if (musicOpen && g_musicRestart.exchange(false, std::memory_order_relaxed)) {
+			ma_decoder_seek_to_pcm_frame(&g_music, 0);
+			have = at = 0;
+		}
 		for (ma_uint32 f = 0; f < frames; ++f) {
 			float s = g_synth.next();
 			if (speaking && !paused) {
@@ -276,8 +297,27 @@ namespace
 					g_voicePlaying.store(false, std::memory_order_relaxed);
 				}
 			}
+			g_musicGain = musicTarget > g_musicGain ? musicTarget : g_musicGain + (musicTarget - g_musicGain) * musicEase;
+			if (at == have) {
+				at = have = 0;
+				if (musicOpen && (musicTarget > 0.0f || g_musicGain > 1e-4f)) {
+					ma_decoder_read_pcm_frames(&g_music, chunk, 512, &have);
+					if (have < 512) { // the end: round again
+						ma_decoder_seek_to_pcm_frame(&g_music, 0);
+						ma_uint64 more = 0;
+						ma_decoder_read_pcm_frames(&g_music, chunk + 2 * have, 512 - have, &more);
+						have += more;
+					}
+				}
+			}
+			float left = s, right = s;
+			if (at < have) {
+				left = std::clamp(s + g_musicGain * chunk[2 * at], -1.0f, 1.0f);
+				right = std::clamp(s + g_musicGain * chunk[2 * at + 1], -1.0f, 1.0f);
+				++at;
+			}
 			for (ma_uint32 c = 0; c < channels; ++c)
-				out[f * channels + c] = s;
+				out[f * channels + c] = c == 1 ? right : left;
 		}
 	}
 }
@@ -287,7 +327,7 @@ bool audioInit()
 	ma_device_config config = ma_device_config_init(ma_device_type_playback);
 	config.playback.format = ma_format_f32;
 	config.playback.channels = 2;
-	config.sampleRate = 48000;
+	config.sampleRate = kSampleRate;
 	config.periodSizeInMilliseconds = 30; // the default 10 ms underruns (crackles) when the game's threads crowd the audio one
 	config.dataCallback = callback;
 	if (ma_device_init(nullptr, &config, &g_device) != MA_SUCCESS)
@@ -304,6 +344,23 @@ void audioShutdown()
 	if (g_running)
 		ma_device_uninit(&g_device);
 	g_running = false;
+	audioPlayMusic(nullptr);
+}
+
+bool audioPlayMusic(const char* path)
+{
+	std::lock_guard<std::mutex> lock(g_musicMutex);
+	if (g_musicOpen)
+		ma_decoder_uninit(&g_music);
+	const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 2, kSampleRate);
+	g_musicOpen = path && ma_decoder_init_file(path, &config, &g_music) == MA_SUCCESS;
+	return g_musicOpen;
+}
+
+void audioSetMusic(float gain)
+{
+	if (g_musicTarget.exchange(gain, std::memory_order_relaxed) <= 0.0f && gain > 0.0f)
+		g_musicRestart.store(true, std::memory_order_relaxed);
 }
 
 void audioUpdate(float rpm, float throttle, float firing, float speed, float scrub, float gravel, float dragArea)

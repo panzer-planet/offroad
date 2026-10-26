@@ -73,3 +73,8 @@ void audioSetPaused(bool paused);
 // From any thread (editor.cpp's, Marlene's note read aloud).
 void audioPlayVoice(std::vector<float> samples, int sampleRate);
 bool audioVoicePlaying();
+// A music track (an MP3) to loop under everything, muted and paused with it, from its start; nullptr stops it. False
+// if it won't open. audioSetMusic: its gain (0 silent, 1 full); up from 0 it starts again from the top at once, down it
+// fades over ~1.5 s.
+bool audioPlayMusic(const char* path);
+void audioSetMusic(float gain);

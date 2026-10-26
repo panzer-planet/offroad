@@ -514,8 +514,11 @@ int main(int argc, char** argv)
 		// scenery's models once the map is in. Mostly image decoding; bgfx's create calls take its
 		// resource lock, so any thread may make them.
 		audioSetPaused(true); // until the loading screen is done
-		if (first)
+		if (first) {
 			audioLoading = std::async(std::launch::async, audioInit); // ~0.4 s opening the device
+			if (!audioPlayMusic(offroadPath("assets/audio/music/atlasaudio-80s-synthwave.mp3"))) // the title's
+				std::fprintf(stderr, "audio: the title music won't open\n");
+		}
 		Model truck;
 		// The cinematic's other vehicles, loaded beside the map so its swaps between segments don't load anything;
 		// kept until the map goes, so the player's pick and a return to the title swap too.
@@ -1752,6 +1755,7 @@ int main(int argc, char** argv)
 				}
 				prevPrint = print;
 			}
+			audioSetMusic(cinematic ? 1.0f : 0.0f); // the music under the title, gone once driving
 			if (cinematic) {
 				const TitleView view = titleFrame(loading ? 0.0f : frameDt);
 				titleFocus = {view.focus, view.blur};
