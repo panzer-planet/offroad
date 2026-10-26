@@ -27,6 +27,7 @@ namespace
 	std::atomic<float> g_rush{0.0f}, g_splash{0.0f}, g_dragArea{1.8f};
 	std::atomic<bool> g_muted{false}, g_paused{false};
 	std::atomic<float> g_level{1.0f};
+	std::atomic<float> g_master{1.0f}, g_musicVolume{1.0f}, g_effects{1.0f}; // the player's (audioSetVolumes)
 	// The engine's voice: an immutable copy, swapped whole by audioSetEngine.
 	const EngineSound kDefaultEngine;
 	std::atomic<const EngineSound*> g_engine{&kDefaultEngine};
@@ -277,6 +278,8 @@ namespace
 		std::unique_lock<std::mutex> music(g_musicMutex, std::try_to_lock);
 		const bool musicOpen = music.owns_lock() && g_musicOpen;
 		const float musicTarget = voiceGain > 0.0f ? kMusicLevel * g_musicTarget.load(std::memory_order_relaxed) : 0.0f;
+		const float master = g_master.load(std::memory_order_relaxed), effects = master * g_effects.load(std::memory_order_relaxed);
+		const float musicVolume = master * g_musicVolume.load(std::memory_order_relaxed);
 		const float musicEase = 1.0f - std::exp(-1.0f / (1.5f * float(device->sampleRate)));
 		static float chunk[2 * 512]; // decoded, kept across buffers: what one doesn't use the next plays
 		static ma_uint64 have = 0, at = 0;
@@ -285,12 +288,12 @@ namespace
 			have = at = 0;
 		}
 		for (ma_uint32 f = 0; f < frames; ++f) {
-			float s = g_synth.next();
+			float s = effects * g_synth.next();
 			if (speaking && !paused) {
 				const size_t i = size_t(g_voicePos);
 				if (i + 1 < g_voice.size()) {
 					const float t = float(g_voicePos - double(i));
-					s = std::clamp(s + voiceGain * (g_voice[i] + (g_voice[i + 1] - g_voice[i]) * t), -1.0f, 1.0f);
+					s = std::clamp(s + master * voiceGain * (g_voice[i] + (g_voice[i + 1] - g_voice[i]) * t), -1.0f, 1.0f);
 					g_voicePos += g_voiceStep;
 				} else {
 					g_voice.clear();
@@ -312,8 +315,8 @@ namespace
 			}
 			float left = s, right = s;
 			if (at < have) {
-				left = std::clamp(s + g_musicGain * chunk[2 * at], -1.0f, 1.0f);
-				right = std::clamp(s + g_musicGain * chunk[2 * at + 1], -1.0f, 1.0f);
+				left = std::clamp(s + musicVolume * g_musicGain * chunk[2 * at], -1.0f, 1.0f);
+				right = std::clamp(s + musicVolume * g_musicGain * chunk[2 * at + 1], -1.0f, 1.0f);
 				++at;
 			}
 			for (ma_uint32 c = 0; c < channels; ++c)
@@ -396,6 +399,14 @@ void audioSetEngine(const EngineSound& sound)
 void audioSetMuted(bool muted)
 {
 	g_muted.store(muted, std::memory_order_relaxed);
+}
+
+void audioSetVolumes(int master, int music, int effects)
+{
+	auto gain = [](int percent) { const float v = std::clamp(percent, 0, 100) / 100.0f; return v * v; }; // squared: even steps by ear
+	g_master.store(gain(master), std::memory_order_relaxed);
+	g_musicVolume.store(gain(music), std::memory_order_relaxed);
+	g_effects.store(gain(effects), std::memory_order_relaxed);
 }
 
 void audioSetLevel(float level)

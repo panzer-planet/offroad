@@ -65,6 +65,9 @@ void audioSetEngine(const EngineSound& sound);
 // splash, a wheel hitting the water this frame (~ m/s, 0 none).
 void audioSetWater(float rush, float splash);
 void audioSetMuted(bool muted);
+// The player's volumes (settings.h), 0-100 each: master over everything; music; effects, the engine, tyres, wind and
+// water (a voice clip goes by the master alone).
+void audioSetVolumes(int master, int music, int effects);
 // The overall gain, 1 in the game: the title's cinematic turns it down with the camera's distance.
 void audioSetLevel(float level);
 // Silent while the game is paused, separate from the player's mute.

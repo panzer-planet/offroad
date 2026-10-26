@@ -26,6 +26,7 @@ struct GraphicsSettings
 	bool showStats = true; // the debug view: the text lines at the top of the screen, the animals on the map
 	int timeOfDay = 0;     // 0 real time, 1-24 a fixed hour (00:00-23:00) on today's date
 	bool sound = false;    // all game sound; off by default until the engine synth is sorted out
+	int masterVolume = 100, musicVolume = 100, effectsVolume = 100; // 0-100 (audio.h audioSetVolumes)
 	int minimap = 1;       // 0 off, 1 2.4 km, 2 8 km, 3 25 km, 4 the whole map across
 
 	bool operator==(const GraphicsSettings&) const = default;
@@ -34,7 +35,7 @@ struct GraphicsSettings
 GraphicsSettings& settings();
 // 0 low, 1 medium (both 60 fps at 1080p on this Mac), 2 high (the 30 fps target), 3 ultra (High with every LOD
 // distance pushed out, for the big cards); keeps showStats,
-// the time of day, sound, the minimap, full screen, VSync and the frame rate cap.
+// the time of day, sound and its volumes, the minimap, full screen, VSync and the frame rate cap.
 void settingsPreset(int level);
 bool settingsLoad(const char* path);
 bool settingsSave(const char* path);

@@ -21,6 +21,9 @@ void settingsPreset(int level)
 	preset.showStats = s_settings.showStats;
 	preset.timeOfDay = s_settings.timeOfDay;
 	preset.sound = s_settings.sound;
+	preset.masterVolume = s_settings.masterVolume;
+	preset.musicVolume = s_settings.musicVolume;
+	preset.effectsVolume = s_settings.effectsVolume;
 	preset.minimap = s_settings.minimap;
 	preset.fullscreen = s_settings.fullscreen;
 	preset.vsync = s_settings.vsync; // the frame rate is the player's alone
@@ -71,6 +74,9 @@ bool settingsLoad(const char* path)
 	s.showStats = j["showStats"].num(s.showStats) != 0.0f;
 	s.timeOfDay = level("timeOfDay", s.timeOfDay, 24);
 	s.sound = j["sound"].num(s.sound) != 0.0f;
+	s.masterVolume = level("masterVolume", s.masterVolume, 100);
+	s.musicVolume = level("musicVolume", s.musicVolume, 100);
+	s.effectsVolume = level("effectsVolume", s.effectsVolume, 100);
 	s.minimap = level("minimap", s.minimap, 4);
 	return true;
 }
@@ -85,10 +91,12 @@ bool settingsSave(const char* path)
 	const GraphicsSettings& s = s_settings;
 	std::fprintf(f,
 		"{\n  \"resolution\": %d,\n  \"fullscreen\": %s,\n  \"antiAliasing\": %d,\n  \"vsync\": %s,\n  \"frameCap\": %d,\n  \"shadows\": %s,\n  \"bloom\": %s,\n  \"ambientOcclusion\": %s,\n  \"motionBlur\": %s,\n  \"depthOfField\": %s,\n  \"lensFlare\": %s,\n  \"clouds\": %d,\n  \"reflections\": %d,\n"
-		"  \"terrainDetail\": %d,\n  \"foliageDetail\": %d,\n  \"viewDistance\": %d,\n  \"textures\": %d,\n  \"anisotropy\": %s,\n  \"showStats\": %s,\n  \"timeOfDay\": %d,\n  \"sound\": %s,\n  \"minimap\": %d\n}\n",
+		"  \"terrainDetail\": %d,\n  \"foliageDetail\": %d,\n  \"viewDistance\": %d,\n  \"textures\": %d,\n  \"anisotropy\": %s,\n  \"showStats\": %s,\n  \"timeOfDay\": %d,\n  \"sound\": %s,\n"
+		"  \"masterVolume\": %d,\n  \"musicVolume\": %d,\n  \"effectsVolume\": %d,\n  \"minimap\": %d\n}\n",
 		s.resolution, s.fullscreen ? "true" : "false", s.antiAliasing, s.vsync ? "true" : "false", s.frameCap, s.shadows ? "true" : "false", s.bloom ? "true" : "false", s.ambientOcclusion ? "true" : "false", s.motionBlur ? "true" : "false",
 		s.depthOfField ? "true" : "false", s.lensFlare ? "true" : "false", s.clouds, s.reflections, s.terrainDetail,
-		s.foliageDetail, s.viewDistance, s.textures, s.anisotropy ? "true" : "false", s.showStats ? "true" : "false", s.timeOfDay, s.sound ? "true" : "false", s.minimap);
+		s.foliageDetail, s.viewDistance, s.textures, s.anisotropy ? "true" : "false", s.showStats ? "true" : "false", s.timeOfDay, s.sound ? "true" : "false",
+		s.masterVolume, s.musicVolume, s.effectsVolume, s.minimap);
 	return std::fclose(f) == 0;
 }
 

@@ -1417,6 +1417,7 @@ int main(int argc, char** argv)
 			if (muteKey && !prevMute)
 				settings().sound = !settings().sound; // the menu's Sound setting, saved like the rest
 			audioSetMuted(!settings().sound);
+			audioSetVolumes(settings().masterVolume, settings().musicVolume, settings().effectsVolume);
 			prevMute = muteKey;
 			if (lightsKey && !prevLights)
 				headlights = (headlights + 1) % 3;

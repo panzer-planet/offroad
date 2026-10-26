@@ -855,9 +855,15 @@ static UiAction pauseMenu()
 	} else if (s_page == 3) {
 		ImGui::TextUnformatted("SOUND");
 		ImGui::Separator();
-		ImGui::Checkbox("Sound on", &settings().sound);
+		GraphicsSettings& s = settings();
+		ImGui::Checkbox("Sound on", &s.sound);
+		ImGui::BeginDisabled(!s.sound);
+		ImGui::SliderInt("Master", &s.masterVolume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SliderInt("Music", &s.musicVolume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SliderInt("Sound effects", &s.effectsVolume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::EndDisabled();
 		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-		ImGui::TextWrapped("Engine and tyres. N toggles it while driving.");
+		ImGui::TextWrapped("Sound effects: the engine, tyres, wind and water. N toggles all sound while driving.");
 		ImGui::PopStyleColor();
 		ImGui::Separator();
 		if (menuButton("Back"))
