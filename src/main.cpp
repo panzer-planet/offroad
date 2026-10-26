@@ -884,7 +884,7 @@ int main(int argc, char** argv)
 		const bool titleReady = mapName == "cape" && !skyTitle && titleInit();
 		if (float x, z, radius; titleReady && titleClearing(x, z, radius))
 			sceneryKeepClear(x, z, radius);
-		const double titleTime = titleReady ? titleSkyTime(map.lat, map.lon, map.utcOffset) : 0.0;
+		double titleTime = titleReady ? titleSkyTime(map.lat, map.lon, map.utcOffset) : 0.0;
 		if (cinematic && !titleReady) {
 			skyTitle = true;
 			backToTitle = true;
@@ -974,6 +974,9 @@ int main(int argc, char** argv)
 				lowKey = lockKey = rearLockerKey = frontLockerKey = recoverKey = manualKey = upKey = downKey = absKey = tcKey = autoKey = airDownKey = airUpKey = muteKey = false;
 				lightsKey = mapKey = false;
 			}
+			static const bool titleEdit = std::getenv("OFFROAD_TITLEEDIT"); // framing the title's shot (below)
+			if (cinematic && titleEdit && !uiWantsKeyboard())
+				mapKey = glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS; // the full map, to double-click the truck elsewhere
 			if (storyStage() != StoryStage::None) {
 				recoverKey = false; // a restart would put the player in the hidden truck
 				if (storyOut.letterbox) {
@@ -1209,6 +1212,14 @@ int main(int argc, char** argv)
 					freeCam = 0;
 					renderSetFov(60.0f);
 					return "ok";
+				}
+				if (v == "titlesun" && count >= 1) {
+					titleTime = titleSkyTime(map.lat, map.lon, map.utcOffset, n[0]);
+					return "ok";
+				}
+				if (v == "titleshot") {
+					const char* shot = titleSet(args);
+					return shot ? std::string(shot) : std::string("error: not Table View's title");
 				}
 				if (v == "follow") {
 					freeCam = 0;
@@ -1721,6 +1732,25 @@ int main(int argc, char** argv)
 					uiSetCutscene(false);
 					enterTitle();
 				}
+			}
+			// OFFROAD_TITLEEDIT=1: framing Table View's shot by hand. Arrows the truck (up/down along it, left/right turn),
+			// [ ] it sideways, Tab the map to double-click it elsewhere; the camera W/S back, A/D side, R/F up, Q/E yaw, Z/X pitch, C/V lens; Shift fine; P prints
+			// and copies the OFFROAD_TITLESHOT string. shortcut: the scenery clearing stays where it loaded, relaunch with
+			// the string to clear round a new spot.
+			if (cinematic && titleEdit && !uiWantsKeyboard()) {
+				const float r = frameDt * (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ? 0.1f : 1.0f);
+				const char* shot = titleAdjust(3.0f * r * axis(window, GLFW_KEY_UP, GLFW_KEY_DOWN),
+					3.0f * r * axis(window, GLFW_KEY_RIGHT_BRACKET, GLFW_KEY_LEFT_BRACKET), 20.0f * r * axis(window, GLFW_KEY_RIGHT, GLFW_KEY_LEFT),
+					2.0f * r * axis(window, GLFW_KEY_W, GLFW_KEY_S), 2.0f * r * axis(window, GLFW_KEY_D, GLFW_KEY_A),
+					2.0f * r * axis(window, GLFW_KEY_R, GLFW_KEY_F), 20.0f * r * axis(window, GLFW_KEY_E, GLFW_KEY_Q),
+					20.0f * r * axis(window, GLFW_KEY_X, GLFW_KEY_Z), 10.0f * r * axis(window, GLFW_KEY_V, GLFW_KEY_C));
+				static bool prevPrint;
+				const bool print = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
+				if (shot && print && !prevPrint) {
+					std::fprintf(stderr, "OFFROAD_TITLESHOT=\"%s\"\n", shot);
+					glfwSetClipboardString(window, shot);
+				}
+				prevPrint = print;
 			}
 			if (cinematic) {
 				const TitleView view = titleFrame(loading ? 0.0f : frameDt);

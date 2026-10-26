@@ -74,8 +74,8 @@ namespace
 	// OFFROAD_TITLESHOT="x z heading back side up yaw pitch fov" in place of them, for framing it.
 	struct Parked
 	{
-		float x = 15064.0f, z = 25000.0f, heading = 10.0f; // on the sand at the water, across Table Bay from the mountain
-		float back = -9.2f, side = 6.0f, up = 2.0f, yaw = 155.0f, pitch = -5.0f, fov = 45.0f; // ahead, landward, looking back past it at the mountain
+		float x = 15874.0f, z = 27412.5f, heading = 2.0f; // pulled over askew on the coast road, nose to the camera
+		float back = -10.83f, side = 6.25f, up = 0.2f, yaw = 160.7f, pitch = -3.0f, fov = 32.0f; // a long lens: the mountain looms behind it
 	};
 	Parked s_parked;
 	bool s_chapmans; // titleUseChapmans
@@ -516,12 +516,12 @@ bool titleClearing(float& x, float& z, float& radius)
 	return !s_chapmans;
 }
 
-double titleSkyTime(double lat, double lon, double utcOffset)
+double titleSkyTime(double lat, double lon, double utcOffset, float sunDeg)
 {
-	// The sun 5 degrees up: ~25 minutes before it sets into the sea, the cliffs lit orange, the clouds warm.
+	// The sun sunDeg up (1.5: minutes before it sets into the sea, the clouds salmon, the mountain a violet silhouette).
 	const double noon = skyTime(nullptr, 12, utcOffset);
 	for (int minute = 0; minute < 10 * 60; ++minute)
-		if (skyBodies(noon + 60.0 * minute, lat, lon).sunElevation < 5.0f)
+		if (skyBodies(noon + 60.0 * minute, lat, lon).sunElevation < sunDeg)
 			return noon + 60.0 * minute;
 	return noon + 5.6 * 3600.0;
 }
@@ -534,19 +534,62 @@ const char* titleVehicle(int segment)
 	return kVehicles[segment % 3];
 }
 
+namespace
+{
+	// Table View: the vehicle dropped where s_parked says.
+	void park()
+	{
+		simPlace(s_parked.x, s_parked.z, s_parked.heading);
+		float m[16];
+		simBodyTransform(m);
+		const float h = s_parked.heading * kPi / 180.0f;
+		s_car = {{m[12], m[13], m[14]}, std::sin(h), std::cos(h)};
+	}
+}
+
+const char* titleAdjust(float forward, float right, float turn, float back, float side, float up, float yaw, float pitch, float fov)
+{
+	if (s_chapmans)
+		return nullptr;
+	Parked& p = s_parked;
+	float m[16];
+	simBodyTransform(m);
+	if (std::hypot(m[12] - p.x, m[14] - p.z) > 20.0f) { // the map's double-click took it elsewhere: park there
+		p.x = m[12], p.z = m[14], p.heading = std::atan2(m[8], m[10]) * 180.0f / kPi;
+		park();
+	}
+	const float h = p.heading * kPi / 180.0f;
+	p.x += forward * std::sin(h) - right * std::cos(h);
+	p.z += forward * std::cos(h) + right * std::sin(h);
+	p.heading += turn;
+	p.back += back, p.side += side, p.up += up, p.yaw += yaw, p.pitch += pitch;
+	p.fov = std::clamp(p.fov + fov, 5.0f, 120.0f);
+	if (forward != 0.0f || right != 0.0f || turn != 0.0f)
+		park();
+	static char out[128];
+	std::snprintf(out, sizeof out, "%.1f %.1f %.1f %.2f %.2f %.2f %.1f %.1f %.1f", p.x, p.z, p.heading, p.back, p.side, p.up, p.yaw, p.pitch, p.fov);
+	return out;
+}
+
+const char* titleSet(const char* shot)
+{
+	if (s_chapmans)
+		return nullptr;
+	Parked& p = s_parked;
+	std::sscanf(shot, "%f %f %f %f %f %f %f %f %f", &p.x, &p.z, &p.heading, &p.back, &p.side, &p.up, &p.yaw, &p.pitch, &p.fov);
+	park();
+	return titleAdjust(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+}
+
 void titleStart(int segment)
 {
 	if (!s_chapmans) { // parked: handbrake on (titleDrive), engine off, the view to itself
-		simPlace(s_parked.x, s_parked.z, s_parked.heading);
+		park();
 		simSetFuel(simParams().fuelTank);
 		if (simStatus().engineOn)
 			simToggleEngine();
 		s_phase = kHold;
 		s_phaseTime = s_segmentTime = 0.0f;
-		float m[16];
-		simBodyTransform(m);
-		const float h = s_parked.heading * kPi / 180.0f;
-		s_car = {{m[12], m[13], m[14]}, std::sin(h), std::cos(h)};
 		return;
 	}
 	// Back and forth along the drive, starting somewhere new each time, in the left lane.

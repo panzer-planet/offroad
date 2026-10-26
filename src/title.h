@@ -15,10 +15,15 @@ bool titleInit();
 // Table View: the clearing round the parked vehicle and the camera behind it (scenery.h sceneryKeepClear). False on
 // Chapman's Peak.
 bool titleClearing(float& x, float& z, float& radius);
-// Golden hour today on this map, as skyTime gives the moment: the sun a few degrees over the sea.
-double titleSkyTime(double latDeg, double lonDeg, double utcOffset);
+// Golden hour today on this map, as skyTime gives the moment: the sun sunDeg over the sea, as it goes down.
+double titleSkyTime(double latDeg, double lonDeg, double utcOffset, float sunDeg = 1.5f);
 // Segment n's vehicle id (vehicles/<id>), its turn in the rotation.
 const char* titleVehicle(int segment);
+// Table View, OFFROAD_TITLEEDIT: nudges the parked vehicle (m ahead and to its right, deg turned; it's dropped there
+// again) and the shot (Parked's fields, added to). Returns the OFFROAD_TITLESHOT string for it; nullptr on Chapman's Peak.
+const char* titleAdjust(float forward, float right, float turn, float back, float side, float up, float yaw, float pitch, float fov);
+// Table View, tools/ctl.py "titleshot ...": the whole OFFROAD_TITLESHOT string at once, the vehicle dropped there.
+const char* titleSet(const char* shot);
 // Starts segment n with its vehicle already loaded: places it on the road, behind black that fades in.
 void titleStart(int segment);
 // Once a physics step: the road driver's pedals and steering.

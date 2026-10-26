@@ -1976,6 +1976,12 @@ UiAction uiTitle(std::string& map, std::string& vehicle, float black)
 		renderImgui(ImGui::GetDrawData());
 		return UiAction::None;
 	}
+	if (s_fullMap) { // OFFROAD_TITLEEDIT's Tab: the map instead of the menu, for its double-click
+		mapOverlay(false);
+		ImGui::Render();
+		renderImgui(ImGui::GetDrawData());
+		return UiAction::None;
+	}
 	if (!cinematic)
 		ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 60));
 	ImGui::SetNextWindowPos(ImVec2(cinematic ? 0.06f * io.DisplaySize.x : 0.5f * io.DisplaySize.x, 0.5f * io.DisplaySize.y), ImGuiCond_Always,
