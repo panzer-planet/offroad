@@ -42,7 +42,7 @@ Keys (a gamepad works too; Esc lists everything):
   F11  full screen   Esc  pause and settings
 
 Settings are kept in {settings} beside the program; delete the folder to remove the game.
-Built from {version}. Models, textures and map data are credited in CREDITS.md.
+Built from {version}. Models, textures, music and map data are credited in CREDITS.md.
 """
 
 RUN = {

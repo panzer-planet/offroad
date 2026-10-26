@@ -121,6 +121,11 @@ buildings.json is offered under the same licence.
   Marion and Prince Edward Island (tiles S47 E037/E038; the bucket has no S48 tile, open ocean); seabed as the
   Cape's. Its paths, tarns and the base's buildings are OpenStreetMap's (above).
 
+## Music
+
+- **80s Synthwave** by atlasaudio, licensed under Creative Commons: `assets/audio/music/atlasaudio-80s-synthwave.mp3`,
+  the title screen's music.
+
 ## Fonts
 
 - **Cinzel** by Natanael Gama (The Cinzel Project Authors, [github.com/NDISCOVER/Cinzel](https://github.com/NDISCOVER/Cinzel)),
