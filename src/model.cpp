@@ -244,6 +244,7 @@ bool modelLoad(const char* path, Model& model)
 			}
 			if (mat && mat->name)
 				part.materialName = mat->name;
+			part.glass = part.materialName == "Glass" || part.materialName == "glass" || part.materialName == "window_glass";
 			parts.push_back(part);
 			partVerts.push_back(std::move(verts));
 			partIndices.push_back(std::move(indices));
@@ -262,12 +263,28 @@ bool modelLoad(const char* path, Model& model)
 					part.min[k] = std::min(part.min[k], xyz[k]), part.max[k] = std::max(part.max[k], xyz[k]);
 			}
 		}
+		// The cab from the body's glass: its box, 3 cm in from the panes, and from the sills (the lowest glass) down
+		// 0.55 m to about the floor, where the footwells are seen through the windows.
+		if (node.name && std::strcmp(node.name, "Body") == 0)
+			for (const ModelPart& part : parts)
+				if (part.glass)
+					for (int k = 0; k < 3; ++k) {
+						model.cabinMin[k] = model.hasCabin ? std::min(model.cabinMin[k], part.min[k]) : part.min[k];
+						model.cabinMax[k] = model.hasCabin ? std::max(model.cabinMax[k], part.max[k]) : part.max[k];
+						if (k == 2)
+							model.hasCabin = true;
+					}
 		model.names.push_back(node.name ? node.name : "");
 		model.nodes.push_back(std::move(parts));
 		model.positions.push_back(std::move(positions));
 		model.triangles.push_back(triangles);
 	}
 	cgltf_free(data);
+	if (model.hasCabin)
+		for (int k = 0; k < 3; ++k) {
+			model.cabinMin[k] += k == 1 ? -0.55f : 0.03f;
+			model.cabinMax[k] -= 0.03f;
+		}
 	return true;
 }
 
@@ -287,6 +304,16 @@ void modelDraw(const Model& model, const char* node, const float mtx[16], int sh
 		if (model.names[i] == node)
 			for (const ModelPart& part : model.nodes[i])
 				meshDrawTextured(part.mesh, part.texture, part.metalRough, part.material, part.pbr, mtx, shadowMask);
+}
+
+void modelDrawGlass(const Model& model, const char* node, const float mtx[16])
+{
+	constexpr float kThrough = 0.7f; // a light tint: what's outside a third darker seen through it
+	for (size_t i = 0; i < model.names.size(); ++i)
+		if (model.names[i] == node)
+			for (const ModelPart& part : model.nodes[i])
+				if (part.glass)
+					meshDrawGlass(part.mesh, kThrough, mtx);
 }
 
 int modelNode(const Model& model, const char* node)

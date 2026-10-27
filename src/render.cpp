@@ -16,6 +16,7 @@
 #include <generated/shaders/spirv/fs_lit.sc.bin.h>
 #include <generated/shaders/spirv/vs_tex.sc.bin.h>
 #include <generated/shaders/spirv/fs_tex.sc.bin.h>
+#include <generated/shaders/spirv/fs_glass.sc.bin.h>
 #include <generated/shaders/spirv/vs_shadow.sc.bin.h>
 #include <generated/shaders/spirv/vs_skin.sc.bin.h>
 #include <generated/shaders/spirv/vs_shadow_skin.sc.bin.h>
@@ -53,6 +54,7 @@
 #include <generated/shaders/glsl/fs_lit.sc.bin.h>
 #include <generated/shaders/glsl/vs_tex.sc.bin.h>
 #include <generated/shaders/glsl/fs_tex.sc.bin.h>
+#include <generated/shaders/glsl/fs_glass.sc.bin.h>
 #include <generated/shaders/glsl/vs_shadow.sc.bin.h>
 #include <generated/shaders/glsl/vs_skin.sc.bin.h>
 #include <generated/shaders/glsl/vs_shadow_skin.sc.bin.h>
@@ -90,6 +92,7 @@
 #include <generated/shaders/essl/fs_lit.sc.bin.h>
 #include <generated/shaders/essl/vs_tex.sc.bin.h>
 #include <generated/shaders/essl/fs_tex.sc.bin.h>
+#include <generated/shaders/essl/fs_glass.sc.bin.h>
 #include <generated/shaders/essl/vs_shadow.sc.bin.h>
 #include <generated/shaders/essl/vs_skin.sc.bin.h>
 #include <generated/shaders/essl/vs_shadow_skin.sc.bin.h>
@@ -128,6 +131,7 @@
 #	include <generated/shaders/metal/fs_lit.sc.bin.h>
 #	include <generated/shaders/metal/vs_tex.sc.bin.h>
 #	include <generated/shaders/metal/fs_tex.sc.bin.h>
+#	include <generated/shaders/metal/fs_glass.sc.bin.h>
 #	include <generated/shaders/metal/vs_shadow.sc.bin.h>
 #	include <generated/shaders/metal/vs_skin.sc.bin.h>
 #	include <generated/shaders/metal/vs_shadow_skin.sc.bin.h>
@@ -166,6 +170,7 @@
 #	include <generated/shaders/dxbc/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_tex.sc.bin.h>
 #	include <generated/shaders/dxbc/fs_tex.sc.bin.h>
+#	include <generated/shaders/dxbc/fs_glass.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_shadow.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_skin.sc.bin.h>
 #	include <generated/shaders/dxbc/vs_shadow_skin.sc.bin.h>
@@ -203,6 +208,7 @@
 #	include <generated/shaders/dxil/fs_lit.sc.bin.h>
 #	include <generated/shaders/dxil/vs_tex.sc.bin.h>
 #	include <generated/shaders/dxil/fs_tex.sc.bin.h>
+#	include <generated/shaders/dxil/fs_glass.sc.bin.h>
 #	include <generated/shaders/dxil/vs_shadow.sc.bin.h>
 #	include <generated/shaders/dxil/vs_skin.sc.bin.h>
 #	include <generated/shaders/dxil/vs_shadow_skin.sc.bin.h>
@@ -258,6 +264,7 @@ static const bgfx::EmbeddedShader kShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_lit),
 	BGFX_EMBEDDED_SHADER(vs_tex),
 	BGFX_EMBEDDED_SHADER(fs_tex),
+	BGFX_EMBEDDED_SHADER(fs_glass),
 	BGFX_EMBEDDED_SHADER(vs_shadow),
 	BGFX_EMBEDDED_SHADER(vs_skin),
 	BGFX_EMBEDDED_SHADER(vs_shadow_skin),
@@ -502,7 +509,9 @@ static uint32_t s_cloudFrame;
 static float s_cloudPrev[3][4]; // last frame's forward, right / tan, up / tan; zero: no history
 static bgfx::ProgramHandle s_cloudProgram;
 static bgfx::VertexLayout s_billboardLayout;
-static bgfx::ProgramHandle s_billboardProgram;
+static bgfx::ProgramHandle s_billboardProgram, s_glassProgram;
+static bgfx::UniformHandle s_cabinUniform;
+static float s_cabin[16]; // renderSetCabin: world to the cab box, rows of a 3 x 4, and its half extents (fs_dust)
 static bgfx::ProgramHandle s_barrierProgram; // vs_dust + fs_barrier, on the billboards' layout
 static bgfx::UniformHandle s_barrierUniform;
 static float s_view[16]; // this frame's camera, for facing billboards at it
@@ -957,6 +966,11 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_dust"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_dust"),
 		true);
+	s_glassProgram = bgfx::createProgram(
+		bgfx::createEmbeddedShader(kShaders, renderer, "vs_tex"),
+		bgfx::createEmbeddedShader(kShaders, renderer, "fs_glass"),
+		true);
+	s_cabinUniform = bgfx::createUniform("u_cabin", bgfx::UniformType::Vec4, 4);
 	s_barrierProgram = bgfx::createProgram(
 		bgfx::createEmbeddedShader(kShaders, renderer, "vs_dust"),
 		bgfx::createEmbeddedShader(kShaders, renderer, "fs_barrier"),
@@ -1208,6 +1222,8 @@ void renderShutdown()
 	bgfx::destroy(s_bloomSampler);
 	bgfx::destroy(s_skyProgram);
 	bgfx::destroy(s_billboardProgram);
+	bgfx::destroy(s_glassProgram);
+	bgfx::destroy(s_cabinUniform);
 	bgfx::destroy(s_barrierProgram);
 	bgfx::destroy(s_barrierUniform);
 	bgfx::destroy(s_lightMtxUniform);
@@ -2366,6 +2382,46 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	bgfx::submit(s_drawView, s_texProgram);
 }
 
+void meshDrawGlass(const Mesh& mesh, float through, const float model[16])
+{
+	float relative[16];
+	fromOrigin(model, relative);
+	bgfx::setTransform(relative);
+	bgfx::setVertexBuffer(0, mesh.vb);
+	bgfx::setIndexBuffer(mesh.ib);
+	bindLighting();
+	const float material[4] = {through, 0.0f, 0.0f, 0.0f};
+	bgfx::setUniform(s_material, material);
+	bgfx::setTexture(14, s_probeSampler, s_probeTex);
+	const float probe[4] = {s_probeRate > 0 && s_probeDrawn >= 6 ? 1.0f : 0.0f, std::log2(float(kProbeSize)), 0.0f, 0.0f};
+	bgfx::setUniform(s_probeUniform, probe);
+	// Over the dust (submitted after it in the sequential view), depth-tested, not written: what's behind still shows.
+	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA)
+		| BGFX_STATE_MSAA);
+	bgfx::submit(kWaterView, s_glassProgram);
+}
+
+void renderSetCabin(const float body[16], const float min[3], const float max[3])
+{
+	std::fill(s_cabin, s_cabin + 16, 0.0f);
+	if (!body)
+		return; // half extents 0: nothing is inside
+	// The box's centre in the body's frame, and world (relative to the origin, as fs_dust's positions are) into it:
+	// the body's axes as rows (it's rigid), each with its dot of the centre's world position taken off.
+	const float c[3] = {0.5f * (min[0] + max[0]), 0.5f * (min[1] + max[1]), 0.5f * (min[2] + max[2])};
+	float centre[3];
+	for (int k = 0; k < 3; ++k)
+		centre[k] = body[k] * c[0] + body[4 + k] * c[1] + body[8 + k] * c[2] + body[12 + k] - (k == 1 ? 0.0f : s_origin[k]);
+	for (int r = 0; r < 3; ++r) {
+		const float* axis = body + 4 * r;
+		const float len = std::max(std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]), 1e-6f);
+		for (int k = 0; k < 3; ++k)
+			s_cabin[4 * r + k] = axis[k] / len;
+		s_cabin[4 * r + 3] = -(s_cabin[4 * r] * centre[0] + s_cabin[4 * r + 1] * centre[1] + s_cabin[4 * r + 2] * centre[2]);
+		s_cabin[12 + r] = 0.5f * (max[r] - min[r]);
+	}
+}
+
 Mesh meshCreateSkinned(const std::vector<SkinnedVertex>& verts, const std::vector<uint32_t>& indices)
 {
 	return {bgfx::createVertexBuffer(bgfx::copy(verts.data(), uint32_t(verts.size() * sizeof(SkinnedVertex))), s_skinLayout),
@@ -2525,6 +2581,7 @@ void renderBillboards(const Billboard* billboards, int count, BillboardShape sha
 	bindLighting();
 	const float look[4] = {float(shape), 0.0f, 0.0f, 0.0f}; // fs_dust's
 	bgfx::setUniform(s_material, look);
+	bgfx::setUniform(s_cabinUniform, s_cabin, 4);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | kSceneDepthTest | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
 	bgfx::submit(kWaterView, s_billboardProgram); // after the water
 }

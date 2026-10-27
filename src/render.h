@@ -176,6 +176,12 @@ struct Instance
 {
 	float col0[4], col1[4], col2[4], col3[4];
 };
+// A vehicle's window glass (fs_glass): blended over everything drawn so far, the dust too (after dustDraw). through:
+// the share of what's behind it that it lets through head on (its tint); the rest it reflects, more at a grazing angle.
+void meshDrawGlass(const Mesh& mesh, float through, const float model[16]);
+// The cab (model.h Model cabin, in the body's frame) placed by the body's matrix, before dustDraw: no dust inside it.
+// nullptr: no cab.
+void renderSetCabin(const float body[16], const float min[3], const float max[3]);
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
 	int count, int shadowMask);
 // Impostor cards from an atlas of 8 azimuth views: instance col0 = (x, y, z, fade),

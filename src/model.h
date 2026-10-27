@@ -16,6 +16,7 @@ struct ModelPart
 	float pbr[4];      // roughness factor, metallic factor
 	std::string materialName;
 	float min[3], max[3]; // bounds in the node's frame, e.g. to find the headlamps
+	bool glass;           // window glass (material Glass, glass or window_glass): cut out here, drawn by modelDrawGlass
 };
 
 struct Model
@@ -25,6 +26,10 @@ struct Model
 	std::vector<std::vector<float>> positions;   // per name: xyz of every vertex, e.g. for colliders
 	std::vector<int> triangles;                  // per name
 	std::vector<bgfx::TextureHandle> textures;
+	// The cab: the Body node's window glass's bounds, down to about the floor (its frame), for renderSetCabin. A
+	// station wagon's is the whole body, a single cab's only the cab. hasCabin false without glass.
+	bool hasCabin = false;
+	float cabinMin[3], cabinMax[3];
 };
 
 // A GLB's embedded image, decoded and mipped (skinned.cpp too); invalid if it isn't embedded or won't decode.
@@ -37,6 +42,8 @@ void modelDestroy(Model& model);
 // ignored: the caller decides where it goes. Unknown names draw nothing.
 // shadowMask: the cascades it casts into (render.h), 0 for none.
 void modelDraw(const Model& model, const char* node, const float mtx[16], int shadowMask = kShadowAll);
+// The named node's window glass, tinted and reflecting (render.h meshDrawGlass), after the dust.
+void modelDrawGlass(const Model& model, const char* node, const float mtx[16]);
 // Vertex positions of the named node (empty if unknown).
 const std::vector<float>& modelPositions(const Model& model, const char* node);
 // Index of the named node, -1 if unknown.

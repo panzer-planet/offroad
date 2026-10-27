@@ -4,6 +4,7 @@ $input v_color0, v_texcoord0, v_worldPos
 #include "lighting.sh"
 
 uniform vec4 u_material; // x: the shape, render.h BillboardShape: 0 dust, 1 foam, 2 water drops, 3 lines
+uniform vec4 u_cabin[4]; // render.cpp renderSetCabin: rows 0-2 world (from the origin) into the cab's box, 3 its half extents
 
 void main()
 {
@@ -11,6 +12,11 @@ void main()
 		gl_FragColor = vec4(toLinear(v_color0.rgb) * (ambientLight(vec3(0.0, 1.0, 0.0)) + u_sunColor), v_color0.a);
 		return;
 	}
+	// None inside the cab: a puff drifting through the body would hang in it, seen through the windows.
+	vec3 cab = vec3(dot(u_cabin[0].xyz, v_worldPos) + u_cabin[0].w, dot(u_cabin[1].xyz, v_worldPos) + u_cabin[1].w,
+		dot(u_cabin[2].xyz, v_worldPos) + u_cabin[2].w);
+	if (all(lessThan(abs(cab), u_cabin[3].xyz)))
+		discard;
 	// Soft round puff: alpha falls off from the centre of the quad. Foam: a ring spreading out (the
 	// billboard grows), broken up round it by a phase from the puff's shade, with a thin fill, so the
 	// rings overlap as lacy foam and ripples rather than fog. Drops: a tight core, lit by the sun more.

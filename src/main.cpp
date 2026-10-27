@@ -2006,6 +2006,7 @@ int main(int argc, char** argv)
 				else
 					modelDraw(truck, kWheelNodes[i], wheelMtx, truckShadow);
 			}
+			const bool truckGlass = !physicsView && !storyOut.hideVehicle && truck.hasCabin; // its cab and glass after the dust
 			if (physicsView) {
 				for (int i = 0; i < meshParams.shapeCount; ++i) {
 					float mtx[16];
@@ -2054,7 +2055,10 @@ int main(int argc, char** argv)
 			renderSea();
 			drawBarrier();
 			dustUpdate(frameDt);
+			renderSetCabin(truckGlass ? bodyMtx : nullptr, truck.cabinMin, truck.cabinMax);
 			dustDraw();
+			if (truckGlass)
+				modelDrawGlass(truck, "Body", bodyMtx);
 			const float truckMs = float(1000.0 * (glfwGetTime() - tick)); // truck, audio, dust
 
 			const SimStatus s = simStatus();
