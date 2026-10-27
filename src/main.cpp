@@ -2075,12 +2075,16 @@ int main(int argc, char** argv)
 				else
 					std::snprintf(drive, sizeof(drive), "%s range  centre diff %s", s.lowRange ? "LOW" : "HIGH",
 						s.centreDiffLocked ? "LOCKED" : "open");
-				bgfx::dbgTextPrintf(1, 1, 0x0f,
+				// The C library's formatting: bx's keeps the exponent of a %f's shortest form (a parked truck at -1.8e-9 km/h).
+				char line[320];
+				const auto tenths = [](float v) { return std::round(v * 10.0f) / 10.0f + 0.0f; }; // + 0: no "-0.0" at rest
+				std::snprintf(line, sizeof(line),
 					"%s  %5.1f km/h  %4.0f rpm%s  %s %s  clutch %3.0f%%  %s  axles %+5.1f %+5.1f deg  ABS %s  TC %s",
-					simParams().name, s.speedKmh, s.rpm, s.crawl ? " crawl" : "", s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, drive,
-					s.articulationDeg[0], s.articulationDeg[1],
+					simParams().name, tenths(s.speedKmh), s.rpm, s.crawl ? " crawl" : "", s.manual ? "manual" : "auto", gear, 100.0f * s.clutch, drive,
+					tenths(s.articulationDeg[0]), tenths(s.articulationDeg[1]),
 					simParams().absAid == VehicleParams::kAidNone ? "none" : !s.abs ? "off" : s.absActive ? "ACTIVE" : "on",
 					simParams().tcAid == VehicleParams::kAidNone ? "none" : !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
+				bgfx::dbgTextPrintf(1, 1, 0x0f, "%s", line);
 				bgfx::dbgTextPrintf(1, 2, 0x08,
 					"W/S drive  A/D steer  Space handbrake  I engine  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  Tab map (+/- zoom, F truck)  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
 			}
