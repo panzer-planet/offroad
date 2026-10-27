@@ -336,10 +336,16 @@ static void drivetrainPlots(float t)
 	}
 }
 
+// The panels' top, in ImGui's points: under main.cpp's debug text, bgfx's 16 backbuffer pixel rows down to the 7th.
+static float belowHud()
+{
+	return 136.0f / std::max(ImGui::GetIO().DisplayFramebufferScale.y, 0.1f);
+}
+
 static void telemetryWindow(float t)
 {
-	ImGui::SetNextWindowPos(ImVec2(10, 70), ImGuiCond_FirstUseEver); // below the HUD's first lines
-	ImGui::SetNextWindowSize(ImVec2(420, ImGui::GetIO().DisplaySize.y - 80), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowPos(ImVec2(10, belowHud()), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(ImVec2(420, ImGui::GetIO().DisplaySize.y - belowHud() - 10.0f), ImGuiCond_FirstUseEver);
 	if (!ImGui::Begin("Telemetry")) {
 		ImGui::End();
 		return;
@@ -439,8 +445,8 @@ static bool torqueCurveEditor()
 
 static void paramsWindow()
 {
-	ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 370, 70), ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSize(ImVec2(360, 640), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 370, belowHud()), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(ImVec2(360, std::min(640.0f, ImGui::GetIO().DisplaySize.y - belowHud() - 10.0f)), ImGuiCond_FirstUseEver);
 	if (!ImGui::Begin("Params")) {
 		ImGui::End();
 		return;
