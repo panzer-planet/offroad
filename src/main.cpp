@@ -1883,7 +1883,12 @@ int main(int argc, char** argv)
 					for (int k = 0; k < 3; ++k)
 						lamps[side][k] = bodyMtx[k] * lampLocal[side][0] + bodyMtx[4 + k] * lampLocal[side][1] + bodyMtx[8 + k] * lampLocal[side][2]
 							+ bodyMtx[12 + k];
-				renderSetHeadlights(headlights, lamps, &bodyMtx[8], &bodyMtx[4]);
+				const int lit = cinematic ? 1 : headlights; // the title's truck parked on low beam, whatever the player had
+				renderSetHeadlights(lit, lamps, &bodyMtx[8], &bodyMtx[4]);
+				// The lenses: high beam half as bright again as low; the tail lights with the headlights, the brake lights
+				// (on the ignition, so not the title's parked foot on the pedal) far brighter, the same lens.
+				const SimStatus st = simStatus();
+				modelSetLamps(lit == 0 ? 0.0f : lit == 1 ? 20.0f : 30.0f, (lit > 0 ? 0.3f : 0.0f) + (st.engineOn && st.brake > 0.05f ? 5.0f : 0.0f));
 			}
 			// The camera's effects: the title's director sets its own focus and has the blurs whatever the settings; the
 			// chase camera focuses on the truck, with only a little blur beyond it.

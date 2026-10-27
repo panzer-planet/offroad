@@ -360,6 +360,7 @@ static bgfx::VertexLayout s_skinLayout;
 static bgfx::ProgramHandle s_skinProgram, s_shadowSkinProgram;
 static bgfx::UniformHandle s_bonesUniform;
 static bgfx::UniformHandle s_albedo, s_material;
+static bgfx::UniformHandle s_emission; // fs_tex u_emission: x, a lamp lens lit (meshDrawTextured)
 static bgfx::ProgramHandle s_shadowProgram;
 static bgfx::FrameBufferHandle s_shadowMaps[kMaxCascades] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 static bgfx::UniformHandle s_shadowSamplers[kMaxCascades], s_lightUniform, s_lightMtxUniform, s_cascadeUniform, s_spotUniform;
@@ -821,6 +822,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_bonesUniform = bgfx::createUniform("u_bones", bgfx::UniformType::Vec4, 3 * kMaxBones);
 	s_albedo = bgfx::createUniform("s_albedo", bgfx::UniformType::Sampler);
 	s_material = bgfx::createUniform("u_material", bgfx::UniformType::Vec4);
+	s_emission = bgfx::createUniform("u_emission", bgfx::UniformType::Vec4);
 	// Draw in submit order, so translucent meshes drawn last land on top of what's behind them.
 	bgfx::setViewMode(0, bgfx::ViewMode::Sequential);
 	bgfx::setViewMode(kWaterView, bgfx::ViewMode::Sequential); // lakes, then the sea (failing under them), then dust
@@ -1236,6 +1238,7 @@ void renderShutdown()
 	bgfx::destroy(s_spotUniform);
 	bgfx::destroy(s_shadowProgram);
 	bgfx::destroy(s_material);
+	bgfx::destroy(s_emission);
 	bgfx::destroy(s_albedo);
 	for (bgfx::TextureHandle t : {s_buildingDetail, s_buildingNormal})
 		if (bgfx::isValid(t))
@@ -2353,7 +2356,7 @@ bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels
 }
 
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
-	const float material[4], const float pbr[4], const float model[16], int shadowMask)
+	const float material[4], const float pbr[4], const float model[16], int shadowMask, float emission)
 {
 	if (shadowMask) {
 		castShadow(mesh, model, shadowMask); // leaves the buffers bound for the draw below
@@ -2371,6 +2374,8 @@ void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textu
 	// z: fs_tex's cut-out fade, none without MSAA (alpha to coverage can't fade one sample)
 	const float pbrFade[4] = {pbr[0], pbr[1], s_msaa > 0 && s_msaa != kTaa ? 0.15f : 0.0f, pbr[3]};
 	bgfx::setUniform(s_pbr, pbrFade);
+	const float lit[4] = {emission, 0.0f, 0.0f, 0.0f};
+	bgfx::setUniform(s_emission, lit);
 	bgfx::setUniform(s_wetUniform, s_wet, 2);
 	bgfx::setTexture(14, s_probeSampler, s_probeTex);
 	bindAoMotion(); // the truck: its motion objects are set before it's drawn (main)
@@ -2456,6 +2461,7 @@ void meshDrawSkinned(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textur
 	bgfx::setUniform(s_pbr, pbrFade);
 	const float dry[2][4] = {};
 	bgfx::setUniform(s_wetUniform, dry, 2);
+	bgfx::setUniform(s_emission, dry[0]); // fs_tex's, unlit (uniforms stay as last set)
 	bgfx::setTexture(14, s_probeSampler, s_probeTex);
 	bindAoMotion();
 	const float probe[4] = {0.0f, std::log2(float(kProbeSize)), 0.0f, 0.0f}; // the sky's reflection only: fur isn't glossy

@@ -243,9 +243,10 @@ Mesh meshCreateTextured(const std::vector<TexturedVertex>& verts, const std::vec
 // data (glTF metal-rough).
 bgfx::TextureHandle textureCreateRgba8(int width, int height, const void* pixels, bool srgb = true);
 // material: rgb tints the texture, a is the alpha cut-off (0 for opaque). metalRough is the glTF
-// texture (green roughness, blue metalness), scaled by pbr.x (roughness) and pbr.y (metallic).
+// texture (green roughness, blue metalness), scaled by pbr.x (roughness) and pbr.y (metallic). emission: a lamp's lens
+// lit, glowing its own colour (the textured base colour) x this over the lighting, 0 unlit.
 void meshDrawTextured(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::TextureHandle metalRough,
-	const float material[4], const float pbr[4], const float model[16], int shadowMask = kShadowAll);
+	const float material[4], const float pbr[4], const float model[16], int shadowMask = kShadowAll, float emission = 0.0f);
 Mesh meshCreateSkinned(const std::vector<SkinnedVertex>& verts, const std::vector<uint32_t>& indices);
 // meshDrawTextured with a pose: bones x 12 floats, each bone's skinning matrix (its pose times its inverse bind, in the
 // model's frame) as the top three rows of the 4x4, row by row; at most kMaxBones.

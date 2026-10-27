@@ -42,6 +42,9 @@ void modelDestroy(Model& model);
 // ignored: the caller decides where it goes. Unknown names draw nothing.
 // shadowMask: the cascades it casts into (render.h), 0 for none.
 void modelDraw(const Model& model, const char* node, const float mtx[16], int shadowMask = kShadowAll);
+// The lamps' lenses lit from here on (render.h meshDrawTextured's emission): head on materials Main_Headlights, tail on
+// Lamp_Red (tail and brake lights in one, as on all three vehicles); 0 unlit.
+void modelSetLamps(float head, float tail);
 // The named node's window glass, tinted and reflecting (render.h meshDrawGlass), after the dust.
 void modelDrawGlass(const Model& model, const char* node, const float mtx[16]);
 // Vertex positions of the named node (empty if unknown).

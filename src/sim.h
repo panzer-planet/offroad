@@ -32,6 +32,7 @@ struct SimStatus
 	float handBrake; // last applied handbrake input, 0..1
 	float tyrePressure; // bar, what the compressor last set all four to (each tyre's own: WheelTelemetry)
 	float throttle;     // last applied throttle, 0..1, whoever was driving
+	float brake;        // last applied foot brake, 0..1, whoever was driving (the brake lights)
 	int tiles;          // ground tiles resident (M7 streaming)
 	int tileStalls;     // tiles the main thread had to build itself, total
 	// Physics steps so far with the body box / an axle housing touching the ground or an obstacle

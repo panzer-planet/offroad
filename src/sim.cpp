@@ -982,6 +982,7 @@ static bool s_manual;
 static float s_drivelineRpm;
 static float s_handBrake; // last applied, for the dashboard lamp
 static float s_throttle;  // last applied, for the engine sound
+static float s_brake;     // last applied, for the brake lights
 static bool s_crawl;      // the ECU's crawl is holding crawlRpm
 
 static float forwardSpeed();
@@ -1478,6 +1479,7 @@ void simStep(const DriverInput& input)
 	}
 	s_handBrake = input.handBrake;
 	s_throttle = std::abs(forward);
+	s_brake = brake;
 	drivetrain(std::abs(forward), forward > 0.0f ? std::max(forward, input.shiftDemand) : std::abs(forward), brake, input.handBrake, tyreTorque);
 
 	// Aero drag at the centre of mass, so it adds no pitch moment. ponytail: no lift, no crosswind,
@@ -2419,7 +2421,7 @@ SimStatus simStatus()
 	const bool locked = s_frontLocked || s_rearLocked; // switches ABS and TC off
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
-		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
+		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, s_brake, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
 		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_stalled, s_waterDepth, float(s_fuel), s_fuelRate, s_crawl};
 }
 
