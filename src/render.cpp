@@ -364,7 +364,7 @@ static bgfx::UniformHandle s_emission; // fs_tex u_emission: x, a lamp lens lit 
 static bgfx::ProgramHandle s_shadowProgram;
 static bgfx::FrameBufferHandle s_shadowMaps[kMaxCascades] = {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE};
 static bgfx::UniformHandle s_shadowSamplers[kMaxCascades], s_lightUniform, s_lightMtxUniform, s_cascadeUniform, s_spotUniform;
-static float s_spot[7][4]; // headlights and tail lights, lighting.sh u_spot
+static float s_spot[8][4]; // headlights and tail lights, lighting.sh u_spot
 static Lighting s_light; // this frame's; the shadow cascades follow its sun
 static int s_cascades = 2;                  // 0: shadows off
 static float s_lightMtx[kMaxCascades][16];  // world -> shadow texture space
@@ -958,7 +958,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	s_lightUniform = bgfx::createUniform("u_light", bgfx::UniformType::Vec4, 10);
 	s_lightMtxUniform = bgfx::createUniform("u_lightMtx", bgfx::UniformType::Mat4, kMaxCascades);
 	s_cascadeUniform = bgfx::createUniform("u_cascade", bgfx::UniformType::Vec4, kMaxCascades);
-	s_spotUniform = bgfx::createUniform("u_spot", bgfx::UniformType::Vec4, 7);
+	s_spotUniform = bgfx::createUniform("u_spot", bgfx::UniformType::Vec4, 8);
 	s_billboardLayout.begin()
 		.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
 		.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
@@ -1302,9 +1302,10 @@ void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[
 	std::copy(&spot[0][0], &spot[0][0] + 24, &s_spot[0][0]);
 }
 
-void renderSetTailLights(const float at[3], float strength)
+void renderSetTailLights(const float lamps[2][3], float strength)
 {
-	std::copy(at, at + 3, s_spot[6]);
+	std::copy(lamps[0], lamps[0] + 3, s_spot[6]);
+	std::copy(lamps[1], lamps[1] + 3, s_spot[7]);
 	s_spot[6][3] = strength;
 }
 
@@ -2144,13 +2145,13 @@ static void bindLighting()
 	bgfx::setUniform(s_lightUniform, light, 10);
 	bgfx::setUniform(s_lightMtxUniform, s_lightMtx, kMaxCascades);
 	bgfx::setUniform(s_cascadeUniform, s_cascadeParams, kMaxCascades);
-	float spot[7][4];
-	std::copy(&s_spot[0][0], &s_spot[0][0] + 28, &spot[0][0]);
-	for (int lamp : {0, 1, 6}) {
+	float spot[8][4];
+	std::copy(&s_spot[0][0], &s_spot[0][0] + 32, &spot[0][0]);
+	for (int lamp : {0, 1, 6, 7}) {
 		spot[lamp][0] -= s_origin[0];
 		spot[lamp][2] -= s_origin[2];
 	}
-	bgfx::setUniform(s_spotUniform, spot, 7);
+	bgfx::setUniform(s_spotUniform, spot, 8);
 	bgfx::setUniform(s_originUniform, s_origin);
 	// y: 2 where the water shades what's under it from the scene's copies (fs_terrain leaves the seabed untinted)
 	const float sea[4] = {s_sea[0], s_sea[1] * (bgfx::isValid(s_sceneCopy[0]) && s_drawView == 0 ? 2.0f : 1.0f), s_sea[2], s_time};

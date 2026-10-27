@@ -14,9 +14,9 @@ uniform vec4 u_light[10];
                                    // z: the screen-door dithers' offset this frame (TAA's golden-ratio walk, else 0)
 SAMPLER2D(s_skyView, 10);          // the atmosphere's tables (render.cpp, atmosphere.sh)
 SAMPLER2D(s_aerial, 11);
-uniform vec4 u_spot[7];     // headlights: lamp xyz + low beam strength, lamp xyz + cos outer, aim + cos inner,
+uniform vec4 u_spot[8];     // headlights: lamp xyz + low beam strength, lamp xyz + cos outer, aim + cos inner,
                             // up + focus angle (rad); the main beam's aim + cos inner, (strength, cos outer, focus, 0);
-                            // the tail lights: between them xyz + strength (render.h renderSetTailLights)
+                            // the tail lights: lamp xyz + each one's strength, lamp xyz (render.h renderSetTailLights)
 uniform mat4 u_lightMtx[3]; // world -> shadow texture space, per cascade
 uniform vec4 u_cascade[3];  // x: cascade end (m from the eye), y: texel size (m), z: 1 / depth range (m), w: cascades
 SAMPLER2DSHADOW(s_shadowMap0, 7); // stages 7-9: the terrain uses 0-6
@@ -177,17 +177,24 @@ vec3 headlightAt(vec3 worldPos, vec3 lamp, out vec3 l)
 // 0.003 of the cosine only (a wider fade darkened flat ground from ~30 m, where the main beam reaches, and
 // far boulders facing the lamps glowed against it).
 #define kGroundRetro 0.5
-// The tail and brake lights' red on it: one lamp between them, lighting the half behind the truck (by the cosine
-// round straight back, the lenses' wide spread), the main beam's forward the truck's.
+// The tail and brake lights' red on it: each lamp lighting the half behind the truck (by the cosine round straight
+// back, the lenses' wide spread), the main beam's forward the truck's.
+vec3 tailLightAt(vec3 worldPos, vec3 lamp, out vec3 l)
+{
+	vec3 toLamp = lamp - worldPos;
+	float d2 = dot(toLamp, toLamp);
+	l = toLamp * inversesqrt(d2);
+	return vec3(1.0, 0.03, 0.02) * (u_spot[6].w * max(dot(l, u_spot[4].xyz), 0.0) / (d2 + 1.0));
+}
 vec3 tailLights(vec3 n, vec3 worldPos, float retro)
 {
 	if (u_spot[6].w <= 0.0)
 		return vec3_splat(0.0);
-	vec3 toLamp = u_spot[6].xyz - worldPos;
-	float d2 = dot(toLamp, toLamp);
-	vec3 l = toLamp * inversesqrt(d2);
-	float c = dot(n, l);
-	return vec3(1.0, 0.03, 0.02) * (u_spot[6].w * max(dot(l, u_spot[4].xyz), 0.0) / (d2 + 1.0)) * max(c, retro * smoothstep(0.0, 0.003, c));
+	vec3 l0, l1;
+	vec3 a = tailLightAt(worldPos, u_spot[6].xyz, l0);
+	vec3 b = tailLightAt(worldPos, u_spot[7].xyz, l1);
+	float c0 = dot(n, l0), c1 = dot(n, l1);
+	return a * max(c0, retro * smoothstep(0.0, 0.003, c0)) + b * max(c1, retro * smoothstep(0.0, 0.003, c1));
 }
 
 vec3 headlights(vec3 n, vec3 worldPos, float retro)

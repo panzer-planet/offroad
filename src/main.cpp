@@ -763,7 +763,7 @@ int main(int argc, char** argv)
 		// is picked. Without one, or with F3, the physics shapes are drawn instead.
 		std::string truckFile;
 		float lampLocal[2][3]; // headlamps in the body's frame
-		float tailLocal[3]; // between the tail lights, at their back, in the body's frame
+		float tailLocal[2][3]; // the tail lights, left and right, at their back, in the body's frame
 		auto loadTruckModel = [&] {
 			const std::string path = std::string(OFFROAD_MODEL_DIR) + simParams().model;
 			const auto spare = std::find_if(spares.begin(), spares.end(), [](const auto& s) { return s.first == simParams().model; });
@@ -795,14 +795,18 @@ int main(int argc, char** argv)
 							lampLocal[side][1] = 0.5f * (part.min[1] + part.max[1]);
 							lampLocal[side][2] = part.max[2];
 						}
-			const float tailFallback[3] = {0.0f, -0.45f, -2.2f};
-			std::copy(tailFallback, tailFallback + 3, tailLocal);
+			const float tailFallback[2][3] = {{0.7f, -0.45f, -2.2f}, {-0.7f, -0.45f, -2.2f}};
+			std::copy(&tailFallback[0][0], &tailFallback[0][0] + 6, &tailLocal[0][0]);
+			// shortcut: each lamp 10 cm in from the red's outer edge, the part's bounds being all we keep; fine for the
+			// three vehicles (Defender 0.74, LC79 0.59, Corolla 0.63 m out), per-lamp bounds if one's lamps are wide.
 			if (const int body = modelNode(truck, "Body"); body >= 0)
 				for (const ModelPart& part : truck.nodes[size_t(body)])
 					if (part.materialName == "Lamp_Red") { // the first: the Defender's bulbs and lenses, the others' lenses
-						tailLocal[0] = 0.5f * (part.min[0] + part.max[0]);
-						tailLocal[1] = 0.5f * (part.min[1] + part.max[1]);
-						tailLocal[2] = part.min[2];
+						for (int side = 0; side < 2; ++side) {
+							tailLocal[side][0] = side == 0 ? part.max[0] - 0.1f : part.min[0] + 0.1f;
+							tailLocal[side][1] = 0.5f * (part.min[1] + part.max[1]);
+							tailLocal[side][2] = part.min[2];
+						}
 						break;
 					}
 		};
@@ -1901,10 +1905,12 @@ int main(int argc, char** argv)
 				const SimStatus st = simStatus();
 				const float tail = (lit > 0 ? 0.3f : 0.0f) + (st.engineOn && st.brake > 0.05f ? 5.0f : 0.0f);
 				modelSetLamps(lit == 0 ? 0.0f : lit == 1 ? 20.0f : 30.0f, tail);
-				float tailAt[3];
-				for (int k = 0; k < 3; ++k)
-					tailAt[k] = bodyMtx[k] * tailLocal[0] + bodyMtx[4 + k] * tailLocal[1] + bodyMtx[8 + k] * tailLocal[2] + bodyMtx[12 + k];
-				renderSetTailLights(tailAt, 0.4f * tail); // the light thrown, by eye: the brakes redden the road behind at night
+				float tailAt[2][3];
+				for (int side = 0; side < 2; ++side)
+					for (int k = 0; k < 3; ++k)
+						tailAt[side][k] = bodyMtx[k] * tailLocal[side][0] + bodyMtx[4 + k] * tailLocal[side][1] + bodyMtx[8 + k] * tailLocal[side][2]
+							+ bodyMtx[12 + k];
+				renderSetTailLights(tailAt, 0.2f * tail); // the light thrown, by eye: the brakes redden the road behind at night
 			}
 			// The camera's effects: the title's director sets its own focus and has the blurs whatever the settings; the
 			// chase camera focuses on the truck, with only a little blur beyond it.
