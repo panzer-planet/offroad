@@ -6,6 +6,8 @@
 #   `nwr[building](box); out geom;` (fetched only with --fetch), with their tags: type and name;
 # - Microsoft's Global ML Building Footprints over the whole map: .cache/buildings/<name>_ms.geojsonl, one GeoJSON
 #   polygon a line (cut from the dataset's quadkey CSVs; heights are -1, unknown, here). ODbL, see CREDITS.md.
+# - and in its "tall" box (a city centre's towers), OSM's buildings tagged with a height or levels:
+#   .cache/osm/<name>_tall.json, fetched only with --fetch, so the skyline stands (Microsoft's footprints have none).
 # OSM wins where they overlap: a Microsoft footprint whose centre lies in an OSM one (or holds an OSM one's centre)
 # is dropped. Footprints are simplified (Douglas-Peucker 0.3 m), counter-clockwise seen from above (+Y), in the
 # map's metres (tools/import_places.py's projection), 0.1 m.
@@ -13,7 +15,8 @@
 # buildings.json: {"kinds": [...], "buildings": [[kind, levels, name, x0, z0, x1, z1, ...], ...]}
 #   kind indexes KINDS: house (plastered walls, a pitched iron roof), shop (the same, bigger, in town), shed
 #   (corrugated iron all over), church (a steeple), tank (a round reservoir); levels 1-2 (OSM's, else 2 for some
-#   of the big ones on Church Street, the main street); name "" unless OSM has one.
+#   of the big ones on Church Street, the main street; OSM's height / 3.5 m where that's more), at most 60 (the game
+#   draws 7 and up as towers); name "" unless OSM has one.
 # A Microsoft footprint gets its kind from where it stands: in a town (6+ buildings within 100 m) a house or, over
 # 400 m2, a shop; out on a farm a house, or a shed when it is under 40 m2 or over 180 m2.
 # Data (c) OpenStreetMap contributors, ODbL; Microsoft Global ML Building Footprints, ODbL.
@@ -35,13 +38,14 @@ SHEDS = {"shed", "barn", "farm_auxiliary", "industrial", "warehouse", "garage", 
 SHOPS = {"retail", "commercial", "hotel", "office", "public", "school", "hospital", "civic", "supermarket"}
 
 
-def fetch_osm(name, box):
-	path = os.path.join(ROOT, ".cache", "osm", name + "_buildings.json")
+def fetch_osm(name, box, suffix="buildings", filters=""):
+	path = os.path.join(ROOT, ".cache", "osm", f"{name}_{suffix}.json")
 	if not os.path.exists(path):
 		if "--fetch" not in sys.argv:
 			print(f"{path} missing: Microsoft's footprints alone (--fetch queries Overpass for it)")
 			return []
-		query = f"[out:json][timeout:180];nwr[building]({','.join(f'{v:.4f}' for v in box)});out geom;"
+		bbox = ','.join(f'{v:.4f}' for v in box)
+		query = f"[out:json][timeout:180];(" + "".join(f"nwr[building]{f}({bbox});" for f in (filters or [""])) + ");out geom;"
 		request = urllib.request.Request(OVERPASS, urllib.parse.urlencode({"data": query}).encode(),
 			headers={"User-Agent": "offroad-sim buildings (tools/import_buildings.py, one query per map)"})
 		print("querying Overpass for the buildings")
@@ -49,7 +53,7 @@ def fetch_osm(name, box):
 			data = response.read()
 		with open(path, "wb") as f:
 			f.write(data)
-	with open(path) as f:
+	with open(path, encoding="utf-8") as f:
 		return json.load(f)["elements"]
 
 
@@ -90,13 +94,21 @@ def footprint(lat0, lon0, latlons):
 def main():
 	name = sys.argv[1]
 	out_dir = os.path.join(ROOT, "assets", "maps", name)
-	with open(os.path.join(out_dir, "map.json")) as f:
+	with open(os.path.join(out_dir, "map.json"), encoding="utf-8") as f:
 		meta = json.load(f)
 	lat0, lon0, half = meta["lat"], meta["lon"], 0.5 * meta["size"]
 	box = meta["roads"].get("streets")  # no streets box (the cape): Microsoft's footprints alone
+	tall = meta.get("buildings", {}).get("tall")  # a city centre: OSM's buildings with a height, for the skyline
 
 	osm = []  # (kind, levels, name, poly)
-	for e in fetch_osm(name, box) if box else []:
+	elements = fetch_osm(name, box) if box else []
+	if tall:
+		elements += fetch_osm(name, tall, "tall", ['["height"]', '["building:levels"]'])
+	ids = set()
+	for e in elements:
+		if (e["type"], e["id"]) in ids:  # in both queries
+			continue
+		ids.add((e["type"], e["id"]))
 		tags = e.get("tags", {})
 		rings = [e.get("geometry")] if e["type"] == "way" else \
 			[m["geometry"] for m in e.get("members", []) if m.get("role") == "outer" and "geometry" in m]
@@ -113,13 +125,17 @@ def main():
 				levels = int(float(tags.get("building:levels", "0")))
 			except ValueError:
 				levels = 0
+			try:  # "92", "92 m": a storey ~3.5 m
+				levels = max(levels, round(float(tags.get("height", "0").split()[0]) / 3.5))
+			except (ValueError, IndexError):
+				pass
 			osm.append([kind, levels, tags.get("name", ""), poly])
 
 	ms = []
 	ms_path = os.path.join(ROOT, ".cache", "buildings", name + "_ms.geojsonl")
 	if not os.path.exists(ms_path):  # Marion: Microsoft's dataset doesn't reach it, OSM has every building
 		print(f"{ms_path} missing: OSM's footprints alone")
-	with open(ms_path) if os.path.exists(ms_path) else open(os.devnull) as f:
+	with open(ms_path, encoding="utf-8") if os.path.exists(ms_path) else open(os.devnull) as f:
 		for line in f:
 			ring = json.loads(line)["geometry"]["coordinates"][0]
 			poly = footprint(lat0, lon0, [(lat, lon) for lon, lat in ring])
@@ -158,7 +174,7 @@ def main():
 	# A few double-storey buildings on the main street: big ones within 30 m of Church Street, one in three.
 	street = []
 	if box and os.path.exists(os.path.join(ROOT, ".cache", "osm", name + "_streets.json")):
-		with open(os.path.join(ROOT, ".cache", "osm", name + "_streets.json")) as f:
+		with open(os.path.join(ROOT, ".cache", "osm", name + "_streets.json"), encoding="utf-8") as f:
 			street = [project(lat0, lon0, g["lat"], g["lon"]) for e in json.load(f)["elements"]
 				if e["type"] == "way" and e["tags"].get("name") in ("Church Street", "Kerkstraat") for g in e["geometry"]]
 	for i, b in enumerate(buildings):
@@ -166,17 +182,17 @@ def main():
 			c = centre(b[3])
 			if any(math.hypot(c[0] - x, c[1] - z) < 30 for x, z in street):
 				b[1] = 2
-		b[1] = min(max(b[1], 1), 4)
+		b[1] = min(max(b[1], 1), 60)
 
 	buildings.sort(key=lambda b: (centre(b[3])[1], centre(b[3])[0]))
 	path = os.path.join(out_dir, "buildings.json")
-	with open(path, "w") as f:
+	with open(path, "w", encoding="utf-8") as f:
 		f.write('{"kinds": ' + json.dumps(KINDS) + ',\n"buildings": [\n' + ",\n".join(
 			json.dumps([KINDS.index(k), lv, nm] + [round(c, 1) for p in poly for c in p], ensure_ascii=False, separators=(",", ":"))
 			for k, lv, nm, poly in buildings) + "]}\n")
 	counts = {k: sum(b[0] == k for b in buildings) for k in KINDS}
 	print(f"{path}: {len(buildings)} buildings ({from_osm} OSM, {len(ms)} Microsoft), {counts},"
-		f" {sum(b[1] == 2 for b in buildings)} double-storey, {os.path.getsize(path) // 1024} KB")
+		f" {sum(b[1] == 2 for b in buildings)} double-storey, {sum(b[1] >= 7 for b in buildings)} towers, {os.path.getsize(path) // 1024} KB")
 
 
 if __name__ == "__main__":

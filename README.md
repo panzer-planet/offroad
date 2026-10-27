@@ -47,7 +47,7 @@ no packages needed):
 
 ```
 python3 -I tools/fetch_ms_buildings.py cape    # ~120 MB download into .cache/buildings/
-python3 -I tools/import_buildings.py cape      # assets/maps/cape/buildings.json, ~2 min
+python3 -I tools/import_buildings.py cape --fetch  # assets/maps/cape/buildings.json, ~2 min (--fetch: the CBD towers' heights from OSM, once)
 ```
 
 Without them the Cape has no buildings; the first load after importing writes `buildings.bin` beside the JSON,

@@ -260,6 +260,27 @@ static uint32_t wallColour(uint32_t id, float area)
 	return abgr(c[0], c[1], c[2]);
 }
 
+// A city centre's office block or flats (OSM's height, tools/import_buildings.py "tall"): 7 storeys and up, flat-roofed,
+// curtain-walled in bands of glass a storey.
+static bool tower(const Building& b)
+{
+	return b.levels >= 7 && (b.kind == Building::kHouse || b.kind == Building::kShop);
+}
+
+// A tower's facade: pale concrete, sandstone, or grey-blue or dark glass.
+static uint32_t towerColour(uint32_t id)
+{
+	static const int kFacades[][3] = {{196, 194, 186}, {178, 174, 166}, {204, 188, 156}, {104, 118, 132}, {76, 88, 102}, {150, 160, 168}};
+	const uint32_t k = hash(id, 26) % 6;
+	return material(abgr(kFacades[k][0], kFacades[k][1], kFacades[k][2]), k < 3 ? kPlaster : kPlain);
+}
+
+// A box's size for the far town's cut: half its rectangle's diagonal, or a tower's half height, whichever's more.
+static float farSize(const Building& b, const Box& box)
+{
+	return std::max(box.halfL + box.halfW, tower(b) ? 1.75f * float(b.levels) : 0.0f);
+}
+
 // The roof's colour and material: iron, or a Cape house's tile; the Cape's shops, big blocks
 // and the rest galvanised and grey, as sheds.
 static uint32_t roofColour(uint32_t id, const Building& b, float area)
@@ -298,10 +319,11 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, Lod lod, Ge
 	// quarter of a Karoo town's.
 	const uint32_t trim = material(random01(id, 20) < 0.6f ? abgr(226, 224, 218) : abgr(58, 60, 62), kPlain);
 	const bool barred = random01(id, 21) < (worldMap().capePalette ? 0.75f : 0.25f);
-	const float storey = b.kind == Building::kShop ? 3.8f : 3.4f;
+	const bool tall = tower(b);
+	const float storey = tall ? 3.5f : b.kind == Building::kShop ? 3.8f : 3.4f;
 	const float wallH = tank ? 2.6f : church ? 7.5f : shed ? 3.0f + std::clamp(std::sqrt(area) * 0.12f, 0.0f, 3.0f) : storey * float(b.levels);
 	const float top = b.base + wallH;
-	const uint32_t wall = shed ? iron(random01(id, 13) < 0.7f ? abgr(168, 170, 170) : abgr(132, 96, 70)) : tank ? iron(abgr(170, 166, 158)) : wallColour(id, area);
+	const uint32_t wall = tall ? towerColour(id) : shed ? iron(random01(id, 13) < 0.7f ? abgr(168, 170, 170) : abgr(132, 96, 70)) : tank ? iron(abgr(170, 166, 158)) : wallColour(id, area);
 	const uint32_t roof = roofColour(id, b, area);
 	const V3 up{0, 1, 0};
 	// Walls: the rectangle when the footprint is about one (so the pitched roof fits), else the footprint itself;
@@ -339,6 +361,17 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, Lod lod, Ge
 		V3 out{(c.z - a.z) / len, 0.0f, -(c.x - a.x) / len};
 		if (winding < 0.0f)
 			out = out * -1.0f;
+		if (tall) { // the facade, and a band of glass a storey, 1.6 m deep, along the whole wall; some lit at night
+			g.face({a, c, {c.x, top, c.z}, {a.x, top, a.z}}, out, wall);
+			const V3 along{(c.x - a.x) / len, 0.0f, (c.z - a.z) / len}, p0 = a + along * 0.3f + out * 0.04f, p1 = c - along * 0.3f + out * 0.04f;
+			for (int s = 0; s < b.levels && len > 1.0f; ++s) {
+				const float sill = b.base + float(s) * storey + 1.0f;
+				const bool lit = random01(id * 128u + uint32_t(s * 8 + k % 8), 27) < 0.3f;
+				g.face({{p0.x, sill, p0.z}, {p1.x, sill, p1.z}, {p1.x, sill + 1.6f, p1.z}, {p0.x, sill + 1.6f, p0.z}}, out,
+					material(abgr(38, 46, 56), lit ? kLit : kPlain));
+			}
+			continue;
+		}
 		if (shed || tank || !detailed) { // the plain mesh (450 m on, the band ~1 px) without the band: the vertices are the cost
 			g.face({a, c, {c.x, top, c.z}, {a.x, top, a.z}}, out, wall);
 		} else { // a dirty band at the foot: dark at the bottom (under the ground), clean 0.7 m up
@@ -388,13 +421,13 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, Lod lod, Ge
 		}
 	}
 	// Roof.
-	const bool flat = !rect || (b.kind == Building::kShop && random01(id, 16) < 0.4f) || random01(id, 17) < 0.06f;
+	const bool flat = tall || !rect || (b.kind == Building::kShop && random01(id, 16) < 0.4f) || random01(id, 17) < 0.06f;
 	if (flat) {
 		std::vector<V3> cap;
 		for (size_t k = 0; k < n; ++k)
 			cap.push_back({ring[2 * k], top, ring[2 * k + 1]});
 		const std::vector<uint32_t> tris = rect ? std::vector<uint32_t>{0, 1, 2, 0, 2, 3} : triangulate(ring);
-		const uint32_t colour = tank ? iron(abgr(150, 146, 140)) : roof;
+		const uint32_t colour = tank ? iron(abgr(150, 146, 140)) : tall ? material(abgr(150, 148, 142), kBlock) : roof;
 		for (size_t t = 0; t + 2 < tris.size(); t += 3)
 			g.face({cap[tris[t]], cap[tris[t + 1]], cap[tris[t + 2]]}, up, colour);
 		if (close && !tank) // a parapet: the walls on 0.35 m, coped, 0.2 m thick
@@ -539,7 +572,7 @@ void buildingsInit()
 		c.ids.push_back(uint32_t(k));
 		c.min[0] = std::min(c.min[0], b.minX - 1.0f), c.max[0] = std::max(c.max[0], b.maxX + 1.0f);
 		c.min[2] = std::min(c.min[2], b.minZ - 1.0f), c.max[2] = std::max(c.max[2], b.maxZ + 1.0f);
-		c.min[1] = std::min(c.min[1], b.base - 1.0f), c.max[1] = std::max(c.max[1], b.base + 35.0f);
+		c.min[1] = std::min(c.min[1], b.base - 1.0f), c.max[1] = std::max(c.max[1], b.base + std::max(35.0f, 3.5f * float(b.levels) + 5.0f));
 	}
 	// The far tiles: which buildings, and their box (filled on the pool, buildFar).
 	std::unordered_map<uint64_t, FarTile*> tiles;
@@ -557,10 +590,10 @@ void buildingsInit()
 		const float r = 1.25f * (box.halfL + box.halfW);
 		f->min[0] = std::min(f->min[0], box.cx - r), f->max[0] = std::max(f->max[0], box.cx + r);
 		f->min[2] = std::min(f->min[2], box.cz - r), f->max[2] = std::max(f->max[2], box.cz + r);
-		f->min[1] = std::min(f->min[1], b.base - 0.6f), f->max[1] = std::max(f->max[1], b.base + 15.0f);
+		f->min[1] = std::min(f->min[1], b.base - 0.6f), f->max[1] = std::max(f->max[1], b.base + std::max(15.0f, 3.5f * float(b.levels) + 2.0f));
 	}
 	for (const auto& f : s_far) {
-		auto size = [](uint32_t id) { return s_boxes[id].halfL + s_boxes[id].halfW; };
+		auto size = [&](uint32_t id) { return farSize(all[id], s_boxes[id]); };
 		std::stable_sort(f->ids.begin(), f->ids.end(), [&](uint32_t a, uint32_t b) { return size(a) > size(b); });
 		for (const uint32_t id : f->ids)
 			f->sizes.push_back(size(id));
@@ -587,12 +620,21 @@ static void buildFar(FarTile& f)
 		const Building& b = all[id];
 		const Box& box = s_boxes[id];
 		const float area = 4.0f * box.halfL * box.halfW * box.fill;
-		const uint32_t wall = wallColour(id, area);
+		const uint32_t wall = tower(b) ? towerColour(id) : wallColour(id, area);
 		const float y0 = b.base - 0.6f;
 		const float top = b.base + (b.kind == Building::kChurch ? 12.0f : b.kind == Building::kShed ? 4.0f : 3.4f * float(b.levels) + 1.2f);
 		const V3 u{box.ux * 1.25f * box.halfL, 0.0f, box.uz * 1.25f * box.halfL}, v{-box.uz * 1.25f * box.halfW, 0.0f, box.ux * 1.25f * box.halfW};
 		const V3 c{box.cx, 0.0f, box.cz};
 		V3 corner[4] = {c - u - v, c + u - v, c + u + v, c - u + v};
+		if (tower(b)) { // flat walls of their own: on shared corners a tower 100 m up shaded round, a cylinder on the skyline
+			for (int e = 0; e < 4; ++e) {
+				const V3 a = corner[e], d = corner[(e + 1) % 4], mid = (a + d) * 0.5f - c;
+				g.face({{a.x, y0, a.z}, {d.x, y0, d.z}, {d.x, top, d.z}, {a.x, top, a.z}}, mid * (1.0f / std::max(std::sqrt(dot(mid, mid)), 1e-3f)), wall);
+			}
+			g.face({{corner[0].x, top, corner[0].z}, {corner[1].x, top, corner[1].z}, {corner[2].x, top, corner[2].z}, {corner[3].x, top, corner[3].z}},
+				{0.0f, 1.0f, 0.0f}, material(abgr(150, 148, 142), kBlock));
+			continue;
+		}
 		// The walls on 8 shared corners (normals out along the diagonals, a few px don't show the rounding): 12
 		// vertices a box rather than 20; the Vega 20 is bound by them at ~6 ns each.
 		const uint32_t first = uint32_t(f.verts.size());

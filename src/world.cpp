@@ -1754,7 +1754,7 @@ const std::vector<uint32_t>& worldBuildingsByZ(float* tallest)
 // mtime, so a regenerated JSON is parsed again and the cache rewritten (to a temp file, renamed, as sky.cpp's
 // clouds.bin). Bump the version whenever what it holds changes. Then per building: kind and levels (uint8 each),
 // the name's length (uint16), the footprint's float count (uint32), the name, the footprint.
-constexpr uint32_t kBuildingsVersion = 1;
+constexpr uint32_t kBuildingsVersion = 2; // 2: levels up to 60, not 4
 struct BuildingsHeader
 {
 	char magic[8] = {'O', 'F', 'F', 'B', 'L', 'D', 'N', 'G'};
@@ -1848,7 +1848,7 @@ static void loadBuildings(const std::string& path)
 			if (line.empty() || line[0] != '[')
 				continue;
 			const Json j = Json::parse(line); // [kind, levels, name, x0, z0, ...]; the trailing "," or "]}" is ignored
-			Building b{Building::Kind(std::clamp(int(j[0].num()), 0, 4)), std::clamp(int(j[1].num(1.0f)), 1, 4), j[2].str(), {}, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0f};
+			Building b{Building::Kind(std::clamp(int(j[0].num()), 0, 4)), std::clamp(int(j[1].num(1.0f)), 1, 60), j[2].str(), {}, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0f};
 			for (size_t i = 3; i + 1 < j.items.size(); i += 2) {
 				const float x = j[i].num(), z = j[i + 1].num();
 				b.xz.insert(b.xz.end(), {x, z});

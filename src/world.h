@@ -100,7 +100,7 @@ struct Roads
 struct Building
 {
 	enum Kind { kHouse, kShop, kShed, kChurch, kTank } kind;
-	int levels;            // storeys, 1-4
+	int levels;            // storeys, 1-60 (7 and up: a tower, buildings.cpp)
 	std::string name;      // OSM's, "" mostly
 	std::vector<float> xz; // footprint, counter-clockwise seen from above: x0, z0, x1, z1, ...
 	float minX, minZ, maxX, maxZ;
