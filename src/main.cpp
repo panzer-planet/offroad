@@ -54,6 +54,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 // The play area's edge (the edge wall, world.h worldPlayEdge) as a faint curtain fading in over the last 150 m before
@@ -536,6 +537,10 @@ int main(int argc, char** argv)
 				if (const std::string model = Json::parse(text.str())["model"].str(); !model.empty() && model != simParams().model)
 					spares.push_back({model, {}});
 			}
+		// The title's passers (title.h titlePasser), by vehicle id: its model file (among the spares) and dimensions.
+		std::unordered_map<std::string, std::pair<std::string, TitlePasser>> passerInfo;
+		const Model* passerModel[2] = {};
+		float passerBody[2][16];
 		std::vector<std::future<bool>> sparesLoading;
 		for (auto& [file, model] : spares)
 			sparesLoading.push_back(std::async(std::launch::async, [&model = model, path = std::string(OFFROAD_MODEL_DIR) + file] { return modelLoad(path.c_str(), model); }));
@@ -2080,6 +2085,31 @@ int main(int argc, char** argv)
 				modelDraw(truck, "Body", bodyMtx, truckShadow);
 				chassisDraw(truck, bodyMtx, drawnSink, truckShadow); // the live axles and links, if the model has them
 			}
+			// The title's other two vehicles coming the other way, lights on. ponytail: no live axles drawn under them.
+			for (int n = 0; n < 2; ++n) {
+				passerModel[n] = nullptr;
+				float wheels[4][16];
+				const std::string id = cinematic ? titleVehicle(titleSegment + 1 + n) : "";
+				auto [info, added] = passerInfo.try_emplace(id);
+				if (added && !id.empty()) {
+					std::ifstream file(vehicleFile(id));
+					std::stringstream text;
+					text << file.rdbuf();
+					const Json j = Json::parse(text.str());
+					const Json& dims = j["dimensions"];
+					info->second = {j["model"].str(), {dims["wheelbase"].num(2.8f), dims["track"].num(1.5f), dims["frontAxleOffset"].num(1.5f),
+						dims["bodyCentreHeight"].num(1.2f), j["tyres"]["radius"].num(0.4f)}};
+				}
+				const auto spare = std::find_if(spares.begin(), spares.end(), [&](const auto& s) { return s.first == info->second.first; });
+				if (id.empty() || spare == spares.end() || spare->second.names.empty() || !titlePasser(n, info->second.second, passerBody[n], wheels))
+					continue;
+				passerModel[n] = &spare->second;
+				const int shadow = renderShadowMask(&passerBody[n][12], 5.0f);
+				modelSetLamps(20.0f, 0.3f);
+				modelDraw(spare->second, "Body", passerBody[n], shadow);
+				for (int w = 0; w < kNumWheels; ++w)
+					modelDraw(spare->second, kWheelNodes[w], wheels[w], shadow);
+			}
 			renderSetWet(nullptr, nullptr, 0.0f);
 
 			{
@@ -2104,6 +2134,9 @@ int main(int argc, char** argv)
 			dustDraw();
 			if (truckGlass)
 				modelDrawGlass(truck, "Body", bodyMtx);
+			for (int n = 0; n < 2; ++n)
+				if (passerModel[n] && passerModel[n]->hasCabin)
+					modelDrawGlass(*passerModel[n], "Body", passerBody[n]);
 			const float truckMs = float(1000.0 * (glfwGetTime() - tick)); // truck, audio, dust
 
 			const SimStatus s = simStatus();

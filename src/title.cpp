@@ -90,6 +90,11 @@ namespace
 	bool s_drive;       // there's a run to drive
 	float s_orbitFrom;  // rad: the orbit's start, kOrbitLead on from the parked shot (the car askew, the mountain behind)
 	bool s_arrived;     // the drive's over (arrived, stuck, off the road): fade out and start again
+	// The passers (titlePasser): the route back the other way, where on it each meets the one driven, and how far along
+	// it each is (m), or < 0 off the road.
+	constexpr float kPassReach = 400.0f; // m before and after the meeting each is on the road
+	RoadDriver s_oncoming;
+	float s_meetAt[2], s_meetBack[2], s_passer[2];
 	bool s_chapmans; // titleUseChapmans
 
 	float rnd(float a, float b)
@@ -651,6 +656,13 @@ void titleStart(int segment)
 			simBodyTransform(m);
 			s_car = {{m[12], m[13], m[14]}, std::sin(h), std::cos(h)};
 			const char* why = roadDriverPlan(s_route, s_driveFrom[0], s_driveFrom[1], s_driveFrom[2], s_driveTo[0], s_driveTo[1]);
+			// Ended 30 m inside the play area: the coast road runs on out of it past Bloubergstrand, into its barrier.
+			for (size_t i = 0; i < s_route.path.size(); ++i)
+				if (worldPlayEdge(s_route.path[i].x, s_route.path[i].z) < 30.0f) {
+					s_route.path.resize(i);
+					std::erase_if(s_route.stops, [i](int stop) { return size_t(stop) >= i; });
+					break;
+				}
 			// Its own speeds: the planner eases for bends over 6 m either side, and the coast road's line kinks a little at
 			// every side street, so it braked to 30-40 km/h every 100 m. Over 20 m either side those are straight and the
 			// roundabouts still bends (at the planner's 2.5 m/s^2 round them, braking for them at its 1.5).
@@ -668,6 +680,23 @@ void titleStart(int segment)
 			}
 			if (std::getenv("OFFROAD_STATS"))
 				std::fprintf(stderr, "title: the drive %s, %.0f m\n", why ? why : "planned", roadDriverRemaining(s_route));
+			// The passers' road: back from the drive's end, facing the way it came, so in the oncoming lane (or carriageway).
+			s_oncoming = {};
+			s_passer[0] = s_passer[1] = -1.0f;
+			if (n > 20) {
+				const RoadDriver::Point &end = s_route.path[size_t(n - 1)], &before = s_route.path[size_t(n - 11)];
+				roadDriverPlan(s_oncoming, end.x, end.z, std::atan2(before.x - end.x, before.z - end.z) * 180.0f / kPi, s_driveFrom[0], s_driveFrom[1]);
+			}
+			for (int k = 0; k < 2 && !s_oncoming.path.empty(); ++k) {
+				s_meetAt[k] = float(n) * float(k + 1) / 3.0f;
+				const RoadDriver::Point& meet = s_route.path[size_t(s_meetAt[k])];
+				float nearest = 1e18f;
+				for (size_t i = 0; i < s_oncoming.path.size(); ++i)
+					if (const float d = std::hypot(s_oncoming.path[i].x - meet.x, s_oncoming.path[i].z - meet.z); d < nearest)
+						nearest = d, s_meetBack[k] = float(i);
+			}
+			if (std::getenv("OFFROAD_STATS"))
+				std::fprintf(stderr, "title: the passers' road %.0f m, meeting at %.0f and %.0f\n", roadDriverRemaining(s_oncoming), s_meetAt[0], s_meetAt[1]);
 		}
 		simSetFuel(simParams().fuelTank);
 		if (!simStatus().engineOn)
@@ -773,6 +802,58 @@ DriverInput titleDrive()
 	return input;
 }
 
+bool titlePasser(int n, const TitlePasser& d, float body[16], float wheels[4][16])
+{
+	const std::vector<RoadDriver::Point>& path = s_oncoming.path;
+	if (s_chapmans || n < 0 || n > 1 || s_passer[n] < 0.0f || path.size() < 8)
+		return false;
+	auto at = [&](float s, float& x, float& z) {
+		s = std::clamp(s, 0.0f, float(path.size() - 1));
+		const size_t i = std::min(size_t(s), path.size() - 2);
+		const float f = s - float(i);
+		x = path[i].x + f * (path[i + 1].x - path[i].x), z = path[i].z + f * (path[i + 1].z - path[i].z);
+	};
+	float x, z, ax, az, bx, bz;
+	at(s_passer[n], x, z);
+	at(s_passer[n] - 3.0f, ax, az);
+	at(s_passer[n] + 3.0f, bx, bz);
+	const float fl = std::max(std::hypot(bx - ax, bz - az), 1e-3f), fx = (bx - ax) / fl, fz = (bz - az) / fl;
+	const float lx = fz, lz = -fx; // its left (+x in a vehicle's frame)
+	// The ground under its four wheels: the body's pitch and roll, and its height at the origin.
+	const float front = d.frontAxleOffset, rear = d.frontAxleOffset - d.wheelbase, half = 0.5f * d.track;
+	auto ground = [&](float along, float side) { return worldTopHeight(x + along * fx + side * lx, z + along * fz + side * lz); };
+	const float hfl = ground(front, half), hfr = ground(front, -half), hrl = ground(rear, half), hrr = ground(rear, -half);
+	const float pitch = (hfl + hfr - hrl - hrr) / (2.0f * d.wheelbase), roll = (hfl + hrl - hfr - hrr) / (2.0f * d.track);
+	const float y = 0.5f * (hrl + hrr) - pitch * rear;
+	auto norm = [](float v[3]) {
+		const float l = std::max(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), 1e-6f);
+		v[0] /= l, v[1] /= l, v[2] /= l;
+	};
+	float Z[3] = {fx, pitch, fz}, X[3] = {lx, roll, lz};
+	norm(Z), norm(X);
+	float Y[3] = {Z[1] * X[2] - Z[2] * X[1], Z[2] * X[0] - Z[0] * X[2], Z[0] * X[1] - Z[1] * X[0]};
+	norm(Y);
+	const float L[3] = {Y[1] * Z[2] - Y[2] * Z[1], Y[2] * Z[0] - Y[0] * Z[2], Y[0] * Z[1] - Y[1] * Z[0]};
+	const float o[3] = {x + Y[0] * d.bodyCentreHeight, y + Y[1] * d.bodyCentreHeight, z + Y[2] * d.bodyCentreHeight};
+	auto put = [](float m[16], const float c0[3], const float c1[3], const float c2[3], const float t[3]) {
+		for (int k = 0; k < 3; ++k)
+			m[k] = c0[k], m[4 + k] = c1[k], m[8 + k] = c2[k], m[12 + k] = t[k];
+		m[3] = m[7] = m[11] = 0.0f, m[15] = 1.0f;
+	};
+	put(body, L, Y, Z, o);
+	// The wheels on the axles, their tyres' radius off the ground, turned by how far it's come.
+	const float spin = s_passer[n] / d.radius, c = std::cos(spin), s = std::sin(spin);
+	const float C1[3] = {Y[0] * c + Z[0] * s, Y[1] * c + Z[1] * s, Y[2] * c + Z[2] * s};
+	const float C2[3] = {Z[0] * c - Y[0] * s, Z[1] * c - Y[1] * s, Z[2] * c - Y[2] * s};
+	for (int w = 0; w < 4; ++w) {
+		const float across = w % 2 == 0 ? half : -half, up = d.radius - d.bodyCentreHeight, along = w < 2 ? front : rear;
+		const float t[3] = {o[0] + L[0] * across + Y[0] * up + Z[0] * along, o[1] + L[1] * across + Y[1] * up + Z[1] * along,
+			o[2] + L[2] * across + Y[2] * up + Z[2] * along};
+		put(wheels[w], L, C1, C2, t);
+	}
+	return true;
+}
+
 TitleView titleFrame(float dt)
 {
 	float m[16];
@@ -808,6 +889,16 @@ TitleView titleFrame(float dt)
 		// A slow orbit round the car, the aim turning with it: the car holds its place in the frame and the world, through
 		// the long lens, turns behind it, the mountain sliding in from the right as it fades up.
 		s_segmentTime += dt;
+		// The passers: on the road kPassReach before their meeting, then on at the car's own speed, so they meet there.
+		for (int k = 0; k < 2 && !s_oncoming.path.empty(); ++k) {
+			const float u = float(s_route.index), from = s_meetAt[k] - kPassReach;
+			if (s_passer[k] == -1.0f && u >= from && u < s_meetAt[k])
+				s_passer[k] = s_meetBack[k] - (s_meetAt[k] - u);
+			else if (s_passer[k] >= 0.0f)
+				s_passer[k] += s_speed * dt;
+			if (s_passer[k] > s_meetBack[k] + kPassReach || s_passer[k] > float(s_oncoming.path.size() - 2))
+				s_passer[k] = -2.0f; // gone for this drive
+		}
 		const float orbit = (s_drive ? s_orbitFrom : 0.0f) - 2.0f * kPi * s_segmentTime / kOrbitSeconds;
 		const float ox = kOrbitIn * (-p.back * s_car.fx + p.side * rx), oz = kOrbitIn * (-p.back * s_car.fz + p.side * rz);
 		view.eye[0] = s_car.p[0] + ox * std::cos(orbit) + oz * std::sin(orbit);

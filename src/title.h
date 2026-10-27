@@ -30,6 +30,15 @@ const char* titleSet(const char* shot);
 void titleStart(int segment);
 // Once a physics step: the road driver's pedals and steering.
 DriverInput titleDrive();
+// Table View: the other two vehicles coming the other way, each passing the one driven once a drive (a third and two
+// thirds of the way), drawn only (no physics): its body sat on the ground under its wheels, its wheels turning. A
+// vehicle's dimensions (vehicle.json's) for placing it.
+struct TitlePasser
+{
+	float wheelbase, track, frontAxleOffset, bodyCentreHeight, radius;
+};
+// Passer n's (0 or 1) body and wheels' transforms (FL FR RL RR) now; false while it's off the road out of sight.
+bool titlePasser(int n, const TitlePasser& dims, float body[16], float wheels[4][16]);
 // Once a frame, after the physics: the director's camera, the black over the screen (0..1), and the sound's
 // level for the camera's distance. next: the screen is black and the segment is over, start the next one.
 struct TitleView
