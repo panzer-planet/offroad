@@ -1256,7 +1256,8 @@ static void drivetrain(float throttle, float shiftDemand, float brake, float han
 	s_engineOmega = v[0];
 	for (int i = 0; i < kNumWheels; ++i) {
 		s_wheels[i].omega = v[i + 1];
-		s_wheels[i].angle += kSimStep * v[i + 1];
+		// Kept within a turn: unbounded, a long drive grows it past where a crawl's 1 ms of spin rounds away (frozen wheels).
+		s_wheels[i].angle = std::remainder(s_wheels[i].angle + kSimStep * v[i + 1], 2.0f * JPH_PI);
 	}
 }
 
