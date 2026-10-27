@@ -83,6 +83,8 @@ namespace
 		std::vector<const PhotoFact*> good, bad;
 		for (const PhotoFact& f : s.facts)
 			(f.factor > 1.0f ? good : bad).push_back(&f);
+		std::stable_sort(good.begin(), good.end(), [](const PhotoFact* a, const PhotoFact* b) { return a->factor > b->factor; });
+		std::stable_sort(bad.begin(), bad.end(), [](const PhotoFact* a, const PhotoFact* b) { return a->factor < b->factor; });
 		auto join = [](const std::vector<const PhotoFact*>& list) {
 			std::string text = list[0]->text;
 			if (list.size() > 1)
