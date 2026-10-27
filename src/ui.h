@@ -43,8 +43,9 @@ void uiPhotoKeep();
 // On foot: the dashboard gives way to a dot where the eyes point.
 // yaw: where the eyes look (rad, from +z towards +x), for the maps, which follow the person then.
 void uiSetOnFoot(bool onFoot, float yaw = 0.0f);
-// The F1 panels shut, as a map loads.
+// The F1 panels shut, as a map loads; or opened or shut as F1 does (tools/ctl.py "key f1").
 void uiHidePanels();
+void uiTogglePanels();
 // Everything but the pause menu hidden (tools/ctl.py "hud 0"), for clean screenshots.
 void uiSetHidden(bool hidden);
 bool uiHidden();

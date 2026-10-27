@@ -20,15 +20,16 @@ The game's commands:
     look animal [N] [DIST] [SIDE] [H] [FOV]  beside the Nth nearest animal (as state's), following it: DIST m off,
                                            SIDE degrees round from its heading (90 its left flank), H m over it
     follow                                 back to the chase camera
-    drive THROTTLE [STEER]                 holds the pedals (-1..1; negative brakes, then reverses) until changed;
-                                           on foot, walking forward and right instead
+    drive THROTTLE [STEER]                 holds the pedals (-1..1; negative brakes, then reverses) until changed or
+                                           another map loads; on foot, walking forward and right instead
     stance walk|run|crouch                 on foot: how it walks
     face YAW [PITCH]                       on foot: where it looks (rad; yaw from +z towards +x)
-    key NAME...                            taps keys for a frame: l c x z r m q e b t p h i n tab space [ ], f (out / in)
+    key NAME...                            taps keys for a frame: l c x z r m q e b t p h i n tab space [ ], f (out / in),
+                                           f1 (the panels), f3 (the physics view)
     event SPEC                             an OFFROAD_EVENTS event without its time: r, 100,200, vcorolla, o13, p2, ...
     animals at X Z | animals tame 0|1      a group of each species there; nothing scares them
-    set NAME VALUE                         a graphics setting by its settings.json name for this run, not saved (also
-                                           preset 0-3, cascades N)
+    set NAME VALUE                         a setting by its settings.json name for this run, not saved (the sound, its
+                                           volumes and the minimap too; also preset 0-3, cascades N)
     story [n1]                             start Story mode (as the main menu's), reloading into its first stage (n1:
                                            straight to the N1 cinematic)
     puncture WHEEL [sidewall]              a tyre (0-3: FL FR RL RR) punctured, or its sidewall cut
@@ -37,7 +38,7 @@ The game's commands:
     use | skip                             Story's E (look and buy) and Space (past a card)
     raise [0|1] | shoot | zoom Z           the photo camera on foot: up or down, take a picture, zoom 0..1
     photo                                  the last picture's score (src/photo.h): price, facts, the editor's note
-    hud 0|1                                hide or show the dashboard, map, panels and stats (clean shots)
+    hud 0|1                                hide or show the dashboard, map, panels and stats (clean shots), map to map
     pause [0|1]                            toggle or set the pause
     quit
 

@@ -184,7 +184,7 @@ python3 -I tools/ctl.py "drive 0.5 0.2" "wait 3" state "key l" "event r" quit
 ```
 
 `python3 -I tools/ctl.py --help` lists the commands: the camera (orbit, a fixed point, beside an animal), the pedals,
-key taps, any `OFFROAD_EVENTS` event, graphics settings for the run (`set antiAliasing 0`, not saved), animals, pause,
+key taps (the F1 panels too), any `OFFROAD_EVENTS` event, settings for the run (`set antiAliasing 0`, `set sound 1`, not saved), animals, pause,
 the HUD, screenshots and contact sheets.
 
 ### Measuring switches

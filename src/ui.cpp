@@ -1920,6 +1920,11 @@ void uiHidePanels()
 	s_visible = false;
 }
 
+void uiTogglePanels()
+{
+	s_visible = !s_visible;
+}
+
 void uiSetOnFoot(bool onFoot, float yaw)
 {
 	s_onFoot = onFoot;

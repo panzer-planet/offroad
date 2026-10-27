@@ -315,6 +315,9 @@ int main(int argc, char** argv)
 	const char* events = std::getenv("OFFROAD_EVENTS");
 	float driveThrottle = 0.0f, driveSteer = 0.0f;
 	bool drive = std::getenv("OFFROAD_DRIVE") && std::sscanf(std::getenv("OFFROAD_DRIVE"), "%f %f", &driveThrottle, &driveSteer) >= 1;
+	const bool envDrive = drive;
+	const float envThrottle = driveThrottle, envSteer = driveSteer;
+	bool hudOff = false; // tools/ctl.py's "hud 0", which a photo's hidden frame mustn't undo; till "hud 1", map to map
 	std::future<bool> audioLoading; // the sound device opens once, beside the first map's load
 
 	// The title's backdrop, set up and begun for one frame: the sky over Sani right now, looking east.
@@ -377,6 +380,8 @@ int main(int argc, char** argv)
 	// Title, map, title again: the window, renderer, UI and sound live through every round trip; the world,
 	// physics and everything built for the map are torn down and loaded again as at startup.
 	for (bool first = true;; first = false) {
+		// OFFROAD_DRIVE holds for the run; tools/ctl.py's "drive" for the map it was sent on.
+		drive = envDrive, driveThrottle = envThrottle, driveSteer = envSteer;
 		bool cinematic = title && !skyTitle;
 		if (cinematic) {
 			menuMap = mapName;
@@ -850,7 +855,6 @@ int main(int argc, char** argv)
 		float lookAnimal[3] = {}, lookDistance = 6.0f, lookSide = 90.0f, lookHeight = 1.0f;
 		std::string tapKeys; // tools/ctl.py's "key": names pressed for one frame
 		bool tapExit = false, tapUse = false, tapSkip = false, prevStoryExit = false;
-		bool hudOff = false; // tools/ctl.py's "hud 0", which a photo's hidden frame mustn't undo
 		float lastAt[3] = {};
 		double prevCursorX = 0.0, prevCursorY = 0.0;
 		bool prevView = false;
@@ -1000,6 +1004,8 @@ int main(int argc, char** argv)
 				tapExit = has("f");
 				if (has("f3") && !truck.names.empty())
 					physicsView = !physicsView;
+				if (has("f1"))
+					uiTogglePanels();
 				tapKeys.clear();
 			}
 
@@ -1316,6 +1322,13 @@ int main(int argc, char** argv)
 					else if (k == "textures") g.textures = std::clamp(i, 0, 1);
 					else if (k == "anisotropy") g.anisotropy = on;
 					else if (k == "timeOfDay") g.timeOfDay = std::clamp(i, 0, 24);
+					else if (k == "fullscreen") g.fullscreen = on;
+					else if (k == "showStats") g.showStats = on;
+					else if (k == "sound") g.sound = on;
+					else if (k == "masterVolume") g.masterVolume = std::clamp(i, 0, 100);
+					else if (k == "musicVolume") g.musicVolume = std::clamp(i, 0, 100);
+					else if (k == "effectsVolume") g.effectsVolume = std::clamp(i, 0, 100);
+					else if (k == "minimap") g.minimap = std::clamp(i, 0, 4);
 					else if (k == "preset") settingsPreset(std::clamp(i, 0, 3));
 					else
 						return "error: no setting " + k;
