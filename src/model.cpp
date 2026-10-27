@@ -288,6 +288,7 @@ bool modelLoad(const char* path, Model& model)
 			}
 			if (mat && mat->name)
 				part.materialName = mat->name;
+			part.pbr[3] = part.materialName == "Paint" ? 1.0f : 0.0f; // every vehicle's body colour, clear-coated
 			part.glass = part.materialName == "Glass" || part.materialName == "glass" || part.materialName == "window_glass";
 			parts.push_back(part);
 			partVerts.push_back(std::move(verts));

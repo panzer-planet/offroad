@@ -237,8 +237,9 @@ vec3 reflection(vec3 dir, float roughness)
 
 // Glossy version for the truck: roughness and metalness from its textures. Blinn-Phong sun
 // highlight plus a blurred reflection of the world round it (the probe) and the sky, both fading with roughness;
-// metals tint their reflections and lose their diffuse.
-vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float metallic)
+// metals tint their reflections and lose their diffuse. coat 0..1: car paint's clear lacquer over all that, a sharp
+// colourless mirror (f0 0.04) rising to whole at grazing angles: the world in the doors, the sky along the bonnet.
+vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float metallic, float coat)
 {
 	vec3 eye = mul(u_invView, vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	vec3 v = normalize(eye - worldPos);
@@ -262,6 +263,10 @@ vec3 shadeGlossy(vec3 albedo, vec3 n, vec3 worldPos, float roughness, float meta
 	float gain = u_probe.x > 0.5 ? 1.0 - 0.5 * roughness : (1.0 - roughness) * 0.6;
 	vec3 specular = reflectance * (highlight * sunLight + reflection(reflect(-v, n), roughness) * gain * ao);
 	vec3 color = albedo * (1.0 - metallic) * (sunLight + ambientLight(n) * ao + headlights(n, worldPos, 0.0)) + specular;
+	// The lacquer: what it reflects, the base gets less of. Roughness 0.03: the sun's glint at full shininess.
+	float coatF = coat * (0.04 + 0.96 * fresnel);
+	vec3 coatSpec = reflection(reflect(-v, n), 0.03) * ao + pow(max(dot(n, h), 0.0), 2048.0) * (2056.0 / 25.0) * sunLight;
+	color = color * (1.0 - coatF) + coatF * coatSpec;
 	return aerialPerspective(color, worldPos);
 }
 

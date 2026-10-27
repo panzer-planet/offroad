@@ -13,7 +13,7 @@ struct ModelPart
 	bgfx::TextureHandle texture;
 	bgfx::TextureHandle metalRough;
 	float material[4]; // base colour factor rgb, alpha cut-off
-	float pbr[4];      // roughness factor, metallic factor
+	float pbr[4];      // roughness factor, metallic factor, -, clear coat (shadeGlossy)
 	std::string materialName;
 	float min[3], max[3]; // bounds in the node's frame, e.g. to find the headlamps
 	bool glass;           // window glass (material Glass, glass or window_glass): cut out here, drawn by modelDrawGlass

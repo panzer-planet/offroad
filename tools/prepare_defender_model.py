@@ -67,7 +67,7 @@ def material(name, colour, metallic=0.0, roughness=0.5, cutout=False):
 
 
 M = {
-	"paint": material("Paint", "434a53", metallic=0.6, roughness=0.3),  # Stornoway Grey metallic (LRC 1AE)
+	"paint": material("Paint", "707174", metallic=0.6, roughness=0.3),  # Stornoway Grey metallic (LRC 1AE), measured off photos in sun
 	"roof": material("Roof", "ecece6", roughness=0.65),  # a matte white contrast roof
 	"trim": material("Trim_Black", "1c1c1c", roughness=0.75),
 	"gloss_black": material("Black", "141414", roughness=0.4),
