@@ -1,5 +1,6 @@
 #include "title.h"
 
+#include "roaddriver.h"
 #include "sky.h"
 #include "world.h"
 
@@ -16,6 +17,12 @@ namespace
 	constexpr float kCruiseKmh = 55.0f;
 	constexpr float kSegmentSeconds = 50.0f;
 	constexpr float kHoldSeconds = 0.8f, kFadeIn = 0.8f, kFadeOut = 0.6f; // black between segments: the truck settles
+	constexpr float kOrbitSeconds = 240.0f; // Table View's camera: once round the car
+	constexpr float kOrbitLead = 41.4f; // deg on from the parked shot it starts: Table Mountain just off the right, coming in
+	constexpr float kOrbitLift = 1.5f;  // m the camera rises out at right angles to the car, over the verge's mounds
+	constexpr float kTableBlack = 2.3f, kTableFade = 3.0f; // s: settling and pulling away behind black, then fading up
+	constexpr float kTableKmh = 60.0f; // Table View: along the coast road at this
+	constexpr float kOrbitIn = 0.95f; // and the orbit this much nearer the car than the parked shot: less verge between
 
 	// Chapman's Peak Drive's centreline every metre, x z, the stretch the vehicles drive; this segment's lane on it.
 	struct PathPoint
@@ -78,6 +85,11 @@ namespace
 		float back = -10.83f, side = 6.25f, up = 0.2f, yaw = 160.7f, pitch = -3.0f, fov = 32.0f; // a long lens: the mountain looms behind it
 	};
 	Parked s_parked;
+	RoadDriver s_route; // Table View's drive along the road; empty, it stays parked
+	float s_driveFrom[3], s_driveTo[2]; // its start (x, z, heading) and end
+	bool s_drive;       // there's a run to drive
+	float s_orbitFrom;  // rad: the orbit's start, kOrbitLead on from the parked shot (the car askew, the mountain behind)
+	bool s_arrived;     // the drive's over (arrived, stuck, off the road): fade out and start again
 	bool s_chapmans; // titleUseChapmans
 
 	float rnd(float a, float b)
@@ -93,6 +105,62 @@ namespace
 			out.push_back(xz[i - 1]);
 		}
 		return out;
+	}
+
+	// The longest run of the road named name from its piece nearest (x, z), xz pairs end to end; two-way, not a tunnel.
+	// On from both ends through each node where just one more piece of it carries on (a junction's other roads have
+	// other names). Empty if there's none.
+	std::vector<float> namedLine(const char* name, float x, float z)
+	{
+		const Roads& r = worldRoads();
+		auto drivable = [&](int e) {
+			const RoadWay& w = r.ways[size_t(r.edges[size_t(e)].way)];
+			return w.name == name && !w.oneway && !w.tunnel;
+		};
+		int first = -1;
+		float nearest = 1e18f;
+		for (int e = 0; e < int(r.edges.size()); ++e)
+			for (size_t i = 0; drivable(e) && i + 1 < r.edges[size_t(e)].xz.size(); i += 2) {
+				const float dx = r.edges[size_t(e)].xz[i] - x, dz = r.edges[size_t(e)].xz[i + 1] - z;
+				if (dx * dx + dz * dz < nearest) {
+					nearest = dx * dx + dz * dz;
+					first = e;
+				}
+			}
+		if (first < 0)
+			return {};
+		std::vector<float> line = r.edges[size_t(first)].xz;
+		for (int end = 0; end < 2; ++end) {
+			int from = first, node = end == 0 ? r.edges[size_t(first)].b : r.edges[size_t(first)].a;
+			for (int hops = 0; hops < 400; ++hops) {
+				int next = -1, count = 0;
+				for (int e = 0; e < int(r.edges.size()); ++e)
+					if (e != from && (r.edges[size_t(e)].a == node || r.edges[size_t(e)].b == node) && drivable(e)) {
+						next = e;
+						++count;
+					}
+				if (count != 1)
+					break;
+				const RoadEdge& n = r.edges[size_t(next)];
+				const std::vector<float> out = n.a == node ? n.xz : reversed(n.xz); // leaving the node
+				if (end == 0)
+					line.insert(line.end(), out.begin() + 2, out.end());
+				else {
+					const std::vector<float> in = reversed(out); // arriving at it
+					line.insert(line.begin(), in.begin(), in.end() - 2);
+				}
+				node = n.a == node ? n.b : n.a;
+				from = next;
+			}
+		}
+		if (std::getenv("OFFROAD_STATS")) {
+			float length = 0.0f;
+			for (size_t i = 0; i + 3 < line.size(); i += 2)
+				length += std::hypot(line[i + 2] - line[i], line[i + 3] - line[i + 1]);
+			std::fprintf(stderr, "title: %s, %.0f m from (%.0f, %.0f) to (%.0f, %.0f)\n", name, length, line[0], line[1],
+				line[line.size() - 2], line[line.size() - 1]);
+		}
+		return line;
 	}
 
 	// The path point the vehicle reaches t s from now, its speed going for the driver's targets at ~1.5 m/s^2 up and
@@ -425,52 +493,39 @@ bool titleInit()
 			Parked& p = s_parked;
 			std::sscanf(shot, "%f %f %f %f %f %f %f %f %f", &p.x, &p.z, &p.heading, &p.back, &p.side, &p.up, &p.yaw, &p.pitch, &p.fov);
 		}
+		// The drive: from where the car pulls over on the beach road north along the shore, onto Otto du Plessis Drive
+		// (the M14, the coast road; the R27 of that name runs inland) to its end past Bloubergstrand, as the road driver
+		// routes it. It sets off from the road's line nearest here, halfway along a straight 20 m or more running the way
+		// the car faces: at a node, a junction's, the route's first metres kinked off sideways and the road driver gave
+		// up at once (an "unplanned situation", the way ahead not the way it faced).
+		const Roads& r = worldRoads();
+		const float h = s_parked.heading * kPi / 180.0f, fx = std::sin(h), fz = std::cos(h);
+		float nearest = 1e18f;
+		s_drive = false;
+		for (int e = 0; e < int(r.edges.size()); ++e) {
+			const std::vector<float>& xz = r.edges[size_t(e)].xz;
+			const RoadWay& w = r.ways[size_t(r.edges[size_t(e)].way)];
+			for (size_t i = 0; !w.tunnel && i + 3 < xz.size(); i += 2) {
+				const float dx = xz[i + 2] - xz[i], dz = xz[i + 3] - xz[i + 1], l = std::max(std::hypot(dx, dz), 1e-3f);
+				const float along = (dx * fx + dz * fz) / l; // a oneway piece the way it may be driven, a two-way either way
+				const float mx = xz[i] + 0.5f * dx, mz = xz[i + 1] + 0.5f * dz;
+				const float d2 = (mx - s_parked.x) * (mx - s_parked.x) + (mz - s_parked.z) * (mz - s_parked.z);
+				if ((w.oneway ? along > 0.7f : std::abs(along) > 0.7f) && l > 20.0f && d2 < nearest) {
+					nearest = d2;
+					const float way = along > 0.0f ? 1.0f : -1.0f;
+					s_driveFrom[0] = mx, s_driveFrom[1] = mz, s_driveFrom[2] = std::atan2(way * dx, way * dz) * 180.0f / kPi;
+					s_drive = true;
+				}
+			}
+		}
+		s_driveTo[0] = 18613.0f, s_driveTo[1] = 33113.0f;
 		return true;
 	}
-	const Roads& r = worldRoads();
-	auto drivable = [&](int e) {
-		const RoadWay& w = r.ways[size_t(r.edges[size_t(e)].way)];
-		return w.name == "Chapman's Peak Drive" && !w.oneway && !w.tunnel;
-	};
-	// The piece through the viewpoint over Hout Bay (NOTES.md's screenshot spawn): the cliffs above the sea.
-	int first = -1;
-	float nearest = 1e18f;
-	for (int e = 0; e < int(r.edges.size()); ++e)
-		for (size_t i = 0; drivable(e) && i + 1 < r.edges[size_t(e)].xz.size(); i += 2) {
-			const float dx = r.edges[size_t(e)].xz[i] - 25977.0f, dz = r.edges[size_t(e)].xz[i + 1] + 45.0f;
-			if (dx * dx + dz * dz < nearest) {
-				nearest = dx * dx + dz * dz;
-				first = e;
-			}
-		}
-	if (first < 0)
+	// The piece through the viewpoint over Hout Bay (NOTES.md's screenshot spawn): the cliffs above the sea, the drive
+	// between its oneway ramps at the Hout Bay end and the gallery (a tunnel: not carved, so cliff) towards Noordhoek.
+	const std::vector<float> line = namedLine("Chapman's Peak Drive", 25977.0f, -45.0f);
+	if (line.empty())
 		return false;
-	// On from both ends through each node where just one more piece of it carries on: the drive between its oneway
-	// ramps at the Hout Bay end and the gallery (a tunnel: not carved, so cliff) towards Noordhoek.
-	std::vector<float> line = r.edges[size_t(first)].xz;
-	for (int end = 0; end < 2; ++end) {
-		int from = first, node = end == 0 ? r.edges[size_t(first)].b : r.edges[size_t(first)].a;
-		for (int hops = 0; hops < 50; ++hops) {
-			int next = -1, count = 0;
-			for (int e = 0; e < int(r.edges.size()); ++e)
-				if (e != from && (r.edges[size_t(e)].a == node || r.edges[size_t(e)].b == node) && drivable(e)) {
-					next = e;
-					++count;
-				}
-			if (count != 1)
-				break;
-			const RoadEdge& n = r.edges[size_t(next)];
-			const std::vector<float> out = n.a == node ? n.xz : reversed(n.xz); // leaving the node
-			if (end == 0)
-				line.insert(line.end(), out.begin() + 2, out.end());
-			else {
-				const std::vector<float> in = reversed(out); // arriving at it
-				line.insert(line.begin(), in.begin(), in.end() - 2);
-			}
-			node = n.a == node ? n.b : n.a;
-			from = next;
-		}
-	}
 	// Every metre.
 	std::vector<float> metres = {line[0], line[1]};
 	float carry = 0.0f; // from the last sample to this piece's start
@@ -509,10 +564,8 @@ bool titleInit()
 bool titleClearing(float& x, float& z, float& radius)
 {
 	const Parked& p = s_parked;
-	const float h = p.heading * kPi / 180.0f;
-	x = p.x - 0.5f * p.back * std::sin(h); // midway from the car to the camera
-	z = p.z - 0.5f * p.back * std::cos(h);
-	radius = 0.5f * std::abs(p.back) + std::abs(p.side) + 6.0f;
+	x = s_drive ? s_driveFrom[0] : p.x, z = s_drive ? s_driveFrom[1] : p.z; // round the car as it starts, the camera's whole
+	radius = std::hypot(p.back, p.side) + 4.0f;                               // orbit and a little beyond it
 	return !s_chapmans;
 }
 
@@ -583,10 +636,39 @@ const char* titleSet(const char* shot)
 
 void titleStart(int segment)
 {
-	if (!s_chapmans) { // parked: handbrake on (titleDrive), engine off, the view to itself
-		park();
+	if (!s_chapmans) { // along the road at kTableKmh, engine running; parked, handbrake on, if there's no road to drive
+		s_route = {};
+		s_arrived = false;
+		if (!s_drive)
+			park();
+		else {
+			simPlace(s_driveFrom[0], s_driveFrom[1], s_driveFrom[2]);
+			s_orbitFrom = (s_parked.heading - s_driveFrom[2] + kOrbitLead) * kPi / 180.0f;
+			const float h = s_driveFrom[2] * kPi / 180.0f;
+			float m[16];
+			simBodyTransform(m);
+			s_car = {{m[12], m[13], m[14]}, std::sin(h), std::cos(h)};
+			const char* why = roadDriverPlan(s_route, s_driveFrom[0], s_driveFrom[1], s_driveFrom[2], s_driveTo[0], s_driveTo[1]);
+			// Its own speeds: the planner eases for bends over 6 m either side, and the coast road's line kinks a little at
+			// every side street, so it braked to 30-40 km/h every 100 m. Over 20 m either side those are straight and the
+			// roundabouts still bends (at the planner's 2.5 m/s^2 round them, braking for them at its 1.5).
+			const int n = int(s_route.path.size());
+			for (int i = 0; i < n; ++i) {
+				const RoadDriver::Point &a = s_route.path[size_t(std::max(i - 20, 0))], &b = s_route.path[size_t(i)],
+					&c = s_route.path[size_t(std::min(i + 20, n - 1))];
+				const float turn = std::abs(std::remainder(std::atan2(c.z - b.z, c.x - b.x) - std::atan2(b.z - a.z, b.x - a.x), 2.0f * kPi));
+				s_route.path[size_t(i)].kmh = &a == &b || &b == &c || turn < 1e-3f ? kTableKmh
+					: std::min(kTableKmh, std::sqrt(2.5f * 20.0f / turn) * 3.6f);
+			}
+			for (int i = n - 2; i >= 0; --i) {
+				const float next = s_route.path[size_t(i + 1)].kmh / 3.6f;
+				s_route.path[size_t(i)].kmh = std::min(s_route.path[size_t(i)].kmh, std::sqrt(next * next + 2.0f * 1.5f) * 3.6f);
+			}
+			if (std::getenv("OFFROAD_STATS"))
+				std::fprintf(stderr, "title: the drive %s, %.0f m\n", why ? why : "planned", roadDriverRemaining(s_route));
+		}
 		simSetFuel(simParams().fuelTank);
-		if (simStatus().engineOn)
+		if (!simStatus().engineOn)
 			simToggleEngine();
 		s_phase = kHold;
 		s_phaseTime = s_segmentTime = 0.0f;
@@ -639,6 +721,15 @@ void titleStart(int segment)
 DriverInput titleDrive()
 {
 	if (!s_chapmans) {
+		if (!s_route.path.empty() && !s_arrived) {
+			const char* handBack = nullptr;
+			const DriverInput drive = roadDriverStep(s_route, handBack);
+			s_arrived = handBack != nullptr; // there, or stuck, off the road: the title fades out and starts again
+			if (s_arrived && std::getenv("OFFROAD_STATS"))
+				std::fprintf(stderr, "title: the drive over at %d of %zu: %s\n", s_route.index, s_route.path.size(), handBack);
+			if (!s_arrived)
+				return drive;
+		}
 		DriverInput parked;
 		parked.handBrake = 1.0f;
 		parked.brake = 1.0f; // and a foot on the pedal: the handbrake, on the rear alone, let it slide on a slope
@@ -682,32 +773,6 @@ DriverInput titleDrive()
 
 TitleView titleFrame(float dt)
 {
-	if (!s_chapmans) { // black while it settles on its springs, a fade in, then the one shot for as long as the menu's up
-		float m[16];
-		simBodyTransform(m);
-		TitleView view{};
-		s_phaseTime += dt;
-		if (s_phase == kHold && s_phaseTime > kHoldSeconds)
-			s_phase = kIn, s_phaseTime = 0.0f;
-		else if (s_phase == kIn && s_phaseTime > 2.0f * kFadeIn)
-			s_phase = kRun, s_phaseTime = 0.0f;
-		view.black = s_phase == kHold ? 1.0f : s_phase == kIn ? 1.0f - s_phaseTime / (2.0f * kFadeIn) : 0.0f;
-		const Parked& p = s_parked;
-		const float rx = -s_car.fz, rz = s_car.fx; // the car's right
-		view.eye[0] = m[12] - p.back * s_car.fx + p.side * rx;
-		view.eye[2] = m[14] - p.back * s_car.fz + p.side * rz;
-		// Up from the car's middle, not the ground, which can be metres higher or lower where it parks on a slope.
-		view.eye[1] = std::max(m[13] + p.up, worldHeight(view.eye[0], view.eye[2]) + 0.5f);
-		const float yaw = (p.heading + p.yaw) * kPi / 180.0f, pitch = p.pitch * kPi / 180.0f;
-		view.at[0] = view.eye[0] + 100.0f * std::cos(pitch) * std::sin(yaw);
-		view.at[1] = view.eye[1] + 100.0f * std::sin(pitch);
-		view.at[2] = view.eye[2] + 100.0f * std::cos(pitch) * std::cos(yaw);
-		view.fov = p.fov;
-		view.focus = std::hypot(m[12] - view.eye[0], m[13] - view.eye[1], m[14] - view.eye[2]);
-		view.blur = 0.002f; // the car sharp, the city below a little soft
-		view.level = 0.5f;  // the wind and the bush; the engine is off
-		return view;
-	}
 	float m[16];
 	simBodyTransform(m);
 	float vel[3];
@@ -723,6 +788,45 @@ TitleView titleFrame(float dt)
 	const float fl = std::max(std::hypot(s_car.fx, s_car.fz), 1e-3f);
 	s_car.fx /= fl;
 	s_car.fz /= fl;
+
+	if (!s_chapmans) { // black while it settles and pulls away, a slow fade in, the one shot till the drive's over, a fade out
+		TitleView view{};
+		s_phaseTime += dt;
+		if (s_phase == kHold && s_phaseTime > kTableBlack)
+			s_phase = kIn, s_phaseTime = 0.0f;
+		else if (s_phase == kIn && s_phaseTime > kTableFade)
+			s_phase = kRun, s_phaseTime = 0.0f;
+		if (s_phase != kOut && s_arrived)
+			s_phase = kOut, s_phaseTime = 0.0f;
+		view.black = s_phase == kHold ? 1.0f : s_phase == kIn ? 1.0f - s_phaseTime / kTableFade
+			: s_phase == kOut ? std::min(s_phaseTime / kFadeOut, 1.0f) : 0.0f;
+		view.next = s_phase == kOut && s_phaseTime >= kFadeOut;
+		const Parked& p = s_parked;
+		const float rx = -s_car.fz, rz = s_car.fx; // the car's right
+		// A slow orbit round the car, the aim turning with it: the car holds its place in the frame and the world, through
+		// the long lens, turns behind it, the mountain sliding in from the right as it fades up.
+		s_segmentTime += dt;
+		const float orbit = (s_drive ? s_orbitFrom : 0.0f) - 2.0f * kPi * s_segmentTime / kOrbitSeconds;
+		const float ox = kOrbitIn * (-p.back * s_car.fx + p.side * rx), oz = kOrbitIn * (-p.back * s_car.fz + p.side * rz);
+		view.eye[0] = s_car.p[0] + ox * std::cos(orbit) + oz * std::sin(orbit);
+		view.eye[2] = s_car.p[2] + oz * std::cos(orbit) - ox * std::sin(orbit);
+		// Up from the car's middle, not the ground, which can be metres higher or lower where it parks on a slope; and
+		// higher out to its side, by sin^2 of the way round (none ahead or behind), where the mounds along the verge came
+		// between it and the car, tilted down by as much so the car keeps its place in the frame.
+		const float ex = view.eye[0] - s_car.p[0], ez = view.eye[2] - s_car.p[2], out = std::max(std::hypot(ex, ez), 1e-3f);
+		const float across = (ex * rx + ez * rz) / out, lift = kOrbitLift * across * across;
+		view.eye[1] = std::max(s_car.p[1] + p.up + lift, worldHeight(view.eye[0], view.eye[2]) + 0.5f);
+		const float yaw = std::atan2(s_car.fx, s_car.fz) + p.yaw * kPi / 180.0f + orbit;
+		const float pitch = p.pitch * kPi / 180.0f - std::atan2(lift, out);
+		view.at[0] = view.eye[0] + 100.0f * std::cos(pitch) * std::sin(yaw);
+		view.at[1] = view.eye[1] + 100.0f * std::sin(pitch);
+		view.at[2] = view.eye[2] + 100.0f * std::cos(pitch) * std::cos(yaw);
+		view.fov = p.fov;
+		view.focus = std::hypot(s_car.p[0] - view.eye[0], s_car.p[1] - view.eye[1], s_car.p[2] - view.eye[2]);
+		view.blur = 0.002f; // the car sharp, the city below a little soft
+		view.level = 0.5f;  // the engine at a walk, the wind and the bush
+		return view;
+	}
 
 	// The segment: black while the car settles, fade in, run, and fade out when it's done or in trouble (stopped,
 	// off the road, rolling) so the title never dwells on a wreck.
