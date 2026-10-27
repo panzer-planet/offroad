@@ -82,13 +82,15 @@ static std::filesystem::file_time_type paramsFileTime()
 	return std::max(std::filesystem::last_write_time(s_paramsPath, ec), sound);
 }
 
-// Loads over the defaults, so a key missing from this file doesn't keep another vehicle's value.
-static void loadParams(const char* verb)
+// Loads over the defaults, so a key missing from this file doesn't keep another vehicle's value. False: unreadable,
+// the params as they were.
+static bool loadParams(const char* verb)
 {
 	const auto start = std::chrono::steady_clock::now();
 	const VehicleParams before = simParams();
 	simParams() = VehicleParams{};
-	if (simLoadParams(s_paramsPath.c_str())) {
+	const bool loaded = simLoadParams(s_paramsPath.c_str());
+	if (loaded) {
 		simApplyParams();
 		audioSetEngine(simParams().sound);
 		char ms[32];
@@ -101,6 +103,7 @@ static void loadParams(const char* verb)
 	}
 	s_paramsTime = paramsFileTime();
 	s_draft = simParams();
+	return loaded;
 }
 
 static void applyDraft()
@@ -147,8 +150,13 @@ void uiInit(GLFWwindow* window, const char* paramsPath)
 
 void uiLoadVehicle(const char* path)
 {
+	const std::string previous = s_paramsPath;
 	s_paramsPath = path;
-	loadParams("switched to");
+	if (!loadParams("switched to")) { // a bad id (event v): keep the vehicle there was, and its file for Save and Reload
+		s_paramsPath = previous;
+		s_paramsTime = paramsFileTime();
+		return;
+	}
 	simResetTyres(); // a new set with each vehicle (nothing is saved yet)
 }
 
@@ -1287,11 +1295,12 @@ bool uiSetDestination(float x, float z)
 {
 	float m[16];
 	simBodyTransform(m);
-	RoadDriver& d = roadAutopilot();
-	if (const char* failed = roadDriverPlan(d, m[12], m[14], std::atan2(m[8], m[10]) * 57.29578f, x, z)) {
+	RoadDriver plan; // a failed plan keeps the route there was
+	if (const char* failed = roadDriverPlan(plan, m[12], m[14], std::atan2(m[8], m[10]) * 57.29578f, x, z)) {
 		uiMessage(failed);
 		return false;
 	}
+	RoadDriver& d = roadAutopilot() = std::move(plan);
 	float seconds = 0.0f;
 	for (const RoadDriver::Point& p : d.path)
 		seconds += 3.6f / std::max(p.kmh, 5.0f);
