@@ -1945,6 +1945,29 @@ leak and ruin; per session, nothing saved yet (`simResetTyres` on `uiLoadVehicle
   crest where an on-ramp at (15665, 17056) near the cape spawn meets the road (airborne at 29 km/h, landing squashes the fronts 0.63 x
   the radius; a pinch most runs before tarmac was left out): the road profile there wants fixing.
 
+## Scree: steep ground loose (2026-10-27)
+
+"Too easy to drive up mountains" (the user). Steep had been easier: past 31 degrees worldSurface gave rock, the
+grippiest surface (0.9), so the climb's limit (~atan mu) rose with the slope. Now 22-40 degrees is `kScree` (grip 0.6,
+drop 0.5 so it ploughs once it slips, soil stiffness 2e6 so it gives a little and spinning digs ruts, the rut field's
+third surface), rock only past 40 and on Sani's high plateau edges. Tyres: abrasion 2.5, a cut one in ~400 km, no pinch
+(it gives). It draws as gravel (fs_terrain already turns that to scree on steep normals), gravel's dust, gravel's
+crunch; biome kinds that grow on gravel grow on scree (the slopes keep their bush).
+- *Climbs by gravity tilted on the flat* (vehicle_test, low range, centre locked, flat out 12 s, m gained): dirt 20/25/30
+  deg 70/13/-9; rock 25/30/35 64/12/-10; scree 20/25/30 13/2/-8, aired down to 1.2 bar 33 at 20. So scree goes at 20,
+  crawls at 25 and slides at 30; airing down earns the gentle ones.
+- *Holes, ruts and runnels* ("the landscape is overall just too smooth", the user; then "for all offroad terrain"): in
+  microRelief, Worley in 10 m cells, ~12 % a hole (1.8-3.6 m across, 0.15-0.4 m deep) and ~12 % a rut (3-8 m long, ~1.6 m
+  across, 0.1-0.25 m deep, any way round), both up to half as deep again on scree-steep ground, and ~1 % a deep rut on the open ground (a washed-out old track,
+  6-12 m long, ~2 m across, 0.35-0.55 m deep, gone by ~8 degrees); and erosion runnels
+  (world.cpp `runnels`) down the fall line, 2-2.8 m wide, ~7 m apart, 0.1 m deep from ~2 degrees (none on the dead flat:
+  no downhill) to 0.5 by ~27, meandering, in stretches; each 48 m cell lays them across the DEM's downhill at its centre,
+  blended between four. All off road like the rest of the micro relief, x the map's roughness. kMicroMax 0.45 -> 0.95 and
+  the tiles' bounds margin + kRunnelMax for the deeper lows. ponytail: no ledges yet; the old noise gullies stay.
+- *Ride* (tools ride.py: the Defender at 45 % throttle 15 s, RMS of the wheels' travel change every 50 ms, largest):
+  Swartberg Pass slope (-11060, -4290) 6.3 mm / 39-46 mm without them, 8.2-8.4 / 49-52 now; the Karoo plain at
+  (-17600, -9600) 13.5 / ~105 mm, holding 23 km/h.
+
 ## Deliberately deferred
 
 - Deformable terrain / mud ruts — planned above (ruts only, not a soil sim).

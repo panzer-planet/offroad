@@ -660,7 +660,7 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 	grassSetCover(biome["grass"].num(1.0f));
 	if (table.type != Json::kArray)
 		std::fprintf(stderr, "%s: no scenery for map %s\n", biomeFile, worldMap().name);
-	static const char* const kSurfaceNames[kSurfaceCount] = {"dirt", "rock", "gravel", "mud", "sand", "tarmac"};
+	static const char* const kSurfaceNames[kSurfaceCount] = {"dirt", "rock", "gravel", "mud", "sand", "tarmac", "scree"};
 	// Each kind's model and impostor load on a thread of their own (~1 s one after another, mostly
 	// decoding images), then join the table in file order: the order salts the placement hash.
 	auto load = [&](const Json& j, Kind& kind) {
@@ -728,6 +728,8 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 		for (int s = 0; s < kSurfaceCount; ++s)
 			if (j["surfaces"].contains(kSurfaceNames[s]))
 				kind.surfaces |= 1u << s;
+		if (kind.surfaces & (1u << kGravel)) // the steep slopes were gravel before scree: what grew there still does
+			kind.surfaces |= 1u << kScree;
 		for (const Json& r : j["exclude"].items)
 			kind.exclude.push_back({r[0].num(), r[1].num(), r[2].num(), r[3].num()});
 		return true;

@@ -129,10 +129,12 @@ namespace
 	// ---- micro relief: the ditches and hummocks that make the veld a 30 km/h place ----
 	// Shaped, not more smooth noise: smooth octaves only make swells you float over. Everything is at
 	// least ~1.5 m across, since the physics samples every 1 m (and level 0 of the terrain the same).
-	// Up to kMicroMax m either way (the hummocks take the highest, not the sum, so overlaps stay bounded).
-	constexpr float kMicroMax = 0.45f;
+	// Up to kMicroMax m either way (the hummocks take the highest and the holes the deepest, not the sum, so overlaps
+	// stay bounded: a hole in a gully is the lowest, 0.3 + 0.6 on the steep + the chop).
+	constexpr float kMicroMax = 0.95f;
 
-	float microRelief(float x, float z)
+	// slope: the DEM's (rise over run), for the holes and ruts, half as deep again on scree.
+	float microRelief(float x, float z, float slope)
 	{
 		// Gullies: the zero line of a 48 m noise, so they meander and never end in a wall. |n| over its
 		// gradient is the distance to that line in m; 3-6 m wide, 0.12-0.3 m deep, in stretches that a
@@ -170,8 +172,43 @@ namespace
 					hump = std::max(hump, (0.1f + 0.3f * size) * t * t);
 				}
 			}
+		// Holes and ruts, Worley style in 10 m cells, a quarter of them: a hole (a washout, an aardvark's) 1.8-3.6 m across
+		// and 0.15-0.4 m deep, or a rut (an old track's, a cattle path's) 3-8 m long, ~1.6 m across, 0.1-0.25 m deep,
+		// any way round; up to half as deep again on the steep (scree). And about one a hectare a deep rut, a washed-out old
+		// track 6-12 m long, ~2 m across, 0.35-0.55 m deep, on the open ground only (gone by ~8 degrees, short of the scree's
+		// deeper holes). The deepest wins where two meet.
+		const float open = smoothstep(0.25f, 0.15f, slope);
+		const float steep = 1.0f + 0.5f * smoothstep(0.35f, 0.6f, slope);
+		constexpr float kHoleCell = 10.0f;
+		const int hx = int(std::floor(x / kHoleCell)), hz = int(std::floor(z / kHoleCell));
+		float hole = 0.0f;
+		for (int j = -1; j <= 1; ++j)
+			for (int i = -1; i <= 1; ++i) {
+				const int ix = hx + i, iz = hz + j;
+				const float pick = 0.5f + 0.5f * lattice(ix, iz, 40); // under 0.12 a hole, under 0.24 a rut, under 0.25 a deep one
+				if (pick >= 0.25f || (pick >= 0.24f && open <= 0.0f))
+					continue;
+				const float px = (float(ix) + 0.5f + 0.3f * lattice(ix, iz, 41)) * kHoleCell, pz = (float(iz) + 0.5f + 0.3f * lattice(ix, iz, 42)) * kHoleCell;
+				const float size = 0.5f + 0.5f * lattice(ix, iz, 43);
+				float d, r, depth;
+				if (pick < 0.12f) {
+					d = std::hypot(x - px, z - pz), r = 0.9f + 0.9f * size, depth = 0.15f + 0.25f * size;
+				} else { // the distance to a segment through the centre (6 m of it at most, so the 3 x 3 cells still reach it)
+					const bool deep = pick >= 0.24f;
+					const float a = 3.14159265f * lattice(ix, iz, 44), half = deep ? 3.0f + 3.0f * size : 1.5f + 2.5f * size;
+					const float ux = std::cos(a), uz = std::sin(a);
+					const float along = std::clamp((x - px) * ux + (z - pz) * uz, -half, half);
+					d = std::hypot(x - px - along * ux, z - pz - along * uz);
+					r = deep ? 1.0f : 0.8f;
+					depth = deep ? (0.35f + 0.2f * size) * open : 0.1f + 0.15f * size;
+				}
+				if (d < r) {
+					const float t = 1.0f - d * d / (r * r);
+					hole = std::min(hole, -steep * depth * t * t);
+				}
+			}
 		// And a few cm of chop at 3 m, the shortest the 1 m samples carry without aliasing.
-		return clear * hump + gully + 0.05f * valueNoise(x / 3.0f, z / 3.0f, 39);
+		return clear * hump + gully + hole + 0.05f * valueNoise(x / 3.0f, z / 3.0f, 39);
 	}
 }
 
@@ -287,6 +324,43 @@ static float bilinear(const std::vector<float>& grid, float x, float z)
 	const float tx = fx - float(ix), tz = fz - float(iz);
 	return (dem(grid, ix, iz) * (1.0f - tx) + dem(grid, ix + 1, iz) * tx) * (1.0f - tz)
 		+ (dem(grid, ix, iz + 1) * (1.0f - tx) + dem(grid, ix + 1, iz + 1) * tx) * tz;
+}
+
+// ---- erosion runnels: water's channels straight down the slope, where the DEM is steep enough to cut them ----
+// 2-2.8 m wide, ~7 m apart, meandering, in stretches that come and go: 0.1 m deep from ~2 degrees (off the dead flat,
+// where there's no downhill to follow), kRunnelMax by ~27. Laid in 48 m cells, each across its own downhill direction (the DEM's at its centre, a frame that stays
+// local: one for the whole map would twist away from the slope a few km out), blended between the four round a point.
+constexpr float kRunnelMax = 0.5f;
+
+static float runnels(float x, float z, float slope)
+{
+	const float depth = smoothstep(0.02f, 0.05f, slope) * (0.1f + (kRunnelMax - 0.1f) * smoothstep(0.1f, 0.5f, slope));
+	if (depth <= 0.0f)
+		return 0.0f;
+	constexpr float kCell = 48.0f, kSpacing = 7.0f;
+	const float fx = x / kCell - 0.5f, fz = z / kCell - 0.5f;
+	const int cx = int(std::floor(fx)), cz = int(std::floor(fz));
+	const float tx = smoothstep(0.0f, 1.0f, fx - float(cx)), tz = smoothstep(0.0f, 1.0f, fz - float(cz));
+	float sum = 0.0f;
+	for (int j = 0; j < 2; ++j)
+		for (int i = 0; i < 2; ++i) {
+			const int ix = cx + i, iz = cz + j;
+			const float ox = (float(ix) + 0.5f) * kCell, oz = (float(iz) + 0.5f) * kCell; // the cell's centre
+			const float gx = bilinear(s_dem, ox + 16.0f, oz) - bilinear(s_dem, ox - 16.0f, oz);
+			const float gz = bilinear(s_dem, ox, oz + 16.0f) - bilinear(s_dem, ox, oz - 16.0f);
+			const float g = std::hypot(gx, gz);
+			if (g < 1e-3f)
+				continue;
+			const float dx = gx / g, dz = gz / g; // uphill
+			const float along = (x - ox) * dx + (z - oz) * dz, across = (x - ox) * dz - (z - oz) * dx + 2.0f * valueNoise(along / 16.0f, 0.0f, uint32_t(ix * 7 + iz * 131) + 50u);
+			const float k = std::floor(across / kSpacing);
+			const int line = int(k) + ix * 1000 + iz * 100000;
+			const float off = std::abs(across - (k + 0.5f) * kSpacing), half = 1.0f + 0.2f * (1.0f + valueNoise(float(line), 0.0f, 51));
+			const float on = smoothstep(0.0f, 0.35f, valueNoise(along / 25.0f, float(line), 52)); // stretches: about half of it
+			const float t = std::max(0.0f, 1.0f - off * off / (half * half));
+			sum += (i ? tx : 1.0f - tx) * (j ? tz : 1.0f - tz) * on * t * t;
+		}
+	return -depth * sum;
 }
 
 // ---- roads in the ground (NOTES.md roads stage 2): each edge of roads.json gets a centreline profile
@@ -2527,8 +2601,9 @@ float worldHeight(float x, float z, float spacing)
 	// stronger on the slopes, gentler on the dead flat (fields, sand flats) and gone on the beach sand.
 	if (spacing <= 1.0f && s_map.roughness > 0.0f && r.edge > 2.0f) {
 		const float shore = s_map.sea ? smoothstep(3.0f, 8.0f, bilinear(s_dem, x, z) - s_map.seaLevel) : 1.0f;
-		noise += s_map.roughness * smoothstep(2.0f, 8.0f, r.edge) * shore * (0.8f + 0.4f * smoothstep(0.0f, 0.25f, bilinear(s_demSlope, x, z)))
-			* microRelief(x, z);
+		const float slope = bilinear(s_demSlope, x, z);
+		noise += s_map.roughness * smoothstep(2.0f, 8.0f, r.edge) * shore
+			* ((0.8f + 0.4f * smoothstep(0.0f, 0.25f, slope)) * microRelief(x, z, slope) + runnels(x, z, slope));
 	}
 	float h = ground + noise;
 	if (r.w > 0.0f)
@@ -2590,10 +2665,12 @@ Surface worldSurface(float x, float z, bool roads)
 	// Bare rock on the steep faces and the high plateau edges, scree below them, mud where the
 	// gentle ground is hollow (streams and vleis), dirt everywhere else (grass or earth by slope).
 	const float altitude = s_demOffset + bilinear(s_dem, x, z);
-	if (slope > 0.6f || (slope > 0.35f && altitude > 2900.0f))
+	// Past ~22 degrees loose scree: bare rock only on the faces past ~40 (rock grips best of all, so steeper had been
+	// easier) and Sani's high plateau edges.
+	if (slope > 0.84f || (slope > 0.35f && altitude > 2900.0f))
 		return kRock;
 	if (slope > 0.4f)
-		return kGravel;
+		return kScree;
 	// Beach and seabed: sand from a few m above the sea down. ponytail: by height only, so a low vlei
 	// shore inland is sand too, and rocky shores are sand unless steep; land cover data if it matters.
 	if (s_map.sea && altitude < s_demOffset + s_map.seaLevel + 3.0f)
@@ -2792,7 +2869,7 @@ static void buildBounds()
 				if (!s_lakeTile.empty())
 					waterBounds(size_t(iz) * n0 + ix, lo, hi);
 			}
-			const float margin = kNoiseMargin + (s_map.real ? 1.2f * kMicroMax * s_map.roughness : 0.0f);
+			const float margin = kNoiseMargin + (s_map.real ? (1.2f * kMicroMax + kRunnelMax) * s_map.roughness : 0.0f);
 			s_boundsLo[0][size_t(iz) * n0 + ix] = lo - margin;
 			s_boundsHi[0][size_t(iz) * n0 + ix] = hi + margin;
 		}
@@ -2899,7 +2976,7 @@ bool worldLoad(const char* name, const char* mapDir)
 		s_map.spawnHeading = json["spawn"][2].num();
 		for (int i = 0; i < 4; ++i)
 			s_gravel[i] = json["gravel"][i].num();
-		static const char* const kSurfaceNames[kSurfaceCount] = {"dirt", "rock", "gravel", "mud", "sand", "tarmac"};
+		static const char* const kSurfaceNames[kSurfaceCount] = {"dirt", "rock", "gravel", "mud", "sand", "tarmac", "scree"};
 		for (const Json& j : json["terrain"].items) {
 			Feature f;
 			f.ditch = j["type"].is("ditch");

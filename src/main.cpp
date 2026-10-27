@@ -2045,7 +2045,7 @@ int main(int argc, char** argv)
 					if (!w.contact)
 						continue;
 					scrub += std::abs(w.wheelSpeed - w.groundSpeed) + 0.2f * std::abs(w.slipAngleDeg) * std::abs(w.groundSpeed) / 57.3f;
-					gravel += w.surface == kGravel ? 0.25f : 0.0f;
+					gravel += w.surface == kGravel || w.surface == kScree ? 0.25f : 0.0f;
 				}
 				const float firing = st.engineRunning ? 1.0f : st.engineOn ? 0.3f : 0.0f; // cranking: compression only
 				audioUpdate(st.rpm, st.throttle * firing, firing, st.speedKmh / 3.6f, scrub, gravel, simParams().dragArea);

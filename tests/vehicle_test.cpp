@@ -938,6 +938,33 @@ int main()
 	for (int w = 0; w < kNumWheels; ++w)
 		stuck += 0.25f * simWheelTelemetry(w).rut;
 	check(stuck > 0.13f && rutMaxDepth() <= 0.4f * simParams().wheelRadius + 1e-4f, "ruts: wheels spinning in mud dig in past Bekker's z, within the cap (mean rut, m)", stuck);
+	// Mountainsides by gravity tilted on the flat (as the tilt table): low range, centre locked, flat out 12 s, m gained
+	// uphill. Scree tops out ~27 deg (grip 0.5), so a 30 deg scree slope is out of reach where dirt and rock still go.
+	auto tiltClimb = [&](Surface surface, float deg, float bar = 0.0f) {
+		rutClear();
+		simResetTyres();
+		if (bar > 0.0f)
+			simSetTyrePressure(bar);
+		simOverrideSurface(surface);
+		simPlace(0.0f, -150.0f, 0.0f);
+		simSetGravity(0.0f, -9.81f * std::cos(deg / 57.2958f), -9.81f * std::sin(deg / 57.2958f)); // uphill is +z, its heading
+		run(1.5f, hold);
+		simBodyTransform(m);
+		const float start = m[14];
+		run(12.0f, floor);
+		simBodyTransform(m);
+		simSetGravity(0.0f, -9.81f, 0.0f);
+		return m[14] - start;
+	};
+	const float dirt20 = tiltClimb(kDirt, 20.0f), dirt25 = tiltClimb(kDirt, 25.0f), rock30 = tiltClimb(kRock, 30.0f);
+	const float scree20 = tiltClimb(kScree, 20.0f), scree25 = tiltClimb(kScree, 25.0f), scree30 = tiltClimb(kScree, 30.0f);
+	const float scree20Aired = tiltClimb(kScree, 20.0f, 1.2f);
+	check(dirt25 > 5.0f, "25 deg dirt by tilt: climbs (m)", dirt25);
+	check(rock30 > 5.0f, "30 deg rock by tilt: climbs (m)", rock30);
+	check(scree20 > 5.0f && scree20 < 0.5f * dirt20, "20 deg scree by tilt: climbs, under half as far as dirt (m)", scree20);
+	check(scree20Aired > 2.0f * scree20, "  ...aired down to 1.2 bar, twice as far (m)", scree20Aired);
+	check(scree25 < 5.0f, "25 deg scree by tilt: a crawl at best (m)", scree25);
+	check(scree30 < 0.0f, "30 deg scree by tilt: slides back (m)", scree30);
 	simOverrideSurface(-1);
 	simSetTyrePressure(simParams().nominalPressure);
 	simToggleCentreDiffLock();

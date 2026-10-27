@@ -56,6 +56,7 @@ enum Surface : uint8_t
 	kMud,
 	kSand,
 	kTarmac, // sealed roads (worldSurface on a paved road, NOTES.md roads stage 2)
+	kScree,  // loose stones on the steep slopes (worldSurface): poor grip, it ploughs, and spinning digs in
 	kSurfaceCount
 };
 
@@ -77,6 +78,9 @@ inline constexpr SurfaceInfo kSurfaces[kSurfaceCount] = {
 	{"mud", 0.3f, 0.3f, 0.05f, 7.0e5f, 0xff283a4a},
 	{"sand", 0.55f, 0.3f, 0.04f, 6.0e5f, 0xff8cc4d8},
 	{"tarmac", 0.86f, 1.0f, 0.012f, 0.0f, 0xff4a4a4a}, // dry asphalt, an A/T tyre's peak (~0.75 g steady on a 110 with load sensitivity): 0.9 with kGripScale (sim.cpp)
+	// Loose shale and stones over the rock, 22-40 degrees: grip ~0.6 (verify); softer than graded gravel, so the tread
+	// sinks a little and spinning throws it out (ruts). Straight up it goes at 20 degrees, struggles at 25, not 30.
+	{"scree", 0.6f, 0.5f, 0.05f, 2.0e6f, 0xff78848a},
 };
 
 // One box of the chassis collider, in the body frame: origin bodyCentreHeight above the ground at
@@ -150,7 +154,7 @@ struct VehicleParams
 	float surfaceMu = 0.75f;        // peak grip on dry dirt; the other surfaces are in kSurfaces
 	// This tyre on the other surfaces, x kSurfaces' mu (an all-terrain's): a road tyre grips more on tarmac
 	// and far less in mud and sand. Dirt has none: surfaceMu above is this tyre's own.
-	float surfaceGrip[kSurfaceCount - 1] = {1.0f, 1.0f, 1.0f, 1.0f, 0.97f}; // [surface - 1]; tarmac 0.97: the 110's narrow 235s
+	float surfaceGrip[kSurfaceCount - 1] = {1.0f, 1.0f, 1.0f, 1.0f, 0.97f, 1.0f}; // [surface - 1]; tarmac 0.97: the 110's narrow 235s
 	// Magic Formula shape for an all-terrain tyre, no E term (verify against test data). Peak at ~10% slip
 	// ratio, 77% of it at full spin (71% spinning flat out) on firm ground; peak at ~12 degrees slip angle.
 	float bx = 17.0f, cx = 1.5f, by = 12.0f, cy = 1.3f;
@@ -300,6 +304,7 @@ inline constexpr ParamInfo kParams[] = {
 	VEHICLE_PARAM("tyres.grip.surface.mud", surfaceGrip[kMud - 1], 0.1f, 2.0f),
 	VEHICLE_PARAM("tyres.grip.surface.sand", surfaceGrip[kSand - 1], 0.1f, 2.0f),
 	VEHICLE_PARAM("tyres.grip.surface.tarmac", surfaceGrip[kTarmac - 1], 0.1f, 2.0f),
+	VEHICLE_PARAM("tyres.grip.surface.scree", surfaceGrip[kScree - 1], 0.1f, 2.0f),
 	VEHICLE_PARAM("tyres.grip.longitudinal.b", bx, 1.0f, 30.0f),
 	VEHICLE_PARAM("tyres.grip.longitudinal.c", cx, 1.0f, 2.0f),
 	VEHICLE_PARAM("tyres.grip.lateral.b", by, 1.0f, 30.0f),

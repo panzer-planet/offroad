@@ -31,6 +31,7 @@ namespace
 		{6.0f, 0.15f, 0.45f, 0.9f, 0.85f, 9.0f, 0x4a, 0x3a, 0x2a}, // mud: clods
 		{16.0f, 0.6f, 4.0f, 3.2f, 0.40f, 0.15f, 0xe0, 0xcf, 0xa0}, // sand
 		{0.0f, 0, 0, 0, 0, 0, 0, 0, 0},                           // tarmac
+		{5.0f, 0.4f, 2.6f, 2.2f, 0.35f, 0.3f, 0x9a, 0x94, 0x88},  // scree: gravel's, greyer
 		{0.0f, 0.06f, 0.25f, 1.2f, 0.6f, 9.8f, 0xe4, 0xec, 0xee, kDrops}, // spray: drops arcing and falling back
 		{0.0f, 0.25f, 1.0f, 0.8f, 0.15f, 6.0f, 0xec, 0xf0, 0xf2},         // the mist between them
 		{0.0f, 0.5f, 2.6f, 3.5f, 0.3f, 0.0f, 0xe8, 0xee, 0xee, kFoam},   // foam: the bow wave's ring and the wake

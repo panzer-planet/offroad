@@ -62,7 +62,8 @@
         "gravel": 1,
         "mud": 1,
         "sand": 1,
-        "tarmac": 1
+        "tarmac": 1,
+        "scree": 1
       },
       "longitudinal": {
         "b": 17,

@@ -583,12 +583,12 @@ constexpr float kFlatBar = 0.4f, kRuinDistance = 1000.0f;
 // mm of tread per J slid at the patch, x the ground's abrasion: ~6,000 km of normal driving takes a set from new to the
 // legal limit, 10x faster than a real A/T's ~60,000 km, so wear shows within the game (the user's call).
 constexpr float kWearPerJoule = 2.0e-7f;
-constexpr float kAbrasion[kSurfaceCount] = {1.0f, 3.0f, 2.0f, 0.3f, 0.5f, 1.0f}; // dirt rock gravel mud sand tarmac
+constexpr float kAbrasion[kSurfaceCount] = {1.0f, 3.0f, 2.0f, 0.3f, 0.5f, 1.0f, 2.5f}; // dirt rock gravel mud sand tarmac scree
 // Grip lost bald, x the surface's: tread bites loose ground; on dry tarmac a bald tyre has a touch more rubber down.
-constexpr float kBaldGripLoss[kSurfaceCount] = {0.2f, 0.1f, 0.15f, 0.4f, 0.25f, -0.03f};
+constexpr float kBaldGripLoss[kSurfaceCount] = {0.2f, 0.1f, 0.15f, 0.4f, 0.25f, -0.03f, 0.25f};
 // Cuts a metre on each ground at its share of the weight, 15 m/s, nominal pressure and new tread: rock one in
-// ~150 km driven briskly, graded gravel one in ~1,500 km, a nail on tarmac one in ~20,000.
-constexpr float kCutsPerMetre[kSurfaceCount] = {1.0f / 3.0e6f, 1.0f / 1.5e5f, 1.0f / 1.5e6f, 0.0f, 0.0f, 1.0f / 2.0e7f};
+// ~150 km driven briskly, graded gravel one in ~1,500 km, a nail on tarmac one in ~20,000, shale scree one in ~400.
+constexpr float kCutsPerMetre[kSurfaceCount] = {1.0f / 3.0e6f, 1.0f / 1.5e5f, 1.0f / 1.5e6f, 0.0f, 0.0f, 1.0f / 2.0e7f, 1.0f / 4.0e5f};
 // A hit squashing the tyre to the rim (kPinchFrom x the wheel's radius: the rim box's strike, ~16 cm on the 110's) can
 // pinch it or cut the sidewall, at most kPinchMost, by kPinchFrom + kPinchSpan and kPinchFast m/s; nothing crawling
 // (under kPinchSlow). Its deflection, not its load: the load's damping term spikes on a seam in the road that hardly
@@ -718,7 +718,7 @@ static float tyreForces(int i)
 	float rutMean = 0.0f, rutAhead = 0.0f; // mean under the patch, and under its leading row
 	float rutSide = 0.0f; // left half's mean minus the right's
 	int ahead = 0;
-	const auto rutting = [](int surface) { return surface == kMud || surface == kSand; }; // not gravel: roads keep no ruts
+	const auto rutting = [](int surface) { return surface == kMud || surface == kSand || surface == kScree; }; // not gravel: roads keep no ruts
 	if (rutting(w.surface)) {
 		const float length = patchAt(depth);
 		const int nl = std::clamp(int(std::lround(length / kRutCell)), 1, kPatchSamples);

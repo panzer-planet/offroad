@@ -101,7 +101,7 @@ static void buildNode(Node& n)
 			const float x = x0 + float(i - 1) * spacing, z = z0 + float(j - 1) * spacing;
 			const size_t at = size_t(j) * kB + i;
 			h[at] = worldHeight(x, z, spacing);
-			// Texture weights (grass, earth, rock, sand, mud, gravel): the surface's own texture; dirt is
+			// Texture weights (grass, earth, rock, sand, mud, gravel and scree): the surface's own texture; dirt is
 			// grass on the flat giving way to bare earth from ~20 degrees. From the DEM slope, so every
 			// level agrees. Blurred over 3x3 below so patch edges blend.
 			auto& w = base[at];
@@ -110,7 +110,8 @@ static void buildNode(Node& n)
 			case kRock: w[2] = 1.0f; break;
 			case kSand: w[3] = 1.0f; break;
 			case kMud: w[4] = 1.0f; break;
-			case kGravel: w[5] = 1.0f; break;
+			case kGravel:
+			case kScree: w[5] = 1.0f; break; // fs_terrain turns it to scree on the steep ground
 			case kTarmac: w[6] = 1.0f; break; // a proving ground's tarmac (real roads come in below)
 			default: {
 				const float slope = worldSlope(x, z);
