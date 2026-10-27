@@ -217,10 +217,10 @@ int main(int argc, char** argv)
 	glfwSetWindowSizeLimits(window, 1280, 720, 1920, 1080);
 #endif // elsewhere the limits follow the graphics setting: renderSize below
 
-	// Never more than 1920 x 1080 pixels: the Vega 20 can't fill a 4K Retina backbuffer at 60 fps.
+	// On macOS never more than 1920 x 1080 pixels: the Vega 20 can't fill a 4K Retina backbuffer at 60 fps.
 	// GLFW's Retina hint only covers OpenGL views, so the backbuffer is sized here from the window's
 	// points (the window is capped at 1080p above) and Metal scales it onto the Retina layer.
-	// The graphics setting lowers the cap further (720p/900p), scaled to keep the window's shape.
+	// The graphics setting's Resolution caps it (720p-4K), scaled to keep the window's shape.
 	settingsLoad(OFFROAD_SETTINGS_FILE); // missing file: defaults
 	// Full screen (the setting, or F11 anywhere): on the window's monitor, at its desktop mode or, when the render
 	// size cap is below that, switched to the render size: bgfx's D3D11 backbuffer is shown 1:1, not stretched, so
@@ -295,7 +295,7 @@ int main(int argc, char** argv)
 	uiInit(window, (OFFROAD_VEHICLE_DIR + vehicle + "/vehicle.json").c_str());
 	uiSetRenderSize(width, height);
 
-	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-2 picks a preset,
+	// Measuring without the keyboard (never sent to another game window): OFFROAD_PRESET=0-3 picks a preset,
 	// OFFROAD_VSYNC=0 (with a preset) neither vsync nor a frame cap, OFFROAD_DRIVE="throttle steer" holds the pedals.
 	// The rest is tools/ctl.py's, live (OFFROAD_CONTROL). Settings changed either way aren't saved.
 	settingsUnsaved = std::getenv("OFFROAD_PRESET") != nullptr;
@@ -591,8 +591,7 @@ int main(int argc, char** argv)
 		loadingStep(0.5f);
 		if (audioLoading.valid() && !audioLoading.get())
 			std::fprintf(stderr, "no audio device, running silent\n");
-		// The course, its markers and the scenery are built for the testground; a real map just spawns
-		// the truck where map.json says (scenery streams in stage 4, a course needs real tracks, stage 7).
+		// The course and its markers are the testground's; other maps spawn the truck where map.json says.
 		// On foot (F): the person walking (sim.h simWalker*), looking along lookYaw and lookPitch (rad); the truck stays
 		// as it was left, handbrake and gear and all, and rolls off if that's how it was left.
 		bool onFoot = false, prevExitKey = false, cursorCaptured = false;
@@ -755,7 +754,6 @@ int main(int argc, char** argv)
 			markers.push_back(bar);
 		}
 
-		// The Defender (see CREDITS.md). Without it, or with F3, the physics shapes are drawn instead.
 		// The vehicle's model (vehicle.json "model", see CREDITS.md), loaded again when another vehicle
 		// is picked. Without one, or with F3, the physics shapes are drawn instead.
 		std::string truckFile;
@@ -1952,8 +1950,8 @@ int main(int argc, char** argv)
 			tick = glfwGetTime();
 			if (!(simParams() == meshParams))
 				buildTruckMeshes();
-			// ponytail: loads on the main thread (a few hundred ms); only the params panel's switcher gets
-			// here mid-drive, the title screen picks the vehicle before the loading screen.
+			// ponytail: a vehicle that isn't a spare loads on the main thread (a few hundred ms): mid-drive that's the
+			// params panel's switcher and event v; the title screen picks the vehicle before the loading screen.
 			if (truckFile != simParams().model) {
 				loadTruckModel();
 				physicsView = truck.names.empty();

@@ -330,7 +330,7 @@ static void drivetrainPlots(float t)
 
 static void telemetryWindow(float t)
 {
-	ImGui::SetNextWindowPos(ImVec2(10, 70), ImGuiCond_FirstUseEver); // below the three HUD lines
+	ImGui::SetNextWindowPos(ImVec2(10, 70), ImGuiCond_FirstUseEver); // below the HUD's first lines
 	ImGui::SetNextWindowSize(ImVec2(420, ImGui::GetIO().DisplaySize.y - 80), ImGuiCond_FirstUseEver);
 	if (!ImGui::Begin("Telemetry")) {
 		ImGui::End();
@@ -572,8 +572,8 @@ static void dashboard(float t, bool autopilot, int headlights)
 	ImDrawList* dl = ImGui::GetForegroundDrawList();
 	dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(10, 11, 14, 225), 22.0f);
 
-	// Lap strip above the cluster, where there is a lap course (the testground); elsewhere just the
-	// autopilot's tag while it drives (the elk test's driver).
+	// Lap strip above the cluster, where there is a lap course (the testground); elsewhere the
+	// autopilot's tag while it drives (the road autopilot's with the km to go, the elk test's driver).
 	if (const bool course = !coursePath().empty(); course || autopilot) {
 		const LapInfo laps = courseLaps();
 		char current[16], last[16], best[16], strip[128];
@@ -766,8 +766,8 @@ static void tyrePanel(float t)
 	}
 }
 
-// Pause menu: a main page plus graphics and controls pages.
-static int s_page; // 0 main, 1 graphics, 2 controls
+// Pause menu: a main page plus graphics, controls and sound pages.
+static int s_page; // 0 main, 1 graphics, 2 controls, 3 sound
 static bool s_choosing; // the title's Play pressed: the map and vehicle picker
 static int s_renderWidth = 1920, s_renderHeight = 1080;
 
@@ -2011,7 +2011,7 @@ UiAction uiTitle(std::string& map, std::string& vehicle, float black)
 	const bool cinematic = black >= 0.0f;
 	if (cinematic)
 		ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, int(255.0f * std::min(black, 1.0f))));
-	// Graphics and Controls are the pause menu's pages; Esc or Back returns here.
+	// Graphics, Controls and Sound are the pause menu's pages; Esc or Back returns here.
 	if (s_page != 0) {
 		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
 			s_page = 0;

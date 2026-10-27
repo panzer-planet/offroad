@@ -1,11 +1,12 @@
 # Rebuilds the window glass in assets/models/defender110.glb, in place:
 #   blender --background --factory-startup --python tools/fix_defender_glass.py
 #
-# prepare_defender_model.py's decimation tore the thin glass (two sheets ~3 cm apart, as the source modelled it) into
+# prepare_defender_model.py's decimation tore the thin glass (two sheets ~1 cm apart, as the source modelled it) into
 # shards with holes between, so the cab showed through untinted in a mottle (fs_glass). A Defender's windows are flat, so
-# each becomes one flat pane again: the Glass faces grouped by facing (within 25 degrees, either side) and by touching
-# (pieces within 6 cm), each group's outline (the convex hull of its vertices in its plane) laid at its outermost sheet
-# and fanned into triangles. Groups thinner than 2 cm (the sheets' edges seen side on) go. Run once, after
+# each becomes one flat pane again: the Glass faces grouped by facing (within 25 degrees, either side), each group split
+# into panes by touching (pieces within 6 cm); a pane takes its own facing and its outline (the convex hull of its outer
+# sheet's vertices in its plane), laid at that sheet and fanned into triangles. Panes thinner than 2 cm (the sheets'
+# edges seen side on) go. Run once, after
 # fix_defender_spare.py, on a model whose glass is still the torn sheets (a second run only rebuilds its own panes).
 import bpy
 import bmesh

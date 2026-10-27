@@ -23,7 +23,7 @@ namespace
 	};
 	// Water, after the surfaces: spray off the tyres, foam on the surface, drips off the body.
 	enum { kSpray = kSurfaceCount, kMist, kWake, kDrip, kLookCount };
-	// ponytail: no wind, no lighting on the puffs beyond fog.
+	// ponytail: no wind.
 	constexpr DustLook kLooks[kLookCount] = {
 		{10.0f, 0.5f, 3.5f, 2.8f, 0.45f, 0.2f, 0xa8, 0x90, 0x6c}, // dirt
 		{0.0f, 0, 0, 0, 0, 0, 0, 0, 0},                           // rock: nothing to throw

@@ -5,7 +5,7 @@ $input v_normal, v_worldPos, v_color0, v_color1, v_texcoord0, v_road, v_cavity
 #include "grass.sh"
 #include "sea.sh"
 
-// Poly Haven ground textures (CC0), one per surface; see CREDITS.md. Stage 7 is the shadow map.
+// Poly Haven ground textures (CC0), one per surface; see CREDITS.md. Stages 7-9 are the shadow cascades (lighting.sh).
 SAMPLER2D(s_grass, 0);
 SAMPLER2D(s_earth, 1);
 SAMPLER2D(s_rock, 2);

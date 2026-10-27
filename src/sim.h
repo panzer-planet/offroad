@@ -455,7 +455,7 @@ void simToggleEngine();
 // Litres in the tank, clamped to VehicleParams::fuelTank. A truck comes full (simInit, simApplyParams).
 void simSetFuel(float litres);
 void simShift(int direction); // +1 up, -1 down
-// Scales one tyre's grip, e.g. 0 to put a wheel on ice. Stand-in until M5 surface materials.
+// Test hook: scales one tyre's grip on top of its surface's, e.g. 0 to put a wheel on ice.
 void simSetWheelGrip(int wheel, float scale);
 // m/s^2, world frame; (0, -9.81, 0) by default. Tests: a tilt table is gravity tilted, the truck on the flat.
 void simSetGravity(float x, float y, float z);

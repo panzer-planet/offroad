@@ -1134,8 +1134,8 @@ static void drivetrain(float throttle, float shiftDemand, float brake, float han
 	// the clutch is pressed.
 	// Manual: on the throttle, the driver's foot lets the pedal up over kClutchLift whatever the engine
 	// does, so pulling off in too tall a gear, lugging up a hill in top or driving into a wall drags it
-	// under stallRpm and stalls it. Off the throttle the foot is on the clutch: no clutch pedal, so braking
-	// to a stop never stalls it. The automatic is a torque converter: it never stalls.
+	// under stallRpm and stalls it. Off the throttle and on the brake the foot is on the clutch: no clutch
+	// pedal, so braking to a stop never stalls it. The automatic is a torque converter: it never stalls.
 	// Manual, off the throttle, the foot stays off the clutch until the brake goes on: rolling in gear,
 	// once the clutch is in it stays in, so a climb or the handbrake drags the engine down to a stall.
 	const bool lifting = s_manual && throttle > 0.0f && ratio != 0.0f && !shifting && s_engineRunning;
@@ -1180,7 +1180,7 @@ static void drivetrain(float throttle, float shiftDemand, float brake, float han
 		};
 		if (brake > 0.0f) {
 			if (absOn && std::abs(s_wheels[i].hubSpeed) > p.absMinSpeed) {
-				slowTo((1.0f - p.absSlip) * rolling, brake * maxImpulse); // ABS: never below ~10% slip
+				slowTo((1.0f - p.absSlip) * rolling, brake * maxImpulse); // ABS: no slower than absSlip under rolling
 			} else {
 				rows[count] = {{}, -brake * maxImpulse, brake * maxImpulse, 0.0f, 0.0f};
 				rows[count++].j[i + 1] = 1.0f;
@@ -1402,7 +1402,7 @@ static void wadeBox(Body& body, RMat44Arg frame, Vec3Arg half, float displacemen
 
 // The map's edge (M7 stage 6): an invisible soft wall 100 m inside it on a real or proving-style map (none on
 // the testground), so the land cut at the edge isn't a cliff to fall off, or round its play area (map.json "playArea": the Swartberg's town, pass
-// and Gamkaskloof road; past it is scenery). A spring that stops 140 km/h in ~10 m, critically damped, towards
+// and Gamkaskloof road; past it is scenery). A spring that stops 140 km/h in ~5 m (the 110), critically damped, towards
 // the nearest point inside, its damping on the speed that way. Over the last 150 m ui.cpp says "turn back" and a
 // faint curtain fades in on the line (render.cpp renderBarrier).
 static void edgeWall()

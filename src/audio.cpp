@@ -250,7 +250,7 @@ namespace
 	ma_device g_device;
 	bool g_running = false;
 	// The voice clip (audioPlayVoice): its samples, where it's got to, and how far each output sample moves it. The
-	// callback only try_locks, so it never waits on the editor thread; a missed buffer is ~10 ms of silence.
+	// callback only try_locks, so it never waits on Marlene's thread; a missed buffer is ~30 ms of silence.
 	std::mutex g_voiceMutex;
 	std::vector<float> g_voice;
 	double g_voicePos = 0.0, g_voiceStep = 1.0;
@@ -385,7 +385,7 @@ void audioSetWater(float rush, float splash)
 }
 
 // The audio thread may still be using the copy this one replaces, so that is freed a swap later.
-// ponytail: assumes swaps come more than one audio buffer (~10 ms) apart, true for file loads and
+// ponytail: assumes swaps come more than one audio buffer (~30 ms) apart, true for file loads and
 // the panel's Apply; a fast caller would need the audio thread to hand old copies back.
 void audioSetEngine(const EngineSound& sound)
 {

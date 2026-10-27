@@ -31,9 +31,10 @@ void grassDraw(const float eye[3], const float pushers[][4], int pusherCount, do
 void grassSetDetail(float range, float density);
 // The biome's open grass, 0..1 times the Drakensberg's (fynbos is mostly shrubs). Before streaming.
 void grassSetCover(float cover);
+// Clumps and triangles drawn, for the HUD.
 const char* grassStats();
 // Cells not on the GPU yet (the loading screen waits for 0).
-int grassPending(); // clumps and triangles drawn, for the HUD
+int grassPending();
 // Behind the loading screen: no cap on uploads a frame (a hitch there is hidden, and it ends sooner).
 void grassSetLoading(bool loading);
 

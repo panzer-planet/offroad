@@ -6,8 +6,8 @@
 // Scoring a photo (PLAN.md roadmap 3): what a magazine pays for it and why. Deterministic and from the game's own
 // facts, not the pixels: where the animals' keypoints (head, ears or horns, feet, tail) fall in the frame or out of it,
 // whether the ground hides them, how big the subject is, which way it faces, what it's doing, the light, the camera.
-// The price comes from those alone; the editor's note is written from the same facts (canned sentences now, a
-// model's voice later: PLAN.md Ideas, AI as flavour). No rendering here, so it can be checked headless.
+// The price comes from those alone; the editor's note is written from the same facts (canned sentences, or
+// Marlene's when a model is up: marlene.h). No rendering here, so it can be checked headless.
 
 enum class PhotoKey { Head, Ears, Horns, Foot, Tail, Body };
 

@@ -6,8 +6,8 @@
 # linear light without its broad blotches, mostly desaturated (a third of its own colour kept), halved so 1 is 128: fs_lit multiplies the
 # building's palette colour by twice it, so a red brick wall stays the palette's red with this brick's joints and
 # speckle, and far off (its last mip) it is the palette colour alone. The normal map is Poly Haven's OpenGL one
-# (+Y up the texture). The layer order and each texture's size on the building (m) are render.cpp's
-# kBuildingMaterials; the sizes divide the floating origin's 1024 m step, so the pattern doesn't jump with it.
+# (+Y up the texture). The layer order is render.cpp's kBuildingMaterials, each texture's size
+# on the building (m) fs_lit's; the sizes divide the floating origin's 1024 m step, so the pattern doesn't jump with it.
 import bpy
 import json
 import numpy as np
@@ -19,7 +19,7 @@ OUT = os.path.join(ROOT, "assets", "textures", "buildings")
 SIZE = 512
 CHROMA = 0.35  # how much of the texture's own colour the detail keeps
 BLUR = 24.0    # px: the broad blotches taken out are this size and up
-# material: Poly Haven asset (its real size, m; drawn at render.cpp's size)
+# material: Poly Haven asset (its real size, m; drawn at fs_lit's size)
 MATERIALS = {
 	"brick": "red_brick_03",          # 1.0 m, drawn 1 m
 	"plaster": "white_stucco",        # 2.0 m, drawn 2 m

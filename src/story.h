@@ -3,11 +3,11 @@
 // Story mode (the main menu's Story): the game's stages in order, each a map with its own rules, run by main.cpp
 // through storyUpdate. For now: the opening (a placeholder card for the cutscene to come), the camera store (no
 // vehicle: buy a first camera with R4000 and take a photo, the tutorial, then F at the door), leaving Cape Town on the
-// N1 in the Corolla at golden hour (a placeholder for the opening cinematic: the road autopilot and the chase camera),
+// N1 in the Corolla at golden hour (departure.h's opening cinematic, the road autopilot driving),
 // and "to be continued". Nothing is saved yet.
 
 // A camera the player can own: what it frames (vertical field of view, degrees, wide and fully zoomed) and how good
-// its pictures are (0..1, for the scoring to come).
+// its pictures are (0..1: photo.h scales the price by it).
 struct PhotoCamera
 {
 	const char* name;

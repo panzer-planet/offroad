@@ -175,7 +175,7 @@ namespace
 		// Holes and ruts, Worley style in 10 m cells, a quarter of them: a hole (a washout, an aardvark's) 1.8-3.6 m across
 		// and 0.15-0.4 m deep, or a rut (an old track's, a cattle path's) 3-8 m long, ~1.6 m across, 0.1-0.25 m deep,
 		// any way round; up to half as deep again on the steep (scree). And about one a hectare a deep rut, a washed-out old
-		// track 6-12 m long, ~2 m across, 0.35-0.55 m deep, on the open ground only (gone by ~8 degrees, short of the scree's
+		// track 6-12 m long, ~2 m across, 0.35-0.55 m deep, on the open ground only (fading out from ~8 to ~14 degrees, short of the scree's
 		// deeper holes). The deepest wins where two meet.
 		const float open = smoothstep(0.25f, 0.15f, slope);
 		const float steep = 1.0f + 0.5f * smoothstep(0.35f, 0.6f, slope);
@@ -1106,7 +1106,7 @@ static void separateGrades(std::vector<float>& nodeH)
 // road on top, a parapet each side (a concrete wall 0.4 m wide, 0.9 m high, as SA's freeway bridges have),
 // closed at the ends. It runs on 1.5 m past each end as a lip, on along its end's slope and dipping 25 cm under it
 // (so under the approach's surface): the tyres (one deepest contact each) would take a slab's end or edge flush
-// with the road for a wall; under it a wall pier every 30 m or less (moved up to 12 m to stand clear of the roads
+// with the road for a wall; under it a pier every 30 m or less (a crosshead on round columns, a wall where it's low; moved up to 12 m to stand clear of the roads
 // below, left out if none is), and an abutment wall at each end where the ground falls away from the deck.
 // After the index (the ground and the roads below come from worldHeight and worldRoad).
 static std::vector<BridgeMesh> s_bridges;

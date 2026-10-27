@@ -1,5 +1,5 @@
 // The clouds seen in the sky (NOTES.md graphics 3; fs_clouds), after lighting.sh and atmosphere.sh: the flat
-// layer (Low and Medium) and the volumetric march (High), lit the same way: the key light
+// layer (Low) and the volumetric march (Medium up), lit the same way: the key light
 // through the air to the cloud (the sun from the transmittance table at the cloud's height, so a low sun
 // reddens the undersides and still lights them a little after it has set for the ground; the moon at
 // night) and the sky's ambient, then the air in front of them (aerialAir) and a fade into the sky far off.

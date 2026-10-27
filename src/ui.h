@@ -80,8 +80,8 @@ bool uiWantsMouse();
 // sign), and the station panel (lines) with a warning banner (empty for none).
 void uiLabel(const float pos[3], const char* text, bool big);
 void uiPanel(const char* text, const char* warning);
-// The title screen, one frame: pick a map and a vehicle (ids in, the chosen ids out). Returns Drive
-// or Quit when chosen. Call between renderBeginFrame and renderEndFrame, after uiInit. black (0..1): over the
+// The title screen, one frame: pick a map and a vehicle (ids in, the chosen ids out). Returns Drive,
+// Story or Quit when chosen. Call between renderBeginFrame and renderEndFrame, after uiInit. black (0..1): over the
 // title's cinematic, its fade, with the menu to one side; under 0, the sky-only title's dimmed, centred menu.
 UiAction uiTitle(std::string& map, std::string& vehicle, float black = -1.0f);
 // The loading screen, one frame: the map's name and a bar (0..1) over everything; no map: the startup

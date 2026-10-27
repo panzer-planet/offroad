@@ -73,7 +73,7 @@ void audioSetLevel(float level);
 // Silent while the game is paused, separate from the player's mute.
 void audioSetPaused(bool paused);
 // A voice clip (mono, any rate) over everything else, muted and paused with it; a new one replaces one still playing.
-// From any thread (editor.cpp's, Marlene's note read aloud).
+// From any thread (marlene.cpp's, the note read aloud).
 void audioPlayVoice(std::vector<float> samples, int sampleRate);
 bool audioVoicePlaying();
 // A music track (an MP3) to loop under everything, muted and paused with it, from its start; nullptr stops it. False

@@ -166,7 +166,7 @@ const char* roadDriverPlan(RoadDriver& d, float x, float z, float heading, float
 	}
 
 	// Each leg's centreline, moved over to its lane; at a node the last few metres either side are cut and the gap
-	// bridged straight across, so a turn takes a chord rather than the lanes' overlapping corners.
+	// bridged by a curve (below), not the lanes' overlapping corners.
 	const float side = worldMap().driveLeft ? 1.0f : -1.0f;
 	std::vector<RoadDriver::Point> line;
 	float prevOffset = 0.0f;
@@ -361,7 +361,7 @@ DriverInput roadDriverStep(RoadDriver& d, const char*& handBack)
 	auto distance = [&](int i) { return std::hypot(d.path[size_t(i)].x - x, d.path[size_t(i)].z - z); };
 	roadDriverTrack(d, x, z);
 
-	// What it can't handle: hand back. ponytail: no punctures or faults are modelled, so none to hand back for yet.
+	// What it can't handle: hand back. ponytail: tyres aren't checked, so it drives on on a flat (WheelTelemetry pressure, ruined).
 	const RoadDriver::Point& here = d.path[size_t(d.index)];
 	const RoadDriver::Point& on = d.path[size_t(std::min(d.index + 1, n - 1))];
 	const float along = std::hypot(on.x - here.x, on.z - here.z) > 0.01f ? ((on.x - here.x) * fx + (on.z - here.z) * fz) / std::hypot(on.x - here.x, on.z - here.z) : 1.0f;

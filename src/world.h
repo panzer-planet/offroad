@@ -9,14 +9,14 @@
 #include <vector>
 
 // The ground as a function of position, for every consumer (physics tiles, render nodes, scenery).
-// A map is the procedural "testground" or assets/maps/<name>/ from tools/import_dem.py: a 32 m DEM
-// crop plus deterministic detail noise. See NOTES.md, M7.
+// A map is the procedural "testground", a proving-style map (obstacles.json) or assets/maps/<name>/ from
+// tools/import_dem.py: a 32 m DEM crop plus deterministic detail noise. See NOTES.md, M7.
 struct MapInfo
 {
 	const char* name = nullptr; // null until worldLoad
 	float size;                 // m across, kLeafSize << levels; the map spans -size/2 .. size/2
 	float spawnX, spawnZ, spawnHeading; // heading in degrees from +Z towards +X
-	bool real;                  // DEM map: no course, markers or scenery yet (stage 4/6)
+	bool real;                  // DEM map: no course or markers (the testground's)
 	float lat = -29.5856f, lon = 29.2871f; // centre, degrees (map.json), for the sun; the procedural maps borrow Sani's
 	float utcOffset = 2.0f;     // map.json "utcOffset": its clock, hours ahead of UTC (SAST); else round(lon / 15)
 	bool winterRain = false;    // map.json "rainfall": "winter" (the Cape) greens in winter; else summer rain
@@ -106,7 +106,8 @@ struct Building
 	float minX, minZ, maxX, maxZ;
 	float base;            // m, worldHeight's scale: its floor
 };
-// mapDir holds <name>/map.json + height.r16 (+ places.json, roads.json, buildings.json); ignored for "testground". False if the files are missing.
+// mapDir holds <name>/map.json + height.r16 (+ places, roads, buildings, landuse, water .json), or obstacles.json
+// (+ water.json) for a proving-style map; ignored for "testground". False if the files are missing.
 bool worldLoad(const char* name, const char* mapDir);
 void worldUnload(); // also stops the worker pool
 const MapInfo& worldMap();
@@ -215,7 +216,7 @@ struct WorldNode
 {
 	int level, ix, iz;
 };
-// A level's range is a few node sizes (2 by default, the graphics setting picks 1.5-3); a node draws
+// A level's range is a few node sizes (2 by default, the graphics setting picks 1.5-6, the probe 1); a node draws
 // morphed into its parent's shape over the last part of it. Crack-free needs morph start
 // >= 0.5 + size / (2 x range) (see NOTES.md); worldMorphStart() keeps 0.05 above that.
 float worldSetRangeFactor(float factor); // returns the one it replaces

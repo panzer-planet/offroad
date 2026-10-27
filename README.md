@@ -28,9 +28,11 @@ and editable in the params panel (F1).
 | `cape` | Cape Peninsula, 64 km: Cape Point to Bloubergstrand, the Cape Flats, the sea | in git, except its buildings (below) |
 | `swartberg` | Prince Albert and the Swartberg Pass, 64 km, every street and building | in git |
 | `sani` | Sani Pass, 16 km | in git |
+| `marion` | Prince Edward Islands, 64 km | in git |
 | `proving` | proving ground: axle twister, RTI ramp, side slopes, steps, rock garden, mud and sand | `obstacles.json` |
 | `elk` | ISO 3888-2 elk test lane | `obstacles.json` |
 | `testground` | procedural hills | none |
+| `enclosure` | a 30 x 30 m pen of hares and springbok, for trying the photo scorer (`--map` only) | none |
 
 The title screen's Story starts the game proper (below); Free roam picks a map and vehicle to drive (`--map <name>`
 and `--vehicle <id>` skip the title).
@@ -114,6 +116,8 @@ Controls (keyboard; a gamepad works too, and the pause menu lists everything):
 | B / T | ABS / traction control |
 | [ / ] | tyre pressure down / up |
 | H | headlights: low, high, off |
+| N | sound on / off |
+| V | reset the camera |
 | Tab | map (right-click it to plan a road route; P drives it on autopilot) |
 | + / - | map zoom, minimap range |
 | R, Shift-R | restart, right the truck where it is |
@@ -139,7 +143,8 @@ ctest --test-dir build --output-on-failure
 
 `vehicle_test` (headless physics against published figures: weight distribution, ride frequency, 0-100,
 braking, turning circle, diff behaviour, wading, the road and building geometry, determinism; ~80 s),
-`sky_test` (sun, moon, atmosphere, clouds, tonemap) and `scenery_test`. GitHub Actions builds and tests on
+`sky_test` (sun, moon, atmosphere, clouds, tonemap), `scenery_test`, `photo_test` (the photo scorer) and
+`marlene_test` (Marlene's text handling). GitHub Actions builds and tests on
 Windows and Intel macOS (`.github/workflows/build.yml`).
 
 ## Data and tools
@@ -184,10 +189,10 @@ the HUD, screenshots and contact sheets.
 
 ### Measuring switches
 
-Environment variables for what has to be set before the game starts (the full list is in `main.cpp`); everything
+Environment variables for what has to be set before the game starts (most are read in `main.cpp`; `OFFROAD_MONTH`, `OFFROAD_FORCELOD` and `OFFROAD_TITLESEED` in grass.cpp, scenery.cpp and title.cpp); everything
 else (camera, screenshots, settings, animals) is the remote's, live:
 `OFFROAD_CONTROL=<port>` (the remote, above), `OFFROAD_STATS=1` (a stats line a second and every frame spike),
-`OFFROAD_PRESET=0-2` (a preset, not saved), `OFFROAD_VSYNC=0` (no vsync or frame cap), `OFFROAD_TIME="2026-10-17
+`OFFROAD_PRESET=0-3` (a preset, not saved), `OFFROAD_VSYNC=0` (with a preset: no vsync or frame cap), `OFFROAD_TIME="2026-10-17
 12:00"` (the clock; the default is real time at the map), `OFFROAD_DRIVE="throttle steer"`, `OFFROAD_EVENTS` (scripted
 teleports, routes, keys, for `spike_bench.py`), `OFFROAD_WINDOW="x y w h"` (an unfocused window),
 `OFFROAD_RENDERER=d3d11|d3d12|vulkan|metal|opengl`.

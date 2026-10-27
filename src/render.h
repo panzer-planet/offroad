@@ -103,7 +103,7 @@ void renderSetLighting(const Lighting& lighting);
 void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[3], const float up[3]);
 // Right-handed, y-up, matching Jolt. Positions given to the renderer are map coordinates; it draws
 // relative to a floating origin near the eye (render.cpp s_origin).
-// focus: where the sun's shadow map is centred (the truck); it covers 40 m either side.
+// focus: unused (the shadow cascades are fitted to the view, kSplits).
 void renderBeginFrame(int width, int height, const float eye[3], const float at[3], const float focus[3]);
 // The vertical field of view, degrees (60 unless set; the title's shots set their own), from the next renderBeginFrame.
 void renderSetFov(float degrees);
@@ -197,7 +197,7 @@ void meshDrawImpostors(bgfx::TextureHandle atlas, const float tint[3], const Ins
 const bgfx::VertexLayout& grassInstanceLayout();
 void renderSetGrass(float season, float fadeStart, float fadeEnd, float density, const float push[8][4]);
 // The instances' positions are relative to corner (map coordinates); morph: vs_grass's morph into the
-// next LOD (start m, 1 / length m, the next LOD's width over this one's, 0).
+// next LOD (start m, 1 / length m, the next LOD's width over this one's, this LOD's blade width m).
 void meshDrawGrass(const Mesh& clump, bgfx::VertexBufferHandle instances, uint32_t count, const float corner[3],
 	const float morph[4]);
 

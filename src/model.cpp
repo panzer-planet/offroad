@@ -49,11 +49,6 @@ bgfx::TextureHandle modelLoadTexture(const cgltf_image* image, bool srgb)
 	return texture;
 }
 
-// The game spins a wheel about its node's X through the node's origin, but a modelled wheel can sit a little off
-// that: the LC79's rears are cambered 1.3 deg in the source, so they wobbled as they turned. This turns the mesh
-// so its axis of symmetry is X and centres it on that axis (the centre across the tread's bounds, which lettering
-// doesn't move). The axis is the surface's least second moment of area: a wheel is a disc, flatter along its
-// axle than across it, and its tread blocks and spokes come round evenly enough not to tip it.
 // Window glass: decimating the body left its panes' triangles a few degrees off true, so as a mirror (fs_glass) each
 // showed the world from its own angle, a mottle. Each triangle takes its pane's normal instead: the area-weighted mean of
 // the triangles facing within 25 degrees of its first (a vehicle's panes face a handful of ways; the panes' far sides
@@ -97,6 +92,11 @@ static void flattenGlass(std::vector<TexturedVertex>& verts, std::vector<uint32_
 		indices[i] = uint32_t(i);
 }
 
+// The game spins a wheel about its node's X through the node's origin, but a modelled wheel can sit a little off
+// that: the LC79's rears are cambered 1.3 deg in the source, so they wobbled as they turned. This turns the mesh
+// so its axis of symmetry is X and centres it on that axis (the centre across the tread's bounds, which lettering
+// doesn't move). The axis is the surface's least second moment of area: a wheel is a disc, flatter along its
+// axle than across it, and its tread blocks and spokes come round evenly enough not to tip it.
 static void straightenWheel(std::vector<std::vector<TexturedVertex>>& prims, const std::vector<std::vector<uint32_t>>& indices,
 	const char* name)
 {
@@ -190,8 +190,8 @@ bool modelLoad(const char* path, Model& model)
 	const uint32_t white = 0xffffffff, rough = 0xffffff00;
 	model.textures.push_back(textureCreateRgba8(1, 1, &white));
 	model.textures.push_back(textureCreateRgba8(1, 1, &rough, false));
-	// Every material's images, decoded (and mipped) on a few threads at once: the Defender's 46 took
-	// ~2.5 s one after another. bgfx's create calls take its resource lock, so any thread may make them.
+	// Every material's images, decoded (and mipped) on a few threads at once: the Defender's 46 (before
+	// its re-export) took ~2.5 s one after another. bgfx's create calls take its resource lock, so any thread may make them.
 	std::unordered_map<const cgltf_image*, bgfx::TextureHandle> textures;
 	std::vector<std::pair<const cgltf_image*, bool>> images; // image, sRGB
 	for (size_t m = 0; m < data->materials_count; ++m) {
@@ -275,7 +275,7 @@ bool modelLoad(const char* path, Model& model)
 				part.material[1] = factor[1];
 				part.material[2] = factor[2];
 				part.material[3] = mat->alpha_mode == cgltf_alpha_mode_mask ? mat->alpha_cutoff : 0.0f;
-				// ponytail: blended materials are drawn as cut-outs at 0.5; this truck has none.
+				// ponytail: blended materials are drawn as cut-outs at 0.5 (the LC79's glass; modelDrawGlass draws it after).
 				if (mat->alpha_mode == cgltf_alpha_mode_blend)
 					part.material[3] = 0.5f;
 				if (const bgfx::TextureHandle albedo = texture(*base, true); bgfx::isValid(albedo))

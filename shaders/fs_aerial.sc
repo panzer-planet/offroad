@@ -6,7 +6,7 @@ $input v_worldPos
 // The aerial perspective table, 32 slices side by side of 32 x 32: the light the air adds between the eye
 // and a point (x the gain) and how much of the point's own light gets through, by direction (azimuth from
 // the sun across a slice, the sine of the elevation up it as a signed square so the horizon gets most rows)
-// and distance (slice k reaches (k + 1)^2 / 32^2 of the reach). lighting.sh aerial() reads it.
+// and distance (slice k reaches (k + 1)^2 / 32^2 of the reach). lighting.sh aerialAir reads it.
 void main()
 {
 	float slice = floor((gl_FragCoord.x - 0.5) / 32.0);

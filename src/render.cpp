@@ -2223,7 +2223,7 @@ static void updateTexture(ImTextureData* tex)
 }
 
 // bgfx's getAvail* align the buffer's offset up to the stride first, and with the buffer full to within one stride (a
-// user of another stride left it there: 64-byte instances fill it to exactly 6 MB, not a multiple of the UI's 20-byte
+// user of another stride left it there: 64-byte instances fill it to exactly its 32 MB (renderInit), not a multiple of the UI's 20-byte
 // vertices) the room left underflows to ~214 M; every caller then wrote that much (the UI's memcpy crashed). So never
 // more than asked: past it, none.
 static uint32_t availVerts(uint32_t n, const bgfx::VertexLayout& layout)

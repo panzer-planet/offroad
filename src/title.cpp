@@ -69,7 +69,7 @@ namespace
 	float s_sinceBurst;
 	bool s_opened;         // this run's wide shot is done
 
-	// Table View beach: where the vehicle parks (x, z, heading from +z towards +x, map metres and degrees: +x is west), and
+	// Table View: where the vehicle pulls over (x, z, heading from +z towards +x, map metres and degrees: +x is west), and
 	// the shot: back and to the right of it (m), up from its middle, turned from its heading and tilted (deg), the lens.
 	// OFFROAD_TITLESHOT="x z heading back side up yaw pitch fov" in place of them, for framing it.
 	struct Parked

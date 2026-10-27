@@ -28,8 +28,12 @@ The game's commands:
     event SPEC                             an OFFROAD_EVENTS event without its time: r, 100,200, vcorolla, o13, p2, ...
     animals at X Z | animals tame 0|1      a group of each species there; nothing scares them
     set NAME VALUE                         a graphics setting by its settings.json name for this run, not saved (also
-                                           preset 0-2, cascades N)
-    story                                  start Story mode (as the main menu's), reloading into its first stage
+                                           preset 0-3, cascades N)
+    story [n1]                             start Story mode (as the main menu's), reloading into its first stage (n1:
+                                           straight to the N1 cinematic)
+    puncture WHEEL [sidewall]              a tyre (0-3: FL FR RL RR) punctured, or its sidewall cut
+    ground X Z                             JSON: the ground's height there as carved, the DEM's, the top (a deck), the road
+    titlesun HOUR | titleshot SPEC         the title screen's sun and shot
     use | skip                             Story's E (look and buy) and Space (past a card)
     raise [0|1] | shoot | zoom Z           the photo camera on foot: up or down, take a picture, zoom 0..1
     photo                                  the last picture's score (src/photo.h): price, facts, the editor's note
