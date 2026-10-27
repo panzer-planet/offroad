@@ -29,7 +29,7 @@ Not planned: ray tracing / full GI (bgfx has none; cheap tricks get ~90 %), mult
 
 ```
 src/main.cpp        window, loop, fixed 1 kHz physics step, title / loading / drive states, camera, measuring hooks
-src/sim.*           Jolt world, the vehicle (tyres, axles, drivetrain, aids, wading, chassis flex), physics tiles
+src/sim.*           Jolt world, the vehicle (tyres, axles, drivetrain, aids, wading), physics tiles
 src/world.*         maps: DEM + noise heights, surfaces, roads (profiles, carving, bridges, paint), water, buildings'
                     ground, places, landuse; the worker pool
 src/terrain.*       CDLOD terrain quadtree, water meshes; src/scenery.*, src/grass.* plants; src/buildings.*
@@ -47,8 +47,8 @@ tools/              importers, model and texture prep, benchmark (see README)
 
 ## Where things stand
 
-**Physics** (NOTES: Physics model, Drivetrain types, Tyre model, Drivetrain losses, Chassis flex, Virtual ECU).
-Fixed 1 kHz step. Chassis as one Jolt body, or two halves on a torsion spring for a ladder frame. Solid axles as
+**Physics** (NOTES: Physics model, Drivetrain types, Tyre model, Drivetrain losses, Virtual ECU).
+Fixed 1 kHz step. Chassis as one rigid Jolt body. Solid axles as
 their own bodies on SixDOF joints (heave + roll), coils, bump stops and straps as forces; independent suspension
 per axle as an option (the Corolla). Tyres: carcass deflection with relaxation length into a combined-slip Magic
 Formula, a spring at standstill (holds on 30 degrees), per-surface drop past the peak; tyre pressure changes the
@@ -153,7 +153,7 @@ The ones that matter most; each area's full list is at the end of its NOTES sect
 - Water: the seabed is made up (no bathymetry); no current; no flooding of the cab over time.
 - Buildings: one storey everywhere (no heights in the data); suburbs without their streets on the Cape; L-shaped
   houses get flat roofs and rectangle colliders.
-- The physics view and the rear body don't show the chassis flex; the Defender's exhaust clips its rear coil.
+- The Defender's exhaust clips its rear coil.
 - Exposure is metered from the sky model, not the image.
 
 ## Deliberately deferred
