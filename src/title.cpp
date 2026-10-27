@@ -581,8 +581,10 @@ double titleSkyTime(double lat, double lon, double utcOffset, float sunDeg)
 
 const char* titleVehicle(int segment)
 {
-	if (!s_chapmans) // OFFROAD_TITLEVEHICLE=corolla: another vehicle for it; later: the story's vehicle
-		return std::getenv("OFFROAD_TITLEVEHICLE") ? std::getenv("OFFROAD_TITLEVEHICLE") : "defender110";
+	// OFFROAD_TITLEVEHICLE=corolla: Table View's drive in that one alone; else each drive the next, as on Chapman's Peak.
+	// Later: the story's vehicle.
+	if (!s_chapmans && std::getenv("OFFROAD_TITLEVEHICLE"))
+		return std::getenv("OFFROAD_TITLEVEHICLE");
 	static const char* const kVehicles[] = {"defender110", "landcruiser70", "corolla"};
 	return kVehicles[segment % 3];
 }

@@ -2,9 +2,10 @@
 
 #include "sim.h"
 
-// The title screen's scene behind the menu, on the cape at golden hour. Table View: the Defender driving the coast road
+// The title screen's scene behind the menu, on the cape at golden hour. Table View: a vehicle driving the coast road
 // north from Table View to Bloubergstrand at 60 km/h, lights on, one long-lens shot of it slowly orbiting it, Table
-// Mountain coming in first (later: the vehicle the story has the player in); there, a fade through black and again. OFFROAD_TITLE=chapmans,
+// Mountain coming in first; there, a fade through black and the next vehicle (Defender, LC79, Corolla) from the start
+// (later: the vehicle the story has the player in). OFFROAD_TITLE=chapmans,
 // the old one (NOTES.md "Cinematic title screen"): Chapman's Peak Drive, the vehicles taking turns along it on a road
 // driver, and a camera director cutting between shots. A segment is one vehicle's run: placed on the road, driven
 // ~50 s or until it stops, leaves the road or rolls, then a fade through black to the next.
