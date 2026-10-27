@@ -495,6 +495,16 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 	std::array<Carve, 48> carves;
 	size_t carving = 0;
 	float total = 0.0f;
+	// The road surfaces it's on or within 1.5 m of (paint only): the foot of the perpendicular on each centreline, the way
+	// it runs, its half.
+	struct OnSurface
+	{
+		int edge;
+		float fx, fz, ux, uz, half, d; // d: m from its centreline
+		RoadPoint at;
+	};
+	std::array<OnSurface, 8> on;
+	size_t onCount = 0;
 	auto carve = [&](float w, float weight, float h, float noise) {
 		r.w = std::max(r.w, w);
 		if (carving < carves.size()) {
@@ -602,11 +612,20 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 			// the ramp's start where it's on its own), and between equally wide ones (two pieces of one road, where an edge's
 			// round end overlaps the next's) the one it's most inside, or that end's edge line draws an arc across the
 			// lanes; off them all, the nearest edge.
+			const float left = px * s.dz - pz * s.dx; // (dz, -dx) is the left of travel, y up
+			const RoadPoint at{s.edge, left < 0.0f ? -d : d, s.s0 + t * s.len, e.half};
+			if (d < e.half + 1.5f && onCount < on.size()) {
+				const float l = std::max(s.len, 1e-3f);
+				size_t k = 0; // the edge's nearest segment only
+				while (k < onCount && on[k].edge != s.edge)
+					++k;
+				if (k == onCount || d < on[k].d)
+					on[k == onCount ? onCount++ : k] = {s.edge, s.ax + t * s.dx, s.az + t * s.dz, s.dx / l, s.dz / l, e.half, d, at};
+			}
 			const float rank = d < e.half ? -1000.0f - 20.0f * e.half + (d - e.half) : d - e.half;
 			if (rank < nearest) {
 				nearest = rank;
-				const float left = px * s.dz - pz * s.dx; // (dz, -dx) is the left of travel, y up
-				r.at = {s.edge, left < 0.0f ? -d : d, s.s0 + t * s.len, e.half};
+				r.at = at;
 			}
 			continue;
 		}
@@ -647,6 +666,21 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 	} else {
 		r.w = 0.0f; // a fillet's batter faded out with no road's in reach: nothing to blend to
 	}
+	// Where a road splits into a dual carriageway (or they join again) the carriageways' surfaces overlap or meet edge to
+	// edge: the pick above (the widest) flipped to the other one just past its edge, right where its median line is, so
+	// that came out in fragments. Within 1.5 m of another road's surface running alongside (within 30 deg), the other way
+	// (a carriageway, however many lanes) or much as wide (not a ramp onto a wider road, whose lines carry on), and not
+	// the same road carrying on (centrelines over 1 m apart): the nearer centreline's frame, so the flip is halfway
+	// between them, where neither has a line; each one's median line shows where it's clear of the other's surface.
+	for (size_t a = 0; a < onCount && r.at.edge >= 0; ++a)
+		if (on[a].edge == r.at.edge)
+			for (size_t b = 0; b < onCount; ++b)
+				if (const float along = on[a].ux * on[b].ux + on[a].uz * on[b].uz;
+					on[b].edge != on[a].edge && std::abs(along) > 0.866f && (along < 0.0f || std::abs(on[a].half - on[b].half) < 1.0f)
+					&& std::abs((on[b].fx - on[a].fx) * on[a].uz - (on[b].fz - on[a].fz) * on[a].ux) > 1.0f && on[b].d < on[a].d) {
+					r.at = on[b].at;
+					break;
+				}
 	return r;
 }
 
