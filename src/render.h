@@ -101,6 +101,9 @@ void renderSetLighting(const Lighting& lighting);
 // truck's up; mode 0 off, 1 low beam (aimed down, cut off above the lamps), 2 high beam. Every lit
 // shader adds them (lighting.sh headlights). Set once a frame, before the draws.
 void renderSetHeadlights(int mode, const float lamps[2][3], const float forward[3], const float up[3]);
+// The tail and brake lights' red light, from at (a world position between them) over the half behind the truck
+// (renderSetHeadlights' forward, so set after it); strength 0 off. Every lit shader adds it (lighting.sh tailLights).
+void renderSetTailLights(const float at[3], float strength);
 // Right-handed, y-up, matching Jolt. Positions given to the renderer are map coordinates; it draws
 // relative to a floating origin near the eye (render.cpp s_origin).
 // focus: unused (the shadow cascades are fitted to the view, kSplits).

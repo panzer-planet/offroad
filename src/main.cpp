@@ -763,6 +763,7 @@ int main(int argc, char** argv)
 		// is picked. Without one, or with F3, the physics shapes are drawn instead.
 		std::string truckFile;
 		float lampLocal[2][3]; // headlamps in the body's frame
+		float tailLocal[3]; // between the tail lights, at their back, in the body's frame
 		auto loadTruckModel = [&] {
 			const std::string path = std::string(OFFROAD_MODEL_DIR) + simParams().model;
 			const auto spare = std::find_if(spares.begin(), spares.end(), [](const auto& s) { return s.first == simParams().model; });
@@ -794,6 +795,16 @@ int main(int argc, char** argv)
 							lampLocal[side][1] = 0.5f * (part.min[1] + part.max[1]);
 							lampLocal[side][2] = part.max[2];
 						}
+			const float tailFallback[3] = {0.0f, -0.45f, -2.2f};
+			std::copy(tailFallback, tailFallback + 3, tailLocal);
+			if (const int body = modelNode(truck, "Body"); body >= 0)
+				for (const ModelPart& part : truck.nodes[size_t(body)])
+					if (part.materialName == "Lamp_Red") { // the first: the Defender's bulbs and lenses, the others' lenses
+						tailLocal[0] = 0.5f * (part.min[0] + part.max[0]);
+						tailLocal[1] = 0.5f * (part.min[1] + part.max[1]);
+						tailLocal[2] = part.min[2];
+						break;
+					}
 		};
 		loadTruckModel();
 		bool physicsView = truck.names.empty(), prevPhysicsView = false;
@@ -1888,7 +1899,12 @@ int main(int argc, char** argv)
 				// The lenses: high beam half as bright again as low; the tail lights with the headlights, the brake lights
 				// (on the ignition, so not the title's parked foot on the pedal) far brighter, the same lens.
 				const SimStatus st = simStatus();
-				modelSetLamps(lit == 0 ? 0.0f : lit == 1 ? 20.0f : 30.0f, (lit > 0 ? 0.3f : 0.0f) + (st.engineOn && st.brake > 0.05f ? 5.0f : 0.0f));
+				const float tail = (lit > 0 ? 0.3f : 0.0f) + (st.engineOn && st.brake > 0.05f ? 5.0f : 0.0f);
+				modelSetLamps(lit == 0 ? 0.0f : lit == 1 ? 20.0f : 30.0f, tail);
+				float tailAt[3];
+				for (int k = 0; k < 3; ++k)
+					tailAt[k] = bodyMtx[k] * tailLocal[0] + bodyMtx[4 + k] * tailLocal[1] + bodyMtx[8 + k] * tailLocal[2] + bodyMtx[12 + k];
+				renderSetTailLights(tailAt, 0.4f * tail); // the light thrown, by eye: the brakes redden the road behind at night
 			}
 			// The camera's effects: the title's director sets its own focus and has the blurs whatever the settings; the
 			// chase camera focuses on the truck, with only a little blur beyond it.
