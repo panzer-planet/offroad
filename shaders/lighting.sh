@@ -187,11 +187,22 @@ vec3 headlights(vec3 n, vec3 worldPos, float retro)
 	return a * max(c0, retro * smoothstep(0.0, 0.003, c0)) + b * max(c1, retro * smoothstep(0.0, 0.003, c1));
 }
 
-// The sky's and the ground's light on a surface facing n (sky.cpp skyAmbient).
+// One channel of the ambient below, (c, d): Geomerics' non-linear L1, c (a + (1 - a)(p + 1) q^p) round d's direction,
+// with r = |d| / 2c: the same mean and first moment as c + d.n, but never below 0.
+float ambientChannel(vec4 cd, vec3 n)
+{
+	float len = length(cd.yzw);
+	float r = min(len / max(2.0 * cd.x, 1e-6), 1.0);
+	float q = clamp(0.5 + 0.5 * dot(cd.yzw, n) / max(len, 1e-6), 0.0, 1.0);
+	float p = 1.0 + 2.0 * r, a = (1.0 - r) / (1.0 + r);
+	return max(cd.x, 0.0) * (a + (1.0 - a) * (p + 1.0) * pow(q, p));
+}
+
+// The sky's and the ground's light on a surface facing n (sky.cpp skyAmbient). Not c + d.n as it is: at sunset
+// nearly all the red is the glow round the sun, so facing away from it red went below 0 and clamped (white went cyan).
 vec3 ambientLight(vec3 n)
 {
-	vec4 n1 = vec4(1.0, n);
-	return max(vec3(dot(u_ambientR, n1), dot(u_ambientG, n1), dot(u_ambientB, n1)), vec3_splat(0.0));
+	return vec3(ambientChannel(u_ambientR, n), ambientChannel(u_ambientG, n), ambientChannel(u_ambientB, n));
 }
 
 // The air d m along dir (fs_aerial's table, two slices blended; its reach at most): its own light with the
