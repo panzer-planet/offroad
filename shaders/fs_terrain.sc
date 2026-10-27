@@ -106,8 +106,7 @@ void main()
 	vec3 n = v_normal / sky;
 	// The 1 m relief's hollows (ruts, holes, runnels: terrain.cpp's cavity, + in a hollow) see less of the sky and
 	// gather the finer, darker soil and the shade; its crests catch a little more light. So they read in flat light too.
-	float hollow = max(v_cavity, 0.0), crest = max(-v_cavity, 0.0);
-	sky *= 1.0 - 0.6 * hollow;
+	sky *= 1.0 - 0.6 * max(v_cavity, 0.0);
 	// Textures by map position. ponytail: float, so ~1 mm steps 30 km out (fine at 1-2 m texture repeats);
 	// per-period offsets from the CPU if a texture ever repeats at the mm scale.
 	vec3 mapPos = v_worldPos + vec3(u_origin.x, 0.0, u_origin.z);
@@ -136,9 +135,34 @@ void main()
 	// Scree is the same rock broken up: the gravel's grain in the rock's colour. Not on the
 	// gentle ground (gravel patches) nor the roads, which keep the gravel as it is.
 	vec3 scree = mix(gravel, u_rock.rgb * gravel / kGravelMean, smoothstep(0.97, 0.9, n.y));
+	// Stones on the open ground: small patches of them in the dirt and grass, more on the rises (the 1 m relief's
+	// crests): the gravel's grain in the earth's own colour, so they read as its stones, not paler ground. Hollows
+	// instead gather silt: below.
+	float hollow = max(v_cavity, 0.0), crest = max(-v_cavity, 0.0);
+	float stony = clamp(0.05 + 0.35 * smoothstep(0.55, 0.8, valueNoise(xz * 0.7)) + 0.5 * crest - 0.6 * hollow, 0.0, 0.6);
+	vec3 pebbles = texture2D(s_gravel, xz / 2.25).rgb;
+	vec3 stones = pebbles / kGravelMean * texture2DLod(s_earth, vec2_splat(0.5), 16.0).rgb * u_soil.rgb;
+	vec4 g0 = vec4(w0.x * (1.0 - stony), w0.y * (1.0 - stony), w0.z, w0.w);
+	vec3 g1 = vec3(w1.x, w1.y, stony * (w0.x + w0.y));
+	// Height blending: each texel's brightness over its texture's mean (the 1x1 mip) stands in for its height, so
+	// where grounds meet the higher texels win: stones stand proud of the dust between them, and sand and silt
+	// fill the gaps, not a cross-fade. A ground on its own is as it was; far off the mips flatten the heights to 1.
+	vec3 kLum = vec3(0.2126, 0.7152, 0.0722);
+	#define HEIGHT(c, s) clamp(dot(c, kLum) / max(dot(texture2DLod(s, vec2_splat(0.5), 16.0).rgb, kLum), 1e-3), 0.0, 2.0)
+	float hGrass = HEIGHT(grass, s_grass), hEarth = HEIGHT(earth, s_earth), hRock = w0.z > 0.0 ? HEIGHT(rock, s_rock) : 1.0;
+	float hSand = 0.6 * HEIGHT(sand, s_sand), hMud = 0.5 * HEIGHT(mud, s_mud), hScree = 1.2 * HEIGHT(scree, s_gravel); // sand and mud lie low
+	float hStones = 1.3 * clamp(dot(pebbles, kLum) / dot(kGravelMean, kLum), 0.0, 2.0);
+	const float kHeight = 0.35, kBand = 0.25; // how much a texel's height counts against its weight; the blend's depth
+	vec4 a0 = g0 + kHeight * vec4(hGrass, hEarth, hRock, hSand);
+	vec3 a1 = g1 + kHeight * vec3(hMud, hScree, hStones);
+	float top = max(max(max(a0.x, a0.y), max(a0.z, a0.w)), max(max(a1.x, a1.y), a1.z)) - kBand;
+	vec4 b0 = max(a0 - top, 0.0) * step(1e-4, g0);
+	vec3 b1 = max(a1 - top, 0.0) * step(1e-4, g1);
 	// The ground without the roads (a pinch of earth where they cover it all).
-	vec3 albedo = (grass * w0.x + earth * w0.y + rock * w0.z + sand * w0.w + mud * w1.x + scree * w1.y + earth * 0.02)
-		/ (w0.x + w0.y + w0.z + w0.w + w1.x + w1.y + 0.02);
+	vec3 albedo = (grass * b0.x + earth * b0.y + rock * b0.z + sand * b0.w + mud * b1.x + scree * b1.y + stones * b1.z + earth * 0.002)
+		/ (b0.x + b0.y + b0.z + b0.w + b1.x + b1.y + b1.z + 0.002);
+	// Silt in the hollows (ruts, holes, runnels): the earth's fine soil without its grain, the 14 m copy's smooth colour.
+	albedo = mix(albedo, texture2D(s_earth, xz / 14.0).rgb * u_soil.rgb * 0.85, 0.6 * smoothstep(0.1, 0.6, hollow) * (w0.x + w0.y + w1.y));
 
 	// Roads (NOTES.md roads stage 3), drawn here rather than as ribbons, so they follow every LOD and morph
 	// without z-fighting and take the terrain's shadows: each vertex has its nearest road's frame (across,
