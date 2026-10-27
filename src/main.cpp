@@ -989,9 +989,10 @@ int main(int argc, char** argv)
 				mapKey = glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS; // the full map, to double-click the truck elsewhere
 			if (storyStage() != StoryStage::None) {
 				recoverKey = false; // a restart would put the player in the hidden truck
-				if (storyOut.letterbox) {
+				if (storyOut.letterbox) { // a cutscene: the car's the autopilot's, every control but the sound's
 					throttle = steer = 0.0f;
-					handBrakeKey = engineKey = lowKey = lockKey = manualKey = upKey = downKey = autoKey = false;
+					handBrakeKey = engineKey = lowKey = lockKey = rearLockerKey = frontLockerKey = manualKey = upKey = downKey = absKey = tcKey
+						= autoKey = airDownKey = airUpKey = lightsKey = mapKey = false;
 				}
 			}
 			if (!tapKeys.empty() && !frozen) {
