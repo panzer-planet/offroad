@@ -112,7 +112,9 @@ def main():
 
     # What git tracks, so nothing else lying in the tree (the vehicles' source downloads, caches) goes out; plus the
     # Cape's buildings, generated locally.
-    tracked = set(subprocess.run(['git', 'ls-files', 'assets', 'vehicles'], cwd=ROOT, capture_output=True, text=True).stdout.split())
+    # -z: names as they are, a space or an accent in one not splitting or quoting it out of the zip.
+    tracked = set(subprocess.run(['git', 'ls-files', '-z', 'assets', 'vehicles'], cwd=ROOT, capture_output=True, text=True,
+                                 encoding='utf-8').stdout.split('\0')) - {''}
     if '--no-cape-buildings' not in args and os.path.exists(os.path.join(ROOT, 'assets', 'maps', 'cape', 'buildings.json')):
         tracked.add('assets/maps/cape/buildings.json')
 
