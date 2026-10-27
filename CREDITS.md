@@ -66,6 +66,7 @@ and exported to `assets/models/foliage/`:
 | tree_syringa.glb | [Tree Small 02](https://polyhaven.com/a/tree_small_02) (*Burkea africana*, wild syringa) | Rico Cilliers |
 | tree_island.glb | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (leaves reduced to quads per level, trunk and branches decimated: `tools/prepare_tree.py`; the Cape's trees) | Rob Tuytel, Rico Cilliers |
 | boulder_karoo.glb | [Namaqualand Boulder 03](https://polyhaven.com/a/namaqualand_boulder_03) | Dario Barresi, Jenelle van Heerden |
+| pebble.glb | [Namaqualand Boulder 03](https://polyhaven.com/a/namaqualand_boulder_03) (decimated to 60 triangles and shrunk to 6 cm: `tools/prepare_pebble.py`; the stones strewn near the eye) | Dario Barresi, Jenelle van Heerden |
 | grass_tuft.glb | [Grass Medium 02](https://polyhaven.com/a/grass_medium_02) (one tuft) | Rico Cilliers |
 | shrub_rooibos.glb | [Wild Rooibos Bush](https://polyhaven.com/a/wild_rooibos_bush) (variant c, plus a decimated far version) | James Ray Cock, Jenelle van Heerden |
 | rock_namaqua.glb | [Namaqualand Boulder 02](https://polyhaven.com/a/namaqualand_boulder_02) (decimated to 1.5k faces) | Greg Zaal, Rico Cilliers |

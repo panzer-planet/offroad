@@ -1964,6 +1964,13 @@ crunch; biome kinds that grow on gravel grow on scree (the slopes keep their bus
   no downhill) to 0.5 by ~27, meandering, in stretches; each 48 m cell lays them across the DEM's downhill at its centre,
   blended between four. All off road like the rest of the micro relief, x the map's roughness. kMicroMax 0.45 -> 0.95 and
   the tiles' bounds margin + kRunnelMax for the deeper lows. ponytail: no ledges yet; the old noise gullies stay.
+- *Seen* (terrain.cpp cavity, fs_terrain): each 1 m-level vertex carries its height under its four neighbours' mean in the
+  normal's spare int16; hollows lose sky and darken, crests lighten, faded with the geomorph. The grounds height-blend
+  (texel brightness over the texture's mean as height), stones (gravel grain in the earth's colour) patch the open dirt
+  and crests, silt the hollows. Pebbles (Swartberg biome "pebbles", "quartz", "ferricrete", "shale": one stone, four tints, 14 + 10 + 8 + 8 % of cells; tools/prepare_pebble.py: the boulder at 60
+  triangles, 4-10 cm, cell 1 m, drawn to 5 px, thinning): ~+0.8 ms on the plain at eye height, +0.3 on the pass
+  (v-sync and the cap off, 14.1-15.1 / 9.2 ms against 13.3-14.3 / 8.9); no spikes driving at 110 km/h. Swartberg only so
+  far; at 3 px and 12 cm they were +3 ms.
 - *Ride* (tools ride.py: the Defender at 45 % throttle 15 s, RMS of the wheels' travel change every 50 ms, largest):
   Swartberg Pass slope (-11060, -4290) 6.3 mm / 39-46 mm without them, 8.2-8.4 / 49-52 now; the Karoo plain at
   (-17600, -9600) 13.5 / ~105 mm, holding 23 km/h.
