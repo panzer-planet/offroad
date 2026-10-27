@@ -1594,10 +1594,15 @@ int main(int argc, char** argv)
 				if (shutter && !prevShutter && photoRaise > 0.9f) {
 					char name[64];
 					const std::time_t now = std::time(nullptr);
-					std::strftime(name, sizeof name, "photo-%Y%m%d-%H%M%S.tga", std::localtime(&now));
+					std::strftime(name, sizeof name, "photo-%Y%m%d-%H%M%S", std::localtime(&now));
+					// Two in a second (a double click) each keep theirs: -2, -3, ... after the first.
+					static std::string lastStamp;
+					static int inSecond = 0;
+					inSecond = lastStamp == name ? inSecond + 1 : 1;
+					lastStamp = name;
 					std::error_code ignored;
 					std::filesystem::create_directories(offroadPath("photos/"), ignored);
-					photoPath = std::string(offroadPath("photos/")) + name;
+					photoPath = std::string(offroadPath("photos/")) + name + (inSecond > 1 ? "-" + std::to_string(inSecond) : "") + ".tga";
 					renderScreenshot(photoPath.c_str());
 					photoTaken = photoPending = true;
 					photoQuality = photoCamera->quality;
