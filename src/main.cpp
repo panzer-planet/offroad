@@ -987,14 +987,6 @@ int main(int argc, char** argv)
 			static const bool titleEdit = std::getenv("OFFROAD_TITLEEDIT"); // framing the title's shot (below)
 			if (cinematic && titleEdit && !uiWantsKeyboard())
 				mapKey = glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS; // the full map, to double-click the truck elsewhere
-			if (storyStage() != StoryStage::None) {
-				recoverKey = false; // a restart would put the player in the hidden truck
-				if (storyOut.letterbox) { // a cutscene: the car's the autopilot's, every control but the sound's
-					throttle = steer = 0.0f;
-					handBrakeKey = engineKey = lowKey = lockKey = rearLockerKey = frontLockerKey = manualKey = upKey = downKey = absKey = tcKey
-						= autoKey = airDownKey = airUpKey = lightsKey = mapKey = false;
-				}
-			}
 			if (!tapKeys.empty() && !frozen) {
 				std::istringstream names(tapKeys);
 				std::vector<std::string> pressed;
@@ -1037,6 +1029,15 @@ int main(int argc, char** argv)
 				manualKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_START] != 0;
 				upKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER] != 0;
 				downKey |= pad.buttons[GLFW_GAMEPAD_BUTTON_LEFT_BUMPER] != 0;
+			}
+			// After the pad's, which would put them back (its Back button the restart).
+			if (storyStage() != StoryStage::None) {
+				recoverKey = false; // a restart would put the player in the hidden truck
+				if (storyOut.letterbox) { // a cutscene: the car's the autopilot's, every control but the sound's
+					throttle = steer = padTarget = 0.0f;
+					handBrakeKey = engineKey = lowKey = lockKey = rearLockerKey = frontLockerKey = manualKey = upKey = downKey = absKey = tcKey
+						= autoKey = airDownKey = airUpKey = lightsKey = mapKey = false;
+				}
 			}
 
 			if (drive && !frozen) {
@@ -1538,7 +1539,7 @@ int main(int argc, char** argv)
 				bodyMtx[13] -= drawnSink;
 			}
 
-			if (exitKey && !prevExitKey && !cinematic && !frozen && !storyOut.lockOnFoot) {
+			if (exitKey && !prevExitKey && !cinematic && !frozen && !storyOut.lockOnFoot && !storyOut.letterbox) { // not out of a cutscene's car
 				float feet[3];
 				simWalkerPosition(feet);
 				const float dx = feet[0] - bodyMtx[12], dz = feet[2] - bodyMtx[14];
