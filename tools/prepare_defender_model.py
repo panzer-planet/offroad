@@ -11,6 +11,9 @@
 # Wheel_* node sits at its physics hub, its mesh scaled to the physics tyre radius and moved to the physics
 # track. The glass is cut out as on the LC79 (a mask material whose alpha is under the cutoff); the round
 # headlamp lenses are Main_Headlights. The high-mounted stop lamp in the rear window is cut out.
+# The built model has been refined since (the chassis and suspension nodes by hand; the spare and the window glass,
+# which this decimation tore, by tools/fix_defender_spare.py and tools/fix_defender_glass.py): rerunning this from the
+# source throws those away.
 import bmesh
 import bpy
 import mathutils

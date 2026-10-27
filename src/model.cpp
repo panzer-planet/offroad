@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -53,6 +54,49 @@ bgfx::TextureHandle modelLoadTexture(const cgltf_image* image, bool srgb)
 // so its axis of symmetry is X and centres it on that axis (the centre across the tread's bounds, which lettering
 // doesn't move). The axis is the surface's least second moment of area: a wheel is a disc, flatter along its
 // axle than across it, and its tread blocks and spokes come round evenly enough not to tip it.
+// Window glass: decimating the body left its panes' triangles a few degrees off true, so as a mirror (fs_glass) each
+// showed the world from its own angle, a mottle. Each triangle takes its pane's normal instead: the area-weighted mean of
+// the triangles facing within 25 degrees of its first (a vehicle's panes face a handful of ways; the panes' far sides
+// face away, so form their own). Unshared vertices, so no corner averages two panes.
+static void flattenGlass(std::vector<TexturedVertex>& verts, std::vector<uint32_t>& indices)
+{
+	const size_t triangles = indices.size() / 3;
+	std::vector<std::array<float, 3>> panes; // summed area-weighted normals
+	std::vector<size_t> pane(triangles);
+	for (size_t t = 0; t < triangles; ++t) {
+		const TexturedVertex &a = verts[indices[3 * t]], &b = verts[indices[3 * t + 1]], &c = verts[indices[3 * t + 2]];
+		const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+		const std::array<float, 3> n = {uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx}; // its length is twice the area
+		const float len = std::max(std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), 1e-12f);
+		size_t p = 0;
+		for (; p < panes.size(); ++p) {
+			const std::array<float, 3>& g = panes[p];
+			const float gl = std::max(std::sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]), 1e-12f);
+			if ((g[0] * n[0] + g[1] * n[1] + g[2] * n[2]) / (gl * len) > 0.906f) // cos 25 degrees
+				break;
+		}
+		if (p == panes.size())
+			panes.push_back({0.0f, 0.0f, 0.0f});
+		for (int k = 0; k < 3; ++k)
+			panes[p][size_t(k)] += n[size_t(k)];
+		pane[t] = p;
+	}
+	std::vector<TexturedVertex> out;
+	out.reserve(indices.size());
+	for (size_t t = 0; t < triangles; ++t) {
+		const std::array<float, 3>& g = panes[pane[t]];
+		const float gl = std::max(std::sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]), 1e-12f);
+		for (int k = 0; k < 3; ++k) {
+			TexturedVertex v = verts[indices[3 * t + size_t(k)]];
+			v.nx = g[0] / gl, v.ny = g[1] / gl, v.nz = g[2] / gl;
+			out.push_back(v);
+		}
+	}
+	verts = std::move(out);
+	for (size_t i = 0; i < indices.size(); ++i)
+		indices[i] = uint32_t(i);
+}
+
 static void straightenWheel(std::vector<std::vector<TexturedVertex>>& prims, const std::vector<std::vector<uint32_t>>& indices,
 	const char* name)
 {
@@ -251,6 +295,9 @@ bool modelLoad(const char* path, Model& model)
 		}
 		if (node.name && std::strncmp(node.name, "Wheel", 5) == 0)
 			straightenWheel(partVerts, partIndices, node.name);
+		for (size_t p = 0; p < parts.size(); ++p)
+			if (parts[p].glass)
+				flattenGlass(partVerts[p], partIndices[p]);
 		for (size_t p = 0; p < parts.size(); ++p) {
 			ModelPart& part = parts[p];
 			part.mesh = meshCreateTextured(partVerts[p], partIndices[p]);
