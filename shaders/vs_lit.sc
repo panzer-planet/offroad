@@ -8,7 +8,7 @@ uniform vec4 u_opacity; // as fs_lit's: z 2 the far town's boxes, w where the ne
 void main()
 {
 	gl_Position = mul(u_modelViewProj, vec4(a_position, 1.0));
-	v_normal = mul(u_model[0], vec4(a_normal, 0.0)).xyz;
+	v_normal = mul(u_model[0], vec4(a_normal.xyz, 0.0)).xyz;
 	v_worldPos = mul(u_model[0], vec4(a_position, 1.0)).xyz;
 	v_color0 = a_color0;
 	// A far box well inside the near buildings' range, where fs_lit would discard every pixel of it: behind the

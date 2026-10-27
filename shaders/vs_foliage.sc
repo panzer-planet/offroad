@@ -16,7 +16,7 @@ void main()
 	float height = max(a_position.y, 0.0);
 	worldPos.xz += windSway(at, phase) * height * height;
 	gl_Position = mul(u_viewProj, worldPos);
-	v_normal = mul(model, vec4(a_normal, 0.0)).xyz;
+	v_normal = mul(model, vec4(a_normal.xyz, 0.0)).xyz;
 	v_worldPos = worldPos.xyz;
 	// y: colour variation 0..1 per plant, z: height up the plant in metres for base darkening.
 	v_color0 = vec4(i_data0.w, fract(phase * 7.31), height * i_data1.y, 0.0);

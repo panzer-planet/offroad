@@ -1,4 +1,4 @@
-$input v_normal, v_worldPos, v_color0, v_color1, v_texcoord0, v_road
+$input v_normal, v_worldPos, v_color0, v_color1, v_texcoord0, v_road, v_cavity
 
 #include <bgfx_shader.sh>
 #include "lighting.sh"
@@ -104,6 +104,10 @@ void main()
 {
 	float sky = length(v_normal); // the share of the sky the hills leave this ground (terrain.cpp)
 	vec3 n = v_normal / sky;
+	// The 1 m relief's hollows (ruts, holes, runnels: terrain.cpp's cavity, + in a hollow) see less of the sky and
+	// gather the finer, darker soil and the shade; its crests catch a little more light. So they read in flat light too.
+	float hollow = max(v_cavity, 0.0), crest = max(-v_cavity, 0.0);
+	sky *= 1.0 - 0.6 * hollow;
 	// Textures by map position. ponytail: float, so ~1 mm steps 30 km out (fine at 1-2 m texture repeats);
 	// per-period offsets from the CPU if a texture ever repeats at the mm scale.
 	vec3 mapPos = v_worldPos + vec3(u_origin.x, 0.0, u_origin.z);
@@ -254,6 +258,7 @@ void main()
 	float patches = valueNoise(xz * 0.03) * 0.6 + valueNoise(xz * 0.11) * 0.4;
 	float vary = mix(0.8 + 0.4 * patches, 0.9 + 0.2 * patches, roadMask);
 	albedo *= vary * vary;
+	albedo *= (1.0 - 0.45 * hollow) * (1.0 + 0.12 * crest);
 
 	// Ruts (rut.h): a normal from the depth's gradient at one texel, and the floor darker and wetter with depth.
 	if (u_rut.w > 0.0) {

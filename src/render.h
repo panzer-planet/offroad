@@ -147,7 +147,7 @@ constexpr int kGroundTextures = 6;
 struct TerrainVertex
 {
 	float x, y, z;
-	int16_t normal[4]; // x, y, z (normalized) x the sky's share past the hills round it (terrain.cpp), 0
+	int16_t normal[4]; // x, y, z (normalized) x the sky's share past the hills round it (terrain.cpp), and the cavity
 	uint32_t weights, weights2;
 	float parentY;     // the geomorph's target height
 	int16_t frame[2];  // the nearest road's frame (worldRoad's RoadPoint): cm across (+ on the kerb side), dm along mod kRoadAlongWrap

@@ -200,8 +200,12 @@ static void buildNode(Node& n)
 				sky += 0.125f / (1.0f + rise * rise);
 			}
 			auto snorm = [](float v) { return int16_t(std::lround(v * 32767.0f)); };
+			// Cavity on the 1 m level only (the fine relief's: none on the coarser ones): how far it sits under its four
+			// neighbours' mean, full at 12 cm (a deep rut's floor, a hole's), - on a crest. fs_terrain shades it.
+			const float hollow = n.id.level == 0 ? 0.25f * (hb(i + 1, j) + hb(i - 1, j) + hb(i, j + 1) + hb(i, j - 1)) - hb(i, j) : 0.0f;
+			const float cavity = std::clamp(hollow / 0.12f, -1.0f, 1.0f);
 			// Relative to the node's corner (drawn with it as the model translation): small numbers on the GPU.
-			verts->push_back({x - x0, hb(i, j), z - z0, {snorm(-dx / len * sky), snorm(sky / len), snorm(-dz / len * sky), 0}, packed,
+			verts->push_back({x - x0, hb(i, j), z - z0, {snorm(-dx / len * sky), snorm(sky / len), snorm(-dz / len * sky), snorm(cavity)}, packed,
 				packed2, parentY, {frame[0], frame[1]}, road});
 		}
 	}

@@ -1,5 +1,5 @@
 $input a_position, a_normal, a_color0, a_color1, a_color2, a_texcoord1, a_texcoord2
-$output v_normal, v_worldPos, v_color0, v_color1, v_texcoord0, v_road
+$output v_normal, v_worldPos, v_color0, v_color1, v_texcoord0, v_road, v_cavity
 
 #include <bgfx_shader.sh>
 
@@ -14,7 +14,8 @@ void main()
 	float morph = clamp((length(pos - u_lod[0].xyz) - u_lod[1].x) * u_lod[1].y, 0.0, 1.0);
 	pos.y = mix(a_position.y, a_texcoord1, morph);
 	gl_Position = mul(u_modelViewProj, vec4(pos, 1.0));
-	v_normal = mul(u_model[0], vec4(a_normal, 0.0)).xyz;
+	v_normal = mul(u_model[0], vec4(a_normal.xyz, 0.0)).xyz;
+	v_cavity = a_normal.w * (1.0 - morph); // gone with the fine relief as the parent's height takes over
 	v_worldPos = mul(u_model[0], vec4(pos, 1.0)).xyz;
 	v_color0 = a_color0; // blend weights: grass, earth, rock, sand
 	v_color1 = a_color1; // mud, gravel, grass field density, grass colour bias
