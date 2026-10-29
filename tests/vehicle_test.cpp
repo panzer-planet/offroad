@@ -2176,6 +2176,23 @@ int main()
 		}
 		check(stall > 0.6f && stall < 1.2f && !simStatus().engineOn && running > 0.4f, "water: Defender floods driving into Oukloof Dam (m deep)", stall);
 		simShutdown();
+		// Washaways: the pass's climb (gravel, from its northern foot at -12203, 569) at the physics' 1 m against the 2 m
+		// the terrain's next level samples (which has none), along its centreline.
+		const Roads& roads = worldRoads();
+		int dips = 0;
+		float deepestDip = 0.0f;
+		for (const RoadEdge& e : roads.edges)
+			if (std::abs(e.xz[0] + 12203.2f) < 1.0f && std::abs(e.xz[1] - 569.3f) < 1.0f && e.xz.size() > 400)
+				for (size_t i = 2; i < e.xz.size(); i += 2) {
+					const float ax = e.xz[i - 2], az = e.xz[i - 1], len = std::hypot(e.xz[i] - ax, e.xz[i + 1] - az);
+					for (float t = 0.0f; t < len; t += 1.0f) {
+						const float x = ax + (e.xz[i] - ax) * t / len, z = az + (e.xz[i + 1] - az) * t / len;
+						const float dip = worldHeight(x, z, 1.0f) - worldHeight(x, z, 2.0f);
+						dips += dip < -0.06f;
+						deepestDip = std::min(deepestDip, dip);
+					}
+				}
+		check(dips > 50 && deepestDip > -0.6f, "roads: the pass's climb washed out (1 m samples under 6 cm down), none past 60 cm", float(dips));
 	}
 	if (worldLoad("cape", OFFROAD_MAP_DIR)) {
 		const float w = waterLevelAt(12772.0f, 954.0f);

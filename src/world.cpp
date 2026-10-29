@@ -479,6 +479,46 @@ static float roadHeight(int k, float s, float x, float z, bool joins = true)
 	return p;
 }
 
+// Washaways on an unpaved road (m, 0 or below): where water has crossed it, a gully at an angle, 1.8-3.2 m wide and
+// 8-20 cm deep (twice that on the steep), in up to one 50 m stretch in seven on the flat and three in four on the steep;
+// and where it has run down it (over 5 %), a scour channel ~2 m wide and 12-30 cm deep meandering 15-40 m along it. The
+// deepest wins. Each at least 1.5 m across, as the physics samples every 1 m. Keyed on the edge and the distance along
+// it, so the same wherever it's sampled from; each inside its own stretch. s: m along edge k, across: m off its centreline.
+static float washaways(int k, float s, float across)
+{
+	const RoadShape& e = s_shapes[size_t(k)];
+	const float length = e.step * float(e.h.size() - 1);
+	const auto grade = [&](float at) {
+		const int i = std::clamp(int(std::floor(std::clamp(at, 0.0f, length) / e.step)), 0, int(e.h.size()) - 2);
+		return std::abs(e.h[size_t(i) + 1] - e.h[size_t(i)]) / e.step;
+	};
+	float wash = 0.0f;
+	constexpr float kGullyCell = 50.0f;
+	const int g = int(std::floor(s / kGullyCell));
+	const float steep = smoothstep(0.03f, 0.12f, grade((float(g) + 0.5f) * kGullyCell));
+	if (0.5f + 0.5f * lattice(k, g, 50) < 0.15f + 0.6f * steep) {
+		const float at = (float(g) + 0.5f + 0.3f * lattice(k, g, 51)) * kGullyCell;
+		const float skew = 0.18f + 0.33f * (1.0f + lattice(k, g, 52)), turn = lattice(k, g, 53) < 0.0f ? -skew : skew; // 10-40 deg
+		const float d = std::abs(s - at - across * turn) / std::sqrt(1.0f + turn * turn); // m from its line
+		const float half = 0.9f + 0.35f * (1.0f + lattice(k, g, 54));
+		if (d < half)
+			wash = -(0.08f + 0.06f * (1.0f + lattice(k, g, 55))) * (1.0f + steep) * 0.5f * (1.0f + std::cos(kPi * d / half));
+	}
+	constexpr float kScourCell = 80.0f;
+	const int c = int(std::floor(s / kScourCell));
+	if (0.5f + 0.5f * lattice(k, c, 60) < 0.7f * smoothstep(0.05f, 0.14f, grade((float(c) + 0.5f) * kScourCell))) {
+		const float from = (float(c) + 0.25f * (1.0f + lattice(k, c, 61))) * kScourCell, len = 15.0f + 12.5f * (1.0f + lattice(k, c, 62));
+		const float ends = smoothstep(0.0f, 6.0f, s - from) * smoothstep(0.0f, 6.0f, from + len - s);
+		if (ends > 0.0f) {
+			const float centre = 0.6f * e.half * lattice(k, c, 63) + 0.35f * std::sin(s / 9.0f + 3.0f * lattice(k, c, 64));
+			const float half = 0.8f + 0.15f * (1.0f + lattice(k, c, 65)), d = std::abs(across - centre);
+			if (d < half)
+				wash = std::min(wash, -(0.12f + 0.09f * (1.0f + lattice(k, c, 66))) * ends * 0.5f * (1.0f + std::cos(kPi * d / half)));
+		}
+	}
+	return wash;
+}
+
 // The roads at (x, z) for a caller sampling every `spacing` m; ground (the DEM height there) only when
 // carving, which sizes each batter from the cut or fill.
 static RoadSample roadSample(float x, float z, float spacing, const float* ground)
@@ -644,7 +684,10 @@ static RoadSample roadSample(float x, float z, float spacing, const float* groun
 		// and with the influence squared, so one whose batter only just reaches here fades in (with it alone, a road
 		// 6 m off at 1 % took a third from an embankment 13 m off: the ground fell 1.4 m in 10 cm).
 		const float weight = w * w / (0.01f + d2 * d2);
-		carve(w, weight, p, e.noise);
+		// Unpaved roads washed out, at the physics' 1 m only (like the veld's micro relief).
+		const float wash = spacing <= 1.0f && e.surface != kTarmac && s_map.roughness > 0.0f
+			? s_map.roughness * washaways(s.edge, s.s0 + t * s.len + past, px * s.dz - pz * s.dx < 0.0f ? -d : d) : 0.0f;
+		carve(w, weight, p + wash, e.noise);
 	}
 	// On a road's surface (the strongest influence ~1) another's batter hardly counts: its weight x (w / strongest)^16,
 	// eased in from a strongest of 0.9 to 1 (the N1's carriageway 5 m above the other a few metres off tilted its lanes
