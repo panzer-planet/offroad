@@ -13,7 +13,7 @@ namespace
 {
 	struct DustLook
 	{
-		float rate;         // puffs per m/s of wheelspin; 60% of that per m/s of speed
+		float rate;         // puffs per m/s of wheelspin past 1; 60% of that per m/s of speed past 2
 		float size0, size1; // m across, at birth and at death
 		float life;         // s
 		float alpha;
@@ -264,7 +264,8 @@ void dustUpdate(float dt)
 			continue;
 		}
 		const float spin = std::abs(w.wheelSpeed - w.groundSpeed), speed = std::abs(w.groundSpeed);
-		const float rate = look.rate * (spin + 0.6f * std::max(0.0f, speed - 2.0f));
+		// Both with a dead zone: a tyre always slips a little under drive, and crawling, that threw a steady trickle.
+		const float rate = look.rate * (std::max(0.0f, spin - 1.0f) + 0.6f * std::max(0.0f, speed - 2.0f));
 		s_debt[i] += dt * std::min(rate, kMaxRate);
 		float m[16];
 		simWheelTransform(i, m);
