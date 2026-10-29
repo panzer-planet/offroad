@@ -2165,8 +2165,6 @@ int main(int argc, char** argv)
 					simParams().absAid == VehicleParams::kAidNone ? "none" : !s.abs ? "off" : s.absActive ? "ACTIVE" : "on",
 					simParams().tcAid == VehicleParams::kAidNone ? "none" : !s.tractionControl ? "off" : s.tcActive ? "ACTIVE" : "on");
 				bgfx::dbgTextPrintf(1, 1, 0x0f, "%s", line);
-				bgfx::dbgTextPrintf(1, 2, 0x08,
-					"W/S drive  A/D steer  Space handbrake  I engine  L range  C centre lock / 2H-4H  X Z rear front locker  M manual  Q/E shift  B ABS  T traction  P autopilot  [ ] tyre pressure  N sound  H lights  Tab map (+/- zoom, F truck)  R restart  shift-R recover  %sF1 panels  F2 save 30 s  F3 physics view  drag/scroll camera  V reset view  Esc pause", proving ? "1-9 station  " : "");
 			}
 			const bgfx::Stats* gpu = bgfx::getStats();
 			const float gpuMs = 1000.0f * float(gpu->gpuTimeEnd - gpu->gpuTimeBegin) / float(std::max<int64_t>(gpu->gpuTimerFreq, 1));
@@ -2188,10 +2186,18 @@ int main(int argc, char** argv)
 				1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, worstMs, spikes, droppedTotalMs,
 				terrain.drawn, terrain.triangles / 1000, terrain.resident, terrain.pending, s.tiles, s.tileStalls, s.fuel, s.fuelRate);
 			if (showStats) {
-				bgfx::dbgTextPrintf(1, 3, 0x08, "%s", hud);
-				bgfx::dbgTextPrintf(1, 5, 0x08, "scenery (instances/triangles, ! = over budget): %s  %s  %s", sceneryStats(), grassStats(), buildingsStats());
-				bgfx::dbgTextPrintf(1, 6, 0x08, "%s", animalsStats());
-				bgfx::dbgTextPrintf(1, 7, 0x08, "%s", marleneStatus());
+				// The timings only; the rest of hud (terrain, tiles, fuel) and the scenery and animal counts go to OFFROAD_STATS's log.
+				bgfx::dbgTextPrintf(1, 2, 0x08, "%3.0f fps  frame %5.2f ms  gpu %5.2f ms  physics %5.2f ms (%2d steps)  worst %.0f ms, %d spikes/5 s",
+					1000.0f / std::max(smooth.frameMs, 0.01f), smooth.frameMs, gpuMs, smooth.physicsMs, stats.steps, worstMs, spikes);
+				// Where: as ctl.py state gives it, x z for --spawn.
+				char walker[64] = "";
+				if (onFoot) {
+					float feet[3];
+					simWalkerPosition(feet);
+					std::snprintf(walker, sizeof walker, "  on foot at %.1f %.1f %.1f", feet[0], feet[1], feet[2]);
+				}
+				bgfx::dbgTextPrintf(1, 3, 0x08, "map %s  truck at %.1f %.1f %.1f  heading %.0f deg%s", mapName.c_str(), bodyMtx[12],
+					bodyMtx[13], bodyMtx[14], std::atan2(bodyMtx[8], bodyMtx[10]) * 180.0f / 3.14159265f, walker);
 			}
 			// OFFROAD_STATS=1: the same line on stderr once a second, for measuring from a terminal, and
 			// every spike with what the main thread was doing that frame.
