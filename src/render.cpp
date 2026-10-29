@@ -339,6 +339,9 @@ static int s_probeNext, s_probeDrawn; // the next face due; faces drawn since th
 static float s_probeCentre[3];   // map coordinates
 static float s_probeViewProj[16]; // the face being drawn's, in map coordinates, for culling
 static bgfx::TextureHandle s_probeTex = BGFX_INVALID_HANDLE, s_probeDepth = BGFX_INVALID_HANDLE;
+// Zero, 1x1: bound where a shader's sampler has nothing this frame (Vulkan reads an unbound one as a lost device).
+static bgfx::TextureHandle s_blank = BGFX_INVALID_HANDLE;
+static const uint16_t kBlankTexel[4] = {}; // RGBA16F zeros
 static bgfx::FrameBufferHandle s_probeFb[6];
 static bgfx::UniformHandle s_probeSampler, s_probeUniform;
 static bgfx::ViewId s_drawView = 0; // where the lit draws go: the scene (0) or a probe face
@@ -852,6 +855,7 @@ bool renderInit(void* nwh, void* ndt, int width, int height)
 	}
 	// The probe's cube (made whether it's used or not, so fs_tex always has one bound), a depth shared by its faces.
 	s_probeTex = bgfx::createTextureCube(kProbeSize, true, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | BGFX_SAMPLER_UVW_CLAMP);
+	s_blank = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_SAMPLER_POINT, bgfx::makeRef(kBlankTexel, sizeof kBlankTexel));
 	s_probeDepth = bgfx::createTexture2D(kProbeSize, kProbeSize, false, 1, bgfx::TextureFormat::D32F, BGFX_TEXTURE_RT_WRITE_ONLY);
 	for (uint16_t face = 0; face < 6; ++face) {
 		bgfx::Attachment at[2];
@@ -1130,6 +1134,7 @@ void renderShutdown()
 	for (bgfx::FrameBufferHandle fb : s_probeFb)
 		bgfx::destroy(fb);
 	bgfx::destroy(s_probeTex);
+	bgfx::destroy(s_blank);
 	bgfx::destroy(s_probeDepth);
 	bgfx::destroy(s_probeSampler);
 	bgfx::destroy(s_probeUniform);
@@ -1674,8 +1679,9 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 
 	// The atmosphere's tables for this sun and eye (atmosphere.sh), drawn before everything (setViewOrder)
 	// when the sun has moved (~0.01 degree), the eye climbed or sank 5 m, or the haze, gain or reach changed:
-	// ~0.3 ms on this GPU, every few seconds instead of every frame.
-	{
+	// ~0.3 ms on this GPU, every few seconds instead of every frame. Not before renderSetAtmosphere (the splash's
+	// frames): with no tables bound, Vulkan reads descriptors never written.
+	if (bgfx::isValid(s_transmittance)) {
 		const float sunY = s_light.sun[1] / std::sqrt(s_light.sun[0] * s_light.sun[0] + s_light.sun[1] * s_light.sun[1] + s_light.sun[2] * s_light.sun[2]);
 		const float atmos[2][4] = {{std::sqrt(std::max(1.0f - sunY * sunY, 0.0f)), sunY, 6360.0f + std::max(s_light.altitude, 0.0f) / 1000.0f, s_light.haze},
 			{s_light.skyGain[0], s_light.skyGain[1], s_light.skyGain[2], s_farPlane / 1000.0f}};
@@ -1748,7 +1754,7 @@ void renderBeginFrame(int width, int height, const float eye[3], const float at[
 		bgfx::setViewTransform(kCloudView, nullptr, nullptr);
 		bindLighting();
 		bgfx::setUniform(s_cloudRayUniform, ray, 7);
-		bgfx::setTexture(0, s_tableSamplers[0], s_transmittance);
+		bgfx::setTexture(0, s_tableSamplers[0], bgfx::isValid(s_transmittance) ? s_transmittance : s_blank); // the splash's frames
 		bgfx::setTexture(2, s_cloudSamplers[1], s_cloudNoise);
 		bgfx::setTexture(3, s_cloudSamplers[3], s_cloudTex[cloudTarget ^ 1]);
 		bgfx::setVertexBuffer(0, s_fullscreen.vb);
@@ -2176,8 +2182,10 @@ void meshDraw(const Mesh& mesh, const float model[16], float opacity, float glow
 		bgfx::setIndexBuffer(mesh.ib, 0, indices);
 	bindLighting();
 	// A chunk with the materials loaded is 3 to fs_lit (textured), else as given: 1 plain, 2 the far boxes.
+	// Bound for every fs_lit draw, read only by buildings: Vulkan wants each sampler the shader declares bound.
+	// shortcut: without the material files they stay unbound (Vulkan may lose the device), fine while they ship.
 	const bool materials = building == 1 && bgfx::isValid(s_buildingDetail);
-	if (materials) {
+	if (bgfx::isValid(s_buildingDetail)) {
 		bgfx::setTexture(2, s_buildingDetailSampler, s_buildingDetail);
 		bgfx::setTexture(3, s_buildingNormalSampler, s_buildingNormal);
 	}
@@ -2853,6 +2861,9 @@ static void drawWater(bool surf)
 		s_sceneCopied = true;
 		bgfx::setTexture(0, s_hdrSampler, s_sceneCopy[0]);
 		bgfx::setTexture(1, s_depthSampler, s_sceneCopy[1]);
+	} else {
+		bgfx::setTexture(0, s_hdrSampler, s_blank); // unread under MSAA (u_water.x), but Vulkan wants them bound
+		bgfx::setTexture(1, s_depthSampler, s_blank);
 	}
 	const bgfx::Caps* caps = bgfx::getCaps();
 	const float water[4] = {copies ? 1.0f : 0.0f, caps->originBottomLeft ? 1.0f : -1.0f, caps->homogeneousDepth ? 1.0f : 0.0f, surf ? 1.0f : 0.0f};

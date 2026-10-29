@@ -63,6 +63,16 @@ FetchContent_Declare(miniaudio
   SOURCE_SUBDIR none)
 
 FetchContent_MakeAvailable(bgfx glfw jolt imgui implot miniaudio)
+# bgfx's Vulkan backend resolves (auto mips) a cube's face attachment as all six layers from that face, so faces 1-5
+# run past the cube's 6 layers (validation errors, then the device lost: the probe). Clamped to the layers there are.
+set(_vk ${bgfx_SOURCE_DIR}/bgfx/src/renderer_vk.cpp)
+file(READ ${_vk} _vkSource)
+string(REPLACE "\t\t\t? m_numSides\n\t\t\t: _numLayers" "\t\t\t? m_numSides - _layer\n\t\t\t: _numLayers" _vkPatched "${_vkSource}")
+if(NOT _vkPatched STREQUAL _vkSource)
+  file(WRITE ${_vk} "${_vkPatched}")
+elseif(NOT _vkSource MATCHES "m_numSides - _layer")
+  message(WARNING "bgfx's renderer_vk.cpp changed: the cube resolve patch no longer applies")
+endif()
 # bgfx's 4096 vertex and index buffers ran out on the cape's N1 (a mesh per building chunk within 2.5 km, one per grass
 # and terrain cell), and a draw with the handle that failed crashed.
 target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_VERTEX_BUFFERS=16384 BGFX_CONFIG_MAX_INDEX_BUFFERS=16384)

@@ -94,7 +94,7 @@ Presets Low / Medium / High; full screen.
 
 **Platforms and budgets.** macOS on the dev iMac (Radeon Pro Vega 20) is the floor: Low and Medium 60 fps, High 30
 (capped there). Windows on the EVO-X2 (Radeon 8060S, integrated) runs Direct3D 11: High ~93 fps uncapped on the
-Cape's N2 bench. The user's RX 6700 XT is the mid reference. Vulkan crashes at the first scenery; D3D12 works but
+Cape's N2 bench. The user's RX 6700 XT is the mid reference. Vulkan runs (Linux needs it); D3D12 works but
 is slower than D3D11 here.
 
 **Animals** (NOTES: Animals). Skinned, animated models; scrub hares and springbok on the Swartberg map that graze,
@@ -139,7 +139,7 @@ Smaller items, any time:
   Formula's E term; the V8 short-shifting or feathering so 2H launches on dirt don't sit on the limiter; per-axle track and ride frequency (the LC79's
   treads and leaves); the Corolla's strut geometry (camber, roll centre, torque steer).
 - **Proving ground:** a twister sized for the LC79's wheelbase, station 10 (see-saw, tilting platform, timed lap).
-- **Graphics:** grass shadows on High; a headlight shadow map; eye adaptation from the image; Vulkan's crash;
+- **Graphics:** grass shadows on High; a headlight shadow map; eye adaptation from the image;
   terrain normal maps, height blending and wet/dusty states; window textures on buildings.
 - **Title and loading:** terrain behind the title menu.
 - **Damage (later):** dents first, then damage that matters (a bent tie-rod pulls, a holed sump leaks).

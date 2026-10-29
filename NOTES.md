@@ -1677,6 +1677,17 @@ D3D11 vs D3D12 on the 8060S (2026-10-17, `OFFROAD_TIME="2026-10-17 12:00" OFFROA
 python -I tools/spike_bench.py build/offroad.exe n2 2`, two runs each, they agreed): D3D11 93 fps (frame 10.7 ms,
 gpu 10.5), first live frame 4.4 s; D3D12 62 fps (frame 15.5 ms though gpu reads 5.4: the time goes outside the
 GPU's, bgfx's D3D12 backend), 8.2 s. bgfx's default, D3D11, stays. Vulkan still dies at the first scenery.
+Vulkan's crash fixed (2026-10-29; Linux needs Vulkan). Under the Khronos validation layer (Vulkan SDK, `VK_INSTANCE_LAYERS=
+VK_LAYER_KHRONOS_validation`) it named four faults D3D11 shrugs off: the sky tables' passes (and the clouds) drawn in the
+splash's frames before renderSetAtmosphere made the tables; the water's scene-copy samplers unbound under MSAA; fs_lit's
+building material arrays bound only for buildings; and bgfx's own Vulkan resolve of a cube's face (the probe's auto mips)
+running six layers from the face, past the cube's six (patched at configure time in CMakeLists.txt). A sampler a shader
+declares but has nothing for gets s_blank (1x1 zero). Validation clean on the title and driving the Cape under AA off,
+MSAA 2x and TAA.
+Then on the same N2 bench (preset 2, OFFROAD_VSYNC=0, two runs each, alternated): D3D11 87.1 / 86.9 fps, first live
+frame 5.9 s; Vulkan 88.4 / 88.0 fps, 9.0-9.1 s. A tie in play; gpu reads 5.3 ms against D3D11's 11 (bgfx's timers, as
+D3D12's). The slower start is likely Vulkan building its pipelines with no cache (render.cpp's bgfx callback answers
+cacheRead with nothing).
 
 ## Buildings (long-term goal, 2026-10-13)
 
