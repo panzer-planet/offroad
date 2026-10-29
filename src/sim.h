@@ -46,6 +46,7 @@ struct SimStatus
 	float waterDepth;              // m of water over the ground at the truck (0 on dry land)
 	float fuel, fuelRate;          // litres in the tank (VehicleParams::fuelTank full), and burning now in L/h
 	bool crawl;                    // the ECU's crawl is holding VehicleParams::crawlRpm
+	double odometer;               // m driven since this truck was built (this session), as the speedo reads the speed
 };
 
 // Ground the tyres can be on. Dirt's grip is VehicleParams::surfaceMu; the rest are fixed here.

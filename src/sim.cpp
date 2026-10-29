@@ -133,6 +133,7 @@ constexpr float kPetrolIdleAuthority = 0.12f;  // share of full load the idle va
 constexpr float kBaseFmep = 2.4e5f;          // Pa: friction, pumping and accessories (fan, alternator) at idle
 static double s_fuel = VehicleParams{}.fuelTank; // L; a double, as a step burns ~1e-6 of 75
 static float s_fuelRate;                        // L/h
+static double s_odometer;                       // m; a double, as a step adds ~1e-5 m to thousands
 static float s_starve = 1.0f; // 1 fed; with the tank dry it falls to 0 over a second and the engine stops
 static float s_grip[kNumWheels] = {1.0f, 1.0f, 1.0f, 1.0f};
 static bool s_lowRange;
@@ -345,6 +346,7 @@ static void createVehicle()
 	// properties every so often, and 63 kg of 2 t barely shows.
 	const float chassisMass = p.mass - 2.0f * p.axleMass;
 	s_fuel = p.fuelTank; // a fresh truck comes full
+	s_odometer = 0.0;
 	s_starve = 1.0f;
 	// Chassis CoG placed so chassis + axles match the whole-truck CoG and weight split.
 	const float comZ = rearAxleZ + p.wheelbase * (p.frontWeightShare * p.mass - p.axleMass) / chassisMass;
@@ -1491,6 +1493,7 @@ void simStep(const DriverInput& input)
 	s_physics->Update(kSimStep, 1, s_tempAllocator.get(), s_jobSystem.get());
 	s_chassisContacts += s_chassisTouch;
 	s_axleContacts += s_axleTouch;
+	s_odometer += std::abs(forwardSpeed()) * kSimStep; // velocity, so a teleport (simPlace) adds nothing
 	// Each wheel centre from its mount at ride height, in the body's frame. The peak catches a one-step jolt between telemetry reads.
 	const RMat44 body = s_chassis->GetWorldTransform().InversedRotationTranslation();
 	for (int i = 0; i < kNumWheels; ++i) {
@@ -2422,7 +2425,7 @@ SimStatus simStatus()
 	return {forwardSpeed() * 3.6f, s_engineOmega * 60.0f / (2.0f * JPH_PI), s_gear, s_lowRange, s_centreDiffLocked,
 		{articulation(0), articulation(1)}, s_manual, s_clutch, s_drivelineRpm, s_abs && !locked, s_tractionControl && !locked,
 		s_absActive, s_tcActive, s_handBrake, s_tyrePressure, s_throttle, s_brake, int(s_tiles.size()), s_tileStalls, s_chassisContacts,
-		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_stalled, s_waterDepth, float(s_fuel), s_fuelRate, s_crawl};
+		s_axleContacts, s_params.partTime, s_frontLocked, s_rearLocked, s_engineOn, s_engineRunning, s_flooded, s_stalled, s_waterDepth, float(s_fuel), s_fuelRate, s_crawl, s_odometer};
 }
 
 WheelTelemetry simWheelTelemetry(int wheel)

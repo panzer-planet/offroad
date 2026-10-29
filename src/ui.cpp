@@ -615,6 +615,13 @@ static void dashboard(float t, bool autopilot, int headlights)
 	const float cut = simParams().cutRpm;
 	gauge(dl, ImVec2(origin.x + 100.0f, origin.y + 100.0f), r, st.rpm, std::ceil((cut + 500.0f) / 1000.0f) * 1000.0f,
 		1000.0f, 4, cut, 1000.0f, "x1000 r/min", text);
+	// Odometer: km to the tenth on a dark strip in the tacho's open bottom, as the fuel bar sits in the speedo's.
+	{
+		std::snprintf(text, sizeof(text), "%07.1f", std::min(st.odometer / 1000.0, 99999.9));
+		const ImVec2 size = ImGui::CalcTextSize(text), at(origin.x + 100.0f - 0.5f * size.x, origin.y + 100.0f + 0.62f * r);
+		dl->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 1.0f), ImVec2(at.x + size.x + 4.0f, at.y + size.y + 1.0f), IM_COL32(38, 40, 46, 255), 2.0f);
+		dl->AddText(at, IM_COL32(230, 230, 230, 255), text);
+	}
 	std::snprintf(text, sizeof(text), "%.0f km/h", std::abs(st.speedKmh)); // no padding: centred, it ran into the 160
 	const ImVec2 speedo(origin.x + size.x - 100.0f, origin.y + 100.0f);
 	// Full scale from the vehicle (dashboard.speedoMaxKmh), rounded up to a labelled 20.
