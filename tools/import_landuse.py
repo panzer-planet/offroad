@@ -35,14 +35,14 @@ def fetch(what, query):
 			data = response.read()
 		with open(path, "wb") as f:
 			f.write(data)
-	with open(path) as f:
+	with open(path, encoding="utf-8") as f:
 		return json.load(f)["elements"]
 
 
 def main():
 	name = sys.argv[1]
 	out_dir = os.path.join(ROOT, "assets", "maps", name)
-	with open(os.path.join(out_dir, "map.json")) as f:
+	with open(os.path.join(out_dir, "map.json"), encoding="utf-8") as f:
 		meta = json.load(f)
 	lat0, lon0 = meta["lat"], meta["lon"]
 	box = ",".join(f"{v:.4f}" for v in meta["roads"]["streets"])
@@ -60,7 +60,7 @@ def main():
 			line = simplify([project(lat0, lon0, g["lat"], g["lon"]) for g in e["geometry"]], 2.0)
 			water.append([round(c, 1) for p in line for c in p])
 	path = os.path.join(out_dir, "landuse.json")
-	with open(path, "w") as f:
+	with open(path, "w", encoding="utf-8") as f:
 		f.write('{"kinds": ' + json.dumps(KINDS) + ',\n"areas": [\n' + ",\n".join(json.dumps(a, separators=(",", ":")) for a in areas)
 			+ '],\n"water": [\n' + ",\n".join(json.dumps(w, separators=(",", ":")) for w in water) + "]}\n")
 	print(f"{path}: {len(areas)} areas ({', '.join(f'{sum(a[0] == i for a in areas)} {k}' for i, k in enumerate(KINDS))}),"

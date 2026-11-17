@@ -144,7 +144,7 @@ spawn_z = (spawn[0] - args.lat) * EARTH_DEG
 out = os.path.join(ROOT, "assets", "maps", args.name)
 os.makedirs(out, exist_ok=True)
 encoded.tofile(os.path.join(out, "height.r16"))
-with open(os.path.join(out, "map.json"), "w") as f:
+with open(os.path.join(out, "map.json"), "w", encoding="utf-8") as f:
 	json.dump({
 		"name": args.name,
 		"lat": args.lat, "lon": args.lon,

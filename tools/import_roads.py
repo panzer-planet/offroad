@@ -84,7 +84,7 @@ out;"""
 		os.makedirs(os.path.dirname(path), exist_ok=True)
 		with open(path, "wb") as f:
 			f.write(data)
-	with open(path) as f:
+	with open(path, encoding="utf-8") as f:
 		return json.load(f)["elements"]
 
 
@@ -101,7 +101,7 @@ def fetch_streets(name, box):
 		os.makedirs(os.path.dirname(path), exist_ok=True)
 		with open(path, "wb") as f:
 			f.write(data)
-	with open(path) as f:
+	with open(path, encoding="utf-8") as f:
 		return [e | {"street": True} for e in json.load(f)["elements"]]
 
 
@@ -257,7 +257,7 @@ def build(elements, lat0, lon0, size, rule):
 def main():
 	name = sys.argv[1]
 	out_dir = os.path.join(ROOT, "assets", "maps", name)
-	with open(os.path.join(out_dir, "map.json")) as f:
+	with open(os.path.join(out_dir, "map.json"), encoding="utf-8") as f:
 		meta = json.load(f)
 	lat0, lon0, size = meta["lat"], meta["lon"], meta["size"]
 	rule = {"classes": CLASSES, "refs": None, "include": []} | meta.get("roads", {})
@@ -270,7 +270,7 @@ def main():
 		elements += [e for e in fetch_streets(name, rule["streets"]) if e["type"] != "way" or e["id"] not in seen]
 	nodes, ways, edges, controls = build(elements, lat0, lon0, size, rule)
 	path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(out_dir, "roads.json")
-	with open(path, "w") as f:
+	with open(path, "w", encoding="utf-8") as f:
 		f.write('{"wayFields": ' + json.dumps(list(attributes({"highway": ""}))) + ',\n"nodes": '
 			+ json.dumps(nodes, separators=(",", ":")) + ',\n"ways": [\n'
 			+ ",\n".join(json.dumps(w, ensure_ascii=False, separators=(",", ":")) for w in ways) + '],\n"edges": [\n'

@@ -43,7 +43,7 @@ def get(url):
 
 def main():
 	name = sys.argv[1]
-	with open(os.path.join(ROOT, "assets", "maps", name, "map.json")) as f:
+	with open(os.path.join(ROOT, "assets", "maps", name, "map.json"), encoding="utf-8") as f:
 		meta = json.load(f)
 	lat0, lon0, size = meta["lat"], meta["lon"], meta["size"]
 	half_lat = 0.5 * size / EARTH_DEG
@@ -71,7 +71,7 @@ def main():
 	path = os.path.join(ROOT, ".cache", "buildings", name + "_ms.geojsonl")
 	os.makedirs(os.path.dirname(path), exist_ok=True)
 	count = 0
-	with concurrent.futures.ThreadPoolExecutor(8) as pool, open(path + ".part", "w", newline="\n") as f:
+	with concurrent.futures.ThreadPoolExecutor(8) as pool, open(path + ".part", "w", newline="\n", encoding="utf-8") as f:
 		for kept in pool.map(footprints, rows):
 			f.writelines(line + "\n" for line in kept)
 			count += len(kept)

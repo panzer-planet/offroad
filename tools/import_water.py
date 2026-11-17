@@ -56,10 +56,10 @@ def join(lines):
 def main():
 	name = sys.argv[1]
 	out_dir = os.path.join(ROOT, "assets", "maps", name)
-	with open(os.path.join(out_dir, "map.json")) as f:
+	with open(os.path.join(out_dir, "map.json"), encoding="utf-8") as f:
 		meta = json.load(f)
 	lat0, lon0 = meta["lat"], meta["lon"]
-	with open(os.path.join(ROOT, ".cache", "osm", f"{name}_inland_water.json")) as f:
+	with open(os.path.join(ROOT, ".cache", "osm", f"{name}_inland_water.json"), encoding="utf-8") as f:
 		elements = json.load(f)["elements"]
 
 	def xz(geometry):
@@ -96,7 +96,7 @@ def main():
 		# Simplified open (a closed ring's ends are one point: Douglas-Peucker would keep nothing), then closed again.
 		lakes.append([[round(c, 1) for p in simplify(r[:-1], 1.5) + r[:1] for c in p] for r in rings])
 	path = os.path.join(out_dir, "water.json")
-	with open(path, "w") as f:
+	with open(path, "w", encoding="utf-8") as f:
 		f.write('{"lakes": [\n' + ",\n".join(json.dumps(l, separators=(",", ":")) for l in lakes)
 			+ '],\n"rivers": [\n' + ",\n".join(json.dumps(r, separators=(",", ":")) for r in rivers) + "]}\n")
 	length = sum(math.hypot(r[i + 2] - r[i], r[i + 3] - r[i + 1]) for r in rivers for i in range(2, len(r) - 2, 2))

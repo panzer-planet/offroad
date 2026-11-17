@@ -99,7 +99,7 @@ out center tags;"""
 		os.makedirs(os.path.dirname(path), exist_ok=True)
 		with open(path, "wb") as f:
 			f.write(data)
-	with open(path) as f:
+	with open(path, encoding="utf-8") as f:
 		return json.load(f)["elements"]
 
 
@@ -113,7 +113,7 @@ def elevation(tags):
 def main():
 	name = sys.argv[1]
 	out_dir = os.path.join(ROOT, "assets", "maps", name)
-	with open(os.path.join(out_dir, "map.json")) as f:
+	with open(os.path.join(out_dir, "map.json"), encoding="utf-8") as f:
 		meta = json.load(f)
 	lat0, lon0, size = meta["lat"], meta["lon"], meta["size"]
 	half_lat = 0.5 * size / EARTH_DEG
@@ -167,7 +167,7 @@ def main():
 	for p in result:
 		del p["node"]
 	result += sorted(fuel, key=lambda p: (p["z"], p["x"]))
-	with open(os.path.join(out_dir, "places.json"), "w") as f:
+	with open(os.path.join(out_dir, "places.json"), "w", encoding="utf-8") as f:
 		f.write("[\n" + ",\n".join(json.dumps(p, ensure_ascii=False) for p in result) + "\n]\n")
 	print(f"{out_dir}/places.json: {len(result) - len(fuel)} places, {len(fuel)} fuel stations, missing from KEEP:",
 		sorted(set(keep) - {p["name"] for p in places.values()}) or "none")

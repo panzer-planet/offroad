@@ -6,7 +6,7 @@ Replicates world.cpp provingHeight (gravel, veld noise, the hill) and loadWater'
 import json, math, sys
 
 root = sys.argv[1]
-obst = json.load(open(root + '/assets/maps/proving/obstacles.json'))
+obst = json.load(open(root + '/assets/maps/proving/obstacles.json', encoding="utf-8"))
 g = obst['gravel']
 
 def smoothstep(a, b, x):
@@ -33,7 +33,7 @@ while z >= -1500.0:
     pts.append((-300.0 + AMP * math.sin(z / WAVE), z))
     z -= 50.0 if abs(z + 283) > 60 else 10.0  # finer round the ford, so the line there is straight enough
 json.dump({"lakes": [], "rivers": [[WIDTH, 0] + [round(c, 2) for p in pts for c in p]]},
-          open(root + '/assets/maps/proving/water.json', 'w'))
+          open(root + '/assets/maps/proving/water.json', 'w', encoding="utf-8"))
 
 # Levels as loadWater has them: running lowest ground (every 8 m) - 0.5, per point.
 low, levels = float('inf'), []
