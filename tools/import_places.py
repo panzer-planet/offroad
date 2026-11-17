@@ -42,6 +42,14 @@ KEEP = {
 		"Sickle Cove": 3, "Swartkop Cove": 3, "Rook's Bay": 3, "Good Hope Bay": 3, "Crawford Bay": 3,
 		"Archway Bay": 3, "Macaroni Bay": 3, "Mc Nish Bay": 3, "Boot Rock": 3, "Ship Rock": 3, "Ross Rocks": 3,
 	},
+	"oxford": {
+		"Oxford": 0, "Headington": 1, "Cowley": 1, "Summertown": 1, "Botley": 1, "Kidlington": 1, "Iffley": 2,
+		"Jericho": 2, "Marston": 2, "Wolvercote": 2, "Blackbird Leys": 2, "Littlemore": 2, "Kennington": 2,
+		"Shotover Hill": 2, "Wytham Hill": 2, "Boars Hill": 2, "Cumnor": 2, "Yarnton": 2, "Rose Hill": 3,
+		"Barton": 3, "Risinghurst": 3, "Wood Farm": 3, "Cutteslowe": 3, "Wytham": 3, "Binsey": 3, "Godstow": 3,
+		"Osney Island": 3, "Elsfield": 3, "Horspath": 3, "Garsington": 3, "Sandford-on-Thames": 3, "Radley": 3,
+		"North Hinksey": 3, "South Hinksey": 3, "Farmoor": 3, "Eynsham": 3, "Islip": 3, "Beckley": 3,
+	},
 	"sani": {"Sani Pass": 0, "Hodgson's Peaks": 1, "Sani Flats": 2, "Sandleni Pass": 2, "Kotisephola Pass": 2},
 	"swartberg": {
 		"Prince Albert": 0, "Swartberg Pass": 0, "Die Top": 1, "Gamkaskloof": 1, "Oudtshoorn": 1, "Calitzdorp": 1,

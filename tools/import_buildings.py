@@ -16,7 +16,7 @@
 #   kind indexes KINDS: house (plastered walls, a pitched iron roof), shop (the same, bigger, in town), shed
 #   (corrugated iron all over), church (a steeple), tank (a round reservoir); levels 1-2 (OSM's, else 2 for some
 #   of the big ones on Church Street, the main street; OSM's height / 3.5 m where that's more), at most 60 (the game
-#   draws 7 and up as towers); name "" unless OSM has one.
+#   draws 7 and up as towers; map.json "buildings" "levels": an untagged house or shop's, default 1); name "" unless OSM has one.
 # A Microsoft footprint gets its kind from where it stands: in a town (6+ buildings within 100 m) a house or, over
 # 400 m2, a shop; out on a farm a house, or a shed when it is under 40 m2 or over 180 m2.
 # Data (c) OpenStreetMap contributors, ODbL; Microsoft Global ML Building Footprints, ODbL.
@@ -99,6 +99,7 @@ def main():
 	lat0, lon0, half = meta["lat"], meta["lon"], 0.5 * meta["size"]
 	box = meta["roads"].get("streets")  # no streets box (the cape): Microsoft's footprints alone
 	tall = meta.get("buildings", {}).get("tall")  # a city centre: OSM's buildings with a height, for the skyline
+	storeys = meta.get("buildings", {}).get("levels", 1)  # an untagged house or shop's (England's terraces: 2)
 
 	osm = []  # (kind, levels, name, poly)
 	elements = fetch_osm(name, box) if box else []
@@ -182,7 +183,7 @@ def main():
 			c = centre(b[3])
 			if any(math.hypot(c[0] - x, c[1] - z) < 30 for x, z in street):
 				b[1] = 2
-		b[1] = min(max(b[1], 1), 60)
+		b[1] = min(max(b[1], storeys if b[0] in ("house", "shop") else 1), 60)
 
 	buildings.sort(key=lambda b: (centre(b[3])[1], centre(b[3])[0]))
 	path = os.path.join(out_dir, "buildings.json")

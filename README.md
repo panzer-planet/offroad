@@ -29,6 +29,7 @@ and editable in the params panel (F1).
 | `swartberg` | Prince Albert and the Swartberg Pass, 64 km, every street and building | in git |
 | `sani` | Sani Pass, 16 km | in git |
 | `marion` | Prince Edward Islands, 64 km | in git |
+| `oxford` | Oxford, England, 16 km: every street in the city, 70,000 buildings, the Thames and the Cherwell | in git |
 | `proving` | proving ground: axle twister, RTI ramp, side slopes, steps, rock garden, mud and sand | `obstacles.json` |
 | `elk` | ISO 3888-2 elk test lane | `obstacles.json` |
 | `testground` | procedural hills | none |

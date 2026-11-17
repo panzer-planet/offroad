@@ -1,0 +1,36 @@
+{
+ "name": "oxford",
+ "lat": 51.752,
+ "lon": -1.2577,
+ "size": 16384,
+ "spacing": 32.0,
+ "samples": 513,
+ "heightOffset": 49.0,
+ "heightScale": 0.01,
+ "spawn": [
+  -60.0,
+  11.5
+ ],
+ "heading": 77.0,
+ "rainfall": "even",
+ "attribution": "Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
+ "utcOffset": 0,
+ "driveOn": "left",
+ "haze": 3.0,
+ "clouds": 0.9,
+ "cloudBase": 900,
+ "buildingRange": 2000,
+ "roads": {
+  "refs": "^[AMB][0-9]",
+  "streets": [
+   51.715,
+   -1.318,
+   51.789,
+   -1.197
+  ]
+ },
+ "buildings": {
+  "levels": 2
+ },
+ "buildingPalette": "england"
+}

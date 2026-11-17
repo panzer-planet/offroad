@@ -94,14 +94,14 @@ shrub_searsia.glb, restio.glb and protea_coastal.glb (the bush and the scrub mou
 
 Place names and fuel stations (`assets/maps/*/places.json`, `tools/import_places.py`) and the road network
 (`assets/maps/*/roads.json`, `tools/import_roads.py`), lakes, dams and rivers (`assets/maps/*/water.json`,
-`tools/import_water.py`), the Swartberg map's OSM buildings, landuse and
-waterways (`assets/maps/swartberg/buildings.json`, `landuse.json`; `tools/import_buildings.py`,
+`tools/import_water.py`), the Swartberg and Oxford maps' OSM buildings, Swartberg's landuse and
+waterways (`assets/maps/swartberg/buildings.json`, `assets/maps/oxford/buildings.json`, `landuse.json`; `tools/import_buildings.py`,
 `tools/import_landuse.py`), via the
 [Overpass API](https://overpass-api.de): © [OpenStreetMap](https://www.openstreetmap.org/copyright)
 contributors, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
 The Tab map shows "© OpenStreetMap contributors" in its corner.
 
-Building footprints (`assets/maps/swartberg/buildings.json`, those not in OpenStreetMap, and the Cape's, which
+Building footprints (`assets/maps/swartberg/buildings.json` and `assets/maps/oxford/buildings.json`, those not in OpenStreetMap, and the Cape's, which
 `tools/fetch_ms_buildings.py` and `tools/import_buildings.py` generate locally rather than commit):
 [Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints),
 © Microsoft, available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
@@ -121,6 +121,9 @@ buildings.json is offered under the same licence.
 - **Prince Edward Islands** (`assets/maps/marion/`): the same source and terms, 64 km round (-46.78, 37.80),
   Marion and Prince Edward Island (tiles S47 E037/E038; the bucket has no S48 tile, open ocean); seabed as the
   Cape's. Its paths, tarns and the base's buildings are OpenStreetMap's (above).
+
+- **Oxford** (`assets/maps/oxford/`): the same source and terms, 16 km round (51.752, -1.2577), tile N51 W002;
+  the roofs and treetops taken off by `tools/import_dem.py --dtm` (GLO-30 is a surface model).
 
 ## Music
 

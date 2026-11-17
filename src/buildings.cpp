@@ -243,6 +243,12 @@ static bool township(uint32_t id, float area)
 
 static uint32_t wallColour(uint32_t id, float area)
 {
+	if (worldMap().englandPalette) { // red, brown and London-stock brick; Cotswold limestone; cream and white render
+		static const int kWalls[][3] = {{150, 74, 54}, {122, 70, 52}, {176, 104, 72}, {196, 170, 124}, {214, 190, 142}, {200, 180, 136},
+			{232, 222, 196}, {236, 234, 226}};
+		const uint32_t k = hash(id, 11) % 8;
+		return material(abgr(kWalls[k][0], kWalls[k][1], kWalls[k][2]), k < 4 ? kBrick : kPlaster);
+	}
 	if (worldMap().capePalette) {
 		static const int kSuburb[][3] = {{156, 82, 60}, {128, 84, 64}, {200, 164, 120}, {118, 66, 52}, {238, 236, 228}, {234, 222, 192},
 			{212, 210, 202}, {222, 200, 162}};
@@ -286,6 +292,11 @@ static float farSize(const Building& b, const Box& box)
 static uint32_t roofColour(uint32_t id, const Building& b, float area)
 {
 	const bool cape = worldMap().capePalette, shed = b.kind == Building::kShed || cape;
+	if (worldMap().englandPalette && b.kind != Building::kShed) { // Welsh slate and red-brown clay tile
+		static const int kRoofs[][3] = {{74, 78, 84}, {62, 64, 70}, {88, 90, 96}, {150, 82, 60}, {124, 70, 54}, {100, 62, 50}};
+		const int* c = kRoofs[hash(id, 12) % 6];
+		return material(abgr(c[0], c[1], c[2]), kTile);
+	}
 	if (cape && b.kind == Building::kHouse && area < 250.0f) {
 		static const int kSuburb[][3] = {{156, 84, 60}, {126, 68, 52}, {92, 94, 98}, {98, 68, 56}, {70, 72, 76}, {116, 116, 114},
 			{150, 154, 156}, {96, 98, 100}}; // the last two iron
@@ -318,7 +329,7 @@ static void buildOne(uint32_t id, const Building& b, const Box& box, Lod lod, Ge
 	// Trim: white or charcoal frames, fascias and gutters (one per house); most of the Cape's windows barred, a
 	// quarter of a Karoo town's.
 	const uint32_t trim = material(random01(id, 20) < 0.6f ? abgr(226, 224, 218) : abgr(58, 60, 62), kPlain);
-	const bool barred = random01(id, 21) < (worldMap().capePalette ? 0.75f : 0.25f);
+	const bool barred = random01(id, 21) < (worldMap().capePalette ? 0.75f : worldMap().englandPalette ? 0.0f : 0.25f);
 	const bool tall = tower(b);
 	const float storey = tall ? 3.5f : b.kind == Building::kShop ? 3.8f : 3.4f;
 	const float wallH = tank ? 2.6f : church ? 7.5f : shed ? 3.0f + std::clamp(std::sqrt(area) * 0.12f, 0.0f, 3.0f) : storey * float(b.levels);

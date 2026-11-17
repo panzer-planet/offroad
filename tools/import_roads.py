@@ -71,14 +71,14 @@ node(w.r)[highway~"^({'|'.join(CONTROLS)})$"];
 out;"""
 		request = urllib.request.Request(OVERPASS, urllib.parse.urlencode({"data": query}).encode(),
 			headers={"User-Agent": "offroad-sim road network (tools/import_roads.py, one query per map)"})
-		for attempt in range(4):  # the public server answers 429/504 when busy: wait and ask again
+		for attempt in range(4):  # the public server answers 429/502/504 when busy: wait and ask again
 			print("querying Overpass for", name)
 			try:
 				with urllib.request.urlopen(request, timeout=240) as response:
 					data = response.read()
 				break
 			except urllib.error.HTTPError as error:
-				if error.code not in (429, 504) or attempt == 3:
+				if error.code not in (429, 502, 504) or attempt == 3:
 					raise
 				time.sleep(60)
 		os.makedirs(os.path.dirname(path), exist_ok=True)

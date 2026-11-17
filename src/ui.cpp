@@ -2025,6 +2025,7 @@ static constexpr const char* kMaps[][2] = {
 	{"swartberg", "Prince Albert and the Swartberg"},
 	{"cape", "Cape Peninsula"},
 	{"marion", "Prince Edward Islands"},
+	{"oxford", "Oxford"},
 	{"proving", "Proving ground"},
 	{"elk", "Elk test"},
 	{"testground", "Test ground"},

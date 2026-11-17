@@ -3105,6 +3105,7 @@ bool worldLoad(const char* name, const char* mapDir)
 	s_map.winterRain = meta["rainfall"].is("winter");
 	s_map.evenRain = meta["rainfall"].is("even");
 	s_map.capePalette = meta["buildingPalette"].is("cape");
+	s_map.englandPalette = meta["buildingPalette"].is("england");
 	s_map.spawnX = meta["spawn"][0].num(0.0f);
 	s_map.spawnZ = meta["spawn"][1].num(0.0f);
 	s_map.sea = meta["seaLevel"].type == Json::kNumber;

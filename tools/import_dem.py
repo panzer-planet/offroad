@@ -10,6 +10,9 @@
 # --sea: GLO-30 has the sea flat at 0 m; it gets a seabed from the distance to land (a ~1:30 beach shelf,
 # then steeper, down to a cap) and map.json says "seaLevel": 0.
 #   tools/.venv/bin/python -I tools/import_dem.py cape -34.07 18.65 64 --sea --rainfall winter --spawn -34.30 18.45 180
+# --dtm: GLO-30 is a surface model (roofs and treetops): a city's blocks stand up as hills. A grey opening (min then
+# max over 5 x 5 samples, 160 m) takes off anything narrower, a 3 x 3 box blur its steps; woods wider than that stay.
+#   tools/.venv/bin/python -I tools/import_dem.py oxford 51.752 -1.2577 16 --dtm --rainfall even --spawn 51.7519 -1.2575 90
 # Contains modified Copernicus DEM data (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH
 # 2014-2018, provided under COPERNICUS by the European Union and ESA; see CREDITS.md.
 import argparse
@@ -34,6 +37,7 @@ parser.add_argument("lon", type=float)
 parser.add_argument("size_km", type=float)
 parser.add_argument("--spawn", nargs=3, type=float, metavar=("LAT", "LON", "HEADING"))
 parser.add_argument("--sea", action="store_true")
+parser.add_argument("--dtm", action="store_true")
 parser.add_argument("--rainfall", choices=["summer", "winter", "even"], help="map.json \"rainfall\": the grass's season curve")
 args = parser.parse_args()
 
@@ -101,6 +105,19 @@ if args.sea:
 	heights = np.nan_to_num(heights, nan=0.0)  # a tile the bucket doesn't have is open ocean (Marion's south)
 if np.isnan(heights).any():
 	raise SystemExit("gaps in the DEM coverage")
+
+def window(a, k, op):
+	"""op (np.minimum / np.maximum / np.add) over a k x k window, edges repeated."""
+	p, out = np.pad(a, k // 2, mode="edge"), None
+	for dz in range(k):
+		for dx in range(k):
+			s = p[dz:dz + n, dx:dx + n]
+			out = s.copy() if out is None else op(out, s)
+	return out
+
+
+if args.dtm:
+	heights = (window(window(window(heights, 5, np.minimum), 5, np.maximum), 3, np.add) / 9.0).astype(np.float32)
 
 if args.sea:
 	# Sea is what GLO-30 leaves at ~0 (land in the Cape is a few m up even on the beach). Distance to land
