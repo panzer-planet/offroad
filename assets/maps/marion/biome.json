@@ -131,6 +131,14 @@
    "lods": [
     [
      "Boulder",
+     120
+    ],
+    [
+     "BoulderMid",
+     30
+    ],
+    [
+     "BoulderFar",
      3
     ]
    ],

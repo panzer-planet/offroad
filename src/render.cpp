@@ -2487,7 +2487,7 @@ void meshDrawSkinned(const Mesh& mesh, bgfx::TextureHandle texture, bgfx::Textur
 }
 
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
-	int count, int shadowMask)
+	int count, int shadowMask, bool sway)
 {
 	count = std::min(count, int(availInstances(uint32_t(count), sizeof(Instance))));
 	if (count <= 0)
@@ -2515,7 +2515,7 @@ void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const floa
 	bindLighting();
 	bgfx::setTexture(0, s_albedo, texture);
 	bgfx::setUniform(s_material, material);
-	const float wind[4] = {s_time, 0.04f, 0.0f, 0.0f};
+	const float wind[4] = {s_time, sway ? 0.04f : 0.0f, 0.0f, 0.0f};
 	bgfx::setUniform(s_windUniform, wind);
 	// No culling: leaf cards are two-sided. Alpha to coverage softens the cut-out edges with MSAA.
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | kSceneDepthTest

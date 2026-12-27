@@ -185,8 +185,9 @@ void meshDrawGlass(const Mesh& mesh, float through, const float model[16]);
 // The cab (model.h Model cabin, in the body's frame) placed by the body's matrix, before dustDraw: no dust inside it.
 // nullptr: no cab.
 void renderSetCabin(const float body[16], const float min[3], const float max[3]);
+// sway: in the wind (wind.sh), for plants; false for rocks.
 void meshDrawInstanced(const Mesh& mesh, bgfx::TextureHandle texture, const float material[4], const Instance* instances,
-	int count, int shadowMask);
+	int count, int shadowMask, bool sway = true);
 // Impostor cards from an atlas of 8 azimuth views: instance col0 = (x, y, z, fade),
 // col1 = (yaw radians, card size m, card centre height m, 0). Face the eye, no shadows. tint: rgb
 // on the atlas colour, like the model's.

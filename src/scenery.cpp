@@ -56,6 +56,7 @@ namespace
 		uint32_t landuse; // bit per world.h Landuse it grows on (default wild land only)
 		float nearBuildings; // m: only within this of a building (yards, farmsteads); 0 anywhere
 		bool thin, far, shadow, rows; // rows: on a grid along the field's rows (worldRowAngle), little jitter (orchards, vineyards)
+		bool road;                    // on the roads only (their surfaces as listed: rocks in the gravel), not kept off them
 		enum Collider { kNoCollider, kTrunk, kHull } collider;
 		float trunkRadius, trunkHeight, sink;
 		uint32_t surfaces; // bit per Surface
@@ -142,8 +143,10 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 			return;
 		if (worldSlope(x, z) > kind.slopeMax)
 			return;
-		if (worldRoad(x, z, 6.0f) > 0.0f || worldUnderBridge(x, z, 3.0f))
-			return; // off the road and its first 3 m (a 6 m footprint reaches 3 m past its edge), nor up through a bridge
+		if (kind.road ? worldRoad(x, z, 1.0f) < 0.5f : worldRoad(x, z, 6.0f) > 0.0f)
+			return; // off the road and its first 3 m (a 6 m footprint reaches 3 m past its edge); a road kind on it only
+		if (worldUnderBridge(x, z, 3.0f))
+			return; // nor up through a bridge
 		// Nor in or against a building: a tree's trunk a third of its height out, so the crown mostly clears the roof.
 		const float clear = 2.0f + 0.3f * kind.height * kind.scaleMax;
 		if (worldBuildingDistance(x, z, std::max(clear + 1.0f, kind.nearBuildings)) < clear)
@@ -176,9 +179,18 @@ static void place(const Kind& kind, int k, int cx, int cz, std::vector<Inst>& ou
 		Inst inst;
 		inst.x = x;
 		inst.z = z;
-		inst.y = worldHeight(x, z);
 		inst.yaw = 360.0f * cellRandom(sx, sz, salt + 4u);
 		inst.scale = kind.scaleMin + (kind.scaleMax - kind.scaleMin) * cellRandom(sx, sz, salt + 5u);
+		// Sunk as its collider is (addColliders). A rock deeper by 0.8 x how far the ground (as carved: flat on a road) falls
+		// away within its footprint, up to half its height, so its downhill side doesn't hang over the ground.
+		const float tall = kind.height * inst.scale, h = worldHeight(x, z);
+		float bed = 0.0f;
+		if (kind.collider == Kind::kHull) {
+			const float r = 0.9f * tall; // the boulders are about as wide either way as they are tall
+			const float low = std::min({worldHeight(x + r, z), worldHeight(x - r, z), worldHeight(x, z + r), worldHeight(x, z - r)});
+			bed = std::clamp(0.8f * (h - low), 0.0f, 0.5f * tall);
+		}
+		inst.y = h - kind.sink * tall - bed;
 		inst.rnd = cellRandom(sx, sz, salt + 6u);
 		inst.kind = uint8_t(k);
 		out.push_back(inst);
@@ -282,7 +294,7 @@ static int addColliders(Cell& c)
 			++n;
 			const std::vector<float>& points = modelPositions(kind.model, kind.lods[0].node.c_str());
 			if (!points.empty())
-				inst.body = simAddBoulder(inst.x, inst.z, inst.yaw, inst.scale, kind.sink * kind.height * inst.scale,
+				inst.body = simAddBoulder(inst.x, inst.z, inst.yaw, inst.scale, worldHeight(inst.x, inst.z) - inst.y, // as drawn
 					points.data(), int(points.size() / 3));
 		}
 	}
@@ -601,7 +613,8 @@ void sceneryDraw(const float eye[3], const float focus[3], double now)
 				for (const ModelPart& part : kind.model.nodes[size_t(lod.index)]) {
 					const float material[4] = {part.material[0] * kind.tint[0], part.material[1] * kind.tint[1],
 						part.material[2] * kind.tint[2], part.material[3] > 0.0f && kind.cutoff > 0.0f ? kind.cutoff : part.material[3]};
-					meshDrawInstanced(part.mesh, part.texture, material, list->data(), int(list->size()), mask);
+					meshDrawInstanced(part.mesh, part.texture, material, list->data(), int(list->size()), mask,
+						kind.collider != Kind::kHull); // rocks (the hulls) don't sway
 				}
 			}
 		}
@@ -714,8 +727,11 @@ void sceneryInit(const char* modelDir, const char* biomeFile)
 		kind.thin = j["thin"].num(0.0f) != 0.0f;
 		kind.far = j["far"].num(0.0f) != 0.0f;
 		kind.shadow = j["shadow"].num(0.0f) != 0.0f;
+		kind.road = j["road"].num(0.0f) != 0.0f;
 		kind.keepClear = j["keepClear"].num(0.0f);
 		kind.collider = j["collider"].is("trunk") ? Kind::kTrunk : j["collider"].is("hull") ? Kind::kHull : Kind::kNoCollider;
+		if (kind.collider != Kind::kNoCollider && !kind.far) // addColliders walks the far kinds' instances only
+			std::fprintf(stderr, "scenery: %s has a collider but isn't \"far\": it won't get one\n", kind.name.c_str());
 		kind.trunkRadius = j["trunk"][0].num(0.1f);
 		kind.trunkHeight = j["trunk"][1].num(2.0f);
 		kind.sink = j["sink"].num(0.0f);
